@@ -412,10 +412,12 @@ def agent_text(value) -> str:
     """The agent's reply in a root's output, which is JSON or plain text.
 
     A chat (``_chat_messages``) gives the content of its last message whose role
-    is in ``_AGENT_ROLES``, and nothing when it holds none: its user message is
-    not the reply. Otherwise an object gives its first string field among
-    ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``. Anything else, including
-    text that is not JSON, is its raw text."""
+    is in ``_AGENT_ROLES``; its user message is not the reply. A top-level array
+    holding no agent message gives nothing, while an object's ``messages`` with
+    none fall through to the object's fields. Otherwise an object gives its
+    first string field among ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``,
+    and nothing when its messages held no agent message and no field is a
+    string. Anything else, including text that is not JSON, is its raw text."""
     text = value if isinstance(value, str) else json.dumps(value)
     stripped = (text or "").strip()
     if stripped[:1] not in ("[", "{"):
@@ -431,12 +433,13 @@ def agent_text(value) -> str:
                 if content is None:
                     return ""
                 return content if isinstance(content, str) else json.dumps(content)
-        return ""
     if isinstance(parsed, dict):
         for key in _AGENT_TEXT_KEYS:
             field = parsed.get(key)
             if isinstance(field, str):
                 return field
+    if messages is not None:
+        return ""
     return text
 
 
@@ -457,7 +460,10 @@ def _as_message(item) -> tuple[str, object] | None:
     is its role when it has no role, and which has ``content``; or a LangChain
     constructor object, whose role is ``kwargs.type`` or the class named last in
     its ``id`` and whose content is ``kwargs.content``. A class name in ``type``
-    (``AIMessageChunk``) reads as its base role (``ai``). None otherwise."""
+    (``AIMessageChunk``) reads as its base role (``ai``). A message with a
+    string ``role`` whose ``content`` is missing or null but which has a
+    ``parts`` list reads the text of those parts as its content
+    (``_parts_content``), and null when no part holds text. None otherwise."""
     if not isinstance(item, dict):
         return None
     kwargs = item.get("kwargs")
@@ -476,8 +482,28 @@ def _as_message(item) -> tuple[str, object] | None:
     if not role and kind in _LANGCHAIN_TYPES and "content" in item:
         return kind, item["content"]
     if isinstance(role, str):
-        return role, item.get("content")
+        content = item.get("content")
+        if content is None:
+            content = _parts_content(item.get("parts"))
+        return role, content
     return None
+
+
+def _parts_content(parts) -> str | None:
+    """The text of a message's ``parts`` joined with a space: a part's string
+    ``content`` when its ``type`` is ``text`` (OpenTelemetry GenAI), else its
+    string ``text`` (Gemini). None when no part yields text."""
+    if not isinstance(parts, list):
+        return None
+    found = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "text" and isinstance(part.get("content"), str):
+            found.append(part["content"])
+        elif isinstance(part.get("text"), str):
+            found.append(part["text"])
+    return " ".join(found) if found else None
 
 
 def _user_labels(end_user_ids) -> dict[str, str]:

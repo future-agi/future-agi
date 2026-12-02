@@ -610,6 +610,43 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
             ],
             "hello",
         ),
+        (
+            [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "text", "content": "Summary"}],
+                    "finish_reason": "stop",
+                },
+            ],
+            "Summary",
+        ),
+        ([{"role": "model", "parts": [{"text": "Hi"}, {"text": "there"}]}], "Hi there"),
+        (
+            [
+                {"role": "user", "content": "hi"},
+                {
+                    "role": "assistant",
+                    "parts": [{"type": "tool_call", "name": "lookup"}],
+                },
+            ],
+            None,
+        ),
+        (
+            {
+                "messages": [{"role": "user", "content": "Refund policy?"}],
+                "output": "14 days.",
+            },
+            "14 days.",
+        ),
+        (
+            {
+                "messages": [{"role": "user", "content": "Refund policy?"}],
+                "answer": "14 days.",
+            },
+            "14 days.",
+        ),
+        ({"messages": [{"role": "user", "content": "Refund policy?"}]}, None),
     ],
     ids=[
         "messages-object",
@@ -625,6 +662,12 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         "langchain-constructor-no-agent-message",
         "langchain-constructor-id-fallback",
         "langchain-chat-message-role",
+        "otel-parts",
+        "gemini-parts",
+        "tool-call-parts-only",
+        "messages-object-falls-through-to-output",
+        "messages-object-falls-through-to-answer",
+        "messages-object-no-agent-no-field",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):

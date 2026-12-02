@@ -745,6 +745,91 @@ class TestUnitText:
 
         assert units._io(root)[1] == f"Here it is {units.IMAGE_NOTE}"
 
+    @pytest.mark.parametrize(
+        ("output", "reply"),
+        [
+            (
+                [
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "Summary"}],
+                        "finish_reason": "stop",
+                    }
+                ],
+                "Summary",
+            ),
+            ([{"role": "model", "parts": [{"text": "Hi"}]}], "Hi"),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {
+                        "role": "assistant",
+                        "parts": [{"type": "text", "content": "14 days."}],
+                    },
+                ],
+                "14 days.",
+            ),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [{"id": "1", "function": {"name": "lookup"}}],
+                    },
+                ],
+                "",
+            ),
+            (
+                {
+                    "messages": [{"role": "user", "content": "Refund policy?"}],
+                    "output": "14 days.",
+                },
+                "14 days.",
+            ),
+            (
+                {
+                    "messages": [{"role": "user", "content": "Refund policy?"}],
+                    "answer": "14 days.",
+                },
+                "14 days.",
+            ),
+            ([{"role": "user", "content": "Refund policy?"}], ""),
+        ],
+        ids=[
+            "otel-parts",
+            "gemini-parts",
+            "user-question-never-the-reply",
+            "tool-calls-only",
+            "messages-then-output",
+            "messages-then-answer",
+            "array-with-only-a-user",
+        ],
+    )
+    def test_a_reply_held_in_message_parts_or_beside_the_messages(self, output, reply):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        root = SimpleNamespace(
+            attrs_string={},
+            input="Refund policy?",
+            output=json.dumps(output),
+            status="OK",
+        )
+
+        assert units._io(root) == ("Refund policy?", reply)
+
+    def test_a_deeply_nested_output_reads_as_its_raw_text(self):
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        deep = "[" * 5000 + "]" * 5000
+        root = SimpleNamespace(attrs_string={}, input="hi", output=deep, status="OK")
+
+        assert units._io(root)[1].startswith("[[[")
+
 
 class TestEngine:
     def test_the_built_in_engine_has_its_own_version(self, monkeypatch):

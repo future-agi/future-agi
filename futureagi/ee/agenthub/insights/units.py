@@ -113,7 +113,7 @@ def _parts_text(text: str) -> str | None:
         return None
     try:
         parts = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
         return None
