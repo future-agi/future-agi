@@ -2,9 +2,11 @@
 way Observe's is: live on every view, so a row deleted later reads as
 unavailable and an edited one as changed. Nothing is copied out of the dataset.
 
-A row's conversation is one column, read as a transcript is (JSON messages or
-"User:" / "Agent:" text). Its label columns become labels, and its expected
-outcome column says what should happen.
+A row's conversation is one column, the caller's request, read as a transcript
+is (JSON messages or "User:" / "Agent:" text); any other text is what the caller
+said, as one turn. Its label columns, and its account, persona and record
+columns, become labels: the last three as facts the scenario starts from. Its
+expected outcome column says what should happen.
 """
 
 from __future__ import annotations
@@ -16,11 +18,12 @@ from django.db.models.functions import Left, Length
 
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.pydantic_schemas.evidence_import import DatasetColumns
+from simulate.pydantic_schemas.evidence_import import FACT_ROLES, DatasetColumns
 from simulate.utils.transcript_parse import (
     MAX_TRANSCRIPT_CHARS,
     Format,
     ParsedTranscript,
+    ParsedTurn,
     TranscriptError,
     parse_transcript,
 )
@@ -46,6 +49,12 @@ MEDIA_TYPES = frozenset(
 )
 # Label columns one import reads.
 MAX_LABEL_COLUMNS = 10
+# What a fact column's value is, as its label's notes say to the builder.
+FACT_NOTES = {
+    "account": "A fact about the caller's account the scenario starts from.",
+    "persona": "Who the caller is: a fact the simulated caller plays.",
+    "record": "A record the agent's tools can read when the scenario starts.",
+}
 
 
 def text_evidence(source_id: str, parsed: ParsedTranscript) -> SourceEvidence:
@@ -81,6 +90,19 @@ def dataset_columns(dataset: Dataset, ids) -> dict[str, Column]:
     }
 
 
+def dataset_row_ids(dataset: Dataset, *, exclude: list[str], cap: int) -> list[str]:
+    """Every row of ``dataset`` but ``exclude``, in the dataset's order: a
+    select-all. One more than ``cap`` at most, so the caller can refuse a
+    selection over it without counting the whole dataset."""
+    return [
+        str(one)
+        for one in Row.no_workspace_objects.filter(dataset=dataset)
+        .exclude(id__in=exclude)
+        .order_by("order", "id")
+        .values_list("id", flat=True)[: cap + 1]
+    ]
+
+
 def dataset_evidence(
     dataset: Dataset, columns: DatasetColumns, row_ids: list[str]
 ) -> dict[str, SourceEvidence]:
@@ -88,7 +110,8 @@ def dataset_evidence(
     through ``columns``. Nothing, once the dataset is deleted."""
     if dataset.deleted:
         return {}
-    wanted = [columns.conversation, *columns.labels]
+    facts = [(role, column) for role in FACT_ROLES for column in getattr(columns, role)]
+    wanted = [columns.conversation, *columns.labels, *(one for _, one in facts)]
     if columns.expected is not None:
         wanted.append(columns.expected)
     live = dataset_columns(dataset, wanted)
@@ -119,7 +142,10 @@ def dataset_evidence(
         .values_list("row_id", "column_id", "head", "size")
     }
     conversation = str(columns.conversation)
-    labels = [live[str(one)] for one in columns.labels if str(one) in live]
+    labels = [("", live[str(one)]) for one in columns.labels if str(one) in live]
+    labels += [
+        (FACT_NOTES[role], live[str(one)]) for role, one in facts if str(one) in live
+    ]
     expected = str(columns.expected) if columns.expected is not None else None
     found: dict[str, SourceEvidence] = {}
     for row_id in map(str, rows):
@@ -130,8 +156,8 @@ def dataset_evidence(
             else None,
         )
         picked = [
-            (column, values[(row_id, str(column.id))])
-            for column in labels
+            (notes, column, values[(row_id, str(column.id))])
+            for notes, column in labels
             if values.get((row_id, str(column.id)), ("", 0))[0]
         ]
         outcome = (
@@ -146,12 +172,12 @@ def dataset_evidence(
                     name=column.name,
                     kind=column.data_type,
                     value=cut_clear(head, TURN_CHARS),
-                    notes="",
+                    notes=notes,
                     target="row",
                 )
-                for column, (head, _) in picked
+                for notes, column, (head, _) in picked
             ),
-            labels_truncated=any(size > TURN_CHARS for _, (_, size) in picked),
+            labels_truncated=any(size > TURN_CHARS for _, _, (_, size) in picked),
             expected=None if outcome is None else cut_clear(outcome[0], TURN_CHARS),
             expected_truncated=outcome is not None and outcome[1] > TURN_CHARS,
         )
@@ -159,9 +185,10 @@ def dataset_evidence(
 
 
 def _conversation(row_id: str, cell: tuple[str, int] | None) -> SourceEvidence:
-    """A row's conversation cell (its text and length) read as a transcript;
-    unreadable when it is neither JSON messages nor "User:" / "Agent:" text or
-    is longer than a transcript may be, and empty when its column is gone."""
+    """A row's conversation cell (its text and length) read as a transcript,
+    or as one caller turn when it is plain text without "User:" / "Agent:"
+    lines; unreadable when it is broken JSON messages or longer than a
+    transcript may be, and empty when its column is gone."""
     empty = SourceEvidence(
         source_id=row_id,
         trace_ids=(),
@@ -184,4 +211,9 @@ def _conversation(row_id: str, cell: tuple[str, int] | None) -> SourceEvidence:
     try:
         return text_evidence(row_id, parse_transcript(text, form))
     except TranscriptError:
-        return replace(empty, transcript_unreadable=True)
+        if form == "json":
+            return replace(empty, transcript_unreadable=True)
+    # A request a person typed, not a transcript: what the caller said.
+    return text_evidence(
+        row_id, ParsedTranscript((ParsedTurn("user", text.strip()),), left_out=0)
+    )

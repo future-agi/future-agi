@@ -385,6 +385,7 @@ const STATS = {
   total: 12,
   passed: 8,
   failed: 4,
+  failingCalls: 4,
   passRate: 74,
   durationS: 600,
   avgDurationMs: 50000,
@@ -392,6 +393,13 @@ const STATS = {
   failedCritical: 0,
   agentType: "voice",
 };
+
+const eligibleDebugRun = () =>
+  useRunDetail.mockReturnValue({
+    identity: IDENTITY,
+    stats: { ...STATS, total: 16, passed: 12, connected: 15 },
+    isLoading: false,
+  });
 
 const ENV = { id: "env-1", name: "Refund Copilot", platform: {} };
 
@@ -1207,7 +1215,7 @@ describe("RunDetail", () => {
     ).toBeInTheDocument();
   });
 
-  it("refreshes analytics and open call drawers once grading on the run finishes", () => {
+  it.each([["evaluating", "completed", false], ["running", "completed", false], ["cancelling", "cancelled", false], ["completed", "completed", true]])("refreshes result caches after %s → %s (grading pending: %s)", (from, to, pending) => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -1233,7 +1241,8 @@ describe("RunDetail", () => {
       identity: {
         ...IDENTITY,
         status: "running",
-        executionStatus: "evaluating",
+        executionStatus: from,
+        scoringPending: pending,
       },
       stats: STATS,
       isLoading: false,
@@ -1247,11 +1256,12 @@ describe("RunDetail", () => {
     });
 
     useRunDetail.mockReturnValue({
-      identity: { ...IDENTITY, executionStatus: "completed" },
+      identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
       stats: STATS,
       isLoading: false,
     });
     rerender(tree());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["test-execution-detail", "KPIS", "ex1"] });
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["simulation-run-analytics-v3", "ex1"],
     });
@@ -1575,7 +1585,7 @@ describe("RunDetail", () => {
     // The run's failing count holds errored calls; its measured count does not.
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
-      stats: { ...STATS, failed: 19, measured: 18 },
+      stats: { ...STATS, total: 24, failed: 20, failingCalls: 19, measured: 18 },
       isLoading: false,
     });
     useDebugAnalysis.mockReturnValue(
@@ -1671,6 +1681,7 @@ describe("RunDetail", () => {
   });
 
   it("requests the diagnosis once when the drawer opens on an unanalyzed run", async () => {
+    eligibleDebugRun();
     const hook = debugHook({
       ...ANALYSIS,
       status: "not_requested",
@@ -1716,6 +1727,7 @@ describe("RunDetail", () => {
   });
 
   it("shows a refused request as an error with a retry, not an endless loader", async () => {
+    eligibleDebugRun();
     const hook = debugHook(
       { ...ANALYSIS, status: "not_requested", goals: [], oneOffs: [] },
       {
@@ -2195,7 +2207,7 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
   const withCounts = (connected, failed) =>
     useRunDetail.mockReturnValue({
       identity: IDENTITY,
-      stats: { ...STATS, connected, failed },
+      stats: { ...STATS, connected, failed: 1, failingCalls: failed },
       isLoading: false,
     });
   const unanalyzed = () => {
@@ -2233,6 +2245,30 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       expect(hook.request).not.toHaveBeenCalled();
     },
   );
+
+  it("does not offer a new diagnosis without its authoritative count", () => {
+    withCounts(15, undefined);
+    unanalyzed();
+    renderDetail();
+    expect(screen.getByRole("button", { name: "Debug failures" })).toBeDisabled();
+  });
+
+  it("fails closed on an unknown connected count, even with a failing call", async () => {
+    withCounts(undefined, 1);
+    const hook = unanalyzed();
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderDetail();
+
+    const button = screen.getByRole("button", { name: "Debug failures" });
+    expect(button).toBeDisabled();
+    await user.hover(button.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Debug failure counts are not available for this run yet.",
+    );
+
+    await user.click(button);
+    expect(hook.request).not.toHaveBeenCalled();
+  });
 
   it("on a run the rule blocks, a diagnosis already made stays openable", async () => {
     withCounts(5, 0);

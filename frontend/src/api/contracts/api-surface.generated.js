@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1389,
+  endpointCount: 1398,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1051,6 +1051,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/": [
         "post",
       ],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": [
+        "get",
+      ],
       "/simulate/agents/connect/": ["post"],
       "/simulate/agents/connect/availability/": ["get"],
       "/simulate/agents/scan/": ["post"],
@@ -1178,8 +1181,21 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/add/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
+        ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
       "/simulate/api/harness-environments/{id}/nudges/": ["get"],
@@ -1433,6 +1449,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/test-executions/{test_execution_id}/preview-calls/": ["get"],
       "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
+      "/simulate/test-executions/{test_execution_id}/status/": ["get"],
       "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
@@ -2764,6 +2781,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/": [
     "post",
   ],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": [
+    "get",
+  ],
   "/simulate/agents/connect/": ["post"],
   "/simulate/agents/connect/availability/": ["get"],
   "/simulate/agents/scan/": ["post"],
@@ -2885,8 +2905,21 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/add/": [
     "post",
   ],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
+    ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
   "/simulate/api/harness-environments/{id}/nudges/": ["get"],
@@ -3115,6 +3148,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/test-executions/{test_execution_id}/performance-summary/": ["get"],
   "/simulate/test-executions/{test_execution_id}/preview-calls/": ["get"],
   "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
+  "/simulate/test-executions/{test_execution_id}/status/": ["get"],
   "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
