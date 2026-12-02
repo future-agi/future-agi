@@ -6,6 +6,7 @@ import jwt
 import pytest
 import requests
 from google.protobuf import json_format
+from structlog.testing import capture_logs
 
 from simulate.services.harness_credential_probes import (
     LIVEKIT_AGENT_JOIN_TIMEOUT_SECONDS,
@@ -585,6 +586,25 @@ def test_an_unreachable_gateway_names_the_base_variable(provider_request):
     assert result.message == (
         "Anthropic is unreachable at ANTHROPIC_BASE_URL (ConnectionError); check ANTHROPIC_BASE_URL"
     )
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("Authorization: Bearer sk-leak-0123456789"),
+        RuntimeError("Authorization: Bearer sk-leak-0123456789"),
+    ],
+)
+def test_a_probe_failure_never_logs_the_submitted_key(provider_request, error):
+    provider_request.side_effect = error
+
+    with capture_logs() as logs:
+        result = probe("openai", {"OPENAI_API_KEY": "sk-leak-0123456789"})
+
+    assert result.ok is False
+    assert logs
+    assert not any(entry.get("exc_info") for entry in logs)
+    assert "sk-leak-0123456789" not in repr(logs)
 
 
 @pytest.mark.usefixtures("gateway_dns")

@@ -436,8 +436,6 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             "credential_probe_unreachable",
             provider=provider,
             error=type(exc).__name__,
-            # The agent's own base URL may carry a credential; its text stays out of the log.
-            exc_info=not base_name,
         )
         return ProbeResult(
             provider,
@@ -458,8 +456,6 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
             "credential_probe_could_not_run",
             provider=provider,
             error=type(exc).__name__,
-            # The agent's own base URL may carry a credential; its text stays out of the log.
-            exc_info=not base_name,
         )
         return ProbeResult(
             provider,
