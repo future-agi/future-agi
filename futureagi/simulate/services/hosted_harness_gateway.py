@@ -7174,6 +7174,11 @@ def _combined_spend(cli: Any, builder: Any) -> dict[str, Any] | None:
         return cli
 
 
+def _spend_of(sources: dict[str, Any]) -> dict[str, Any] | None:
+    """The attempt's spend from its kept ledger snapshots."""
+    return _combined_spend(sources.get("cli"), sources.get("builder"))
+
+
 def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     """The part of a spend ledger the job keeps, or None when it is not a usable ledger."""
     if not isinstance(ledger, dict):
@@ -7193,6 +7198,22 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
+def _ledger_rank(ledger: Any) -> tuple[float, float]:
+    """Orders two readings of one ledger: first by the credits billing charges for its
+    priced stages (``authoring_billed_credits``), then by the ledger's own total.
+
+    Billing prices stage tokens, never the total, so a later reading that bills less
+    cannot replace a kept one however large a total it states.
+    """
+    from simulate.services.harness_usage import authoring_billed_credits
+
+    try:
+        total = float(ledger.get("total_usd") or 0.0)
+    except (AttributeError, TypeError, ValueError):
+        total = 0.0
+    return authoring_billed_credits(ledger), total
+
+
 def _record_harness_spend(
     job: HostedHarnessJob,
     attempt_number: int = 1,
@@ -7205,8 +7226,11 @@ def _record_harness_spend(
     Per attempt because a retry's ledger starts at zero, so attempts are summed rather than
     maxed. The build CLI's ledger and the builder chat's are kept apart (``sources``): a read
     that fails or finds no ledger leaves that ledger's last good snapshot, and within an
-    attempt each ledger only grows, so a reset ledger cannot erase an earlier read. The
-    attempt's figure combines the two snapshots.
+    attempt each ledger only grows, so a reset ledger cannot erase an earlier read.
+    Growth is measured as billing measures it (``_ledger_rank``): a reading whose
+    priced stages bill less is never kept, whatever total it states, nor is one that
+    lowers what the two snapshots bill together. The attempt's figure combines the two
+    snapshots.
     """
     fresh = {
         name: snapshot
@@ -7235,19 +7259,19 @@ def _record_harness_spend(
         sources = dict(held) if isinstance(held, dict) else {}
         for name, snapshot in fresh.items():
             kept = _ledger_snapshot(sources.get(name))
-            if kept is None or snapshot["total_usd"] >= kept["total_usd"]:
-                sources[name] = snapshot
-        spend = _combined_spend(sources.get("cli"), sources.get("builder"))
+            if kept is not None and _ledger_rank(snapshot) < _ledger_rank(kept):
+                continue
+            # Billing prices the two ledgers together, so check the combination too.
+            trial = {**sources, name: snapshot}
+            if _ledger_rank(_spend_of(trial)) >= _ledger_rank(_spend_of(sources)):
+                sources = trial
+        spend = _spend_of(sources)
         if spend is None:
             return
         total = float(spend.get("total_usd") or 0.0)
-        if not isinstance(held, dict):
-            # Recorded before the ledgers were kept apart: only a combined figure to beat.
-            try:
-                if float(mine.get("total_usd") or 0.0) > total:
-                    return
-            except (TypeError, ValueError):
-                pass
+        # Recorded before the ledgers were kept apart: only a combined figure to beat.
+        if not isinstance(held, dict) and _ledger_rank(mine) > _ledger_rank(spend):
+            return
         attempts[key] = {
             "total_usd": round(total, 6),
             "unpriced_turns": int(spend.get("unpriced_turns") or 0),

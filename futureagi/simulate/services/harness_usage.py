@@ -313,11 +313,30 @@ def emit_harness_usage(
 
 
 def _authoring_stage_record(item: dict) -> dict | None:
+    record = _authoring_stage_cost(item)
+    return None if record is None else _with_credits(record)
+
+
+def _with_credits(record: dict) -> dict:
+    """A stage priced in US dollars, with the credits billing charges for it."""
+    from ee.usage.services.config import BillingConfig
+
+    record = dict(record)
+    pricing_source = record.pop("pricing_source")
+    return {
+        **record,
+        "credits": BillingConfig.get().calculate_ai_credits(record["cost_usd"]),
+        "pricing_source": pricing_source,
+    }
+
+
+def _authoring_stage_cost(item: dict) -> dict | None:
+    """One authoring stage priced in US dollars from the platform catalog, before it
+    is turned into credits."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
-    from ee.usage.services.config import BillingConfig
 
     counts = {}
     for field in ("tokens_in", "tokens_out", "tokens_cached"):
@@ -382,20 +401,72 @@ def _authoring_stage_record(item: dict) -> dict | None:
         "model": model,
         **counts,
         "cost_usd": cost["total_cost"],
-        "credits": BillingConfig.get().calculate_ai_credits(cost["total_cost"]),
         "pricing_source": cost["pricing_source"],
     }
 
 
+def _priced_authoring_records(spend: Any) -> tuple[list[dict], list[dict]]:
+    """Price each authoring stage on its own: the priced stages in US dollars, one per
+    stage name, and the stages left unbilled.
+
+    A stage that cannot be priced (a model the catalog lacks, malformed counts) is set
+    aside, so it never stops the other stages from being billed. Billing charges each
+    stage name once, so where two stages share a name the one costing more is kept.
+    Credits are added by the caller that bills, so ranking a ledger needs no billing
+    configuration.
+    """
+    stages = spend.get("stages") if isinstance(spend, dict) else None
+    records: dict[str, dict] = {}
+    unbilled: list[dict] = []
+    for item in stages if isinstance(stages, list) else []:
+        if not isinstance(item, dict):
+            unbilled.append({"stage": "", "code": "authoring_usage_invalid"})
+            continue
+        try:
+            record = _authoring_stage_cost(item)
+        except (HostedHarnessError, ArithmeticError, TypeError, ValueError) as exc:
+            name = str(item.get("stage") or "")[:128]
+            code = getattr(exc, "code", "authoring_usage_invalid")
+            unbilled.append({"stage": name, "code": code})
+            continue
+        if record is None:
+            continue
+        held = records.get(record["stage"])
+        if held is not None:
+            unbilled.append(
+                {"stage": record["stage"], "code": "authoring_stage_repeated"}
+            )
+            if held["cost_usd"] >= record["cost_usd"]:
+                continue
+        records[record["stage"]] = record
+    return list(records.values()), unbilled
+
+
+def authoring_billed_credits(spend: Any) -> float:
+    """The credits billing charges for an authoring ledger's priced stages, so two
+    ledgers can be compared on what they bill. 0.0 where nothing bills.
+    """
+    if is_oss():
+        return 0.0
+    records, _ = _priced_authoring_records(spend)
+    return float(sum(_with_credits(record)["credits"] for record in records))
+
+
 def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -> None:
-    """Price sealed authoring stages on the platform and persist replay evidence."""
+    """Price sealed authoring stages on the platform and persist replay evidence.
+
+    Stages that cannot be priced are logged and kept on the report beside the priced
+    records; they never stop the priced stages from being billed.
+    """
     if is_oss():
         return
-    records = [
-        record
-        for item in spend.get("stages") or []
-        if (record := _authoring_stage_record(item)) is not None
-    ]
+    records, unbilled = _priced_authoring_records(spend)
+    if unbilled:
+        logger.error(
+            "authoring stages left unbilled attempt=%s stages=%s",
+            attempt.id,
+            json.dumps(unbilled),
+        )
     if not records:
         if float(spend.get("total_usd") or 0.0) > 0:
             # Spent but not priceable (no stage reported tokens): billing nothing must not be quiet.
@@ -405,16 +476,12 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
                 spend.get("total_usd"),
             )
         return
-    stages = [item["stage"] for item in records]
-    if len(stages) != len(set(stages)):
-        raise HostedHarnessError(
-            "authoring_usage_invalid",
-            "Authoring usage stages must have unique names.",
-        )
     report = {
         "schema_version": "futureagi.harness-authoring-usage.v1",
-        "records": records,
+        "records": [_with_credits(record) for record in records],
     }
+    if unbilled:
+        report["unpriced_stages"] = unbilled
     with transaction.atomic():
         current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
