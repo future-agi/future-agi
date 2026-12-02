@@ -207,7 +207,7 @@ def test_incomplete_credentials_are_named(provider, config, expected):
         # A Bedrock API key with its own region.
         ("bedrock", {"key": USER_KEY, "aws_region_name": "us-east-1"}),
         ("bedrock", {"api_key": USER_KEY, "aws_region_name": "us-east-1"}),
-        # A key next to full AWS credentials still signs with those keys.
+        # A key next to full AWS credentials is accepted; the key then runs.
         ("bedrock", {"key": USER_KEY, **AWS_CONFIG}),
         ("sagemaker", AWS_CONFIG),
         ("vertex_ai", dict(SERVICE_ACCOUNT)),

@@ -10,7 +10,7 @@
   provider call, on the payload builder, evaluator and validation paths.
 * A new provider key needs a credential of its own.
 * A Bedrock model saved with both a key and full AWS fields is validated with
-  the AWS keys.
+  the key and its region, which LiteLLM sends ahead of the AWS keys.
 * When the saved credentials belong to another provider than the eval
   template names, the credentials' provider is used and a warning is logged.
 """
@@ -569,12 +569,12 @@ def test_bedrock_provider_key_without_any_credential_is_refused(
 
 
 # ---------------------------------------------------------------------------
-# A Bedrock model with a key and full AWS fields is validated with AWS keys
+# A Bedrock model with a key and full AWS fields is validated with the key
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
-def test_create_bedrock_with_a_key_and_aws_fields_validates_with_aws_keys(
+def test_create_bedrock_with_a_key_and_aws_fields_validates_with_the_key(
     auth_client, organization, completion
 ):
     config_json = {"key": SYNTHETIC_KEY, **AWS_CONFIG}
@@ -587,9 +587,10 @@ def test_create_bedrock_with_a_key_and_aws_fields_validates_with_aws_keys(
     completion.assert_called_once()
     kwargs = completion.call_args.kwargs
     assert kwargs["custom_llm_provider"] == "bedrock"
-    for field, value in AWS_CONFIG.items():
-        assert kwargs[field] == value
-    assert "api_key" not in kwargs
+    assert kwargs["api_key"] == SYNTHETIC_KEY
+    assert kwargs["aws_region_name"] == REGION
+    assert "aws_access_key_id" not in kwargs
+    assert "aws_secret_access_key" not in kwargs
     saved = CustomAIModel.no_workspace_objects.get(
         organization=organization, user_model_id=BEDROCK_MODEL
     )

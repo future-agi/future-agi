@@ -48,6 +48,10 @@ CUSTOM_ENDPOINT_NOT_SUPPORTED = (
 BEDROCK_API_KEY_REQUIRED = (
     "Bedrock API keys need a non-blank key and region, or use AWS access keys."
 )
+BEDROCK_API_KEYS_CONFLICT = (
+    "These Bedrock credentials hold two different API keys (in the key and "
+    "api_key fields). Keep the one to use and clear the other."
+)
 MODEL_PROVIDER_MISMATCH = (
     "This model's name points to a different provider than its saved "
     "credentials. Use a model name for the credentials' own provider."
@@ -131,6 +135,20 @@ def has_aws_credentials(config):
 def _saved_api_key(config):
     api_key = config.get("api_key")
     return api_key if is_filled_secret(api_key) else config.get("key")
+
+
+def bedrock_api_keys(config, *extra_keys):
+    """The distinct filled Bedrock API keys: any ``extra_keys`` (a request's
+    top-level key), then the config's ``api_key`` and ``key``.
+
+    A filled key is used as the bearer token and wins over AWS access keys,
+    so a create or edit validates exactly the key that will run, and refuses
+    two different keys.
+    """
+    values = list(extra_keys)
+    if isinstance(config, Mapping):
+        values += [config.get("api_key"), config.get("key")]
+    return list(dict.fromkeys(value for value in values if is_filled_secret(value)))
 
 
 def has_bedrock_api_key(config):
@@ -301,22 +319,23 @@ def vertex_location(config):
 def aws_credential_kwargs(config, provider):
     """The caller's own AWS credentials from a saved config, as LiteLLM kwargs.
 
-    Only access keys, region and session token are copied, plus, for
-    Bedrock, a saved API key. Role, profile, web identity, STS and endpoint
-    settings are never copied.
+    Only access keys, region and session token are copied. For Bedrock a
+    saved API key is the bearer token and wins: then only the key and its
+    region are sent, the credential a create or edit validated. Role,
+    profile, web identity, STS and endpoint settings are never copied.
     """
-    kwargs = {
+    if _normalized_provider(provider) == "bedrock":
+        api_key = _saved_api_key(config)
+        if is_filled_secret(api_key):
+            kwargs = {"api_key": api_key}
+            if is_filled_secret(config.get("aws_region_name")):
+                kwargs["aws_region_name"] = config["aws_region_name"]
+            return kwargs
+    return {
         field: config[field]
         for field in _AWS_STATIC_FIELDS
         if is_filled_secret(config.get(field))
     }
-    if _normalized_provider(provider) == "bedrock":
-        api_key = config.get("api_key")
-        if not is_filled_secret(api_key):
-            api_key = config.get("key")
-        if is_filled_secret(api_key):
-            kwargs["api_key"] = api_key
-    return kwargs
 
 
 def literal_azure_ad_token(config):

@@ -25,7 +25,9 @@ from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
     api_key_kwargs,
+    bedrock_api_keys,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
@@ -390,9 +392,23 @@ def validate_model_working(model_name, api_key, provider):
             # "temperature": 0.7,
             # "max_tokens": 1,
         }
-        if provider == "bedrock" and "key" not in api_key and "api_key" in api_key:
-            # A Bedrock API key saved as {"api_key", "aws_region_name"}.
-            api_key = {**api_key, "key": api_key["api_key"]}
+        if provider == "bedrock":
+            # A filled API key is the bearer token and wins over AWS keys, as
+            # at run time; a blank one is no key, and the AWS keys are used.
+            bedrock_keys = bedrock_api_keys(api_key)
+            if len(bedrock_keys) > 1:
+                return Exception(BEDROCK_API_KEYS_CONFLICT)
+            if bedrock_keys:
+                api_key = {
+                    "key": bedrock_keys[0],
+                    "aws_region_name": api_key.get("aws_region_name"),
+                }
+            else:
+                api_key = {
+                    name: value
+                    for name, value in api_key.items()
+                    if name not in ("key", "api_key")
+                }
         if "key" in api_key.keys():
             # The saved provider is pinned so the model name cannot pick a
             # provider that ignores this key (such as SageMaker) and signs

@@ -40,8 +40,10 @@ from model_hub.serializers.custom_models import (
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
+    bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
     model_name_provider_mismatch,
@@ -264,10 +266,14 @@ class CustomAIModelCreateView(APIView):
                 # A Bedrock API key comes with its region: in config_json as
                 # {"key"|"api_key", "aws_region_name"}, or as the top-level key
                 # with the region in config_json, which is then saved with it.
+                # It is the bearer token and wins over AWS keys at run time, so
+                # it is what is validated; two different keys are refused.
                 bedrock_key = None
                 if model_provider == "bedrock":
-                    bedrock_key = key or config_json.get("key")
-                    bedrock_key = bedrock_key or config_json.get("api_key")
+                    bedrock_keys = bedrock_api_keys(config_json, key)
+                    if len(bedrock_keys) > 1:
+                        return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                    bedrock_key = bedrock_keys[0] if bedrock_keys else None
                 has_aws_fields = all(
                     field in config_json
                     for field in (
@@ -278,7 +284,7 @@ class CustomAIModelCreateView(APIView):
                 )
                 if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
-                if bedrock_key and not has_aws_fields:
+                if bedrock_key:
                     # Validated and saved as the same key and region.
                     api_key_params = {
                         "key": bedrock_key,
@@ -731,6 +737,11 @@ class EditCustomModel(APIView):
                 to_check = [validation_params]
                 if key and config_json:
                     to_check.append(config_json)
+                is_bedrock = str(model.provider or "").strip().lower() == "bedrock"
+                saved_config = config_json if isinstance(config_json, dict) else {}
+                if is_bedrock and len(bedrock_api_keys(saved_config, key)) > 1:
+                    # The key validated now must be the key saved and run.
+                    return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
                 for credentials in to_check:
                     credential_error = custom_model_credential_error(
                         model.provider, credentials

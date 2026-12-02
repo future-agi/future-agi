@@ -4,7 +4,8 @@ An evaluator call with a saved string key goes to the provider the key was
 saved for: an OpenAI key is sent under an "openai/" model name, any other
 provider is pinned on the call, and the key must be a usable credential of
 that provider. A model name for another provider is refused, and so is a key
-whose provider is not known. A call without a saved key keeps its model name
+whose provider is not known. A saved dict credential is held to the same
+rules by the last payload check. A call without a saved key keeps its model name
 as given. Validation pins the saved provider. Transcription refuses saved
 Vertex AI credentials. A saved Azure AD token is used only when it is a
 literal token.
@@ -31,6 +32,7 @@ from model_hub.utils.custom_model_credentials import (
     VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
+    check_litellm_payload_credentials,
     literal_azure_ad_token,
     model_name_provider,
     normalize_saved_key_config,
@@ -113,6 +115,34 @@ def test_evaluator_string_key_under_another_providers_model_is_refused(monkeypat
 
     with pytest.raises(ValueError, match=_matches(MODEL_PROVIDER_MISMATCH)):
         llm.call_llm(PROMPT, "anthropic")
+
+    provider_call.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "provider, model_name, message",
+    [
+        ("azure", "local-deployment", AZURE_CREDENTIALS_REQUIRED),
+        ("anthropic", "vertex_ai/x", MODEL_PROVIDER_MISMATCH),
+    ],
+    ids=["azure-without-base", "anthropic-under-another-providers-model"],
+)
+def test_evaluator_dict_key_needs_its_own_providers_credential(
+    monkeypatch, provider, model_name, message
+):
+    saved = {"api_key": "synthetic-key"}
+    # Only the payload check that call_llm runs with org_credential=True
+    # refuses these: the same payload passes the check without it. If
+    # call_llm dropped org_credential, litellm.completion would be called, so
+    # pytest.raises and provider_call.assert_not_called() below would fail.
+    check_litellm_payload_credentials(
+        {"model": model_name, "custom_llm_provider": provider, **saved}, provider
+    )
+    llm, provider_call = _evaluator(monkeypatch, provider, dict(saved), model_name)
+
+    with pytest.raises(ValueError, match=_matches(message)):
+        llm.call_llm(PROMPT, provider)
 
     provider_call.assert_not_called()
 
@@ -347,7 +377,10 @@ def test_only_a_literal_azure_ad_token_is_used(token, expected):
     assert literal_azure_ad_token({"azure_ad_token": token}) == expected
 
 
-def test_aws_row_with_a_saved_key_keeps_its_access_keys():
+def test_aws_row_with_a_saved_bedrock_key_sends_only_the_key_and_region():
+    # LiteLLM uses a Bedrock API key as the bearer token ahead of AWS access
+    # keys, so only the key and its region are sent: the credential a create
+    # or edit validated.
     saved = {
         "key": "synthetic-key",
         "aws_access_key_id": "AKIAEXAMPLE",
@@ -361,6 +394,6 @@ def test_aws_row_with_a_saved_key_keeps_its_access_keys():
 
     assert payload["custom_llm_provider"] == "bedrock"
     assert payload["api_key"] == "synthetic-key"
-    assert payload["aws_access_key_id"] == "AKIAEXAMPLE"
-    assert payload["aws_secret_access_key"] == "secret-example"
     assert payload["aws_region_name"] == "us-east-1"
+    assert "aws_access_key_id" not in payload
+    assert "aws_secret_access_key" not in payload
