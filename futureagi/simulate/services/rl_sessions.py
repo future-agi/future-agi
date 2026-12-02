@@ -215,7 +215,7 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
 
 def require_admissions_open() -> None:
     """The kill switch: with admissions closed nothing new starts, and running sessions finish."""
-    if not getattr(settings, "RL_ADMISSIONS_OPEN", True):
+    if not settings.RL_ADMISSIONS_OPEN:
         raise HostedHarnessError(
             "rl_admissions_closed",
             "New RL sessions are paused; sessions already running continue.",
@@ -726,7 +726,7 @@ def _upstream(
         logger.warning(
             "rl relay failed session=%s: %s: %s", session.id, type(exc).__name__, exc
         )
-        if not _sandbox_answers(session):
+        if _sandbox_gone(session):
             # The episode cannot be recovered on another sandbox: it ends with no reward, and
             # the trainer drops the sample and opens a new session. The sweep deletes the sandbox.
             RlSession.no_workspace_objects.filter(
@@ -745,23 +745,24 @@ def _upstream(
         ) from exc
 
 
-def _sandbox_answers(session: RlSession) -> bool:
-    """Whether the session's sandbox still answers its health check: a failed call to a live
-    sandbox is retryable, one to a sandbox that is gone ends the session."""
+def _sandbox_gone(session: RlSession) -> bool:
+    """Whether the session's sandbox is definitely gone: the provider no longer has it, or it
+    answers its health check with an error. Anything less certain, such as the provider's API
+    or the network failing, keeps the session, and the failed call stays retryable."""
     try:
         preview = sandbox_preview(
             session.provider_ref, SANDBOX_PORT, expires_in_seconds=60
         )
-        return (
-            requests.get(
-                target_url(preview.url, "health", ""),
-                headers=dict(preview.headers),
-                timeout=5,
-            ).status_code
-            == 200
+        health = requests.get(
+            target_url(preview.url, "health", ""),
+            headers=dict(preview.headers),
+            timeout=5,
         )
-    except Exception:  # noqa: BLE001 - any failure to reach it means it does not answer
+    except SandboxNotFoundError:
+        return True
+    except Exception:  # noqa: BLE001 - not an answer either way
         return False
+    return health.status_code != 200
 
 
 def _too_large() -> HostedHarnessError:

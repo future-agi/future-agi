@@ -911,22 +911,47 @@ class TestSandboxLost:
 
         monkeypatch.setattr(rl_sessions.requests, "request", down)
 
+    @pytest.mark.parametrize("how", ["provider_has_none", "health_check_errors"])
     def test_a_sandbox_that_is_gone_ends_the_session_with_no_reward(
-        self, trainer, lock, provider, monkeypatch
+        self, trainer, lock, provider, monkeypatch, how
     ):
         sid = self._ready(trainer)
         self._calls_fail(monkeypatch)
-        monkeypatch.setattr(
-            rl_sessions.requests,
-            "get",
-            lambda url, **kw: (_ for _ in ()).throw(requests.ConnectionError("gone")),
-        )
+        if how == "provider_has_none":
+            provider.sandboxes.clear()
+        else:
+            monkeypatch.setattr(
+                rl_sessions.requests, "get", lambda url, **kw: _Response(502, {})
+            )
         lost = _call(trainer, "get", "/prompt", sid)
         assert (lost.status_code, lost.json()["error"]) == (410, "sandbox_lost")
         session = RlSession.no_workspace_objects.get(id=sid)
         assert session.state == RlSession.State.FAILED
         later = _call(trainer, "get", "/prompt", sid)
         assert (later.status_code, later.json()["error"]) == (410, "sandbox_lost")
+
+    @pytest.mark.parametrize("how", ["provider_api_fails", "health_check_unreachable"])
+    def test_an_uncertain_answer_is_retryable_and_keeps_the_session(
+        self, trainer, lock, provider, monkeypatch, how
+    ):
+        """A provider API outage or a network blip must not end every running session."""
+        sid = self._ready(trainer)
+        self._calls_fail(monkeypatch)
+        if how == "provider_api_fails":
+
+            def down(sandbox_id, *, request_timeout=None):
+                raise RuntimeError("rate limited")
+
+            monkeypatch.setattr(provider, "get", down)
+        else:
+            monkeypatch.setattr(
+                rl_sessions.requests,
+                "get",
+                lambda url, **kw: (_ for _ in ()).throw(requests.ConnectionError("x")),
+            )
+        blip = _call(trainer, "get", "/prompt", sid)
+        assert (blip.status_code, blip.json()["error"]) == (502, "sandbox_unavailable")
+        assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.READY
 
     def test_a_blip_to_a_live_sandbox_is_retryable_and_keeps_the_session(
         self, trainer, lock, provider, monkeypatch
@@ -940,6 +965,25 @@ class TestSandboxLost:
 
 class TestKillSwitch:
     """RL plan, T46: a kill switch for new admissions, and a drain for running sessions."""
+
+    @pytest.mark.parametrize(
+        ("value", "open_"),
+        [("", True), ("true", True), ("false", False), ("off", False)],
+    )
+    def test_the_switch_reads_true_or_false(self, monkeypatch, value, open_):
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_ADMISSIONS_OPEN", value)
+        assert tfc_settings._rl_admissions_open() is open_
+
+    def test_an_unreadable_switch_refuses_to_start(self, monkeypatch):
+        from django.core.exceptions import ImproperlyConfigured
+
+        from tfc.settings import settings as tfc_settings
+
+        monkeypatch.setenv("RL_ADMISSIONS_OPEN", "closed")
+        with pytest.raises(ImproperlyConfigured):
+            tfc_settings._rl_admissions_open()
 
     def test_closed_admissions_refuse_new_sessions_and_first_episodes_but_running_ones_finish(
         self, trainer, lock, provider, settings
