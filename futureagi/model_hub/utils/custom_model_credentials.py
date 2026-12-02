@@ -167,7 +167,7 @@ def _known_litellm_providers():
         import litellm
 
         return {str(getattr(p, "value", p)) for p in litellm.provider_list}
-    except Exception:  # LiteLLM missing or changed: fall back to the main ones.
+    except (ImportError, AttributeError):  # Fall back to the main providers.
         return {"openai", "azure", "azure_ai", "vertex_ai", "bedrock", "sagemaker"}
 
 

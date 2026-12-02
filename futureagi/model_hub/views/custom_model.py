@@ -682,10 +682,10 @@ class EditCustomModel(APIView):
                 rename_error = _rename_credential_error(model, model_name)
                 if rename_error:
                     return self._gm.bad_request(rename_error)
-            elif model_name and str(
-                model.provider or ""
-            ).strip().lower() != "custom" and model_name_provider_mismatch(
-                model_name, model.provider
+            elif (
+                model_name
+                and str(model.provider or "").strip().lower() != "custom"
+                and model_name_provider_mismatch(model_name, model.provider)
             ):
                 return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             if not model_name:
