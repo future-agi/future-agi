@@ -14,5 +14,8 @@ class IsAdminToken(BasePermission):
         auth = request.headers.get("Authorization", "")
         if auth.startswith("Bearer "):
             token = auth[7:]
-            return bool(token) and hmac.compare_digest(token, AGENTCC_ADMIN_TOKEN)
+            # Compared as bytes: compare_digest refuses non-ASCII str input.
+            return bool(token) and hmac.compare_digest(
+                token.encode(), AGENTCC_ADMIN_TOKEN.encode()
+            )
         return False
