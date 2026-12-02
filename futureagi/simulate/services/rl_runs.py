@@ -30,8 +30,9 @@ from django.db.models import Prefetch
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
-from simulate.models.harness_versioning import TaskSplit
+from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
+from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -108,6 +109,34 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
         )
 
 
+def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
+    """The latest active lock of the caller's environment named ``env_name``. Path B runs the
+    environment itself, from its source, so its lock needs no sealed release."""
+    # shortcut: names are derived, so they are matched here, over the organization's active
+    # locks; index a stored name if an organization ever holds thousands of locks.
+    named = [
+        lock
+        for lock in rl_sessions.active_locks(request).select_related(
+            "environment", "environment_version", "suite_version"
+        )
+        if env_name and environment_name(lock.environment) == env_name
+    ]
+    if not named:
+        raise _refuse(
+            "environment_not_found",
+            f"No locked environment named {env_name!r}.",
+            404,
+        )
+    if len({lock.environment_id for lock in named}) > 1:
+        raise _refuse(
+            "environment_ambiguous",
+            f"More than one environment is named {env_name!r}; rename one so the name"
+            " picks a single environment.",
+            409,
+        )
+    return named[0]
+
+
 def start_run(
     request, body: Mapping[str, Any], *, idempotency_key: str | None
 ) -> tuple[HostedHarnessJob, bool]:
@@ -125,12 +154,12 @@ def start_run(
     rl_sessions.require_admissions_open()
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key = _policy(body["policy"])
-    playable = rl_sessions.resolve_playable(
+    lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
+    playable = rl_sessions.Playable.of(lock)
     for task in task_specs or ():
         rl_sessions.check_create({"task_spec": task}, playable)
-    lock = playable.lock
     environment = lock.environment
     _require_eligible(environment)
     secret = HostedHarnessSecret.no_workspace_objects.create(
@@ -188,7 +217,7 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = run.payload.get("metadata") or {}
     return {
         "run_id": str(run.id),
-        "env_name": run.locked_version.environment_release.name,
+        "env_name": environment_name(run.locked_version.environment),
         "split": run.split,
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
@@ -256,7 +285,9 @@ def run_of(request, run_id: str) -> HostedHarnessJob:
             request,
         )
         .select_related(
-            "locked_version__environment_release", "locked_version__suite_release"
+            "locked_version__environment",
+            "locked_version__environment_version",
+            "locked_version__suite_version",
         )
         .first()
         if key
@@ -285,13 +316,14 @@ def reward(
 
 
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
+    """What was scored: the locked environment and suite versions, by content hash."""
     lock = run.locked_version
     return {
         "environment": {
-            "name": lock.environment_release.name,
-            "digest": lock.environment_release.digest,
+            "name": environment_name(lock.environment),
+            "digest": lock.environment_version.hash,
         },
-        "suite": {"name": lock.suite_release.name, "digest": lock.suite_release.digest},
+        "suite": {"name": lock.label, "digest": lock.suite_version.hash},
         "task": task,
         "split": run.split,
     }
