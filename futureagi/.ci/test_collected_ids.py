@@ -1590,6 +1590,28 @@ class GhApiRetryTest(unittest.TestCase):
         )
 
 
+class TimeoutOverridesFileTest(unittest.TestCase):
+    """The shard's per-test limit overrides name real tests with sane limits."""
+
+    def test_every_listed_test_exists_and_its_limit_is_bounded(self):
+        overrides = json.loads(
+            (CI / "test_timeout_overrides.json").read_text(encoding="utf-8")
+        )
+        self.assertIsInstance(overrides, dict)
+        self.assertTrue(overrides)
+        for nodeid, seconds in overrides.items():
+            with self.subTest(nodeid=nodeid):
+                path, _, name = nodeid.partition("::")
+                source = ROOT / "futureagi" / path
+                self.assertTrue(source.is_file(), path)
+                function = name.split("[", 1)[0].rsplit("::", 1)[-1]
+                self.assertIn(f"def {function}(", source.read_text(encoding="utf-8"))
+                # Above the 600 s default, and short enough to fire before the
+                # 45-minute main shard job is cancelled.
+                self.assertGreater(seconds, 600)
+                self.assertLessEqual(seconds, 1500)
+
+
 @unittest.skipUnless(plugin, "run with the shard pytest installation")
 class PluginProtocolTest(unittest.TestCase):
     def pytest_run(self, root, *args, env=None, check=True, timeout=None):
@@ -1645,6 +1667,72 @@ class PluginProtocolTest(unittest.TestCase):
                 dump.read_text().splitlines(),
                 ["armed test_fast.py::test_one", "armed test_fast.py::test_two"],
             )
+
+    def test_a_listed_test_gets_its_own_longer_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_slow.py").write_text(
+                "import time\n\ndef test_slow():\n    time.sleep(2)\n"
+            )
+            overrides = root / "overrides.json"
+            overrides.write_text('{"test_slow.py::test_slow": 30}')
+            dump = root / "hang.txt"
+            self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-test-timeout-overrides={overrides}",
+                f"--ci-hang-dump={dump}",
+                timeout=60,
+            )
+            self.assertEqual(
+                dump.read_text().splitlines(),
+                ["armed test_slow.py::test_slow limit=30s"],
+            )
+
+    def test_an_unlisted_test_keeps_the_default_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            overrides = root / "overrides.json"
+            overrides.write_text('{"test_hang.py::test_other": 60}')
+            dump = root / "hang.txt"
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-test-timeout-overrides={overrides}",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            text = dump.read_text()
+            self.assertIn("armed test_hang.py::test_hang\n", text)
+            self.assertIn("Timeout (0:00:01)!", text)
+
+    def test_a_malformed_overrides_file_stops_the_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fast.py").write_text("def test_one(): pass\n")
+            for content in (
+                '["x"]',
+                '{"test_fast.py::test_one": 0}',
+                '{"test_fast.py::test_one": "60"}',
+                '{"test_fast.py::test_one": true}',
+            ):
+                with self.subTest(content=content):
+                    overrides = root / "overrides.json"
+                    overrides.write_text(content)
+                    result = self.pytest_run(
+                        root,
+                        "--ci-test-timeout=60",
+                        f"--ci-test-timeout-overrides={overrides}",
+                        check=False,
+                        timeout=60,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("overrides.json", result.stderr + result.stdout)
 
     def test_without_a_timeout_no_watchdog_is_registered(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1829,6 +1917,9 @@ class WorkflowTest(unittest.TestCase):
         # A hung test ends the process with its stacks in the uploaded receipt.
         self.assertIn(
             "--ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }}", shard
+        )
+        self.assertIn(
+            "--ci-test-timeout-overrides=.ci/test_timeout_overrides.json", shard
         )
         self.assertIn(
             '--ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt"', shard

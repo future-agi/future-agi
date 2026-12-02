@@ -54,13 +54,22 @@ def pytest_addoption(parser):
     parser.addoption("--ci-full-nodeids", action="store_true")
     # Per-test hang guard, off unless a timeout is given (see HangWatchdog).
     parser.addoption("--ci-test-timeout", type=float, default=None, metavar="SECONDS")
+    # JSON object of test id -> seconds for the few tests known to run longer.
+    parser.addoption("--ci-test-timeout-overrides", metavar="PATH")
     parser.addoption("--ci-hang-dump", metavar="PATH")
 
 
 def pytest_configure(config):
     if (timeout := config.getoption("--ci-test-timeout")) is not None:
         config.pluginmanager.register(
-            HangWatchdog(config, timeout, config.getoption("--ci-hang-dump")),
+            HangWatchdog(
+                config,
+                timeout,
+                config.getoption("--ci-hang-dump"),
+                overrides=load_timeout_overrides(
+                    config.getoption("--ci-test-timeout-overrides")
+                ),
+            ),
             "ci-hang-watchdog",
         )
     if path := config.getoption("--ci-eligible-ids"):
@@ -184,6 +193,32 @@ class EligibleInventory:
             json.dump(eligible, out)
 
 
+def load_timeout_overrides(path):
+    """Read {test id: seconds} for tests allowed longer than the default.
+
+    The file is reviewed CI configuration, so anything other than an object of
+    non-empty test ids to positive numbers stops the run instead of being
+    ignored.
+    """
+    if not path:
+        return {}
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise pytest.UsageError(f"{path}: expected an object of test id -> seconds")
+    for nodeid, seconds in data.items():
+        if (
+            not nodeid
+            or isinstance(seconds, bool)
+            or not isinstance(seconds, (int, float))
+            or seconds <= 0
+        ):
+            raise pytest.UsageError(
+                f"{path}: {nodeid!r} needs a positive number of seconds"
+            )
+    return {nodeid: float(seconds) for nodeid, seconds in data.items()}
+
+
 class HangWatchdog:
     """Ends the process, with every thread's stack, when one test runs too long.
 
@@ -192,7 +227,14 @@ class HangWatchdog:
     until the job's own cancel, which leaves no stack and skips the receipt
     uploads. faulthandler.dump_traceback_later arms a watchdog thread written
     in C that does not need the interpreter or the GIL: on expiry it writes all
-    thread stacks to the file and exits the process with status 1.
+    thread stacks to the file and exits the process with status 1. It reads
+    the other threads' frames while they keep running, so the dump of a busy
+    thread can end early or the process can die on a signal instead (a CI run
+    saw exit 139 with the main thread's stack cut short). Either way the
+    shard fails, and the file names the test, the timeout and most stacks.
+
+    A test listed in --ci-test-timeout-overrides gets its own limit instead of
+    the default, and its armed line names that limit.
 
     There is one timer per process, so this must not be combined with the
     pytest.ini option faulthandler_timeout (pytest's own plugin arms the same
@@ -208,9 +250,10 @@ class HangWatchdog:
     opened lazily at the first test, after every configure has run.
     """
 
-    def __init__(self, config, timeout, path=None):
+    def __init__(self, config, timeout, path=None, overrides=None):
         self.config = config
         self.timeout = timeout
+        self.overrides = overrides or {}
         self.file = None
         if path:
             self.file = open(path, "a", encoding="utf-8", buffering=1)
@@ -225,9 +268,14 @@ class HangWatchdog:
     def pytest_runtest_protocol(self, item, nextitem):
         if self.file is None:
             self._open_default()
-        self.file.write(f"armed {item.nodeid}\n")
+        limit = self.overrides.get(item.nodeid)
+        if limit is None:
+            limit = self.timeout
+            self.file.write(f"armed {item.nodeid}\n")
+        else:
+            self.file.write(f"armed {item.nodeid} limit={limit:g}s\n")
         self.file.flush()
-        faulthandler.dump_traceback_later(self.timeout, exit=True, file=self.file)
+        faulthandler.dump_traceback_later(limit, exit=True, file=self.file)
         try:
             return (yield)
         finally:
