@@ -5,6 +5,7 @@ from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from typing import Any
 
+from django.conf import settings
 from django.http import HttpResponse
 
 _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
@@ -16,6 +17,25 @@ _CSV_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
 BOUNDED_EXPORT_PAGE_SIZE = 100
 BOUNDED_SPAN_EXPORT_PAGE_SIZE = 20
 BOUNDED_SESSION_EXPORT_PAGE_SIZE = 20
+# The span CSV export walks signed cursor pages of
+# BOUNDED_SPAN_EXPORT_PAGE_SIZE under one shared request wall until the
+# population ends or this many rows are written. Past the cap (or the wall) the
+# file ends with the truncation row, never a silent partial file. Override with
+# the TRACER_SPAN_EXPORT_MAX_ROWS Django setting.
+DEFAULT_SPAN_EXPORT_MAX_ROWS = 1_000
+
+
+def span_export_max_rows() -> int:
+    """The documented row cap of one synchronous span CSV export."""
+
+    return max(
+        1,
+        int(
+            getattr(
+                settings, "TRACER_SPAN_EXPORT_MAX_ROWS", DEFAULT_SPAN_EXPORT_MAX_ROWS
+            )
+        ),
+    )
 
 
 def escape_csv_formula(value: Any) -> Any:
@@ -41,6 +61,26 @@ def _format_csv_cell(value: Any) -> Any:
     return escape_csv_formula(value)
 
 
+def _legacy_total_exceeds_rows(metadata: Mapping[str, Any], row_count: int) -> bool:
+    """Whether a page without the bounded contract counted more rows.
+
+    A legacy fallback page publishes only ``total_rows``. Without this check a
+    population larger than the exported page would end with no marker.
+    """
+
+    if any(
+        key in metadata
+        for key in ("has_more", "total_rows_is_lower_bound", "query_complete")
+    ):
+        return False
+    total_rows = metadata.get("total_rows")
+    return (
+        isinstance(total_rows, int)
+        and not isinstance(total_rows, bool)
+        and total_rows > row_count
+    )
+
+
 def bounded_page_csv_response(
     *,
     rows: Iterable[Mapping[str, Any]] | None,
@@ -64,6 +104,7 @@ def bounded_page_csv_response(
         read_metadata.get("has_more")
         or read_metadata.get("total_rows_is_lower_bound")
         or read_metadata.get("query_complete") is False
+        or _legacy_total_exceeds_rows(read_metadata, len(page_rows))
     )
     inexact_candidates = bool(
         read_metadata.get("query_exact") is False

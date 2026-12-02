@@ -201,6 +201,7 @@ from tracer.utils.annotations import build_annotation_subqueries
 from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
+    span_export_max_rows,
 )
 from tracer.utils.create_otel_span import create_single_otel_span
 from tracer.utils.eval import (
@@ -2204,6 +2205,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # download. The users export already opts out this way.
                     page_wall=False,
                 )
+                # Later export pages resume the signed continuation of the
+                # page before; the cursor is bound to this same query.
+                if kwargs.get("export_cursor"):
+                    validated_data["cursor"] = kwargs["export_cursor"]
             validated_data["filters"] = bind_request_my_annotations_principal(
                 request,
                 validated_data.get("filters", []),
@@ -4459,6 +4464,74 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 code="server_error",
             )
 
+    def _collect_span_export_pages(self, request):
+        """Walk the list view's cursor pages for one bounded span export.
+
+        Each page is the exact ``list_spans_observe`` read (same filters,
+        project and workspace scope), resumed from the signed cursor of the
+        page before. The walk stops at the end of the population, at
+        ``span_export_max_rows()``, or when the shared wall leaves no room for
+        another page. Any stop before the end publishes ``has_more`` so the
+        CSV ends with the truncation row.
+
+        Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
+        own error response when that page failed, and ``None`` otherwise.
+        """
+
+        max_rows = span_export_max_rows()
+        export_deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
+        rows: list[dict[str, Any]] = []
+        metadata: dict[str, Any] = {}
+        cursor = None
+        stopped_early = False
+        inexact = False
+        while True:
+            if cursor is not None:
+                try:
+                    export_deadline.remaining_ms(floor_ms=SPAN_LIST_PAGE_WALL_MS)
+                except ReadDeadlineExceeded:
+                    stopped_early = True
+                    break
+            page_response = self.list_spans_observe(
+                request,
+                bounded_export=True,
+                read_deadline=export_deadline,
+                export_cursor=cursor,
+            )
+            if page_response.status_code != status.HTTP_200_OK:
+                if cursor is None:
+                    return page_response, [], {}
+                logger.warning(
+                    "observation_span_export_page_failed",
+                    status_code=page_response.status_code,
+                    exported_rows=len(rows),
+                )
+                stopped_early = True
+                break
+            result = (page_response.data or {}).get("result", {})
+            metadata = dict(result.get("metadata") or {})
+            rows.extend(result.get("table") or ())
+            inexact = inexact or (
+                metadata.get("query_exact") is False
+                or metadata.get("ordering_exact") is False
+            )
+            next_cursor = metadata.get("next_cursor")
+            if not (metadata.get("has_more") and next_cursor):
+                break
+            if len(rows) >= max_rows:
+                stopped_early = True
+                break
+            cursor = next_cursor
+
+        if len(rows) > max_rows:
+            rows = rows[:max_rows]
+            stopped_early = True
+        if stopped_early:
+            metadata["has_more"] = True
+        if inexact:
+            metadata["query_exact"] = False
+        return None, rows, metadata
+
     @validated_request(
         query_serializer=SpanExportQuerySerializer,
         responses={
@@ -4485,13 +4558,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if not project:
                 return self._gm.bad_request("Project not found")
 
-            page_response = self.list_spans_observe(request, bounded_export=True)
-            if page_response.status_code != status.HTTP_200_OK:
-                return page_response
-            result = page_response.data.get("result", {})
+            failure, rows, metadata = self._collect_span_export_pages(request)
+            if failure is not None:
+                # The first page failed: keep its typed status, not a CSV.
+                return failure
             return bounded_page_csv_response(
-                rows=result.get("table"),
-                metadata=result.get("metadata"),
+                rows=rows,
+                metadata=metadata,
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 

@@ -690,7 +690,11 @@ def test_span_export_propagates_list_failure_before_starting_csv():
         response = ObservationSpanView().get_spans_export_data(request)
 
     assert response is failure
-    assert listing.call_args.kwargs == {"bounded_export": True}
+    assert listing.call_args.kwargs == {
+        "bounded_export": True,
+        "read_deadline": ANY,
+        "export_cursor": None,
+    }
 
 
 def test_span_export_preserves_partial_hydrated_rows_and_marks_truncation():
@@ -737,7 +741,11 @@ def test_span_export_preserves_partial_hydrated_rows_and_marks_truncation():
             "# export truncated after 1 rows; refine filters to export a complete bounded page"
         ],
     ]
-    assert listing.call_args.kwargs == {"bounded_export": True}
+    assert listing.call_args.kwargs == {
+        "bounded_export": True,
+        "read_deadline": ANY,
+        "export_cursor": None,
+    }
 
 
 def test_session_export_marks_lower_bound_page_in_band():
@@ -828,3 +836,231 @@ def test_bounded_csv_marks_inexact_candidate_order_without_truncation():
     assert _rows(response)[-1] == [
         "# export candidate membership or ordering is inexact; results are not an exact ordered population"
     ]
+
+
+def _span_page(rows, *, next_cursor=None, **metadata):
+    return SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": rows,
+                "metadata": {
+                    "has_more": next_cursor is not None,
+                    "next_cursor": next_cursor,
+                    "query_complete": True,
+                    **metadata,
+                },
+            }
+        },
+    )
+
+
+def _export_spans(pages):
+    request = _request({"project_id": "00000000-0000-0000-0000-000000000001"})
+    with (
+        patch("tracer.views.observation_span.Project.objects.filter") as projects,
+        patch.object(
+            ObservationSpanView, "list_spans_observe", side_effect=pages
+        ) as listing,
+    ):
+        projects.return_value.first.return_value = SimpleNamespace(name="Observe")
+        response = ObservationSpanView().get_spans_export_data(request)
+    return response, listing
+
+
+def test_span_export_walks_every_cursor_page_beyond_the_first():
+    response, listing = _export_spans(
+        [
+            _span_page(
+                [{"span_id": "span-1"}, {"span_id": "span-2"}], next_cursor="c1"
+            ),
+            _span_page([{"span_id": "span-3"}], next_cursor="c2"),
+            _span_page([{"span_id": "span-4"}], total_rows=4, total_rows_exact=4),
+        ]
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        ["span-2"],
+        ["span-3"],
+        ["span-4"],
+    ]
+    calls = listing.call_args_list
+    assert [call.kwargs["export_cursor"] for call in calls] == [None, "c1", "c2"]
+    assert all(call.kwargs["bounded_export"] is True for call in calls)
+    # One wall bounds the whole export, not one wall per page.
+    deadlines = {id(call.kwargs["read_deadline"]) for call in calls}
+    assert len(deadlines) == 1
+
+
+def test_span_export_marks_truncation_at_the_row_cap(settings):
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 3
+    response, listing = _export_spans(
+        [
+            _span_page(
+                [{"span_id": "span-1"}, {"span_id": "span-2"}], next_cursor="c1"
+            ),
+            _span_page(
+                [{"span_id": "span-3"}, {"span_id": "span-4"}], next_cursor="c2"
+            ),
+            _span_page([{"span_id": "never-read"}]),
+        ]
+    )
+
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        ["span-2"],
+        ["span-3"],
+        [
+            "# export truncated after 3 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+    assert listing.call_count == 2
+
+
+def test_span_export_at_the_cap_with_no_more_rows_is_complete(settings):
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 2
+    response, _listing = _export_spans(
+        [_span_page([{"span_id": "span-1"}, {"span_id": "span-2"}])]
+    )
+
+    assert _rows(response) == [["span_id"], ["span-1"], ["span-2"]]
+
+
+def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
+    failure = SimpleNamespace(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+    response, _listing = _export_spans(
+        [_span_page([{"span_id": "span-1"}], next_cursor="c1"), failure]
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        [
+            "# export truncated after 1 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+
+
+def test_span_export_stops_before_a_page_the_shared_wall_cannot_fit():
+    with patch("tracer.views.observation_span.SPAN_LIST_PAGE_WALL_MS", 10**9):
+        response, listing = _export_spans(
+            [
+                _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+                _span_page([{"span_id": "never-read"}]),
+            ]
+        )
+
+    assert listing.call_count == 1
+    assert _rows(response)[-1] == [
+        "# export truncated after 1 rows; refine filters to export a complete bounded page"
+    ]
+
+
+def test_span_export_discloses_an_inexact_page_anywhere_in_the_walk():
+    response, _listing = _export_spans(
+        [
+            _span_page([{"span_id": "span-1"}], next_cursor="c1", query_exact=False),
+            _span_page([{"span_id": "span-2"}], query_exact=True),
+        ]
+    )
+
+    assert _rows(response)[-1] == [
+        "# export candidate membership or ordering is inexact; "
+        "results are not an exact ordered population"
+    ]
+
+
+def test_span_list_resumes_the_export_cursor_with_the_same_bounded_query():
+    request = _request({})
+    request.validated_query_data = {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "filters": [{"column_id": "status", "filter_config": {}}],
+        "page_number": 0,
+        "page_size": 30,
+    }
+    view = ObservationSpanView()
+    view.request = request
+    sentinel = object()
+
+    with (
+        patch("tracer.views.observation_span.Project.objects.get"),
+        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch(
+            "tracer.views.observation_span.bind_request_my_annotations_principal",
+            side_effect=lambda _request, filters: filters,
+        ),
+        patch.object(
+            ObservationSpanView,
+            "_list_spans_clickhouse",
+            return_value=sentinel,
+        ) as internal_list,
+    ):
+        response = ObservationSpanView.list_spans_observe.__wrapped__(
+            view, request, bounded_export=True, export_cursor="signed-cursor"
+        )
+
+    assert response is sentinel
+    internal_data = internal_list.call_args.args[2]
+    assert internal_data["cursor"] == "signed-cursor"
+    assert internal_data["page_size"] == 20
+    assert internal_data["cursor_mode"] is True
+    assert internal_data["page_wall"] is False
+    assert internal_data["filters"] == [{"column_id": "status", "filter_config": {}}]
+
+
+def test_span_list_ignores_export_cursor_outside_an_export():
+    request = _request({})
+    request.validated_query_data = {
+        "project_id": "00000000-0000-0000-0000-000000000001",
+        "filters": [],
+        "page_number": 0,
+        "page_size": 30,
+    }
+    view = ObservationSpanView()
+    view.request = request
+
+    with (
+        patch("tracer.views.observation_span.Project.objects.get"),
+        patch("tracer.views.observation_span.V2AnalyticsQueryService"),
+        patch.object(
+            ObservationSpanView, "_list_spans_clickhouse", return_value=object()
+        ) as internal_list,
+    ):
+        ObservationSpanView.list_spans_observe.__wrapped__(
+            view, request, export_cursor="signed-cursor"
+        )
+
+    assert "cursor" not in internal_list.call_args.args[2]
+
+
+def test_bounded_csv_marks_a_legacy_total_beyond_the_page():
+    from tracer.utils.bounded_csv import bounded_page_csv_response
+
+    partial = bounded_page_csv_response(
+        rows=[{"trace_id": "trace-1"}],
+        metadata={"total_rows": 150},
+        filename="partial.csv",
+    )
+    complete = bounded_page_csv_response(
+        rows=[{"trace_id": "trace-1"}],
+        metadata={"total_rows": 1},
+        filename="complete.csv",
+    )
+    bounded_contract = bounded_page_csv_response(
+        rows=[{"trace_id": "trace-1"}],
+        # A bounded page states its own completeness; a display total that
+        # differs from it is not re-interpreted.
+        metadata={"total_rows": 150, "has_more": False, "query_complete": True},
+        filename="bounded.csv",
+    )
+
+    assert _rows(partial)[-1] == [
+        "# export truncated after 1 rows; refine filters to export a complete bounded page"
+    ]
+    assert _rows(complete) == [["trace_id"], ["trace-1"]]
+    assert _rows(bounded_contract) == [["trace_id"], ["trace-1"]]

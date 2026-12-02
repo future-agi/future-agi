@@ -2185,6 +2185,67 @@ def test_scope_export_and_neighbors(auth_client, bounded_scope_corpus):
     assert neighbors["next_trace_id"] == spans[0]["trace_id"]
 
 
+def _export_span_csv(auth_client, query):
+    import csv
+    import io
+
+    response = auth_client.get("/tracer/observation-span/get_spans_export_data/", query)
+    assert response.status_code == 200, getattr(response, "data", None)
+    body = (
+        b"".join(response.streaming_content) if response.streaming else response.content
+    )
+    return list(csv.reader(io.StringIO(body.decode())))
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_walks_cursor_pages_past_the_first(
+    auth_client, bounded_scope_corpus, monkeypatch
+):
+    """Every filtered span is exported when the population spans several pages."""
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    # Two rows per page: the three in-scope spans need two cursor pages.
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    # The skill filter still applies: the two unstamped spans stay out.
+    assert [row[span_column] for row in body] == [row["id"] for row in spans[::-2]]
+    assert not any(row and row[0].startswith("# export") for row in body)
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_scope_export_marks_truncation_at_the_row_cap(
+    auth_client, bounded_scope_corpus, monkeypatch, settings
+):
+    from tracer.views import observation_span as span_views
+
+    project, items, spans = bounded_scope_corpus
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 2
+
+    rows = _export_span_csv(
+        auth_client, {"project_id": project, "filters": json.dumps(items)}
+    )
+
+    header, *body = rows
+    span_column = header.index("span_id")
+    assert [row[span_column] for row in body[:-1]] == [
+        row["id"] for row in spans[::-2]
+    ][:2]
+    assert body[-1] == [
+        "# export truncated after 2 rows; "
+        "refine filters to export a complete bounded page"
+    ]
+
+
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_scope_bulk_selection(bounded_scope_corpus):
