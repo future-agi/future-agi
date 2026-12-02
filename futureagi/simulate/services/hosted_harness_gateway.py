@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote, urlparse
+from xml.etree.ElementTree import ParseError
 
 import structlog
 from django.conf import settings
@@ -35,7 +36,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
 from agentcc.services.url_safety import ensure_public_http_url
@@ -123,6 +124,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderUnavailableError,
     get_sandbox_provider,
 )
+from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -2573,6 +2575,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 )
 
 
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+
+
 def _authoring_egress_domains(
     simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
 ) -> list[str]:
@@ -3159,6 +3166,7 @@ class HostedHarnessGateway:
         authoring_archive = None if reviewed else _authoring_archive_for(job)
         from simulate.services.harness_designs import design_launch_for
         from simulate.services.harness_releases import (
+            CODE_AGENT,
             adaptation_launch_for,
             adaptation_of,
             apply_frozen_simulator,
@@ -3253,6 +3261,19 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        ):
+            # A code agent's run installs and starts its own code beside the world, so it
+            # reaches the package indexes and source hosts a build does.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -4313,6 +4334,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
@@ -8301,28 +8334,38 @@ def store_authoring_archive(
     return object_key
 
 
+# Storage takes 2048 bytes of metadata on an object, names and values together.
+_FOLDER_NAME_BYTES = 1900
+_FINGERPRINT_METADATA = "source-fingerprint"
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
 def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
-    Returns the descriptor the caller echoes to the client. The resulting
+    Returns the descriptor the caller echoes to the client, all but its
+    `source_fingerprint`, which a new version is given. The resulting
     `source_id` is used later as `source.archive_artifact_id` and resolved by
     `HostedSourceAcquirer` for `source.kind == "archive"`.
     """
     source_id = str(uuid.uuid4())
     archive = io.BytesIO()
     total = 0
-    seen: set[str] = set()
+    members: dict[str, Any] = {}
+    for uploaded, raw_path in zip(files, paths, strict=True):
+        relative = _safe_source_member(raw_path)
+        if relative in members:
+            raise HostedHarnessError(
+                "source_path_duplicate",
+                f"duplicate source path: {relative}",
+                status_code=400,
+            )
+        members[relative] = uploaded
+    fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for uploaded, raw_path in zip(files, paths, strict=True):
-            relative = _safe_source_member(raw_path)
-            if relative in seen:
-                raise HostedHarnessError(
-                    "source_path_duplicate",
-                    f"duplicate source path: {relative}",
-                    status_code=400,
-                )
-            seen.add(relative)
-            data = uploaded.read()
+        for relative in sorted(members, key=path_order):
+            data = members[relative].read()
+            fingerprint.add(relative, data)
             total += len(data)
             info = tarfile.TarInfo(f"source/{relative}")
             info.size = len(data)
@@ -8336,6 +8379,13 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
+    folder = (name or "uploaded-agent")[:255]
+    while len(quote(folder)) > _FOLDER_NAME_BYTES:
+        folder = folder[:-1]
+    metadata: dict[str, str | list[str] | tuple[str]] = {"folder-name": quote(folder)}
+    digest = fingerprint.hexdigest()
+    if digest:
+        metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -8344,29 +8394,49 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
         data=io.BytesIO(body),
         length=len(body),
         content_type="application/gzip",
-        metadata={"folder-name": quote((name or "uploaded-agent")[:255])},
+        metadata=metadata,
     )
     return {
         "source_id": source_id,
         "name": (name or "uploaded-agent")[:255],
         "file_count": len(files),
         "total_bytes": total,
+        "source_fingerprint": digest,
     }
+
+
+def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
+    try:
+        stat = get_storage_client().stat_object(
+            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
+        )
+    except (MinioException, HTTPError, ValueError, ParseError) as exc:
+        # minio raises the last two for some answers without a body it can read.
+        logger.warning(
+            "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
+            source_id,
+            name,
+            type(exc).__name__,
+        )
+        return None
+    for key, value in (getattr(stat, "metadata", None) or {}).items():
+        if str(key).lower() in (f"x-amz-meta-{name}", name):
+            return str(value) or None
+    return None
 
 
 def stored_upload_name(organization_id: Any, source_id: Any) -> str | None:
     """The folder name an upload was stored with; None for an older upload or one
     that can't be read."""
-    try:
-        stat = get_storage_client().stat_object(
-            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
-        )
-    except (S3Error, HTTPError):
-        return None
-    for key, value in (getattr(stat, "metadata", None) or {}).items():
-        if str(key).lower() in ("x-amz-meta-folder-name", "folder-name"):
-            return unquote(str(value)) or None
-    return None
+    name = _upload_metadata(organization_id, source_id, "folder-name")
+    return unquote(name) if name else None
+
+
+def stored_upload_fingerprint(organization_id: Any, source_id: Any) -> str | None:
+    """The fingerprint an upload was stored with, the kit's of its unpacked files;
+    None for an older upload, one without one or one that can't be read."""
+    value = _upload_metadata(organization_id, source_id, _FINGERPRINT_METADATA)
+    return value if value and _FINGERPRINT.fullmatch(value) else None
 
 
 def _load_source_archive(job: HostedHarnessJob) -> bytes:

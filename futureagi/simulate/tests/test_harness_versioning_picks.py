@@ -2121,7 +2121,7 @@ class TestSplitRunMigration:
         assert "CREATE INDEX" not in sql
 
     def test_the_index_follows_concurrently(self):
-        sql = _sql("0130")
+        sql = _sql("0130_hostedharnessjob_locked_version_index")
 
         assert 'CREATE INDEX CONCURRENTLY "idx_hjob_locked_version"' in sql
 
