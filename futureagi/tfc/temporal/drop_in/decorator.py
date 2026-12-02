@@ -256,10 +256,13 @@ def _create_real_activity(activity_name: str, sync_wrapper: Callable) -> Callabl
             return {"result": result, "status": "completed"}
 
         except Exception as e:
-            # Preserve the local error reason. The Sentry projection reads only
-            # the code-owned fields, not the message or adapter-supplied context.
+            # Activity name and error type only: the error text can carry
+            # personal data (an address in a mail error) or a statement's
+            # values. The Sentry projection reads the same code-owned fields.
             activity.logger.error(
-                f"Activity '{activity_name}' FAILED: {str(e)}",
+                "Activity '%s' FAILED (%s)",
+                activity_name,
+                type(e).__name__,
                 extra={
                     "tfc_failed_activity": activity_name,
                     "tfc_error_type": type(e).__name__,

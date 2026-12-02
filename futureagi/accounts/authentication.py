@@ -41,6 +41,7 @@ from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
 from tfc.ee_gating import is_oss
+from tfc.logging.error_fields import error_location_fields
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
 from tfc.utils.api_errors import (
     ApiErrorCode,
@@ -1460,44 +1461,15 @@ class CacheUnavailable(APIException):
 
 def _database_unavailable_metadata(exc):
     """Allowlisted attribution only: never render exceptions or inspect locals."""
-
-    def bounded_name(value):
-        if isinstance(value, str) and re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_.]*|<[A-Za-z_]+>", value
-        ):
-            return value[:128]
-        return None
-
-    cause = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
-    metadata = {
-        "error_class": bounded_name(type(exc).__name__),
-        "cause_class": bounded_name(type(cause).__name__)
-        if cause is not None
-        else None,
-        "sqlstate": None,
-        "source_module": None,
-        "source_function": None,
-        "source_line": None,
+    fields = error_location_fields(exc)
+    return {
+        "error_class": fields["error_type"],
+        "cause_class": fields["cause_type"],
+        "sqlstate": fields["sqlstate"],
+        "source_module": fields["source_module"],
+        "source_function": fields["source_function"],
+        "source_line": fields["source_line"],
     }
-    for error in (cause, exc):
-        for attribute in ("sqlstate", "pgcode"):
-            value = getattr(error, attribute, None)
-            if isinstance(value, str) and re.fullmatch(r"[A-Z0-9]{5}", value):
-                metadata["sqlstate"] = value
-                break
-        if metadata["sqlstate"] is not None:
-            break
-
-    tb = exc.__traceback__
-    if tb is not None:
-        while tb.tb_next is not None:
-            tb = tb.tb_next
-        metadata.update(
-            source_module=bounded_name(tb.tb_frame.f_globals.get("__name__")),
-            source_function=bounded_name(tb.tb_frame.f_code.co_name),
-            source_line=tb.tb_lineno,
-        )
-    return metadata
 
 
 def custom_exception_handler(exc, context):

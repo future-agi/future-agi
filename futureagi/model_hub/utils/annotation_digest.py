@@ -33,6 +33,7 @@ from model_hub.models.choices import (
     AnnotatorRole,
     QueueItemStatus,
 )
+from tfc.logging.error_fields import error_location_fields
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import ANNOTATION_DIGEST
 
@@ -303,12 +304,13 @@ def _send_realtime_for_user(user, now: datetime) -> bool:
             to_email_list=[user.email],
             notification_category=ANNOTATION_DIGEST,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - send is released and retried, type logged
         _release_send(state, "last_realtime_digest_at", previous, now)
+        # Error type only: a refused-recipient error names the address.
         logger.warning(
             "annotation_realtime_digest_send_failed",
             user_id=str(user.id),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return False
     if not reached:
@@ -331,12 +333,13 @@ def send_annotation_realtime_digest_tick() -> dict[str, int]:
                 sent += 1
             else:
                 skipped += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one user must not stop the run
             errors += 1
-            logger.exception(
+            # No error text or traceback: either can carry the address.
+            logger.error(
                 "annotation_realtime_digest_user_failed",
                 user_id=str(user.id),
-                error=str(exc),
+                **error_location_fields(exc),
             )
 
     summary = {"sent": sent, "skipped": skipped, "errors": errors}
@@ -423,12 +426,13 @@ def _send_daily_for_user(user, now: datetime) -> bool:
             to_email_list=[user.email],
             notification_category=ANNOTATION_DIGEST,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - send is released and retried, type logged
         _release_send(state, "last_daily_digest_at", previous, now)
+        # Error type only: a refused-recipient error names the address.
         logger.warning(
             "annotation_daily_digest_send_failed",
             user_id=str(user.id),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
         return False
     if not reached:
@@ -451,12 +455,13 @@ def send_annotation_daily_digest_tick() -> dict[str, int]:
                 sent += 1
             else:
                 skipped += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - one user must not stop the run
             errors += 1
-            logger.exception(
+            # No error text or traceback: either can carry the address.
+            logger.error(
                 "annotation_daily_digest_user_failed",
                 user_id=str(user.id),
-                error=str(exc),
+                **error_location_fields(exc),
             )
 
     summary = {"sent": sent, "skipped": skipped, "errors": errors}

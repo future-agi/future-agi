@@ -29,7 +29,11 @@ def send_alert_email(
     """
     recipients = [recipient_override] if recipient_override else alert.recipients
     if not recipients:
-        return {"success": False, "error": "No recipients configured."}
+        return {
+            "success": False,
+            "error": "No recipients configured.",
+            "reason": "no_recipients",
+        }
 
     # Decrypt provider config
     config = {}
@@ -37,13 +41,21 @@ def send_alert_email(
         try:
             config = CredentialManager.decrypt(bytes(alert.encrypted_config))
         except Exception:
-            return {"success": False, "error": "Invalid provider configuration."}
+            return {
+                "success": False,
+                "error": "Invalid provider configuration.",
+                "reason": "invalid_config",
+            }
 
     # Check cooldown
     if check_cooldown and not recipient_override and alert.last_triggered_at:
         elapsed = (datetime.now(timezone.utc) - alert.last_triggered_at).total_seconds()
         if elapsed < alert.cooldown_minutes * 60:
-            return {"success": False, "error": "Alert is in cooldown period."}
+            return {
+                "success": False,
+                "error": "Alert is in cooldown period.",
+                "reason": "cooldown",
+            }
 
     subject = f"[Agentcc] Alert: {event_type.replace('.', ' ').title()}"
     body = _render_email_body(alert.name, event_type, context or {})
@@ -56,7 +68,11 @@ def send_alert_email(
         elif alert.provider == "smtp":
             result = _send_via_smtp(config, recipients, subject, body)
         else:
-            return {"success": False, "error": f"Unknown provider: {alert.provider}"}
+            return {
+                "success": False,
+                "error": f"Unknown provider: {alert.provider}",
+                "reason": "unknown_provider",
+            }
 
         # Update last_triggered_at on success (skip for test sends)
         if result.get("success") and not recipient_override:
@@ -68,7 +84,12 @@ def send_alert_email(
     except Exception as e:  # noqa: BLE001 - failure is returned, error type logged
         # Error type only: the message and traceback can name a recipient.
         logger.error("Failed to send alert email: %s", type(e).__name__)
-        return {"success": False, "error": str(e)}
+        return {
+            "success": False,
+            "error": str(e),
+            "reason": "send_error",
+            "error_type": type(e).__name__,
+        }
 
 
 def _render_email_body(alert_name, event_type, context):
@@ -113,7 +134,11 @@ def _send_via_sendgrid(config, recipients, subject, body):
     from_email = config.get("from_email", "alerts@agentcc-gateway.com")
 
     if not api_key:
-        return {"success": False, "error": "SendGrid API key not configured."}
+        return {
+            "success": False,
+            "error": "SendGrid API key not configured.",
+            "reason": "missing_api_key",
+        }
 
     personalizations = [{"to": [{"email": r} for r in recipients]}]
 
@@ -137,6 +162,8 @@ def _send_via_sendgrid(config, recipients, subject, body):
     return {
         "success": False,
         "error": f"SendGrid error (HTTP {resp.status_code}): {resp.text[:200]}",
+        "reason": "provider_http_error",
+        "status_code": resp.status_code,
     }
 
 
@@ -146,7 +173,11 @@ def _send_via_resend(config, recipients, subject, body):
     from_email = config.get("from_email", "alerts@agentcc-gateway.com")
 
     if not api_key:
-        return {"success": False, "error": "Resend API key not configured."}
+        return {
+            "success": False,
+            "error": "Resend API key not configured.",
+            "reason": "missing_api_key",
+        }
 
     resp = requests.post(
         "https://api.resend.com/emails",
@@ -168,6 +199,8 @@ def _send_via_resend(config, recipients, subject, body):
     return {
         "success": False,
         "error": f"Resend error (HTTP {resp.status_code}): {resp.text[:200]}",
+        "reason": "provider_http_error",
+        "status_code": resp.status_code,
     }
 
 
@@ -181,7 +214,11 @@ def _send_via_smtp(config, recipients, subject, body):
     use_tls = config.get("use_tls", True)
 
     if not host or not from_email:
-        return {"success": False, "error": "SMTP host and from_email are required."}
+        return {
+            "success": False,
+            "error": "SMTP host and from_email are required.",
+            "reason": "missing_smtp_config",
+        }
 
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
@@ -223,5 +260,12 @@ def send_alert_email_activity(alert_id, event_type, context):
         return
     result = send_alert_email(alert, event_type, context, check_cooldown=False)
     if not result.get("success"):
-        # The error text is not logged: it can name a recipient.
-        logger.warning("Alert email %s for %s not sent", alert_id, event_type)
+        # The error text is not logged: it can name a recipient or repeat the
+        # provider's reply. The fixed reason code and HTTP status say why.
+        logger.warning(
+            "Alert email %s for %s not sent: reason=%s status_code=%s",
+            alert_id,
+            event_type,
+            result.get("reason", "unknown"),
+            result.get("status_code"),
+        )

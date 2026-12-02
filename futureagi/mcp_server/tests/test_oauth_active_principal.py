@@ -663,17 +663,33 @@ class TestRegistrationLimit:
 
     async def test_registered_client_records_its_source(self, monkeypatch):
         transport = httpx.ASGITransport(app=_app(monkeypatch))
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://testserver"
-        ) as http:
-            first = (await _register(http, "203.0.113.7")).json()
-            second = (await _register(http, "198.51.100.4")).json()
+        with capture_logs() as logs:
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as http:
+                first = (await _register(http, "203.0.113.7")).json()
+                second = (await _register(http, "198.51.100.4")).json()
 
         first_meta = cache.get(f"{CLIENT_META_PREFIX}{first['client_id']}")
         second_meta = cache.get(f"{CLIENT_META_PREFIX}{second['client_id']}")
         assert first_meta["source"] and second_meta["source"]
         assert first_meta["source"] != second_meta["source"]
         assert "203.0.113.7" not in str(first_meta)
+        # The source hash is derived from the client address: the cache keeps
+        # it for the owner check, the registration line does not.
+        registered = [e for e in logs if e["event"] == "oauth_client_registered"]
+        assert {e["client_id"] for e in registered} == {
+            first["client_id"],
+            second["client_id"],
+        }
+        assert all("source" not in e for e in registered)
+        for value in (
+            first_meta["source"],
+            second_meta["source"],
+            "203.0.113.7",
+            "198.51.100.4",
+        ):
+            assert value not in repr(registered)
 
     async def test_other_routes_are_not_counted(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 0)

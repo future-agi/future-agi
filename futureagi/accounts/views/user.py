@@ -59,6 +59,7 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
+from tfc.logging.error_fields import error_location_fields
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -391,11 +392,12 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
         except INFRASTRUCTURE_ERRORS as exc:
             # The cache may be what is down, so don't touch the attempt counter.
-            # Error type only: database error text (DatabaseError covers
-            # integrity and data errors) can repeat the address.
+            # No error text: database error text (DatabaseError covers
+            # integrity and data errors) can repeat the address. The class
+            # names, SQLSTATE and raising frame keep the failure traceable.
             logger.error(
                 "login_infrastructure_unavailable",
-                error_type=type(exc).__name__,
+                **error_location_fields(exc),
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -403,14 +405,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             )
 
         except Exception as exc:  # noqa: BLE001 - counted as a failed attempt below
-            # Log the error type so masked login errors are debuggable.
-            # Previously this returned "Invalid credentials" for every
-            # exception, hiding the real cause (TH-3463).
+            # Log where the error was raised so masked login errors are
+            # debuggable: the reply is "Invalid credentials" for every
+            # exception and would otherwise hide the real cause.
             email = request.data.get("email", "").lower()
             # Personal fields (email, client address) stay out of the log line.
             # The error text and traceback can repeat the address, so only the
-            # error type is logged.
-            logger.error("login_unexpected_error", error_type=type(exc).__name__)
+            # class names and the raising frame are logged.
+            logger.error("login_unexpected_error", **error_location_fields(exc))
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"

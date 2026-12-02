@@ -31,6 +31,7 @@ from accounts.services.workspace_membership import create_workspace_membership
 from accounts.utils import generate_password, resolve_org, resolve_org_role
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.logging.error_fields import error_location_fields
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -447,8 +448,10 @@ class WorkspaceManagementView(APIView):
 
             return self._gm.create_response(response_data)
 
-        except Exception as e:
-            logger.exception(f"Failed to create workspace: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - generic reply, error fields logged
+            # No error text or traceback: a later error can chain an earlier
+            # database or mail error that names an invited address.
+            logger.error("Failed to create workspace", **error_location_fields(e))
             return self._gm.bad_request("Failed to create workspace")
 
     @validated_request(

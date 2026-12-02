@@ -84,6 +84,7 @@ from analytics.utils import (
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
+from tfc.logging.error_fields import error_location_fields
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.permissions.utils import can_invite_at_level
 from tfc.settings import settings
@@ -677,8 +678,12 @@ class WorkspaceInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            logger.exception(f"Error in inviting users to workspace: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - generic reply, error fields logged
+            # No error text or traceback: a later error can chain an earlier
+            # database error whose detail names an invited address.
+            logger.error(
+                "Error in inviting users to workspace", **error_location_fields(e)
+            )
             return self._gm.bad_request("Error in inviting users to workspace")
 
 
@@ -1405,8 +1410,9 @@ class ResendInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
-        except Exception as e:
-            logger.info(f"Error in resending invite: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - generic reply, error fields logged
+            # No error text: database or mail error text can name the address.
+            logger.info("Error in resending invite", **error_location_fields(e))
             return self._gm.bad_request("Error in resending invite")
 
 
@@ -2349,9 +2355,10 @@ class ManageTeamView(APIView):
                 return self._gm.bad_request(response_data)
 
             return self._gm.create_response(response_data)
-        except Exception as e:
-            traceback.print_exc()
-            logger.exception(f"Error in managing users: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - generic reply, error fields logged
+            # No error text or traceback (logged or printed): database or mail
+            # error text can name a member's address.
+            logger.error("Error in managing users", **error_location_fields(e))
             return self._gm.bad_request("Error in managing users")
 
     def _add_user_to_workspace(self, user, workspace, role, invited_by):

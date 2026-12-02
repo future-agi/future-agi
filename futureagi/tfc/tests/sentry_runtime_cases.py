@@ -805,7 +805,9 @@ def test_worker_local_error(monkeypatch, caplog, enabled):
             if r.name == logger.name and r.levelno == logging.ERROR
         ]
         for message, reason in zip(ordinary, reasons, strict=True):
-            assert f"Activity 'qa_worker' FAILED: {reason}" in message
+            # Name and error type only; the error text stays out of the log.
+            assert "Activity 'qa_worker' FAILED (RuntimeError)" in message
+            assert reason not in message
         if enabled:
             sent = [
                 b["logentry"]

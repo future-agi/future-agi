@@ -14,6 +14,7 @@ from .processors import (
     add_pid_and_tid,
     add_region_context,
     drop_personal_fields,
+    render_exc_info_without_messages,
     scrub_saml_event,
 )
 
@@ -57,6 +58,9 @@ def get_processors():
         add_region_context,
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.StackInfoRenderer(),
+        # Listed loggers only (django-structlog's request_failed is logged
+        # through this chain): frames and class names, no error text.
+        render_exc_info_without_messages,
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
@@ -132,6 +136,9 @@ def get_logging_config(base_dir: str) -> dict:
         add_region_context,
         structlog.stdlib.PositionalArgumentsFormatter(),
         structlog.processors.StackInfoRenderer(),
+        # Listed loggers only (Temporal SDK, django.request): frames and
+        # class names, no error text.
+        render_exc_info_without_messages,
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context_from_record,  # Reads from LogRecord AND current span

@@ -79,6 +79,7 @@ from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import is_oss
+from tfc.logging.error_fields import error_location_fields
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
@@ -581,9 +582,10 @@ def user_signup(request):
         )
 
     except Exception as exc:  # noqa: BLE001 - generic reply, error type logged
-        # Error type only: database error text (for example a unique-key
-        # detail) and the traceback can repeat the address.
-        logger.error("Error during signup", error_type=type(exc).__name__)
+        # No error text or traceback: database error text (for example a
+        # unique-key detail) can repeat the address. The class names and the
+        # raising frame keep the failure traceable.
+        logger.error("Error during signup", **error_location_fields(exc))
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -845,17 +847,29 @@ def initiate_password_reset(request):
                         }
                     )
 
-                email_helper(
-                    "Reset Password",
-                    "reset_password.html",
-                    {
-                        "uid": str(uidb64),
-                        "token": token,
-                        "app_url": settings.APP_URL,
-                        "ssl": ssl,
-                    },
-                    [user.email],
-                )
+                try:
+                    email_helper(
+                        "Reset Password",
+                        "reset_password.html",
+                        {
+                            "uid": str(uidb64),
+                            "token": token,
+                            "app_url": settings.APP_URL,
+                            "ssl": ssl,
+                        },
+                        [user.email],
+                    )
+                except Exception as exc:  # noqa: BLE001 - same reply either way
+                    # The reply is the same whether or not the mail went out, so
+                    # the endpoint does not show which addresses have accounts.
+                    # Error type only: a refused-recipient error names the
+                    # address, and so would a traceback.
+                    logger.error(
+                        "password_reset_email_failed",
+                        user_id=str(user.id),
+                        reset_token_id=str(access_token.id),
+                        error_type=type(exc).__name__,
+                    )
 
                 return _gm.success_response(
                     {

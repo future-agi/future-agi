@@ -44,6 +44,7 @@ from accounts.utils import (
     send_invite_email,
 )
 from tfc.constants.levels import Level
+from tfc.logging.error_fields import error_location_fields
 from tfc.permissions.rbac import (
     CanManageTargetUser,
     IsOrganizationAdmin,
@@ -258,12 +259,12 @@ class InviteCreateAPIView(APIView):
                     organization_id=str(organization.id),
                 )
             except Exception as exc:  # noqa: BLE001 - per-invite failure, type logged
-                # Error type only: the error text and traceback can repeat the
-                # invited address.
+                # No error text or traceback: either can repeat the invited
+                # address. The class names and raising frame are kept.
                 logger.error(
                     "invite_unexpected_error",
                     organization_id=str(organization.id),
-                    error_type=type(exc).__name__,
+                    **error_location_fields(exc),
                 )
 
         result = {"invited": created_invites}
