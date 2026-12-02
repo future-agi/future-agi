@@ -529,8 +529,11 @@ class Command(BaseCommand):
             log.info("shutdown_threads", active_threads=active_threads)
 
             # os._exit skips atexit handlers, including the PostHog client's,
-            # so send its queued product events first (time-bounded).
-            _flush_product_analytics(log)
-
-            # Force exit to avoid hanging on any remaining threads
-            os._exit(exit_code)
+            # so send its queued product events first (time-bounded). Nothing
+            # raised while flushing (for example a second SIGTERM reaching the
+            # handler on the closed runner) may skip the forced exit below.
+            try:
+                _flush_product_analytics(log)
+            finally:
+                # Force exit to avoid hanging on any remaining threads
+                os._exit(exit_code)

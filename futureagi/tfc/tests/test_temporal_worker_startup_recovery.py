@@ -215,6 +215,25 @@ def test_a_failed_flush_neither_blocks_exit_nor_hides_the_worker_error(
     assert namespace.exits == [1]
 
 
+@pytest.mark.parametrize("fatal,expected", [(False, 0), (True, 1)])
+def test_an_error_raised_by_the_flush_helper_still_forces_the_exit(
+    worker_command, monkeypatch, fatal, expected
+):
+    """A second signal during the flush can raise out of the helper itself
+    (its handler runs on the closed runner); the forced exit must still run
+    with the status the worker earned."""
+    namespace, run = worker_command
+    namespace.fatal = fatal
+
+    def raising_helper(log):
+        raise RuntimeError("Runner is closed")
+
+    monkeypatch.setattr(command, "_flush_product_analytics", raising_helper)
+    with pytest.raises((RuntimeError, ExceptionGroup)):
+        run()
+    assert namespace.exits == [expected]
+
+
 def test_a_slow_flush_is_cut_off_and_the_worker_still_exits(
     worker_command, monkeypatch
 ):

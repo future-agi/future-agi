@@ -101,7 +101,9 @@ class TestProductEvents:
             tracker = ProductEventTracker(posthog=PostHogTracker())
             tracker.set_details(user)
             tracker.track_event("Login_clicked", {"$user_id": "user-1"})
-            tracker.update_org_details(org.id, org.display_name, "self-hosted")
+            tracker.update_org_details(
+                org.id, org.display_name, "self-hosted", user_id=user.id
+            )
 
         client.assert_not_called()
         assert tracker.client is None
