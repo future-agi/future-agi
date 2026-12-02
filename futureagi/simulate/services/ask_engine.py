@@ -24,12 +24,16 @@ Rules:
 - Errors are never fails: the evaluator failing is ``grading_error``, the queue
   refusing is ``infrastructure_error``, and a denial or credits running out
   stops the ask, its gradings not yet run ``cancelled``.
+- A person's stop (``stop_ask``) cancels the rows nobody claimed; claimed rows
+  land. The ask keeps its first stop cause: ``person`` reads Stopped, any other
+  (credits, a denial, the queue, the job's time or the job's end) Interrupted.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 import uuid
@@ -55,6 +59,7 @@ from simulate.ee_boundary import (
 )
 from simulate.models import CallExecution, SimulateAsk, SimulateEvalResult
 from simulate.services.ask_selection import (
+    MAX_GRADINGS,
     FrozenSelection,
     LaunchRefused,
     Question,
@@ -80,9 +85,10 @@ ENGINE = "simulate_ask_step"
 # INSTANT_EVAL_MODEL, INSTANT_EVAL_TAG). A typed question is saved as it saves one.
 TYPED_QUESTION_MODEL = "jev-latest"
 TEMPLATE_TAG = "instant-eval"
-# Instant Eval's limits on a question (the same file).
+# Instant Eval's limits on a question (the same file), with categories held to 8
+# on the run page.
 MAX_QUESTION_LENGTH = 2000
-MAX_CATEGORIES = 10
+MAX_CATEGORIES = 8
 MAX_LABEL_LENGTH = 200
 MAX_DEFINITION_LENGTH = 2000
 YES_NO_LABELS = ("Yes", "No")
@@ -92,16 +98,34 @@ TEMPLATE_MARKS = ("{{", "}}", "{%", "%}", "{#", "#}")
 MAX_GRADING_AT_ONCE_PER_ORG = 4
 # Threads one ask's job grades with. It never exceeds the limit above.
 GRADING_THREADS = MAX_GRADING_AT_ONCE_PER_ORG
-# A claimed row with no answer after this is taken to have lost its worker. The
-# decision model's own deadline is 90 seconds, retries included.
+# One grading's deadline: the decision model's client caps its total time, retries
+# included, at min(JEV_TOTAL_DEADLINE, 90) seconds (ee/jev/client.py). Reading the
+# call's evidence comes on top, so this is an estimate, not a measurement.
+GRADING_DEADLINE_SECONDS = 90
+# Kept back at the end of the job to close what it leaves and settle the ask.
+JOB_CLOSE_SECONDS = 300
+# The job's time limit, worked out from the limits: one ask alone, in one delivery,
+# grades MAX_GRADINGS rows in waves of MAX_GRADING_AT_ONCE_PER_ORG, each wave within
+# one deadline, then closes. Today: ceil(1,000 / 4) = 250 waves x 90 s = 22,500 s,
+# plus 300 s = 22,800 s (6 h 20 min). It is not a promise: a second ask of the
+# organisation shares the places, and the job can be delivered again (max_retries
+# below) while the settle counts from the launch. Both end Interrupted, with the
+# answers so far.
+RUN_TIME_LIMIT_SECONDS = (
+    math.ceil(MAX_GRADINGS / MAX_GRADING_AT_ONCE_PER_ORG) * GRADING_DEADLINE_SECONDS
+    + JOB_CLOSE_SECONDS
+)
+# A claimed row with no answer after this is taken to have lost its worker (a
+# guess, far above one grading's deadline).
 GRADING_GIVE_UP = timedelta(minutes=30)
 # How long a grading waits for a free place under the organisation's limit.
 BUSY_WAIT_SECONDS = 2
 # The wait doubles while the organisation stays at its limit, up to this.
 MAX_BUSY_WAIT_SECONDS = 30
-# The job's own ceiling: at most 200 calls x 5 questions, 4 at a time.
-RUN_TIME_LIMIT_SECONDS = 6 * 60 * 60
-# After this long since a launch, no job is still working on its ask.
+# After this long since a launch, no delivery of its job can still be grading: the
+# job's time limit, then the give-up time for its last claims. Today 22,800 s +
+# 1,800 s = 24,600 s (6 h 50 min); the later settle is queued this plus the margin
+# after the launch.
 SETTLE_AFTER = timedelta(seconds=RUN_TIME_LIMIT_SECONDS) + GRADING_GIVE_UP
 SETTLE_MARGIN = timedelta(minutes=5)
 # The source the evaluator's log row and usage name.
@@ -732,13 +756,7 @@ def _queue(ask_id) -> None:
         logger.exception("simulate_ask_queue_refused", ask_id=str(ask_id))
         # A start whose response was lost may still have started the job: a row it
         # claimed is left to it, and the later settle closes what it leaves.
-        _results().filter(
-            ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
-        ).update(
-            state=RESULT.INFRASTRUCTURE_ERROR,
-            cause="queue_refused",
-            finished_at=timezone.now(),
-        )
+        _close_unrun(ask_id, "queue_refused")
         _finish(ask_id)
         return
     _asks().filter(id=ask_id).update(engine_run_id=str(getattr(started, "id", "")))
@@ -784,7 +802,7 @@ def run_ask(ask_id: str) -> None:
             .order_by("created_at", "id")
             .values_list("id", flat=True)
         )
-        deadline = time.monotonic() + RUN_TIME_LIMIT_SECONDS - 300
+        deadline = time.monotonic() + RUN_TIME_LIMIT_SECONDS - JOB_CLOSE_SECONDS
         if GRADING_THREADS <= 1:
             for row_id in pending:
                 _grade_one(str(row_id), deadline)
@@ -801,13 +819,7 @@ def run_ask(ask_id: str) -> None:
     finally:
         # Rows still waiting for a free place when the job's time ran out are not
         # run by anyone; claimed rows of another delivery are left to it.
-        _results().filter(
-            ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
-        ).update(
-            state=RESULT.INFRASTRUCTURE_ERROR,
-            cause="not_run",
-            finished_at=timezone.now(),
-        )
+        _close_unrun(ask_id, "not_run")
         settle_ask(ask_id, follow_up=True)
 
 
@@ -822,16 +834,7 @@ def settle_ask(ask_id, *, follow_up: bool = False) -> None:
     Claims are only taken on unclaimed rows, which the settle after the job's time
     limit closes, so these follow-ups end."""
     _close_dead(ask_id)
-    _results().filter(
-        ask_id=ask_id,
-        state=RESULT.PENDING,
-        claimed_at__isnull=True,
-        created_at__lt=timezone.now() - SETTLE_AFTER,
-    ).update(
-        state=RESULT.INFRASTRUCTURE_ERROR,
-        cause="job_ended",
-        finished_at=timezone.now(),
-    )
+    _close_unrun(ask_id, "job_ended", created_before=timezone.now() - SETTLE_AFTER)
     _finish(ask_id)
     if (
         follow_up
@@ -937,6 +940,83 @@ def _finish(ask_id) -> None:
         _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
             status=SimulateAsk.Status.FINISHED
         )
+
+
+# --- stopping ---------------------------------------------------------------------------
+
+# The stop cause of an ask a person stopped. Every other cause is the system's, and
+# the page reads it as Interrupted.
+STOPPED_BY_PERSON = "person"
+
+
+class AskAlreadyFinished(Exception):
+    """A stop on an ask with nothing left to grade."""
+
+
+def _lock_ask(ask_id) -> SimulateAsk | None:
+    """The ask's row, locked until the transaction ends: every stop and every close
+    of rows nobody will run takes it first, so they happen one after the other."""
+    return _asks().select_for_update().filter(id=ask_id).first()
+
+
+def _stop_ask(ask_id, cause: str) -> str:
+    """Stop a running ask with ``cause``, and return the cause it now stands on.
+    Only a running ask changes: a stopped ask keeps its first cause, and a finished
+    ask stays finished."""
+    _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
+        status=SimulateAsk.Status.STOPPED, stop_cause=cause
+    )
+    return _asks().filter(id=ask_id).values_list("stop_cause", flat=True).first() or ""
+
+
+def _close_unrun(ask_id, cause: str, *, created_before: datetime | None = None) -> int:
+    """Close the rows no worker claimed and none will run, as an infrastructure
+    error with ``cause``, and when any closed, stop the ask on that cause (a system
+    cause: it reads Interrupted). Claimed rows are left to land. Returns how many
+    closed."""
+    rows = _results().filter(
+        ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
+    )
+    if created_before is not None:
+        rows = rows.filter(created_at__lt=created_before)
+    if not rows.exists():
+        return 0
+    with transaction.atomic():
+        _lock_ask(ask_id)
+        closed = rows.update(
+            state=RESULT.INFRASTRUCTURE_ERROR, cause=cause, finished_at=timezone.now()
+        )
+        if closed:
+            _stop_ask(ask_id, cause)
+    return closed
+
+
+def stop_ask(ask_id) -> bool:
+    """A person's stop. The rows nobody claimed are cancelled, never graded and never
+    charged; rows already claimed finish and land. Returns True when this stop
+    stopped the ask, False when it was already stopped (its first cause stands and
+    nothing changes). Raises ``AskAlreadyFinished`` when nothing is left to grade.
+
+    The ask reads stopped at once while claimed rows are still landing: a reader
+    keeps reading until no row is pending, not until the status leaves running."""
+    with transaction.atomic():
+        ask = _lock_ask(ask_id)
+        if ask is None or ask.status == SimulateAsk.Status.FINISHED:
+            raise AskAlreadyFinished
+        if ask.status == SimulateAsk.Status.STOPPED:
+            return False
+        if not _results().filter(ask_id=ask_id, state=RESULT.PENDING).exists():
+            _finish(ask_id)
+            raise AskAlreadyFinished
+        _stop_ask(ask_id, STOPPED_BY_PERSON)
+        _results().filter(
+            ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
+        ).update(
+            state=RESULT.CANCELLED,
+            cause=STOPPED_BY_PERSON,
+            finished_at=timezone.now(),
+        )
+    return True
 
 
 # --- one grading ---------------------------------------------------------------------
@@ -1277,18 +1357,18 @@ def _write(row, claimed, **fields) -> None:
 
 def _stop(row, claimed, cause: str) -> None:
     """A denial or credits that ran out stop the ask: this grading and every one
-    not yet run are cancelled with the cause. Nothing was charged for them."""
+    not yet run are cancelled. Nothing was charged for them. An ask already
+    stopped keeps its first cause; this grading still says its own."""
     now = timezone.now()
     with transaction.atomic():
-        _asks().filter(id=row.ask_id).update(
-            status=SimulateAsk.Status.STOPPED, stop_cause=cause
-        )
+        _lock_ask(row.ask_id)
+        standing = _stop_ask(row.ask_id, cause)
         _results().filter(id=row.id, state=RESULT.PENDING, claimed_at=claimed).update(
             state=RESULT.CANCELLED, cause=cause, finished_at=now
         )
         _results().filter(
             ask_id=row.ask_id, state=RESULT.PENDING, claimed_at__isnull=True
-        ).update(state=RESULT.CANCELLED, cause=cause, finished_at=now)
+        ).update(state=RESULT.CANCELLED, cause=standing or cause, finished_at=now)
 
 
 # --- reading -----------------------------------------------------------------------

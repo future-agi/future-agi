@@ -162,6 +162,8 @@ class AskSummarySerializer(serializers.Serializer):
     selection_kind = serializers.CharField()
     note = serializers.CharField(allow_blank=True)
     requested = serializers.IntegerField()
+    # Rows not yet closed, over every question: read again until it is 0.
+    pending = serializers.IntegerField()
     credits_estimate = serializers.FloatField(allow_null=True)
     questions = AskQuestionSummarySerializer(many=True)
 

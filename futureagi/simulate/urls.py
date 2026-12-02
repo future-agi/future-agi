@@ -162,6 +162,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskStopView,
     RunAsksView,
 )
 from .views.run_results_v3 import (
@@ -293,6 +294,11 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
         RunAskDetailView.as_view(),
         name="v3-test-execution-ask-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/stop/",
+        RunAskStopView.as_view(),
+        name="v3-test-execution-ask-stop",
     ),
     path(
         "api/harness/ingress/<str:token>/",

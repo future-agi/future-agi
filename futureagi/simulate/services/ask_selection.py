@@ -39,10 +39,19 @@ from simulate.services.call_evidence import (
 
 logger = structlog.get_logger(__name__)
 
-# An ask over more calls is refused with the count (a guessed limit).
-MAX_CALLS = 200
+# An ask over more calls is refused with the count.
+MAX_CALLS = 500
 # The number of questions Instant Eval takes in one run.
 MAX_QUESTIONS = 5
+# An ask grades at most this many answers (calls times questions): 500 calls take
+# up to 2 questions, 200 calls take 5. The ask's job time limit is worked out from
+# it (``ask_engine.RUN_TIME_LIMIT_SECONDS``). Raising it needs measured grading
+# times from real asks.
+MAX_GRADINGS = 1000
+LIMITS_MESSAGE = (
+    f"An ask takes at most {MAX_CALLS} calls and grades at most {MAX_GRADINGS:,} "
+    "answers (calls times questions)"
+)
 # A call may be selected once it has finished, whatever its outcome.
 FINISHED_CALL_STATUSES = frozenset(
     {
@@ -191,8 +200,22 @@ def _refuse_too_many(count: int) -> None:
     if count > MAX_CALLS:
         raise SelectionRefused(
             "too_many_calls",
-            f"An ask can take at most {MAX_CALLS} calls; this selection has {count}.",
+            f"{LIMITS_MESSAGE}; this selection has {count} calls.",
             count=count,
+        )
+
+
+def _refuse_too_many_gradings(calls: int, questions: int) -> None:
+    """Refused before anything is read: the gradings are the selection's calls
+    times its questions, whatever each call holds."""
+    if calls * questions > MAX_GRADINGS:
+        raise LaunchRefused(
+            "too_many_gradings",
+            f"{LIMITS_MESSAGE}; this one is {calls} calls times {questions} "
+            f"questions, {calls * questions:,} answers.",
+            calls=calls,
+            questions=questions,
+            gradings=calls * questions,
         )
 
 
@@ -339,6 +362,7 @@ def check_before_launch(
         # Checked only where it was made, with the same answer as a selection
         # that does not exist.
         raise LaunchRefused("not_found", NOT_FOUND)
+    _refuse_too_many_gradings(len(selection.call_ids), len(questions))
     kinds = list(
         dict.fromkeys(kind for question in questions for kind in question.kinds)
     )

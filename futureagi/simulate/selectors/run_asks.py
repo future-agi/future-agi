@@ -20,7 +20,13 @@ UNTITLED_SCENARIO = "Untitled scenario"
 def asks_of_run(
     execution: TestExecution, *, organization: Any, workspace_id: Any
 ) -> QuerySet[SimulateAsk]:
-    """The asks kept in this organisation and workspace whose selection names the run."""
+    """The asks kept in this organisation and workspace whose selection names the run.
+
+    A run's asks are found by a match inside the ask's stored selection (its
+    ``description.run_ids``, a JSON containment test), not by a column: there is
+    no run key on ``simulate_ask``. That is acceptable at today's sizes (an
+    organisation and workspace filter first); if this list gets slow, a run column
+    with an index is the fix."""
     return SimulateAsk._base_manager.filter(
         organization=organization,
         workspace_id=workspace_id,
@@ -53,6 +59,10 @@ def ask_summary(
         "selection_kind": selection.get("kind") or "",
         "note": description.get("note") or "",
         "requested": len(selection.get("call_ids") or []),
+        # Rows not yet closed, over every question. A stopped ask's claimed rows
+        # still land, so the page reads until this is 0, not until the status
+        # leaves running.
+        "pending": sum(one["pending"] for one in counts.values()),
         "credits_estimate": ask.credits_estimate,
         "questions": [
             {

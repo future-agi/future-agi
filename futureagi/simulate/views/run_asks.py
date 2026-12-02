@@ -10,7 +10,12 @@ runs in the ask's own queued job.
 Every route goes through the run first (``_execution_for_request``), so a run of
 another organisation or workspace is not found, and an ask is only ever read
 through a run its selection names. The work is in ``simulate.services.run_asks``
-(check, launch) and ``simulate.selectors.run_asks`` (reads).
+(check, launch), ``simulate.services.ask_engine`` (stop) and
+``simulate.selectors.run_asks`` (reads).
+
+Asking is Enterprise-only, as Observe's Instant eval is: every route takes
+Instant eval's own licence gate (``InstantEvalLicenseRequired``), which refuses
+with the shared 402 before the handler reads anything.
 """
 
 from __future__ import annotations
@@ -57,6 +62,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 from tfc.utils.pagination import ExtendedPageNumberPagination
+from tracer.views._license import InstantEvalLicenseRequired
 
 logger = structlog.get_logger(__name__)
 
@@ -74,7 +80,8 @@ class _AskPages(ExtendedPageNumberPagination):
 # Refusals about what was sent; the rest are about the run's calls or the launch
 # as things stand now, and say so with 409. Ticked calls over the limit are
 # stopped by the request's shape (400); a whole run over it is the run as it
-# stands (409, too_many_calls).
+# stands (409, too_many_calls), and so are more gradings than an ask takes (409,
+# too_many_gradings).
 _BAD_REQUEST = {
     "questions",
     "question_invalid",
@@ -140,7 +147,7 @@ def _asks_of(request, execution: TestExecution):
     )
 
 
-class RunAskCheckView(APIView):
+class RunAskCheckView(InstantEvalLicenseRequired, APIView):
     """POST: what an ask over these calls would read, and whether it could launch."""
 
     permission_classes = [IsAuthenticated]
@@ -166,7 +173,7 @@ class RunAskCheckView(APIView):
         return Response(AskCheckResponseSerializer(checked).data)
 
 
-class RunAsksView(APIView):
+class RunAsksView(InstantEvalLicenseRequired, APIView):
     """GET: this run's asks, newest first. POST: launch an ask the person accepted."""
 
     permission_classes = [IsAuthenticated]
@@ -258,7 +265,7 @@ class RunAsksView(APIView):
         )
 
 
-class RunAskDetailView(APIView):
+class RunAskDetailView(InstantEvalLicenseRequired, APIView):
     """GET: one ask, its counts and a row per call and question."""
 
     permission_classes = [IsAuthenticated]
@@ -274,15 +281,65 @@ class RunAskDetailView(APIView):
         execution = _execution_for_request(request, test_execution_id)
         ask = _asks_of(request, execution).filter(id=ask_id).first()
         if ask is None:
-            code = status.HTTP_404_NOT_FOUND
-            return Response(
-                build_error_envelope("Ask not found", status_code=code), status=code
-            )
+            return _ask_not_found()
         # Close what no worker will finish, for an ask whose job died.
         ask_engine.settle_ask(ask.id)
         ask.refresh_from_db()
-        return Response(
-            AskDetailResponseSerializer(
-                {**ask_summary(ask), "results": ask_rows(ask)}
-            ).data
+        return Response(_detail(ask))
+
+
+class RunAskStopView(InstantEvalLicenseRequired, APIView):
+    """POST: stop an ask. The rows nobody claimed are cancelled and never charged;
+    rows already claimed finish and land. A stop on a stopped ask changes nothing
+    and its first cause stands; a finished ask is refused (409)."""
+
+    permission_classes = [IsAuthenticated]
+
+    @viewer_denied("stop a question about calls")
+    @validated_request(
+        responses={
+            200: AskDetailResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
+        },
+        operation_id="simulate_v3_test_execution_ask_stop",
+    )
+    def post(self, request, test_execution_id, ask_id, *args, **kwargs):
+        execution = _execution_for_request(request, test_execution_id)
+        ask = _asks_of(request, execution).filter(id=ask_id).first()
+        if ask is None:
+            return _ask_not_found()
+        try:
+            stopped = ask_engine.stop_ask(ask.id)
+        except ask_engine.AskAlreadyFinished:
+            code = status.HTTP_409_CONFLICT
+            return Response(
+                build_error_envelope(
+                    "This ask has already finished.",
+                    status_code=code,
+                    code="ask_finished",
+                ),
+                status=code,
+            )
+        ask.refresh_from_db()
+        logger.info(
+            "simulate_ask_stopped",
+            ask_id=str(ask.id),
+            test_execution_id=str(execution.id),
+            stopped=stopped,
+            stop_cause=ask.stop_cause,
         )
+        return Response(_detail(ask))
+
+
+def _ask_not_found() -> Response:
+    code = status.HTTP_404_NOT_FOUND
+    return Response(
+        build_error_envelope("Ask not found", status_code=code), status=code
+    )
+
+
+def _detail(ask) -> dict[str, Any]:
+    return AskDetailResponseSerializer(
+        {**ask_summary(ask), "results": ask_rows(ask)}
+    ).data
