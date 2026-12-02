@@ -96,6 +96,8 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        # The run's max call duration caps the billed duration.
+        "max_call_duration_in_minutes",
     }
 )
 
@@ -1422,6 +1424,28 @@ def _build_call_execution(
     )
 
 
+def _max_call_duration_seconds(call_execution: CallExecution) -> int | None:
+    """The run's max call duration in seconds, from the value copied onto the
+    row at allocation. None when it is missing, not a number, or not positive,
+    in which case the duration is not capped."""
+    minutes = (call_execution.call_metadata or {}).get("max_call_duration_in_minutes")
+    if minutes is None or isinstance(minutes, bool):
+        return None
+    try:
+        seconds = int(float(minutes) * 60)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return seconds if seconds > 0 else None
+
+
+def _capped_duration(call_execution: CallExecution, seconds: int | None) -> int | None:
+    """``seconds`` no longer than the run's max call duration, when it has one."""
+    max_seconds = _max_call_duration_seconds(call_execution)
+    if seconds is None or max_seconds is None:
+        return seconds
+    return min(seconds, max_seconds)
+
+
 def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> None:
     call_execution.status = _STATUS_MAP[payload["status"]]
 
@@ -1433,13 +1457,20 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
         call_execution.ended_at = ended_at
         call_execution.completed_at = ended_at
 
+    # Voice billing reads duration_seconds. When the call's start and end
+    # times are both known, the duration is derived from them and a reported
+    # duration_seconds is ignored; it is used only when one of them is missing.
+    # Either way the duration is capped at the run's max call duration, which
+    # callers cannot change (it is a reserved call_metadata key).
     duration = payload.get("duration_seconds")
-    if duration is not None:
+    if call_execution.started_at and call_execution.ended_at:
+        elapsed = call_execution.ended_at - call_execution.started_at
+        call_execution.duration_seconds = max(0, int(elapsed.total_seconds()))
+    elif duration is not None:
         call_execution.duration_seconds = duration
-    elif call_execution.started_at and call_execution.ended_at:
-        call_execution.duration_seconds = int(
-            (call_execution.ended_at - call_execution.started_at).total_seconds()
-        )
+    call_execution.duration_seconds = _capped_duration(
+        call_execution, call_execution.duration_seconds
+    )
 
     for field in ("ended_reason", "error_message", "call_summary"):
         value = payload.get(field)
@@ -1699,13 +1730,20 @@ def _deduct_alk_sim_cost_once(call_execution: CallExecution) -> None:
     (TestExecutor._deduct_call_cost: text_call by turns/tokens, voice_call by
     duration, each with its TEXT_CALL/VOICE_CALL usage event). Guarded so a
     re-ingest of the same result does not double-charge; a voice call with no
-    billable duration is skipped, mirroring native deduct_call_cost."""
+    billable duration is skipped, mirroring native deduct_call_cost, unless it
+    completed with a transcript: that call is still charged one minute, on both
+    the wallet charge and its VOICE_CALL usage event."""
     meta = call_execution.call_metadata or {}
     if meta.get("cost_deducted"):
         return
+    completed_with_transcript = (
+        call_execution.status == CallExecution.CallStatus.COMPLETED
+        and call_execution.transcript_available
+    )
     if (
         call_execution.simulation_call_type == CallExecution.SimulationCallType.VOICE
         and not call_execution.duration_seconds
+        and not completed_with_transcript
     ):
         return
     from simulate.services.test_executor import TestExecutor
@@ -1846,7 +1884,9 @@ def _apply_conversation_metrics(call_execution: CallExecution) -> None:
             default=0,
         )
         if last_end_ms > 0:
-            call_execution.duration_seconds = int(round(last_end_ms / 1000.0))
+            call_execution.duration_seconds = _capped_duration(
+                call_execution, int(round(last_end_ms / 1000.0))
+            )
 
 
 def _extract_llm_token_usage(
