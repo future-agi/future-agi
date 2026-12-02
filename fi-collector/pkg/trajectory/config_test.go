@@ -238,3 +238,47 @@ func TestConfigFromEnvOnNormalizedBase(t *testing.T) {
 		t.Fatal("the env list replaces the base list")
 	}
 }
+
+// TestNewSeenStoreForAppliesReuseAgeAndRedisCap: the validated max_reuse_age
+// and seen_redis_max_mb reach the seen store. session_ttl / project_ttl can
+// only lower the reuse age of their scope.
+func TestNewSeenStoreForAppliesReuseAgeAndRedisCap(t *testing.T) {
+	def, err := ConfigFromEnv(Config{}, envOf(map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != int64(DefaultSeenRedisMaxMB)<<20 {
+		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d", s.MaxReuseAge(), s.maxBytes)
+	}
+
+	cfg, err := ConfigFromEnv(Config{ProjectTTL: 2 * time.Hour}, envOf(map[string]string{
+		"FI_TRAJECTORY_DEDUP_MODE":        "on",
+		"FI_TRAJECTORY_MAX_REUSE_AGE":     "6h",
+		"FI_TRAJECTORY_SEEN_REDIS_MAX_MB": "128",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewSeenStoreFor(cfg, nil)
+	if s.rSession != 3*time.Hour || s.rProject != time.Hour || s.MaxReuseAge() != 6*time.Hour {
+		t.Fatalf("reuse age: rSession=%s rProject=%s max=%s, want 3h/1h/6h", s.rSession, s.rProject, s.MaxReuseAge())
+	}
+	if s.maxBytes != 128<<20 {
+		t.Fatalf("maxBytes=%d, want %d", s.maxBytes, 128<<20)
+	}
+
+	// A copy committed 7h ago is past the 6h bound: it is written again, not
+	// reused (with the old 24h default it would still be reused).
+	t0 := time.Unix(43200*40000, 0)
+	now := t0
+	s.nowFn = func() time.Time { return now }
+	items := []Item{{ProjectID: "11111111-1111-4111-8111-111111111111", ScopeID: "sess", ItemHash: strings.Repeat("b", 32), Content: "x"}}
+	s.MarkCommitted(context.Background(), items)
+	if newItems, reused, _ := s.CheckNew(context.Background(), items); len(newItems) != 0 || reused != 1 {
+		t.Fatalf("right after commit: new=%d reused=%d, want 0/1", len(newItems), reused)
+	}
+	now = t0.Add(7 * time.Hour)
+	if newItems, reused, _ := s.CheckNew(context.Background(), items); len(newItems) != 1 || reused != 0 {
+		t.Fatalf("7h later: new=%d reused=%d, want 1/0 (max_reuse_age=6h)", len(newItems), reused)
+	}
+}

@@ -226,6 +226,15 @@ func (c Config) Normalized() bool { return c.normalized }
 // env var or config block must stop the collector at startup instead of
 // silently writing pointer rows or compacted attributes. An explicit
 // bill_deduped_bytes=false (the kill switch) is not an enable setting.
+//
+// It is also the OSS downgrade guarantee: the OSS native bootstrap adds the
+// 040 trajectory store to retained installs, and the previous release reads
+// that layout only while no span references trajectory items. It runs on every
+// deployment, including Distributed Compose and Helm, where the native
+// bootstrap job does not see this collector's env. The native-phase
+// FI_TRAJECTORY_DEDUP_MODE refusal in
+// futureagi/tracer/services/clickhouse/oss_cdc_install.py is only an early
+// check; remove both together, in the release that enables the store.
 func (c Config) RequireDormant() error {
 	billOn := c.BillDedupedBytes != nil && *c.BillDedupedBytes
 	if (c.Mode != "" && c.Mode != ModeOff) || c.CompactSpanAttrs || billOn ||
@@ -314,11 +323,22 @@ func (c Config) SeenRedisEnabled() bool {
 
 // NewSeenStoreFor builds the seen store cfg asks for: shared across pods
 // through rdb, or pod-local when seen_redis is off or rdb is nil.
+//
+// max_reuse_age bounds the reuse age of every scope; session_ttl and
+// project_ttl can only lower it for their scope, so no setting lets a copy be
+// reused for longer than max_reuse_age. seen_redis_max_mb is the store's
+// Redis memory cap (SeenOptions.RedisMaxBytes).
 func NewSeenStoreFor(cfg Config, rdb *redis.Client) *SeenStore {
+	cfg = cfg.Normalize()
 	if !cfg.SeenRedisEnabled() {
 		rdb = nil
 	}
-	return NewSeenStore(rdb, cfg.LRUSize, cfg.SessionTTL, cfg.ProjectTTL)
+	return NewSeenStoreWithOptions(rdb, SeenOptions{
+		LRUSize:            cfg.LRUSize,
+		MaxReuseAge:        min(cfg.SessionTTL, cfg.MaxReuseAge),
+		ProjectMaxReuseAge: min(cfg.ProjectTTL, cfg.MaxReuseAge),
+		RedisMaxBytes:      int64(cfg.SeenRedisMaxMB) << 20,
+	})
 }
 
 // ConfigFromEnv applies the FI_TRAJECTORY_* environment, FI_BILL_DEDUPED_BYTES

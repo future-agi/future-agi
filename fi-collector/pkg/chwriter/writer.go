@@ -297,7 +297,7 @@ func New(cfg Config) (*Writer, error) {
 // dead-letter is preferable to blocking the receiver loop indefinitely.
 func (w *Writer) Insert(ctx context.Context, rows []map[string]any) error {
 	// Hot path: use the pre-built URL (no per-batch string-concat).
-	return w.insert(ctx, w.url, rows, nil, nil)
+	return w.insert(ctx, w.url, rows, nil, nil, nil)
 }
 
 // InsertConfirmed has Insert's retry/dead-letter semantics, and additionally
@@ -327,6 +327,11 @@ type InsertOptions struct {
 	// failure is dead-lettered as usual, and a row left out as unencodable
 	// is dead-lettered, never held.
 	HoldSchemaRefusals bool
+	// DeadLetterRow, when set, gives the form each row is written to the
+	// dead-letter file in, instead of the row itself. It must not change its
+	// argument and may be called from concurrent inserts. The spans drain
+	// uses it so the file holds self-contained inline rows.
+	DeadLetterRow func(map[string]any) map[string]any
 }
 
 // InsertConfirmedWith is InsertConfirmed with options. held is nil unless
@@ -341,7 +346,7 @@ func (w *Writer) InsertConfirmedWith(ctx context.Context, rows []map[string]any,
 	if opts.HoldSchemaRefusals {
 		held = make([]bool, len(rows))
 	}
-	err = w.insert(ctx, target, rows, confirmed, held)
+	err = w.insert(ctx, target, rows, confirmed, held, opts.DeadLetterRow)
 	return confirmed, held, err
 }
 
@@ -549,12 +554,12 @@ func (w *Writer) insertTableChunk(ctx context.Context, table, insertURL string, 
 // uses InsertBestEffort instead — single POST, no retry, no dead-letter — so
 // it deliberately does NOT share this. A non-nil held holds schema refusals
 // (InsertOptions.HoldSchemaRefusals).
-func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool, dl func(map[string]any) map[string]any) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	if w.inserts != nil {
-		return w.insertConcurrently(ctx, url, rows, confirmed, held)
+		return w.insertConcurrently(ctx, url, rows, confirmed, held, dl)
 	}
 	limit := w.maxInsertBytes
 	// Estimate ~512 B/row so we avoid 5+ buffer-grow re-allocs; with chunks,
@@ -586,7 +591,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 		// The insert's rows are encoded: dead-letter its unencodable ones in
 		// one write before it is sent (or the batch stops).
 		if len(excluded) > 0 {
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded, dl))
 			excluded = nil
 		}
 		if buf.Len() == 0 {
@@ -594,7 +599,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			start, skipped = i+1, nil
 			continue
 		}
-		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skipped), held != nil)
+		unavailable, refused, err := w.insertChunk(ctx, url, buf.Bytes(), keptRows(rows, start, i+1, skipped), held != nil, dl)
 		if err == nil {
 			w.confirm(confirmed, start, i+1, skipped)
 		}
@@ -613,7 +618,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 			// (or the drain was cancelled): each remaining insert
 			// would wait as long. Dead-letter the rest of the batch
 			// now, so the drain ends and its rows' memory is freed.
-			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rows[i+1:]))
+			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rows[i+1:], dl))
 		}
 		// A new buffer, not Reset: when ClickHouse answers before it has
 		// read a whole body, the HTTP transport may still be reading
@@ -635,7 +640,7 @@ func (w *Writer) insert(ctx context.Context, url string, rows []map[string]any, 
 // fails). Once an insert is refused because of the table's columns (with a
 // non-nil held), the rows not sent yet are held instead. It returns only
 // when every insert it started has ended.
-func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool) error {
+func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[string]any, confirmed, held []bool, dl func(map[string]any) map[string]any) error {
 	limit := w.maxInsertBytes
 	size := len(rows) * 512
 	if limit > 0 {
@@ -677,7 +682,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			continue
 		}
 		if len(excluded) > 0 {
-			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded))
+			dropErr = errors.Join(dropErr, w.excludeUnencodable(excluded, dl))
 			excluded = nil
 		}
 		if buf.Len() == 0 {
@@ -710,7 +715,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 			if len(skipped) > 0 {
 				rest = append(part[:len(part):len(part)], rows[i+1:]...)
 			}
-			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rest))
+			return errors.Join(firstErr, dropErr, w.deadLetterUnsent(rest, dl))
 		}
 		body := buf.Bytes()
 		first, end, skip := start, i+1, skipped
@@ -718,7 +723,7 @@ func (w *Writer) insertConcurrently(ctx context.Context, url string, rows []map[
 		go func() {
 			defer wg.Done()
 			defer w.inserts.Release(1)
-			gaveUp, wasRefused, err := w.insertChunk(ctx, url, body, part, held != nil)
+			gaveUp, wasRefused, err := w.insertChunk(ctx, url, body, part, held != nil, dl)
 			if err != nil {
 				fail(err)
 			} else {
@@ -755,8 +760,8 @@ func joinDropped(err, dropped error) error {
 }
 
 // deadLetterUnsent dead-letters rows that were never sent.
-func (w *Writer) deadLetterUnsent(rows []map[string]any) error {
-	if err := w.appendDeadLetter(rows); err != nil {
+func (w *Writer) deadLetterUnsent(rows []map[string]any, dl func(map[string]any) map[string]any) error {
+	if err := w.appendDeadLetter(rows, dl); err != nil {
 		return fmt.Errorf("chwriter: dead-letter write failed for %d unsent rows: %w", len(rows), err)
 	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
@@ -789,14 +794,18 @@ func newUnencodableRow(r map[string]any, pos int) unencodableRow {
 // one write with the values that could not be encoded as null. Each is logged
 // once that write is done: as dead-lettered, or as lost with the write's
 // failure. The rest of the batch is sent as usual. The returned error names
-// positions and columns only.
-func (w *Writer) excludeUnencodable(excluded []unencodableRow) error {
+// positions and columns only. A non-nil dl gives the form each row is written
+// in: it is called on the row itself, and its result made encodable.
+func (w *Writer) excludeUnencodable(excluded []unencodableRow, dl func(map[string]any) map[string]any) error {
 	atomic.AddUint64(&w.stats.RowsUnencodable, uint64(len(excluded)))
 	safe := make([]map[string]any, len(excluded))
 	for i, u := range excluded {
 		safe[i] = u.safe
+		if dl != nil {
+			safe[i], _ = deadLetterSafe(dl(u.row))
+		}
 	}
-	if err := w.appendDeadLetter(safe); err != nil {
+	if err := w.appendDeadLetter(safe, nil); err != nil {
 		for _, u := range excluded {
 			w.logUnencodable(w.cfg.Table, u.row, u.columns, "span row left out of the insert; its dead-letter write failed", err)
 		}
@@ -950,7 +959,7 @@ func encodableValue(v any) any {
 // context ended, not because of this body. With hold, a refusal because of
 // the table's columns (IsSchemaMismatch) is not dead-lettered: refused
 // reports it and the caller owns the rows.
-func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any, hold bool) (unavailable, refused bool, err error) {
+func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows []map[string]any, hold bool, dl func(map[string]any) map[string]any) (unavailable, refused bool, err error) {
 	var lastErr error
 	attempts := 0
 	unavailable = true
@@ -991,7 +1000,7 @@ func (w *Writer) insertChunk(ctx context.Context, url string, body []byte, rows 
 
 	// Exhausted retries — persist verbatim and surface error so the caller
 	// (and any /healthz reader) sees the failure.
-	if dlErr := w.appendDeadLetter(rows); dlErr != nil {
+	if dlErr := w.appendDeadLetter(rows, dl); dlErr != nil {
 		return unavailable, false, fmt.Errorf("chwriter: terminal failure and dead-letter write failed: %v (original: %w)", dlErr, lastErr)
 	}
 	atomic.AddUint64(&w.stats.BatchesFailed, 1)
@@ -1097,13 +1106,14 @@ func (w *Writer) sleepBackoff(ctx context.Context, attempt int) error {
 // dead-letter file. Atomicity is per-line; concurrent batches are serialized
 // behind dlMu so two batches' rows don't interleave mid-line. On disk we
 // keep this file uncompressed for grep-ability; rotation is left to logrotate.
+// A non-nil dl gives the form each row is written in.
 //
 // A row that cannot be encoded (an unsent row of a batch given up on) is
 // written with those values as null instead of ending the file write there;
 // it is counted in Stats.RowsUnencodable and logged once the write is done
 // (or its failure is).
-func (w *Writer) appendDeadLetter(rows []map[string]any) error {
-	converted, err := w.writeDeadLetter(rows)
+func (w *Writer) appendDeadLetter(rows []map[string]any, dl func(map[string]any) map[string]any) error {
+	converted, err := w.writeDeadLetter(rows, dl)
 	for _, u := range converted {
 		if err != nil {
 			w.logUnencodable(w.cfg.Table, u.row, u.columns, "unsent row could not be dead-lettered", err)
@@ -1116,7 +1126,7 @@ func (w *Writer) appendDeadLetter(rows []map[string]any) error {
 
 // writeDeadLetter is appendDeadLetter under dlMu, without the logging. It
 // returns the rows it wrote with values replaced by null.
-func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodableRow, err error) {
+func (w *Writer) writeDeadLetter(rows []map[string]any, dl func(map[string]any) map[string]any) (converted []unencodableRow, err error) {
 	w.dlMu.Lock()
 	defer w.dlMu.Unlock()
 
@@ -1130,6 +1140,9 @@ func (w *Writer) writeDeadLetter(rows []map[string]any) (converted []unencodable
 	}
 
 	for i, r := range rows {
+		if dl != nil {
+			r = dl(r)
+		}
 		// One line per row, as json.Encoder writes it.
 		b, err := json.Marshal(r)
 		if err != nil {
