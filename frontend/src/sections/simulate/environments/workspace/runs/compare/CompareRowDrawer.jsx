@@ -17,6 +17,8 @@ import TrialPicker from "../detail/TrialPicker";
 import { runOutcome } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { RunDot } from "./compareCells";
+import CompareVoiceColumn from "./CompareVoiceColumn";
+import { isVoiceCall } from "../detail/callRouting";
 
 function CallTranscript({ callId }) {
   const { callDetail, isLoading } = useCallDetail(callId);
@@ -74,6 +76,13 @@ function CallColumn({
           {COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}
           {task?.trialIndex ? ` · ${COMPARE_COPY.trial(task.trialIndex)}` : ""}
         </Typography>
+        {run.isBaseline && (
+          <Typography
+            sx={{ typography: "s3", color: "primary.main", flexShrink: 0 }}
+          >
+            {COMPARE_COPY.baselineTag}
+          </Typography>
+        )}
         {outcome && (
           <StatusBadge
             status={task.status}
@@ -101,7 +110,9 @@ function CallColumn({
           flexDirection: "column",
         }}
       >
-        {task ? (
+        {task && isVoiceCall(task, run.agentType) ? (
+          <CompareVoiceColumn callId={task.id} />
+        ) : task ? (
           <CallTranscript callId={task.id} />
         ) : (
           <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>
@@ -198,7 +209,7 @@ export default function CompareRowDrawer({
                 noWrap
                 sx={{ typography: "s3", color: "text.subtitle" }}
               >
-                {[COMPARE_COPY.drawerTitle, row.useCase]
+                {[COMPARE_COPY.comparingRuns(runs.length), row.useCase]
                   .filter(Boolean)
                   .join(" · ")}
               </Typography>

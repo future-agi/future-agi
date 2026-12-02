@@ -4,7 +4,6 @@ import { visuallyHidden } from "@mui/utils";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import StatusBadge from "src/components/status-badge/StatusBadge";
 import { runColor, runColorValue } from "../runs.constants";
 import { bodyCellSx, runOutcome } from "../detail/trace/traceTable.constants";
 import { SubGoalVerdicts } from "../detail/trace/traceRowCells";
@@ -83,10 +82,15 @@ DiffArrow.propTypes = {
   }),
 };
 
-// The compare-only Status column: the call's verdict, what the baseline's was
-// when it differs, and its sub-goals met, listed on hover.
+// A run's call on a compare line: its outcome in its colour, what the
+// baseline's was when it differs, and its sub-goals met, listed on hover.
 export function CompareStatusCell({ task, diff = null, marker = null }) {
   const outcome = runOutcome(task.status);
+  // A failed call says why, when it knows.
+  const text =
+    outcome.role === "danger" && task.outcomeReason
+      ? task.outcomeReason
+      : outcome.label;
   const goals = task.subGoalResults ?? [];
   const met = goals.filter((g) => g.passed === true).length;
   return (
@@ -94,12 +98,16 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
       <Stack direction="row" spacing={1} alignItems="flex-start">
         {marker}
         <Stack spacing={0.5} alignItems="flex-start">
-          <StatusBadge
-            status={task.status}
-            label={outcome.label}
-            role={outcome.role}
-            variant="dot"
-          />
+          <Typography
+            title={text}
+            sx={{
+              typography: "s2",
+              color: outcome.color,
+              fontWeight: "fontWeightMedium",
+            }}
+          >
+            {text}
+          </Typography>
           {diff?.was && (
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
               {COMPARE_COPY.was(diff.was)}

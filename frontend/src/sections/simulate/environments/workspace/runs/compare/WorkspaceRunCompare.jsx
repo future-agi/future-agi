@@ -8,7 +8,10 @@ import {
 import {
   Box,
   Button,
+  ButtonBase,
   FormControlLabel,
+  Menu,
+  MenuItem,
   Pagination,
   Stack,
   Switch,
@@ -51,13 +54,12 @@ import StatusFilterChips from "../detail/trace/StatusFilterChips";
 import CallDrawer from "../detail/CallDrawer";
 import CompareRunPills from "./CompareRunPills";
 import CompareScoreChart from "./CompareScoreChart";
-import CompareTable from "./CompareTable";
+import CompareGrid from "./CompareGrid";
 import CompareRowDrawer from "./CompareRowDrawer";
 import {
-  COMPARE_COLUMNS,
+  FIGURE_COLUMNS,
   MIN_COMPARE_RUNS,
-  ROW_LEAD_COLUMNS,
-  defaultCompareColumns,
+  defaultFigureColumns,
   parseRunIds,
 } from "./compare.constants";
 
@@ -82,12 +84,14 @@ export function RunCompare({ env, envState }) {
   const [filters, setFilters] = useState({});
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [page, setPage] = useState(1);
-  const [visibleColumns, setVisibleColumns] = useState(defaultCompareColumns);
+  const [visibleColumns, setVisibleColumns] = useState(defaultFigureColumns);
   const [hiddenEvals, setHiddenEvals] = useState(() => new Set());
   const [showDiff, setShowDiff] = useState(false);
   const [chartEvalId, setChartEvalId] = useState(null);
   const [openRowSnapshot, setOpenRowSnapshot] = useState(null);
   const [openTrial, setOpenTrial] = useState(null);
+  const [numbersFor, setNumbersFor] = useState(null);
+  const [numbersAnchor, setNumbersAnchor] = useState(null);
   const [openCall, setOpenCall] = useState(null);
   // The card is capped at the page's visible height, so the table scrolls in
   // its own box: its head stays pinned and its scrollbar and pager in reach.
@@ -203,8 +207,7 @@ export function RunCompare({ env, envState }) {
       ),
     );
   const hiddenColumns = useMemo(
-    () =>
-      new Set([...ROW_LEAD_COLUMNS, ...(chatOnly ? VOICE_ONLY_COLUMNS : [])]),
+    () => new Set(chatOnly ? VOICE_ONLY_COLUMNS : []),
     [chatOnly],
   );
   const shownColumns = useMemo(
@@ -317,6 +320,34 @@ export function RunCompare({ env, envState }) {
     runs.map((run) => run.trials).filter((n) => n != null),
   );
   const sameTrials = trialCounts.size === 1 ? [...trialCounts][0] : null;
+  const gridEvals = useMemo(
+    () => [
+      ...(shownColumns.has("subGoalEvals") ? subGoalEvals : []),
+      ...shownEvals,
+    ],
+    [shownColumns, subGoalEvals, shownEvals],
+  );
+  // The figure columns show one run's calls against the baseline's.
+  const baselineRun = runs.find((run) => run.isBaseline) ?? runs[0];
+  const numbersForId =
+    runs.find((run) => run.id === numbersFor)?.id ??
+    runs.find((run) => run !== baselineRun)?.id ??
+    baselineRun?.id;
+  // Scenarios some run left out, countable only when every row is on this page.
+  const notInEvery =
+    data && data.totalPages <= 1
+      ? rows.filter((row) =>
+          runs.some(
+            (run) =>
+              (row.results?.[run.id]?.result ??
+                (row.calls[run.id]?.length ? "" : "not_run")) === "not_run",
+          ),
+        ).length
+      : null;
+  const versionOf = (key) => {
+    const labels = new Set(runs.map((run) => run[key]).filter(Boolean));
+    return labels.size === 1 ? [...labels][0] : null;
+  };
   const openIndex = openRow
     ? screenRows.findIndex((r) => r.rowId === openRow.rowId)
     : -1;
@@ -390,8 +421,8 @@ export function RunCompare({ env, envState }) {
         evals={evals}
         hiddenEvals={hiddenEvals}
         onHiddenEvalsChange={setHiddenEvals}
-        columns={COMPARE_COLUMNS}
-        defaults={defaultCompareColumns}
+        columns={FIGURE_COLUMNS}
+        defaults={defaultFigureColumns}
       />
     </Stack>
   );
@@ -438,14 +469,14 @@ export function RunCompare({ env, envState }) {
           opacity: isPlaceholderData ? 0.6 : 1,
         }}
       >
-        <CompareTable
+        <CompareGrid
           runs={runs}
           rows={rows}
+          numbersFor={numbersForId}
           // A response still loading for a new grouping has no groups yet.
           groups={groupBy && data.groups.length ? data.groups : null}
           columns={shownColumns}
-          evals={shownEvals}
-          subGoalEvals={subGoalEvals}
+          evals={gridEvals}
           showDiff={showDiff}
           onOpenRow={openRowFor}
         />
@@ -492,11 +523,15 @@ export function RunCompare({ env, envState }) {
               sx={{ typography: "s2", color: "text.subtitle" }}
             >
               {data
-                ? `${COMPARE_COPY.subtitle(
-                    runs.length,
-                    data.count,
-                    data.changedCount,
-                  )}${sameTrials ? ` · ${COMPARE_COPY.trialsEach(sameTrials)}` : ""}`
+                ? [
+                    versionOf("environmentLabel") &&
+                      COMPARE_COPY.envVersion(versionOf("environmentLabel")),
+                    COMPARE_COPY.scenarios(data.count),
+                    notInEvery ? COMPARE_COPY.notInEveryRun(notInEvery) : null,
+                    sameTrials ? COMPARE_COPY.trialsEach(sameTrials) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
                 : COMPARE_COPY.heading}
             </Typography>
           </Box>
@@ -530,15 +565,61 @@ export function RunCompare({ env, envState }) {
               flexDirection: "column",
               ...(cardMaxHeight && { maxHeight: cardMaxHeight }),
             }}
-            title={COMPARE_COPY.tableTitle}
-            subtitle={
-              data
-                ? COMPARE_COPY.tableSubtitle(
-                    data.changedCount,
-                    data.count,
-                    rows.length,
-                  )
-                : null
+            title={
+              data && baselineRun ? (
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.75}
+                  sx={{ typography: "s2", color: "text.secondary" }}
+                >
+                  <span>
+                    {`${COMPARE_COPY.changedVs(data.changedCount, baselineRun.ordinal)} · ${COMPARE_COPY.numbersFor}`}
+                  </span>
+                  <ButtonBase
+                    aria-haspopup="menu"
+                    aria-label={COMPARE_COPY.numbersFor}
+                    onClick={(e) => setNumbersAnchor(e.currentTarget)}
+                    sx={{
+                      gap: 0.25,
+                      typography: "s2",
+                      fontWeight: "fontWeightSemiBold",
+                      color: "text.primary",
+                      borderRadius: 0.5,
+                      "&:focus-visible": {
+                        outline: "2px solid",
+                        outlineColor: "primary.main",
+                      },
+                    }}
+                  >
+                    {COMPARE_COPY.run(
+                      runs.find((run) => run.id === numbersForId)?.ordinal,
+                    )}
+                    <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+                  </ButtonBase>
+                  <Menu
+                    anchorEl={numbersAnchor}
+                    open={!!numbersAnchor}
+                    onClose={() => setNumbersAnchor(null)}
+                  >
+                    {runs.map((run) => (
+                      <MenuItem
+                        key={run.id}
+                        selected={run.id === numbersForId}
+                        onClick={() => {
+                          setNumbersFor(run.id);
+                          setNumbersAnchor(null);
+                        }}
+                      >
+                        {COMPARE_COPY.run(run.ordinal)}
+                      </MenuItem>
+                    ))}
+                  </Menu>
+                  <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+                </Stack>
+              ) : (
+                COMPARE_COPY.tableTitle
+              )
             }
             action={
               <Stack direction="row" alignItems="center" spacing={1.5}>

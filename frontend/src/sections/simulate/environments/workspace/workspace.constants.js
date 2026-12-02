@@ -730,8 +730,6 @@ export const COMPARE_COPY = {
   compare: "Compare",
   clear: "Clear",
   back: "Back to runs",
-  subtitle: (runs, scenarios, changed) =>
-    `${runs} runs · ${scenarios} ${scenarios === 1 ? "task" : "tasks"} · ${changed} ended differently`,
   baseline: "baseline",
   runLabel: (agent, environment) =>
     [agent && `agent ${agent}`, environment && `environment ${environment}`]
@@ -755,8 +753,6 @@ export const COMPARE_COPY = {
   chartEval: "Evaluation",
   noScores: "No evaluation scores in these runs",
   tableTitle: "Scenario by scenario",
-  tableSubtitle: (changed, count, shown) =>
-    `${changed} of ${count} ended differently · showing ${shown}`,
   showDiff: "Show diff",
   showDiffHint:
     "Arrows show each call's change against the baseline run's call for the same trial.",
@@ -765,14 +761,20 @@ export const COMPARE_COPY = {
   ranTrials: (n) => `Ran ${n} ${n === 1 ? "trial" : "trials"}`,
   trialCount: (n) => `${n} ${n === 1 ? "trial" : "trials"}`,
   trialsEach: (n) => `${n} ${n === 1 ? "trial" : "trials"} each`,
+  envVersion: (label) => `env ${label}`,
+  scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
+  notInEveryRun: (n) => `${n} not in every run`,
+  changedVs: (n, ordinal) => `${n} changed vs Run ${ordinal}`,
+  numbersFor: "Numbers for",
+  baselineTag: "Baseline",
+  comparingRuns: (n) => `Comparing ${n} runs`,
+  vsRun: (ordinal) => `vs Run ${ordinal}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   diffSpoken: ({ up, better, text }) =>
     `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
-  statusColumn: "Status",
   scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
-  drawerTitle: "Calls across runs",
   openCall: "Open call",
   trial: (n) => `Trial ${n}`,
   edited: "Edited",
