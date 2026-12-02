@@ -7,6 +7,7 @@ import pytest
 
 from simulate.models import (
     CallTranscript,
+    HarnessLockedVersion,
     HarnessLockedVersionMember,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -41,15 +42,10 @@ def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
 
 
-@pytest.fixture
-def chat_agent(lock):
-    """An environment authored from its agent's source and locked, with no sealed release:
-    the agent is chat, its code run in our sandbox."""
-    for version in (lock.environment_version, lock.suite_version):
-        version.hash_kind = HashKind.TREE_V1
-        version.save(update_fields=["hash_kind"])
+def _chat(lock, name):
+    """The lock's environment as one whose agent is chat, its code run in our sandbox."""
     environment = lock.environment
-    environment.name = ENV
+    environment.name = name
     payload = dict(environment.payload)
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     environment.payload = payload
@@ -59,6 +55,27 @@ def chat_agent(lock):
     ]
     environment.save(update_fields=["name", "payload", "stage_outputs", "updated_at"])
     return lock
+
+
+@pytest.fixture
+def chat_agent(lock):
+    """An environment authored from its agent's source and locked, with no sealed release:
+    its versions hash their trees."""
+    for version in (lock.environment_version, lock.suite_version):
+        version.hash_kind = HashKind.TREE_V1
+        version.save(update_fields=["hash_kind"])
+    return _chat(lock, ENV)
+
+
+RELEASED = "my support bot"
+
+
+@pytest.fixture
+def released_chat_agent(lock):
+    """The same chat environment locked as one started from a prebuilt environment is: its
+    versions index the sealed release named ``ENV``, and the user named the environment
+    ``RELEASED``."""
+    return _chat(lock, RELEASED)
 
 
 @pytest.fixture
@@ -112,6 +129,52 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     assert body["episodes"] == 2 * len(body["task_specs"])
     assert body["policy"] == {"base_url": POLICY["base_url"]}
     assert started == [str(run.id)]
+
+
+def test_a_lock_of_releases_is_named_by_its_environment_never_by_its_release(
+    trainer, released_chat_agent, started
+):
+    """Path B names every lock by its environment, as before path A served releases: the
+    user's own name for it, not the name of the prebuilt environment it started from."""
+    response = _start(trainer, {"env_name": RELEASED})
+
+    assert response.status_code == 201, response.content
+    assert response.json()["env_name"] == RELEASED
+    refused = _start(trainer, {"env_name": ENV})
+    assert (refused.status_code, refused.json()["error"]) == (
+        404,
+        "environment_not_found",
+    )
+
+
+def test_two_copies_of_one_prebuilt_environment_are_told_apart_by_their_names(
+    trainer, released_chat_agent, started, user, workspace, storage
+):
+    copy = _environment(user, workspace, storage, key="copy")
+    _suite(copy, _scenarios(20))
+    lock_version(
+        copy,
+        environment_version_id=copy.environment_version_id,
+        suite_version_id=copy.suite_version_id,
+        user=user,
+    )
+    for version, original in (
+        (copy.environment_version, released_chat_agent.environment_version),
+        (copy.suite_version, released_chat_agent.suite_version),
+    ):
+        version.hash, version.hash_kind = original.hash, HashKind.RELEASE
+        version.save(update_fields=["hash", "hash_kind"])
+    _chat(
+        HarnessLockedVersion.no_workspace_objects.get(environment=copy),
+        "my other support bot",
+    )
+
+    runs = [
+        _start(trainer, {"env_name": name}).json()["env_name"]
+        for name in (RELEASED, "my other support bot")
+    ]
+
+    assert runs == [RELEASED, "my other support bot"]
 
 
 def test_another_organization_cannot_start_a_run_by_this_environments_name(
