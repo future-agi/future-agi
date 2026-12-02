@@ -173,7 +173,6 @@ import {
   versionOptionsOf,
 } from "../_mock/pricing";
 import RunPlanDialog from "./RunPlanDialog";
-import AnalyticsPanel from "./AnalyticsPanel";
 import { useRoleGates } from "../_mock/previewRole";
 import {
   teammateSaveOf,
@@ -306,7 +305,6 @@ const TABS = [
     badge: "improvements",
   },
   { id: "rl", label: "RL access", icon: "solar:key-linear" },
-  { id: "analytics", label: "Analytics", icon: "solar:chart-2-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
 ];
@@ -333,8 +331,6 @@ const tabHintOf = (id, env) =>
     actors:
       "The other people in a conversation, such as a manager or colleague, each with their own goal.",
     rl: "Open sessions from your own trainer: split, API key, the calls and what ran.",
-    analytics:
-      "Trends across this environment's runs — by agent version, scenario source and outcome.",
     history:
       "Every environment and agent version, newest first. Roll back makes a new version from an older one.",
     settings: "How this environment is built and how runs behave inside it.",
@@ -346,7 +342,6 @@ const UNBUILT_HIDDEN_TABS = [
   "runs",
   "improvements",
   "rl",
-  "analytics",
   "history",
 ];
 
@@ -1540,10 +1535,13 @@ export default function EnvironmentWorkspace() {
     ? TABS.filter((t) => !UNBUILT_HIDDEN_TABS.includes(t.id))
     : TABS;
 
+  /* The environment's Analytics tab was removed (3 Dec); the Runs tab
+     already charts pass rate over runs. Old links land on Runs. */
+  const stepId = step === "analytics" ? "runs" : step;
   const panel =
-    PANEL_IDS.includes(step) &&
-    !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(step))
-      ? step
+    PANEL_IDS.includes(stepId) &&
+    !(firstBuildOpen && UNBUILT_HIDDEN_TABS.includes(stepId))
+      ? stepId
       : "overview";
   /* Which horizontal tab is highlighted — `agent` (no tab of its own) keeps
      Overview lit. */
@@ -5042,8 +5040,6 @@ export default function EnvironmentWorkspace() {
                     patch={patch}
                     onGo={go}
                   />
-                ) : panel === "analytics" ? (
-                  <AnalyticsPanel env={worldEnv} envState={envState} />
                 ) : panel === "history" ? (
                   <HistoryPage
                     env={worldEnv}
