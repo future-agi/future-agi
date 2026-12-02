@@ -17,6 +17,7 @@ from django.db.models import Q
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft, HubSkillVersion
 from model_hub.models.skills_hub_r3 import HubSkillIntakePlan, HubSkillMigrationReceipt
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import (
     build_zip,
@@ -497,8 +498,8 @@ def preview_langfuse_export(
                 status=409,
             )
         sources.append(source)
-        # A ZIP per package preserves the upload's aggregate 1000-entry and 20 MiB
-        # ceilings instead of treating a 15-package library as 200 loose files.
+        # A ZIP per package preserves the upload's aggregate entry and uncompressed
+        # ceilings instead of treating a 15-package library as loose files.
         import io
         import zipfile
 
@@ -507,10 +508,11 @@ def preview_langfuse_export(
             for file in item["files"]:
                 raw = file["content"].encode("utf-8")
                 total += len(raw)
-                if total > 20 * 1024 * 1024:
+                if total > limits.MAX_UNZIPPED_BYTES:
                     raise SkillsHubError(
                         "payload_too_large",
-                        "Keep the export within 20 MiB.",
+                        "Keep the export within "
+                        f"{limits.format_bytes(limits.MAX_UNZIPPED_BYTES)}.",
                         status=413,
                     )
                 archive.writestr(file["path"], raw)

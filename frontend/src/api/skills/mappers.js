@@ -37,7 +37,10 @@ export const mapPage = (value, mapper) => ({
   ...(value.stats ? { stats: { total: value.stats.total, inProduction: value.stats.in_production, fetches7d: value.stats.fetches_7d, myDrafts: value.stats.my_drafts } } : {}),
 });
 export const mapDraft = (value) => value ? { baseVersion: value.base_version, files: value.files, note: value.note, revision: value.revision, updatedAt: value.updated_at, source: value.source, recoveryDigest: value.recovery_digest } : null;
-export const mapTemplate = (value) => ({ id: value.id, name: value.name, title: value.title, description: value.description, tags: value.tags || [], files: (value.files || []).map(mapFile) });
+const LIMIT_FIELDS = { max_tags: 'MAX_TAGS', max_files: 'MAX_FILES', max_file_bytes: 'MAX_FILE_BYTES', max_version_bytes: 'MAX_VERSION_BYTES', max_zip_bytes: 'MAX_ZIP_BYTES', max_unzipped_bytes: 'MAX_UNZIPPED_BYTES', max_import_skills: 'MAX_IMPORT_SKILLS', max_loose_files: 'MAX_LOOSE_FILES' };
+// Only the bounds the server reports, keyed like LIMITS; a missing or invalid one keeps its UI default.
+export const mapSkillLimits = (value) => Object.fromEntries(Object.entries(LIMIT_FIELDS).filter(([field]) => Number.isInteger(value?.[field]) && value[field] > 0).map(([field, key]) => [key, value[field]]));
+export const mapTemplate = (value) =>({ id: value.id, name: value.name, title: value.title, description: value.description, tags: value.tags || [], files: (value.files || []).map(mapFile) });
 export const mapCompare = (value) => ({
   from: value.from, to: value.to, summary: value.summary,
   files: (value.files || []).map((file) => ({ path: file.path, status: file.status, fromSha256: file.from_sha256, toSha256: file.to_sha256, ...(file.from_text !== undefined ? { fromText: file.from_text } : {}), ...(file.to_text !== undefined ? { toText: file.to_text } : {}) })),

@@ -35,6 +35,7 @@ from model_hub.services.skills_hub.limits import (
     MAX_LOOSE_FILES,
     MAX_UNZIPPED_BYTES,
     MAX_ZIP_ENTRIES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.packages import (
     _bundles,
@@ -152,7 +153,9 @@ def retained_plan(
     """Persist a bounded trusted parser result. The caller already holds the workspace lock."""
     if len(items) > MAX_IMPORT_SKILLS:
         raise SkillsHubError(
-            "payload_too_large", "Select at most 50 packages.", status=413
+            "payload_too_large",
+            f"Select at most {MAX_IMPORT_SKILLS} packages.",
+            status=413,
         )
     rows = HubSkillIntakePlan.objects.filter(
         organization_id=principal.scope.organization_id,
@@ -173,7 +176,9 @@ def retained_plan(
     )
     if total > MAX_UNZIPPED_BYTES:
         raise SkillsHubError(
-            "payload_too_large", "Keep retained input within 20 MiB.", status=413
+            "payload_too_large",
+            f"Keep retained input within {format_bytes(MAX_UNZIPPED_BYTES)}.",
+            status=413,
         )
     payload = {"schema": 1, "items": items, "upload_digest": upload_digest}
     inventory = {

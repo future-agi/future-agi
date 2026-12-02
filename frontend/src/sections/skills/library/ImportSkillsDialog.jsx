@@ -6,12 +6,13 @@ import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { CustomTabs } from "src/components/tabs/tabs";
 import GitHubImportPanel from "../sources/GitHubImportPanel";
-import { useImportPreview, useImportSkills, useSkill } from "src/api/skills";
+import { useImportPreview, useImportSkills, useSkill, useSkillsLimits } from "src/api/skills";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import ContentSkeleton from "src/components/content-skeleton";
 import { Upload } from "src/components/upload";
 import ChecksList from "src/sections/skills/components/ChecksList";
-import { LIMITS } from "src/sections/skills/constants";
+import { effectiveLimits } from "src/sections/skills/constants";
+import { formatBytes } from "src/sections/skills/utils/format";
 import ImportPreviewTable from "./ImportPreviewTable";
 import ImportFooter from "./ImportFooter";
 import RetainedMigrationPanel from "./RetainedMigrationPanel";
@@ -44,6 +45,7 @@ function ImportSkillsDialogContent({ open, onClose, initialTab, reopenPlanIds })
   const [tab, setTab] = useState(initialTab || "upload");
   const previewMutation = useImportPreview();
   const importMutation = useImportSkills();
+  const limits = effectiveLimits(useSkillsLimits().data);
   const folderInput = useRef(null);
   const [files, setFiles] = useState([]);
   const [releaseSnapshots, setReleaseSnapshots] = useState({});
@@ -115,9 +117,9 @@ function ImportSkillsDialogContent({ open, onClose, initialTab, reopenPlanIds })
       }} /></Box> : <Stack spacing={2} sx={{ minWidth: 0, overflowY: "auto" }}>
         {error && <Alert severity="error">{error}</Alert>}
         {!result && <>
-          <Upload multiple files={files} disabled={busy} showIllustration={false} hidePreview maxSize={LIMITS.MAX_ZIP_BYTES}
-            onDropRejected={() => setError("Some files couldn't be selected. Each ZIP must be 10 MiB or smaller; each text file must be 512 KiB or smaller.")}
-            heading="Drop a ZIP or skill files" description="ZIPs up to 10 MiB, or up to 200 loose text files. Include a SKILL.md in each skill folder."
+          <Upload multiple files={files} disabled={busy} showIllustration={false} hidePreview maxSize={limits.MAX_ZIP_BYTES}
+            onDropRejected={() => setError(`Some files couldn't be selected. Each ZIP must be ${formatBytes(limits.MAX_ZIP_BYTES)} or smaller; each text file must be ${formatBytes(limits.MAX_FILE_BYTES)} or smaller.`)}
+            heading="Drop a ZIP or skill files" description={`ZIPs up to ${formatBytes(limits.MAX_ZIP_BYTES)}, or up to ${limits.MAX_LOOSE_FILES} loose text files. Include a SKILL.md in each skill folder.`}
             onDrop={(accepted) => chooseFiles(accepted)} />
           <Stack direction="row" spacing={1} alignItems="center">
             <Button variant="outlined" size="small" disabled={busy} onClick={() => folderInput.current?.click()}>

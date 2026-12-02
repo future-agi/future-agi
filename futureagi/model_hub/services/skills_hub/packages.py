@@ -61,15 +61,25 @@ def _too_large(message: str) -> SkillsHubError:
     return SkillsHubError("payload_too_large", message, status=413)
 
 
+def _unzipped_message() -> str:
+    return (
+        "Keep the uncompressed import within "
+        f"{limits.format_bytes(limits.MAX_UNZIPPED_BYTES)}."
+    )
+
+
 def build_zip(
     skills: list[dict], *, origin: str, skipped: list[dict] | None = None
 ) -> bytes:
     """Build byte-identical downloads for identical skill and lock metadata."""
     if len(skills) > limits.MAX_DOWNLOAD_SKILLS:
-        raise _too_large("Download at most 50 skills at a time.")
+        raise _too_large(
+            f"Download at most {limits.MAX_DOWNLOAD_SKILLS} skills at a time."
+        )
     entries: dict[str, bytes] = {}
     lock_skills = []
     names: set[str] = set()
+    download_total = 0
     for skill in sorted(skills, key=lambda entry: entry["name"]):
         name = skill["name"]
         if (
@@ -83,8 +93,10 @@ def build_zip(
                 status=400,
             )
         names.add(name)
-        if len(skill["files"]) > limits.MAX_FILES:
-            raise _too_large("Keep each skill within 200 files.")
+        # Stored skills are checked against the STORED_MAX_* bounds, so lowering
+        # a setting does not make skills stored under the defaults undownloadable.
+        if len(skill["files"]) > limits.STORED_MAX_FILES:
+            raise _too_large(f"Keep each skill within {limits.STORED_MAX_FILES} files.")
         if path_directory_collisions([file["path"] for file in skill["files"]]):
             raise SkillsHubError(
                 "import_invalid", "A file path cannot also be a directory.", status=400
@@ -106,8 +118,17 @@ def build_zip(
             paths.add(path.casefold())
             encoded = content.encode("utf-8")
             total += len(encoded)
-            if len(encoded) > limits.MAX_FILE_BYTES or total > limits.MAX_VERSION_BYTES:
+            if (
+                len(encoded) > limits.STORED_MAX_FILE_BYTES
+                or total > limits.STORED_MAX_VERSION_BYTES
+            ):
                 raise _too_large("The skill exceeds the file or total size limit.")
+            download_total += len(encoded)
+            if download_total > limits.MAX_DOWNLOAD_BYTES:
+                raise _too_large(
+                    "Keep each download within "
+                    f"{limits.format_bytes(limits.MAX_DOWNLOAD_BYTES)}."
+                )
             entries[f"{name}/{path}"] = encoded
         lock_skills.append(
             {
@@ -183,13 +204,14 @@ def _zip_files(
         except ZipDirectoryTooLarge as exc:
             raise _too_large(
                 f"Keep ZIP imports within {limits.MAX_ZIP_ENTRIES:,} entries "
-                "and 10 MiB of directory metadata."
+                f"and {limits.format_bytes(limits.MAX_ZIP_BYTES)} of directory "
+                "metadata."
             ) from exc
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             entries = archive.infolist()
             budget["bytes"] += sum(entry.file_size for entry in entries)
             if budget["bytes"] > limits.MAX_UNZIPPED_BYTES:
-                raise _too_large("Keep the uncompressed import within 20 MiB.")
+                raise _too_large(_unzipped_message())
             counts = Counter(
                 entry.orig_filename.rstrip("/").casefold() for entry in entries
             )
@@ -362,10 +384,12 @@ def parse_upload(uploads: list[tuple[str, bytes]]) -> dict:
         else:
             loose.append((filename, raw))
     if len(loose) > limits.MAX_LOOSE_FILES:
-        raise _too_large("Upload at most 200 loose files at a time.")
+        raise _too_large(
+            f"Upload at most {limits.MAX_LOOSE_FILES} loose files at a time."
+        )
     budget["bytes"] += sum(len(raw) for _, raw in loose)
     if budget["bytes"] > limits.MAX_UNZIPPED_BYTES:
-        raise _too_large("Keep the uncompressed import within 20 MiB.")
+        raise _too_large(_unzipped_message())
     counts = Counter(path.casefold() for path, _ in loose)
     loose_files = {}
     rejection_start = len(rejected)
@@ -386,7 +410,9 @@ def parse_upload(uploads: list[tuple[str, bytes]]) -> dict:
         )
     )
     if len(bundles) > limits.MAX_IMPORT_SKILLS:
-        raise _too_large("Import at most 50 skills at a time.")
+        raise _too_large(
+            f"Import at most {limits.MAX_IMPORT_SKILLS} skills at a time."
+        )
     return {"bundles": bundles, "rejected": rejected, "skipped": skipped}
 
 

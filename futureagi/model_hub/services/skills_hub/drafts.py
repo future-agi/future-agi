@@ -20,6 +20,7 @@ from model_hub.services.skills_hub.limits import (
     MAX_PATH,
     MAX_PATH_SEGMENTS,
     MAX_VERSION_BYTES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.types import MISSING, Actor, FileInput, PublishResult
 from model_hub.services.skills_hub.v11.governance import principal_for_actor
@@ -35,7 +36,7 @@ def _validate_payload(files: list[FileInput], note: str) -> None:
     if len(files) > MAX_FILES or len(note) > MAX_NOTE:
         raise SkillsHubError(
             "payload_too_large",
-            "Use at most 200 files and a note of 2000 characters.",
+            f"Use at most {MAX_FILES} files and a note of {MAX_NOTE} characters.",
             status=413,
         )
     if path_directory_collisions([file["path"] for file in files]):
@@ -101,7 +102,8 @@ def _validate_payload(files: list[FileInput], note: str) -> None:
         if size > MAX_FILE_BYTES or total > MAX_VERSION_BYTES:
             raise SkillsHubError(
                 "payload_too_large",
-                "Use files up to 512 KiB and a draft up to 2 MiB.",
+                f"Use files up to {format_bytes(MAX_FILE_BYTES)} and a draft up to "
+                f"{format_bytes(MAX_VERSION_BYTES)}.",
                 status=413,
             )
 

@@ -13,6 +13,7 @@ vi.mock("src/api/skills", () => ({
   useSkillFile: (...args) => api.file(...args),
   useSaveSkillDraft: () => ({ mutateAsync: api.save }),
   useDiscardSkillDraft: () => ({ mutateAsync: api.discard }),
+  useSkillsLimits: () => ({ data: undefined }),
   getSkillErrorCode: (error) => error.code,
 }));
 vi.mock("../utils/access", () => ({ useSkillsAccess: () => api.access }));

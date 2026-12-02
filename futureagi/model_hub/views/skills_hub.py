@@ -299,6 +299,13 @@ class SkillTemplatesView(SkillsView):
         )
 
 
+class SkillLimitsView(SkillsView):
+    @contract(s.Limits)
+    def get(self, request):
+        # The module holds the bounds loaded from the SKILLS_MAX_* settings.
+        return self.output(request, s.Limits, limits)
+
+
 class SkillChecksView(SkillsView):
     @contract(s.ChecksResult, body=s.ChecksRequest)
     def post(self, request):
@@ -419,7 +426,9 @@ class SkillDownloadView(SkillsView):
             )
         if len(names) > limits.MAX_DOWNLOAD_SKILLS:
             raise SkillsHubError(
-                "payload_too_large", "Download up to 50 skills at a time.", status=413
+                "payload_too_large",
+                f"Download up to {limits.MAX_DOWNLOAD_SKILLS} skills at a time.",
+                status=413,
             )
         bundles, skipped, fetched = [], [], []
         for name in names:

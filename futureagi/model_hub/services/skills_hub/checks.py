@@ -23,6 +23,7 @@ from model_hub.services.skills_hub.limits import (
     MAX_PATH_SEGMENTS,
     MAX_VERSION_BYTES,
     NAME_RE,
+    format_bytes,
 )
 from model_hub.services.skills_hub.types import FileInput
 
@@ -444,7 +445,11 @@ def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> d
     total_bytes = total_tokens = 0
     if len(files) > MAX_FILES:
         items.append(
-            _item("too_many_files", "error", "Keep each skill to 200 files or fewer.")
+            _item(
+                "too_many_files",
+                "error",
+                f"Keep each skill to {MAX_FILES} files or fewer.",
+            )
         )
     collisions = path_directory_collisions([file["path"] for file in files])
     for file in files:
@@ -496,7 +501,7 @@ def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> d
                 _item(
                     "file_too_large",
                     "error",
-                    "Keep each file to 512 KiB or fewer of UTF-8 text.",
+                    f"Keep each file to {format_bytes(MAX_FILE_BYTES)} or fewer of UTF-8 text.",
                     path=path,
                 )
             )
@@ -534,7 +539,7 @@ def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> d
             _item(
                 "bundle_too_large",
                 "error",
-                "Keep the skill's total UTF-8 content to 2 MiB or fewer.",
+                f"Keep the skill's total UTF-8 content to {format_bytes(MAX_VERSION_BYTES)} or fewer.",
             )
         )
     frontmatter = None
