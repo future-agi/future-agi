@@ -7,8 +7,10 @@ and relays each episode call to it with the sandbox's own bearer token.
 * **What may be played.** An environment of the caller's organization with an active lock
   that is either published as sealed releases or built from the user's agent with a sealed
   bundle (``rl_built``). The sandbox serves exactly the locked pair, never the environment's
-  current default, and ``served_name`` is the ORS env_name. With several playable active locks
-  of that name, the latest one serves; a release's name wins over an authored environment's.
+  current default, and ``served_name`` is the ORS env_name. A built name two environments
+  share is refused 409 ``environment_ambiguous``, as path B refuses it, and never resolved to
+  either; within one environment the latest playable lock serves. A release's name wins over
+  an authored environment's.
 * **The test split is held out.** A trainer may list and open train tasks only; a request
   that names or resolves to a test task is refused, so it can never be trained on while
   scores on it still look credible.
@@ -29,7 +31,7 @@ import secrets
 import time
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
@@ -159,25 +161,28 @@ class Playable:
     roster: Mapping[str, str]
     environment_release: Any
     suite_release: Any
-    # The authoring archive a built lock serves from (``rl_built``); None for a lock of releases.
-    pair: Mapping[str, Any] | None = None
+    # The scenarios a sandbox of a built lock said it cannot serve, with why; empty until a
+    # first sandbox has served it (``rl_built``).
+    unserved: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def of(cls, lock: HarnessLockedVersion) -> Playable:
-        releases = served_releases(lock)
         return cls(
             lock,
             locked_version_splits(lock.id).splits,
-            *releases,
-            pair=None if releases[0] is not None else rl_built.built_pair(lock),
+            *served_releases(lock),
+            unserved=rl_built.unserved(lock) if rl_built.is_built(lock) else {},
         )
 
     @property
+    def built(self) -> bool:
+        """Whether a sandbox serves it from the authoring archive of an environment built
+        from the user's agent, rather than from sealed releases."""
+        return rl_built.is_built(self.lock)
+
+    @property
     def servable(self) -> bool:
-        return self.pair is not None or None not in (
-            self.environment_release,
-            self.suite_release,
-        )
+        return self.built or None not in (self.environment_release, self.suite_release)
 
     @property
     def name(self) -> str:
@@ -186,7 +191,9 @@ class Playable:
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
         return sorted(
-            key for key, split in self.roster.items() if split == TaskSplit.TRAIN
+            key
+            for key, split in self.roster.items()
+            if split == TaskSplit.TRAIN and key not in self.unserved
         )
 
 
@@ -237,8 +244,15 @@ def _built_locks(request):
     )
 
 
+def _listed(lock: HarnessLockedVersion) -> bool:
+    """Whether a built lock is offered: playable, or only unreadable for now."""
+    why = rl_built.refusal(lock)
+    return why is None or why.retryable
+
+
 def list_environments(request) -> list[str]:
-    """The ORS names of every environment the caller may train on."""
+    """The ORS names of every environment the caller may train on. A built name two
+    environments share is listed once and refused when used (``environment_ambiguous``)."""
     return sorted(
         {
             *_named_releases(request)
@@ -246,19 +260,27 @@ def list_environments(request) -> list[str]:
                 digest__in=_published_locks(request).values("environment_version__hash")
             )
             .values_list("name", flat=True),
-            *(
-                served_name(lock)
-                for lock in _built_locks(request)
-                if rl_built.refusal(lock) is None
-            ),
+            *(served_name(lock) for lock in _built_locks(request) if _listed(lock)),
         }
+    )
+
+
+def environment_ambiguous(env_name: str) -> HostedHarnessError:
+    return _refuse(
+        "environment_ambiguous",
+        f"More than one environment is named {env_name!r}; rename one so the name"
+        " picks a single environment.",
+        409,
     )
 
 
 def _built_playable(request, env_name: str) -> Playable | None:
     """The latest playable lock of the built environment named ``env_name``. None when no
-    lock bears the name; when some do and none can be played, the refusal of the latest."""
+    lock bears the name; when some do and none can be played, the refusal of the latest.
+    Two environments bearing it are refused, never told apart by which lock is newer."""
     named = [lock for lock in _built_locks(request) if served_name(lock) == env_name]
+    if len({lock.environment_id for lock in named}) > 1:
+        raise environment_ambiguous(env_name)
     refused = None
     for lock in named:
         why = rl_built.refusal(lock)
@@ -307,6 +329,15 @@ def require_train_split(split: object) -> None:
         raise _refuse("invalid_split", "Invalid split", 400)
 
 
+def require_train_task(roster: Mapping[str, str], task_spec: object) -> None:
+    """A handle in the lock's train split; a test handle is refused as its split is."""
+    split = roster.get(str(task_spec))
+    if split == TaskSplit.TEST:
+        require_train_split(split)
+    if split != TaskSplit.TRAIN:
+        raise _refuse("unknown_task", "Unknown task.", 400)
+
+
 def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, object]:
     """Refuse a `/create` that names another environment or reaches a test task, by
     either form. Fails closed: a handle not in the train roster never reaches the sandbox.
@@ -318,11 +349,13 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
         )
     task_spec = body.get("task_spec")
     if task_spec is not None:
-        split = playable.roster.get(str(task_spec))
-        if split == TaskSplit.TEST:
-            require_train_split(split)
-        if split != TaskSplit.TRAIN:
-            raise _refuse("unknown_task", "Unknown task.", 400)
+        require_train_task(playable.roster, task_spec)
+        if (why := playable.unserved.get(str(task_spec))) is not None:
+            raise _refuse(
+                "task_unservable",
+                f"The task {task_spec!r} cannot be served by this environment's sandbox: {why}",
+                409,
+            )
     if task_spec is None or body.get("split") is not None:
         require_train_split(body.get("split"))
     vetted = {
@@ -330,9 +363,10 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
         for field in ("env_name", "task_spec", "split", "index")
         if field in body
     }
-    if playable.pair is not None and task_spec is None and "index" in vetted:
+    if playable.built and task_spec is None and "index" in vetted:
         # A built sandbox leaves out scenarios it cannot run, so its index counts fewer tasks
-        # than the lock's train list a trainer indexes. Pass the handle, which means one task.
+        # than the lock's train list until a first sandbox has told which. Pass the handle,
+        # which means one task.
         train, index = playable.train_tasks(), vetted.pop("index")
         if type(index) is not int or not 0 <= index < len(train):
             raise _refuse("invalid_index", "Invalid index", 400)
@@ -614,10 +648,12 @@ def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
     """What the sandbox unpacks to serve a lock, each as (part, directory under BUNDLE_ROOT,
     tar.gz). A built lock's authoring tree is BUNDLE_ROOT itself, and its source archive is
     rooted at `source/`."""
-    if playable.pair is not None:
+    if playable.built:
         return [
             (part, "", body) for part, body in rl_built.staged_archives(playable.lock)
         ]
+    if not playable.servable:
+        raise rl_built.not_built()
     return [(part, part, body) for part, body in _release_archives(playable.lock)]
 
 
@@ -703,6 +739,8 @@ def _boot(session_id) -> None:
     playable = Playable.of(lock)
     name = playable.name
     staged = _staged_archives(playable)
+    # Resolved before a sandbox exists, so a secret that cannot be read starts none.
+    secrets = rl_built.serve_secrets(lock) if playable.built else {}
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
@@ -795,7 +833,7 @@ def _boot(session_id) -> None:
     )
     _wait_until_up(preview)
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
-    built = playable.pair is not None
+    built = playable.built
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
@@ -803,6 +841,7 @@ def _boot(session_id) -> None:
             "bundle_root": BUNDLE_ROOT,
             "roster": dict(playable.roster),
             **({"lanes": BUILT_LANES} if built else {}),
+            **({"secrets": secrets} if secrets else {}),
         },
         headers=headers,
         # A built environment starts its world first: its database, and the agent's own build.
@@ -814,13 +853,19 @@ def _boot(session_id) -> None:
             "rl serve refused session=%s status=%s detail=%s",
             session.id,
             served.status_code,
-            served.text[:300],
+            # A refusal may quote the request, and the request carried secret values.
+            "withheld" if secrets else served.text[:300],
         )
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
-    if built and (unserved := served.json().get("unserved")):
-        logger.info("rl built scenarios not served session=%s %s", session.id, unserved)
+    if built:
+        unserved = served.json().get("unserved") or {}
+        rl_built.remember_unserved(lock, unserved)
+        if unserved:
+            logger.info(
+                "rl built scenarios not served session=%s %s", session.id, unserved
+            )
     opened = requests.post(
         target_url(preview.url, "create_session", ""),
         headers=headers,

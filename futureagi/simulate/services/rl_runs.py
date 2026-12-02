@@ -34,6 +34,7 @@ from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
+from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import HostedHarnessError
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
@@ -128,12 +129,7 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
             404,
         )
     if len({lock.environment_id for lock in named}) > 1:
-        raise _refuse(
-            "environment_ambiguous",
-            f"More than one environment is named {env_name!r}; rename one so the name"
-            " picks a single environment.",
-            409,
-        )
+        raise rl_sessions.environment_ambiguous(env_name)
     return named[0]
 
 
@@ -157,9 +153,9 @@ def start_run(
     lock = _authored_lock(
         request, body.get("env_name") or request.headers.get("X-Deployment")
     )
-    playable = rl_sessions.Playable.of(lock)
+    roster = locked_version_splits(lock.id).splits
     for task in task_specs or ():
-        rl_sessions.check_create({"task_spec": task}, playable)
+        rl_sessions.require_train_task(roster, task)
     environment = lock.environment
     _require_eligible(environment)
     secret = HostedHarnessSecret.no_workspace_objects.create(

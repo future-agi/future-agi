@@ -1,6 +1,7 @@
 """An outside trainer's stock ORS client, through Platform's front door, to a faked sandbox."""
 
 import json
+import tarfile
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 import requests
 from django.utils import timezone
+from minio.error import S3Error
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, OrgApiKey, User
@@ -84,8 +86,10 @@ class FakeSandbox:
 
     URL = "https://8788-sbx.example"
 
-    def __init__(self, token):
+    def __init__(self, token, unserved=None, serve_refusal=None):
         self.token = token
+        self.unserved = unserved or {}
+        self.serve_refusal = serve_refusal
         self.served = None
         self.created = None
         self.sessions = {}
@@ -104,13 +108,16 @@ class FakeSandbox:
         if path == "rl/serve":
             request = json.loads(body)
             self.served = request
+            if self.serve_refusal is not None:
+                # As a validation error quotes the request it refused.
+                return _Response(422, {"detail": self.serve_refusal(request)})
             return _Response(
                 200,
                 {
                     "environment": request["environment"],
                     "tasks": 20,
                     "lanes": request.get("lanes", 1),
-                    "unserved": {},
+                    "unserved": self.unserved,
                 },
             )
         if path == "create_session":
@@ -122,6 +129,8 @@ class FakeSandbox:
         sid = headers.get("X-Session-ID")
         if sid not in self.sessions:
             return _Response(404, {"detail": f"unknown session {sid}"})
+        if path == "ping":
+            return _Response(200, {"status": "ok"})
         env = self.served["environment"]
         if path == "create":
             self.created = json.loads(body)
@@ -175,6 +184,8 @@ class FakeProvider:
         self.server = None
         self.deleted = []
         self.fail_delete = False
+        self.unserved = {}
+        self.serve_refusal = None
         self.launch_env = None
         self.uploads = {}
         self.commands = []
@@ -189,7 +200,11 @@ class FakeProvider:
 
         def execute_session_command(name, request):
             provider.launch_env = dict(request.env)
-            provider.server = FakeSandbox(request.env["ALK_SANDBOX_TOKEN"])
+            provider.server = FakeSandbox(
+                request.env["ALK_SANDBOX_TOKEN"],
+                provider.unserved,
+                provider.serve_refusal,
+            )
 
         sandbox.fs = SimpleNamespace(
             upload_file=lambda body, path: self.uploads.__setitem__(path, body)
@@ -916,17 +931,14 @@ class TestBuiltEnvironments:
     AUTHORING, SOURCE = b"authoring archive", b"source archive"
 
     @pytest.fixture
-    def built(self, lock, monkeypatch):
+    def built(self, lock, monkeypatch, storage):
         from django.core.cache import cache
 
         from simulate.services import hosted_harness_gateway, rl_built
 
         cache.clear()
-        monkeypatch.setattr(
-            rl_built.archives,
-            "get_archive",
-            {"pairs/built": self.AUTHORING}.__getitem__,
-        )
+        # The pair's archive is stored, as a build keeps it.
+        storage.objects["pairs/built"] = self.AUTHORING
         self.manifest = {"runtime": {"kind": "process"}}
         monkeypatch.setattr(
             rl_built.archives,
@@ -940,6 +952,11 @@ class TestBuiltEnvironments:
             "acquire_source_archive",
             lambda *args, **kwargs: (self.SOURCE, ""),
         )
+        # An agent of a built environment with no secret configured; a test of secrets sets one.
+        job = lock.environment
+        agent = {**(job.payload.get("agent") or {}), "secret_refs": {}}
+        job.payload = {**job.payload, "agent": agent}
+        job.save(update_fields=["payload", "updated_at"])
         return self.keep(authored(lock, ENV))
 
     @staticmethod
@@ -1057,12 +1074,26 @@ class TestBuiltEnvironments:
 
     @pytest.mark.parametrize(
         "case",
-        ["unsealed", "no_kept_pair", "archive_unreadable"],
+        [
+            "unsealed",
+            "no_kept_pair",
+            "archive_evicted",
+            "kept_for_another_agent",
+            "bundle_object_missing",
+            "bundle_not_a_tarball",
+            "manifest_without_runtime",
+        ],
     )
     def test_a_lock_without_a_sealed_bundle_is_refused(
-        self, trainer, built, provider, monkeypatch, case
+        self, trainer, built, provider, monkeypatch, storage, case
     ):
         from simulate.services import rl_built
+
+        def stream_raises(exc):
+            def stream(*args):
+                raise exc
+
+            monkeypatch.setattr(rl_built.archives, "stream_members", stream)
 
         if case == "unsealed":
             self.keep(built, sealed=False)
@@ -1070,16 +1101,52 @@ class TestBuiltEnvironments:
             job = built.environment
             job.payload = {**job.payload, "metadata": {}}
             job.save(update_fields=["payload", "updated_at"])
+        elif case == "archive_evicted":
+            storage.objects.pop("pairs/built")
+        elif case == "kept_for_another_agent":
+            # The environment's agent is not the one the kept bundle was sealed for.
+            self.keep(built, agent_version_id=str(uuid.uuid4()))
+        elif case == "bundle_object_missing":
+            stream_raises(S3Error(None, "NoSuchKey", "gone", "k", "request", "host"))
+        elif case == "bundle_not_a_tarball":
+            stream_raises(tarfile.ReadError("not a gzip file"))
         else:
-            monkeypatch.setattr(
-                rl_built.archives,
-                "stream_members",
-                lambda *args: (_ for _ in ()).throw(RuntimeError("gone")),
-            )
+            self.manifest.clear()
         assert trainer.get(f"{BASE}/list_environments").json() == []
         response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
         assert response.status_code == 409
         assert response.json()["error"] == "environment_not_built"
+
+    @pytest.mark.parametrize(
+        "outage",
+        [
+            S3Error(None, "SlowDown", "slow down", "k", "request", "host"),
+            ConnectionError("storage refused the connection"),
+        ],
+    )
+    @pytest.mark.parametrize("where", ["bundle_manifest", "pair_stat"])
+    def test_a_storage_outage_is_retryable_and_the_environment_stays_listed(
+        self, trainer, built, provider, monkeypatch, outage, where
+    ):
+        from simulate.services import rl_built
+
+        def down(*args):
+            raise outage
+
+        name = "stream_members" if where == "bundle_manifest" else "archive_exists"
+        working = getattr(rl_built.archives, name)
+        monkeypatch.setattr(rl_built.archives, name, down)
+        assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 503
+        assert response.json()["error"] == "environment_unavailable"
+        assert response.json()["retryable"] is True
+        # The outage is not remembered against the bundle: it plays once storage answers.
+        monkeypatch.setattr(rl_built.archives, name, working)
+        assert (
+            trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV).status_code
+            == 200
+        )
 
     def test_a_compose_bundle_is_refused(self, trainer, built, provider):
         self.manifest["runtime"]["kind"] = "compose"
@@ -1093,6 +1160,282 @@ class TestBuiltEnvironments:
         assert other.get(f"{BASE}/list_environments").json() == []
         response = other.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
         assert response.status_code == 404
+
+    def test_another_workspaces_key_cannot_play_it(self, built, user, workspace):
+        other = Workspace.objects.create(
+            name="Second Workspace",
+            organization=workspace.organization,
+            is_active=True,
+            created_by=user,
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=other,
+            defaults={
+                "role": "Workspace Owner",
+                "level": Level.OWNER,
+                "is_active": True,
+                "organization_membership": OrganizationMembership.no_workspace_objects.get(
+                    user=user, organization=workspace.organization
+                ),
+            },
+        )
+        neighbour = trainer_client(user, other, "rl_trainer")
+        assert neighbour.get(f"{BASE}/list_environments").json() == []
+        response = neighbour.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 404
+
+    def _twin(self, user, workspace, storage, name):
+        """A second environment of the caller's, built and locked, bearing ``name``."""
+        twin = _environment(user, workspace, storage, key="twin")
+        _suite(twin, _scenarios(20))
+        lock_version(
+            twin,
+            environment_version_id=twin.environment_version_id,
+            suite_version_id=twin.suite_version_id,
+            user=user,
+        )
+        return self.keep(
+            authored(
+                HarnessLockedVersion.no_workspace_objects.get(environment=twin), name
+            )
+        )
+
+    @pytest.mark.parametrize("twin_playable", [True, False])
+    def test_a_name_two_built_environments_share_is_refused_never_resolved_to_either(
+        self, trainer, built, provider, user, workspace, storage, twin_playable
+    ):
+        built = authored(built, "support")
+        twin = self._twin(user, workspace, storage, "support")
+        if not twin_playable:
+            # Its newest lock cannot be played, and the older environment's must not stand in.
+            job = twin.environment
+            job.payload = {**job.payload, "metadata": {}}
+            job.save(update_fields=["payload", "updated_at"])
+        headers = {"HTTP_X_DEPLOYMENT": "support"}
+        listed = trainer.get(f"{BASE}/list_environments").json()
+        refused = [
+            trainer.post(f"{BASE}/create_session", **headers, **STREAM),
+            trainer.post(f"{BASE}/tasks", {"split": "train"}, format="json", **headers),
+            trainer.get(f"{BASE}/splits", **headers),
+        ]
+        # Listed once, and refused when used: the trainer is told to rename, not misrouted.
+        assert listed == ["support"]
+        for response in refused:
+            assert (response.status_code, response.json()["error"]) == (
+                409,
+                "environment_ambiguous",
+            )
+        assert not RlSession.no_workspace_objects.exists()
+        twin.environment.name = "support (copy)"
+        twin.environment.save(update_fields=["name", "updated_at"])
+        sid = _open(trainer, "support")
+        assert RlSession.no_workspace_objects.get(id=sid).locked_version_id == built.id
+
+    def test_a_pair_that_left_the_kept_pairs_is_served_from_the_cached_bundle(
+        self, trainer, built, provider, monkeypatch, storage
+    ):
+        from simulate.services.harness_versioning import archives, versions
+
+        for version in (built.environment_version, built.suite_version):
+            storage.objects.setdefault(
+                version.archive_object_key,
+                archives.pack_archive({"scenarios.json": b"[]"}),
+            )
+        job = built.environment
+        job.payload = {**job.payload, "metadata": {}}
+        job.save(update_fields=["payload", "updated_at"])
+        monkeypatch.setattr(
+            versions,
+            "_cached_sealed",
+            lambda *args: ({"environment-bundle/manifest.json": b"{}"}, "bundles/k"),
+        )
+        assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        served = provider.uploads["/work/rl-authoring.tar.gz"]
+        assert served != self.AUTHORING
+        assert (
+            archives.read_archive(served)["environment-bundle/manifest.json"] == b"{}"
+        )
+
+    def test_a_pair_evicted_between_open_and_boot_fails_the_session_as_not_built(
+        self, trainer, built, provider
+    ):
+        sid = _open(trainer)
+        job = built.environment
+        job.payload = {**job.payload, "metadata": {}}
+        job.save(update_fields=["payload", "updated_at"])
+        _create(trainer, sid, {"split": "train", "index": 0})
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.state == RlSession.State.FAILED
+        assert session.failure["code"] == "environment_not_built"
+        later = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
+        assert (later.status_code, later.json()["error"]) == (
+            410,
+            "environment_not_built",
+        )
+        assert provider.sandboxes == {}  # nothing was started for it
+
+    def test_tasks_a_sandbox_cannot_serve_are_not_offered_once_it_has_said_so(
+        self, trainer, built, provider
+    ):
+        train = rl_sessions.Playable.of(built).train_tasks()
+        unserved = train[0]
+        reason = "its reference solution plays a tool no lane runs"
+        provider.unserved = {unserved: reason}
+        sid = _open(trainer)
+        # Until a sandbox has served the lock nothing is known to be unserved.
+        assert (
+            _call(trainer, "post", "/tasks", sid, {"split": "train"}).json()["tasks"]
+            == train
+        )
+        assert _create(trainer, sid, {"task_spec": train[1]}).status_code == 200
+        offered = _call(trainer, "post", "/tasks", sid, {"split": "train"}).json()
+        assert offered["tasks"] == train[1:]
+        # The next session, and a call that names the environment, see it too.
+        later = trainer.post(
+            f"{BASE}/tasks", {"split": "train"}, format="json", HTTP_X_DEPLOYMENT=ENV
+        )
+        assert later.json()["tasks"] == train[1:]
+        second = _open(trainer)
+        refused = _call(trainer, "post", "/create", second, {"task_spec": unserved})
+        assert (refused.status_code, refused.json()["error"]) == (
+            409,
+            "task_unservable",
+        )
+        assert reason in refused.json()["message"]
+        # An index counts the tasks that are offered.
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+        assert provider.server.created == {"task_spec": train[1]}
+
+    def test_the_answer_is_remembered_for_the_bundle_that_gave_it(
+        self, trainer, built, provider, monkeypatch
+    ):
+        from simulate.services import rl_built
+
+        train = rl_sessions.Playable.of(built).train_tasks()
+        provider.unserved = {train[0]: "no lane runs its tool"}
+        _create(trainer, _open(trainer), {"task_spec": train[1]})
+        assert rl_sessions.Playable.of(built).train_tasks() == train[1:]
+        # The agent runs another sealed bundle for the same lock: that answer is not its own.
+        monkeypatch.setattr(
+            rl_built,
+            "_agent_runtime",
+            lambda job: SimpleNamespace(),
+        )
+        monkeypatch.setattr(
+            rl_built.assembly, "bundle_key", lambda *args: "another-bundle"
+        )
+        assert rl_sessions.Playable.of(built).train_tasks() == train
+
+    VALUE = "sk-agent-SENTINEL-91c2"
+
+    @pytest.fixture
+    def with_secret(self, built):
+        """The environment's agent configured with a stored model key."""
+        from simulate.models import HostedHarnessSecret
+
+        HostedHarnessSecret.no_workspace_objects.create(
+            organization=built.environment.organization,
+            name="agent-model-key",
+            encrypted_value=self.VALUE,
+        )
+        job = built.environment
+        job.payload = {
+            **job.payload,
+            "agent": {
+                "connector": "auto",
+                "config": {},
+                "secret_refs": {
+                    "MODEL_API_KEY": {
+                        "manager": "platform-vault",
+                        "key": "agent-model-key",
+                        "purpose": "target_provider",
+                    }
+                },
+            },
+        }
+        job.save(update_fields=["payload", "updated_at"])
+        return job
+
+    def test_the_agents_secrets_ride_the_serve_as_a_hosted_run_resolves_them(
+        self, trainer, with_secret, provider
+    ):
+        from simulate.services.hosted_harness_gateway import PlatformSecretResolver
+
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        hosted = PlatformSecretResolver().resolve(with_secret)
+        assert hosted == {"MODEL_API_KEY": self.VALUE}
+        assert provider.server.served["secrets"] == {
+            "MODEL_API_KEY": {"purpose": "target_provider", "value": self.VALUE}
+        }
+
+    def test_a_serve_refusal_that_quotes_the_request_is_not_logged_with_its_secrets(
+        self, trainer, with_secret, provider, caplog
+    ):
+        provider.serve_refusal = lambda request: request
+        with caplog.at_level("DEBUG"):
+            sid = _open(trainer)
+            _create(trainer, sid, {"split": "train", "index": 0})
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.failure["code"] == "sandbox_serve_failed"
+        assert "secrets" in provider.server.served
+        assert self.VALUE not in caplog.text
+
+    def test_an_agent_without_secrets_sends_the_field_to_no_one(
+        self, trainer, built, provider
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        assert "secrets" not in provider.server.served
+
+
+class TestPing:
+    """The stock client pings every ten seconds; the sandbox expires an idle session too, and a
+    ping is the activity that keeps it."""
+
+    def test_a_ping_reaches_the_sandbox_once_it_serves(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        assert _call(trainer, "post", "/ping", sid).json() == {"status": "ok"}
+        assert provider.server.paths[-1] == "ping"
+
+    def test_a_ping_before_the_sandbox_serves_starts_none(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        assert _call(trainer, "post", "/ping", sid).json() == {"status": "ok"}
+        assert provider.server is None
+
+    def test_a_ping_the_sandbox_refuses_is_relayed_as_it_came(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        provider.server.sessions.clear()  # the sandbox no longer knows the session
+        response = _call(trainer, "post", "/ping", sid)
+        assert response.status_code == 404
+
+    def test_a_ping_to_a_lost_sandbox_ends_the_session(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+
+        def down(method, url, **kw):
+            raise requests.ConnectionError("connection refused")
+
+        monkeypatch.setattr(rl_sessions.requests, "request", down)
+        provider.sandboxes.clear()
+        lost = _call(trainer, "post", "/ping", sid)
+        assert (lost.status_code, lost.json()["error"]) == (410, "sandbox_lost")
+        assert (
+            RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.FAILED
+        )
 
 
 class TestRelayBounds:

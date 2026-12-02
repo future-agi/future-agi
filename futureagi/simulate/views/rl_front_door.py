@@ -128,9 +128,19 @@ class CreateSessionView(_OrsView):
 
 
 class PingView(_OrsView):
+    """The stock client's keepalive. Platform's own deadline moves with any live call; the
+    sandbox's moves only when it is pinged, as it expires an idle session too, so a ping
+    reaches it once it serves."""
+
     def post(self, request):
-        rl_sessions.live_session(request, _sid(request))
-        return JsonResponse({"status": "ok"})
+        session = rl_sessions.live_session(request, _sid(request))
+        if session.state != RlSession.State.READY:
+            # No sandbox yet, so nothing there to keep alive.
+            return JsonResponse({"status": "ok"})
+        status, content, content_type = rl_sessions.relay_buffered(
+            session, "POST", "ping", b""
+        )
+        return HttpResponse(content, status=status, content_type=content_type)
 
 
 class CreateView(_OrsView):
