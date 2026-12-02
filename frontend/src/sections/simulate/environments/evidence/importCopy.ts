@@ -153,10 +153,6 @@ export const SETTINGS_COPY = {
   tags: "Tags",
   tagsPlaceholder: "from-production, refunds",
   tagsHelp: "Comma-separated",
-  production: "From production — these become regression tests",
-  notProduction: "Not tagged as production — these become tests",
-  tagProduction: (name: string) => `Tag ${name} as production`,
-  tagFailed: "Couldn't tag the dataset. Try again in a moment.",
   create: (drafts: number, goal: GoalOption | null) =>
     goal
       ? `Create ${count(drafts)} ${plural(drafts, "draft")} · ${goal.label.toLowerCase()}`
@@ -199,7 +195,6 @@ export const DATASET_COPY = {
   searchDatasets: "Search datasets",
   datasetLine: (rows: number, tag: string) =>
     `${count(rows)} ${plural(rows, "row")} · ${tag}`,
-  production: "Production",
   // Dataset.source as a word.
   sourceTags: {
     build: "Created",

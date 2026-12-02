@@ -1,9 +1,4 @@
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -157,19 +152,5 @@ export function useUploadDatasetFile() {
       return (data as LocalFileDatasetCreateStartedResponseApi | undefined)
         ?.result;
     },
-  });
-}
-
-// A dataset's production tag decides whether its rows become regression tests.
-export function useTagDatasetProduction(datasetId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    meta: { errorHandled: true },
-    mutationFn: () =>
-      axios.put(endpoints.develop.updateDataset(datasetId), {
-        is_production: true,
-      }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: [EVIDENCE_DATASETS_KEY] }),
   });
 }

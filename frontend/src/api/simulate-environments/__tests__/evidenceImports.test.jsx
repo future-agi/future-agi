@@ -474,7 +474,7 @@ describe("evidence request bodies match the published contract", () => {
     });
   });
 
-  it("accepts a dataset create body: column roles, select-all and draft settings, never production", async () => {
+  it("accepts a dataset create body: column roles, select-all, draft settings and production", async () => {
     axios.post.mockResolvedValue({ data: bundle() });
     const { result: create } = renderHook(() => useCreateEvidenceImport(), {
       wrapper,
@@ -489,6 +489,7 @@ describe("evidence request bodies match the published contract", () => {
           ids: [CASE],
           selectedAllRows,
           roles: { [SUITE]: "request", [CASE]: "expected" },
+          production: selectedAllRows,
           startingData: "synthetic",
           suite: "Refund regressions",
           tags: ["refunds"],
@@ -503,10 +504,12 @@ describe("evidence request bodies match the published contract", () => {
       ids: [CASE],
       selected_all_rows: false,
       columns: { roles: { [SUITE]: "request", [CASE]: "expected" } },
+      production: false,
       starting_data: "synthetic",
       suite: "Refund regressions",
       tags: ["refunds"],
     });
+    expect(axios.post.mock.calls[1][1].production).toBe(true);
     axios.post.mock.calls.forEach(([url, data]) => {
       expect(
         validateContractedRequestConfig({ url, method: "post", data }).ok,

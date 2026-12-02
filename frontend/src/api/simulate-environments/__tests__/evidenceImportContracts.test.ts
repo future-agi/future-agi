@@ -5,8 +5,6 @@ import type { ZodTypeAny } from "zod";
 import {
   ModelHubDevelopsCreateDatasetFromLocalFileCreateResponse,
   ModelHubDevelopsDatasetCreationProgressReadResponse,
-  ModelHubDevelopsEditDatasetBehaviorUpdateBody,
-  ModelHubDevelopsEditDatasetBehaviorUpdateResponse,
   ModelHubDevelopsGetDatasetTableListResponse,
   ModelHubDevelopsGetDatasetsListResponse,
   SimulateApiHarnessEnvironmentsEvidenceImportResponse,
@@ -337,14 +335,13 @@ const listed = [
 ];
 
 describe("the dataset panel's reads match the contract", () => {
-  it("get-datasets: a dataset card's name, rows, source, tag and update", () => {
+  it("get-datasets: a dataset card's name, rows, source and update", () => {
     const page = parse(ModelHubDevelopsGetDatasetsListResponse, datasetsPage);
     const [one] = page.result.datasets;
     expect(one).toMatchObject({
       name: "Support evals",
       number_of_datapoints: 12,
       source: "build",
-      is_production: false,
     });
     expect(one.updated_at).toBeTruthy();
   });
@@ -361,16 +358,6 @@ describe("the dataset panel's reads match the contract", () => {
       dataset_name: "Support evals",
       total_rows: 12,
       has_more: false,
-    });
-  });
-
-  it("the production tag: the body Draft settings sends, and its reply", () => {
-    parse(ModelHubDevelopsEditDatasetBehaviorUpdateBody, {
-      is_production: true,
-    });
-    parse(ModelHubDevelopsEditDatasetBehaviorUpdateResponse, {
-      status: true,
-      result: "Dataset behavior updated successfully",
     });
   });
 });

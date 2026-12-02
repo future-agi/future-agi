@@ -5,12 +5,7 @@ import { render } from "src/utils/test-utils";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
-  endpoints: {
-    develop: { updateDataset: (id: string) => `/datasets/${id}/edit/` },
-  },
-}));
-vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Owner" }),
+  endpoints: {},
 }));
 
 const { default: axios } = await import("src/utils/axios");
@@ -58,7 +53,7 @@ const observe = (count: number, extra = {}) => {
   return { onCreated, onBack };
 };
 
-const dataset = (count: number, isProduction = false) => {
+const dataset = (count: number) => {
   const onCreated = vi.fn();
   wrap(
     <DraftSettings
@@ -68,7 +63,6 @@ const dataset = (count: number, isProduction = false) => {
         count,
         datasetId: "d1",
         datasetName: "Support transcripts",
-        isProduction,
         rowIds: [],
         selectedAllRows: true,
         roles: { c1: "request", c2: "expected" },
@@ -120,7 +114,6 @@ describe("DraftSettings", () => {
           count: 2,
           datasetId: "d1",
           datasetName: "Support transcripts",
-          isProduction: false,
           rowIds: ["row-id-one", "row-id-two"],
           selectedAllRows: false,
           roles: { c1: "request" },
@@ -233,7 +226,7 @@ describe("DraftSettings", () => {
     expect(body).not.toHaveProperty("ids");
   });
 
-  it("sends a dataset's roles and select-all, with no goal and no production", async () => {
+  it("sends a dataset's roles and select-all, with no goal, and not from production unless ticked", async () => {
     post.mockResolvedValue({ data: { id: IMPORT } });
     dataset(12);
 
@@ -249,7 +242,7 @@ describe("DraftSettings", () => {
       columns: { roles: { c1: "request", c2: "expected" } },
     });
     expect(body).not.toHaveProperty("goal");
-    expect(body).not.toHaveProperty("production");
+    expect(body.production).toBe(false);
   });
 
   it("keeps a created import when drafting fails, and Retry only drafts", async () => {
@@ -378,26 +371,27 @@ describe("DraftSettings", () => {
     slot.remove();
   });
 
-  it("tags an untagged dataset as production in place", async () => {
-    put.mockResolvedValue({ data: {} });
+  it("says these rows come from production on the import, tags no dataset, and keeps the choice once created", async () => {
+    post
+      .mockResolvedValueOnce({ data: { id: IMPORT } })
+      .mockRejectedValueOnce({ message: "busy" });
     dataset(4);
 
-    expect(
-      screen.getByText("Not tagged as production — these become tests"),
-    ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Tag Support transcripts as production",
-      }),
-    );
-
-    expect(
-      await screen.findByText(
-        "From production — these become regression tests",
-      ),
-    ).toBeInTheDocument();
-    expect(put).toHaveBeenCalledWith("/datasets/d1/edit/", {
-      is_production: true,
+    const production = screen.getByRole("checkbox", {
+      name: "From production",
     });
+    fireEvent.click(production);
+    expect(
+      screen.getByText("Makes them regression tests. Can't be changed later."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create 4 drafts" }));
+
+    await screen.findByRole("button", { name: "Retry" });
+    expect(post.mock.calls[0][1]).toMatchObject({
+      source_kind: "dataset",
+      production: true,
+    });
+    expect(production).toBeDisabled();
+    expect(put).not.toHaveBeenCalled();
   });
 });

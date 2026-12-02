@@ -74,7 +74,6 @@ export interface DatasetPicks {
   count: number;
   datasetId: string;
   datasetName: string;
-  isProduction: boolean;
   // With selectedAllRows, the rows left out.
   rowIds: string[];
   selectedAllRows: boolean;

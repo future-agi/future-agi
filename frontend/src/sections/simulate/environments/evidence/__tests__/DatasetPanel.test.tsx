@@ -25,7 +25,6 @@ interface Dataset {
   name: string;
   number_of_datapoints: number;
   source?: string;
-  is_production?: boolean;
 }
 
 const fixture = vi.hoisted(() => ({
@@ -57,7 +56,6 @@ beforeEach(() => {
       name: "Prod calls",
       number_of_datapoints: 40,
       source: "observe",
-      is_production: true,
     },
   ] satisfies Dataset[];
   fixture.columns = [
@@ -142,7 +140,7 @@ const setRole = async (column: string, label: string) => {
 };
 
 describe("DatasetPanel", () => {
-  it("lists datasets with their size and tag, production first-class", async () => {
+  it("lists datasets with their size and where they came from", async () => {
     renderPanel();
 
     expect(
@@ -150,7 +148,7 @@ describe("DatasetPanel", () => {
     ).toHaveTextContent("3 rows · Created");
     expect(
       screen.getByRole("button", { name: /^Prod calls/ }),
-    ).toHaveTextContent("40 rows · Production");
+    ).toHaveTextContent("40 rows · From Observe");
     expect(
       screen.getByText("Choose a dataset to see its rows."),
     ).toBeInTheDocument();
@@ -221,27 +219,9 @@ describe("DatasetPanel", () => {
       ids: ["r2"],
       selected_all_rows: true,
       columns: { roles: { c1: "request", c2: "expected" } },
+      production: false,
     });
     expect(post.mock.calls[0][1]).not.toHaveProperty("goal");
-    expect(post.mock.calls[0][1]).not.toHaveProperty("production");
-  });
-
-  it("says a production dataset's rows become regression tests", async () => {
-    fixture.name = "Prod calls";
-    renderPanel();
-    await chooseDataset("Prod calls");
-    fireEvent.click(
-      await screen.findByRole("checkbox", { name: "Pick row 1" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continue with 1 row" }),
-    );
-
-    expect(
-      await screen.findByText(
-        "From production — these become regression tests",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("opens on a handed-over dataset with its rows ticked, even off the list's first page", async () => {

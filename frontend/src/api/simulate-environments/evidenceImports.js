@@ -76,9 +76,9 @@ const refreshReviews = async (queryClient, envId) => {
 // An Observe import names its project and ids, or the filter selection of
 // every source matching it. A dataset import names its dataset, its row ids
 // (the rows left out when selectedAllRows) and each column's role; a
-// transcript import carries its transcripts ({name, format, text}) and whether
-// the person says they come from production. A dataset's production tag lives
-// on the dataset. Every import says what to draft and where the drafts go.
+// transcript import carries its transcripts ({name, format, text}). Both carry
+// whether the person says they come from production: only production evidence
+// makes regression tests. Every import says what to draft and where the drafts go.
 /** @returns {import("src/generated/api-contracts/api.schemas").EvidenceImportCreateApi} */
 export const createBody = ({
   projectId,
@@ -115,6 +115,7 @@ export const createBody = ({
       ids,
       selected_all_rows: selectedAllRows,
       columns: { roles },
+      production,
       ...settings,
     };
   return {

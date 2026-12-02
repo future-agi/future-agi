@@ -3,6 +3,9 @@ import {
   Alert,
   Box,
   ButtonBase,
+  Checkbox,
+  FormControlLabel,
+  FormHelperText,
   Link,
   MenuItem,
   Stack,
@@ -12,22 +15,19 @@ import {
 import LoadingButton from "@mui/lab/LoadingButton";
 
 import Iconify from "src/components/iconify";
-import { useAuthContext } from "src/auth/hooks";
 import type { ManagementAPIErrorResponseApi } from "src/generated/api-contracts/api.schemas";
 import {
   simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax,
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax,
   simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax,
 } from "src/generated/api-contracts/api.zod";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   useCreateEvidenceImport,
   useDraftAllPending,
 } from "src/api/simulate-environments/evidenceImports";
-import { useTagDatasetProduction } from "src/api/simulate-environments/evidenceDatasets";
 import { MONO_FONT } from "../workspace/contract/contract.constants";
 import { focusRing } from "../buildDrawer/drawerStyles";
-import { errorText } from "./evidence.constants";
+import { EVIDENCE_COPY, errorText } from "./evidence.constants";
 import PanelFooter from "./PanelFooter";
 import {
   GOALS,
@@ -82,6 +82,8 @@ export default function DraftSettings(props: DraftSettingsProps) {
   const [startingData, setStartingData] = useState<StartingData>("synthetic");
   const [suite, setSuite] = useState("");
   const [tags, setTags] = useState("");
+  // Dataset rows: the person says they come from production, per import.
+  const [production, setProduction] = useState(false);
   // Created, but drafting did not start: Retry starts it, never a second import.
   const [createdId, setCreatedId] = useState<string | null>(null);
   const create = useCreateEvidenceImport();
@@ -122,6 +124,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
         ids: props.picks.rowIds,
         selectedAllRows: props.picks.selectedAllRows,
         roles: props.picks.roles,
+        production,
       };
     else if (props.kind === "transcript")
       body = {
@@ -218,8 +221,22 @@ export default function DraftSettings(props: DraftSettingsProps) {
             />
           </Stack>
         </Box>
-        {props.kind === "dataset" ? (
-          <ProductionLine picks={props.picks} />
+        {isDataset ? (
+          <Box>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={production}
+                  disabled={busy || Boolean(createdId)}
+                  onChange={(event) => setProduction(event.target.checked)}
+                />
+              }
+              label={EVIDENCE_COPY.production}
+            />
+            <FormHelperText sx={{ mt: 0 }}>
+              {EVIDENCE_COPY.productionHelp}
+            </FormHelperText>
+          </Box>
         ) : null}
       </Stack>
 
@@ -404,45 +421,5 @@ function GoalCards({
         })}
       </Stack>
     </Box>
-  );
-}
-
-// A dataset's production tag decides regression tests; anyone who may edit
-// the dataset can set it here.
-function ProductionLine({ picks }: { picks: DatasetPicks }) {
-  const { role } = useAuthContext() as unknown as { role: string };
-  const tag = useTagDatasetProduction(picks.datasetId);
-  const tagged = picks.isProduction || tag.isSuccess;
-  const canTag = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  if (tagged)
-    return (
-      <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-        {SETTINGS_COPY.production}
-      </Typography>
-    );
-  return (
-    <Stack spacing={0.5}>
-      <Stack direction="row" spacing={1} alignItems="baseline">
-        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-          {SETTINGS_COPY.notProduction}
-        </Typography>
-        {canTag ? (
-          <Link
-            component="button"
-            type="button"
-            variant="body2"
-            disabled={tag.isPending}
-            onClick={() => tag.mutate()}
-          >
-            {SETTINGS_COPY.tagProduction(picks.datasetName)}
-          </Link>
-        ) : null}
-      </Stack>
-      {tag.isError ? (
-        <Typography sx={{ typography: "s3", color: "error.main" }}>
-          {SETTINGS_COPY.tagFailed}
-        </Typography>
-      ) : null}
-    </Stack>
   );
 }

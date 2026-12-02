@@ -64,10 +64,8 @@ type ShownDataset = Pick<
   Partial<EvidenceDataset>;
 
 const datasetTag = (dataset: EvidenceDataset) =>
-  dataset.is_production
-    ? DATASET_COPY.production
-    : DATASET_COPY.sourceTags[dataset.source ?? ""] ??
-      DATASET_COPY.sourceTags.build;
+  DATASET_COPY.sourceTags[dataset.source ?? ""] ??
+  DATASET_COPY.sourceTags.build;
 
 const cellText = (cell: unknown) => {
   const value = (cell as { cell_value?: unknown } | undefined)?.cell_value;
@@ -155,7 +153,6 @@ export default function DatasetPanel({
             count: countOf(picks, dataset?.number_of_datapoints ?? 0),
             datasetId,
             datasetName: dataset?.name ?? "",
-            isProduction: Boolean(dataset?.is_production),
             rowIds: [...picks.ids],
             selectedAllRows: picks.all,
             roles,

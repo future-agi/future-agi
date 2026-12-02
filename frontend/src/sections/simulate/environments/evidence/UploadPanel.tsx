@@ -159,7 +159,7 @@ function FormatSelect({
 }
 
 // A pasted transcript, or files (one case each), then the Draft settings.
-// Production is what the person says: a transcript has no dataset to tag.
+// Production is what the person says, for this import.
 function TranscriptMode({
   env,
   onCreated,
