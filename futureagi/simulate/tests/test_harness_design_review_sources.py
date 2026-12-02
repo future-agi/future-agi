@@ -9,16 +9,19 @@ from rest_framework.test import APIClient
 
 from simulate.models import HarnessSourceReview, HostedHarnessJob
 from simulate.services import harness_source_reviews as reviews
+from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_design_review import (
     APPROVED,
     AWAITING_APPROVAL,
     AWAITING_STAGE,
     READING,
+    READING_STAGE,
     _write,
     create_design_review,
+    fail_design_reading,
     stored_review,
 )
-from simulate.services.harness_designs import AWAITING_REVIEW, store_design_document
+from simulate.services.harness_designs import store_design_document
 from simulate.services.harness_environment import _status_q, status_for
 from simulate.services.hosted_harness import create_hosted_job
 from simulate.tests.test_harness_design_review import CONTRACT
@@ -30,6 +33,10 @@ from simulate.tests.test_harness_source_reviews import (  # noqa: F401
 
 URL = "/simulate/api/harness-environments/{}/design-review/"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
+SCHEDULE = "simulate.tasks.harness_agent_versions.schedule_design_reading"
+CODING_AGENT_KEY = "simulate.selectors.held_back.coding_agent_key"
+BASE_URL = "https://platform.example.com"
 
 
 @pytest.fixture
@@ -509,9 +516,10 @@ class TestApprove:
             first = _approve(client, workspace, job, _sources_body(row), revision)
         assert first.status_code == 200, first.content
         job.refresh_from_db()
-        assert (job.state, job.current_stage) == (
-            HostedHarnessJob.State.QUEUED,
-            AWAITING_REVIEW,
+        assert (job.state, job.current_stage, stored_review(job)["status"]) == (
+            HostedHarnessJob.State.RECEIVED,
+            AWAITING_STAGE,
+            AWAITING_APPROVAL,
         )
         failed = _row(job)
         assert failed.state == HarnessSourceReview.State.READY
@@ -798,6 +806,7 @@ class TestCancel:
                 expected_draft_digest=row.draft_digest,
             )
         else:
+            assert stored_review(job)["status"] == AWAITING_APPROVAL
             HarnessSourceReview.objects.filter(pk=row.pk).update(
                 expires_at=timezone.now() - timedelta(seconds=1)
             )
@@ -806,3 +815,286 @@ class TestCancel:
         job.refresh_from_db()
         assert (job.state, job.failure["code"]) == (job_state, code)
         assert stored_review(job)["status"] == "discarded"
+
+
+def _open_design(job):
+    create_design_review(job, SimpleNamespace(agent_version_id=None), CONTRACT)
+    job.refresh_from_db()
+
+
+@pytest.mark.django_db
+class TestExpiryWhileTheAgentIsRead:
+    def test_sources_past_their_window_wait_while_the_agent_is_read(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents, design=READING)
+        row = _row(job)
+        HarnessSourceReview.objects.filter(pk=row.pk).update(
+            expires_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        reviews.get_review(_request(user, workspace), row.id)
+
+        job.refresh_from_db()
+        assert (job.state, stored_review(job)["status"]) == (
+            HostedHarnessJob.State.RECEIVED,
+            READING,
+        )
+        assert _row(job).state == HarnessSourceReview.State.READY
+
+        _open_design(job)
+
+        assert _row(job).expires_at > timezone.now() + timedelta(minutes=29)
+        with patch(START):
+            approved = _approve(client, workspace, job, _sources_body(_row(job)))
+        assert approved.status_code == 200, approved.content
+        assert _row(job).state == HarnessSourceReview.State.ACCEPTED
+
+    def test_opening_the_design_restarts_the_source_window(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        monkeypatch,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents, design=READING)
+        row = _row(job)
+        first_end = timezone.now() + timedelta(minutes=5)
+        HarnessSourceReview.objects.filter(pk=row.pk).update(expires_at=first_end)
+
+        _open_design(job)
+        later = first_end + timedelta(minutes=10)
+        monkeypatch.setattr(reviews, "timezone", SimpleNamespace(now=lambda: later))
+
+        assert reviews.get_review(_request(user, workspace), row.id)["state"] == (
+            HarnessSourceReview.State.READY
+        )
+        with patch(START):
+            approved = _approve(client, workspace, job, _sources_body(_row(job)))
+        assert approved.status_code == 200, approved.content
+        assert _row(job).state == HarnessSourceReview.State.ACCEPTED
+
+    def test_the_sweep_keeps_the_staging_while_the_agent_is_read(
+        self,
+        user,
+        workspace,
+        documents,
+        monkeypatch,
+        mock_processor,  # noqa: F811
+    ):
+        from simulate.tasks import environment_source_imports as cleanup
+
+        job = _sourced_build(user, workspace, documents, design=READING)
+        row = _row(job)
+        HarnessSourceReview.objects.filter(pk=row.pk).update(
+            expires_at=timezone.now() - timedelta(minutes=1)
+        )
+        removed, rearmed = [], []
+        monkeypatch.setattr(cleanup, "remove_private", removed.append)
+        monkeypatch.setattr(
+            reviews.sources,
+            "_schedule_staging_expiry_at",
+            lambda key, when: rearmed.append(key),
+        )
+        key = reviews._staging_key(row)
+
+        assert cleanup.expire_environment_source_import._original_func(key) == {
+            "expired": False
+        }
+
+        assert removed == []
+        assert rearmed == [key]
+        assert _row(job).state == HarnessSourceReview.State.READY
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.RECEIVED
+
+
+@pytest.mark.django_db
+class TestSourceScope:
+    def test_a_coding_agent_key_cannot_remove_the_last_source(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents[:1])
+
+        with patch(CODING_AGENT_KEY, return_value=object()):
+            response = _post(
+                client,
+                workspace,
+                URL.format(job.id) + "sources/remove/",
+                {"key": f"document:{documents[0].id}"},
+            )
+
+        assert response.status_code == 404, response.content
+        job.refresh_from_db()
+        assert job.payload["metadata"]["build_source_selection"]["document_ids"] == [
+            str(documents[0].id)
+        ]
+        assert _row(job).state == HarnessSourceReview.State.READY
+
+
+@pytest.mark.django_db
+class TestAcceptRefused:
+    def test_sources_refused_after_approve_put_the_design_back(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents)
+
+        with (
+            patch.object(
+                reviews.sources,
+                "accept_checkpoint_review",
+                side_effect=reviews.HostedHarnessError(
+                    "knowledge_base_forbidden", "No access", status_code=403
+                ),
+            ),
+            patch(START) as start,
+        ):
+            approved = _approve(client, workspace, job, _sources_body(_row(job)))
+
+        assert approved.status_code == 200, approved.content
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert (job.state, job.current_stage, stored_review(job)["status"]) == (
+            HostedHarnessJob.State.RECEIVED,
+            AWAITING_STAGE,
+            AWAITING_APPROVAL,
+        )
+        refused = _row(job)
+        assert refused.state == HarnessSourceReview.State.READY
+        assert refused.acceptance["error"] == "knowledge_base_forbidden"
+
+        removed = _post(
+            client,
+            workspace,
+            URL.format(job.id) + "sources/remove/",
+            {"key": f"document:{documents[0].id}"},
+        )
+        assert removed.status_code == 200, removed.content
+        assert _row(job).state == HarnessSourceReview.State.READY
+
+
+@pytest.mark.django_db
+class TestRetryWithSources:
+    def _failed_reading(self, user, workspace, documents):
+        job = _sourced_build(user, workspace, documents, design=READING)
+        first = _row(job)
+        assert fail_design_reading(
+            str(job.id),
+            code="agent_unreadable",
+            message="Reading the agent failed.",
+            retryable=True,
+        )
+        job.refresh_from_db()
+        first.refresh_from_db()
+        assert first.state == HarnessSourceReview.State.CANCELLED
+        return job, first
+
+    def test_a_retried_reading_reads_the_same_sources_again(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job, first = self._failed_reading(user, workspace, documents)
+        assert retryable(job)
+
+        with patch(AUTHORING), patch(START) as start, patch(SCHEDULE) as schedule:
+            retry_failed_build(
+                job,
+                user=user,
+                base_url=BASE_URL,
+                request=_request(user, workspace),
+            )
+
+        start.assert_not_called()
+        schedule.assert_called_once_with(str(job.id))
+        job.refresh_from_db()
+        assert (job.state, job.current_stage) == (
+            HostedHarnessJob.State.RECEIVED,
+            READING_STAGE,
+        )
+        fresh = _row(job)
+        assert fresh.id != first.id
+        assert fresh.state == HarnessSourceReview.State.READY
+
+    def test_sources_that_cannot_be_read_again_refuse_the_retry(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job, first = self._failed_reading(user, workspace, documents)
+
+        with (
+            patch(AUTHORING),
+            patch(SCHEDULE) as schedule,
+            patch.object(
+                reviews.sources,
+                "capture_documents",
+                side_effect=reviews.HostedHarnessError(
+                    "source_document_missing", "Gone", status_code=404
+                ),
+            ),
+            pytest.raises(reviews.HostedHarnessError) as refused,
+        ):
+            retry_failed_build(
+                job,
+                user=user,
+                base_url=BASE_URL,
+                request=_request(user, workspace),
+            )
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "build_retry_sources_unreadable",
+            409,
+        )
+        schedule.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert _row(job).id == first.id
+
+    def test_a_build_whose_sources_expired_unaccepted_is_not_retried(
+        self,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents)
+        row = _row(job)
+        HarnessSourceReview.objects.filter(pk=row.pk).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        reviews.get_review(_request(user, workspace), row.id)
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert not retryable(job)
+
+        with patch(AUTHORING), pytest.raises(reviews.HostedHarnessError) as refused:
+            retry_failed_build(
+                job,
+                user=user,
+                base_url=BASE_URL,
+                request=_request(user, workspace),
+            )
+
+        assert refused.value.code == "build_retry_sources_unaccepted"
