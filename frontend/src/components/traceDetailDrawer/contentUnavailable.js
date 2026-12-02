@@ -19,3 +19,17 @@ export const knownUnavailableSides = (sides) =>
 // Whether `side` of an API object is only the stored preview.
 export const isSideUnavailable = (obj, side) =>
   knownUnavailableSides(obj?.content_unavailable).includes(side);
+
+// The listed side that a dotted key of the same object reads (`input`,
+// `input.value`, `output.messages`), or null. `<side>.mime_type` is
+// metadata, not content.
+export const unavailableSideForKey = (sides, key) =>
+  knownUnavailableSides(sides).find(
+    (side) =>
+      key === side ||
+      (String(key).startsWith(`${side}.`) && key !== `${side}.mime_type`),
+  ) ?? null;
+
+// Bound in place of a value read from a side that is only the stored
+// preview, so a consumer never treats the preview as the content.
+export const CONTENT_UNAVAILABLE_VALUE = "Full content unavailable";

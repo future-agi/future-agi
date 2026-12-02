@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableRunMessage,
   executeEvalForRow,
+  findUnavailableMappedVariables,
   normalizeRowType,
   resolveMappingFromRow,
 } from "../evalExecution";
@@ -423,5 +425,183 @@ describe("executeEvalForRow — rate limit", () => {
       mapping: {},
     });
     expect(result).toMatchObject({ ok: false, errorMessage: limit });
+  });
+});
+
+// An items_v1 row whose full content could not be rebuilt lists that side
+// under `content_unavailable`; the value there is only the stored preview.
+describe("content_unavailable mapped values", () => {
+  const traceDetail = {
+    name: "root",
+    input: "root input preview",
+    output: "root output full",
+    content_unavailable: ["input"],
+    spans: [
+      {
+        name: "llm",
+        input: "child input full",
+        output: "child output preview",
+        content_unavailable: ["output"],
+      },
+    ],
+  };
+
+  it("unit: blocks exactly the variables read from a marked side", () => {
+    expect(
+      findUnavailableMappedVariables(
+        {
+          q: "input",
+          a: "output",
+          childIn: "spans.0.input",
+          childOut: "spans.0.output",
+          label: "name",
+        },
+        traceDetail,
+      ),
+    ).toEqual(["q", "childOut"]);
+  });
+
+  it("unit: blocks a marked side read through span_attributes, not its metadata", () => {
+    const spanDetail = {
+      content_unavailable: ["input"],
+      span_attributes: {
+        "input.value": "input preview",
+        "input.mime_type": "text/plain",
+        "llm.model_name": "gpt-4o",
+      },
+    };
+    expect(
+      findUnavailableMappedVariables(
+        {
+          q: "input.value",
+          mime: "input.mime_type",
+          model: "llm.model_name",
+          legacy: "span_attributes.input.value",
+        },
+        spanDetail,
+      ),
+    ).toEqual(["q", "legacy"]);
+  });
+
+  it("unit: an inline row with no marker blocks nothing and resolves as before", () => {
+    const { content_unavailable: _omit, ...inline } = traceDetail;
+    const mapping = { q: "input", childOut: "spans.0.output" };
+    expect(
+      findUnavailableMappedVariables(mapping, {
+        ...inline,
+        spans: [{ ...inline.spans[0], content_unavailable: undefined }],
+      }),
+    ).toEqual([]);
+    expect(resolveMappingFromRow(mapping, inline)).toEqual({
+      q: "root input preview",
+      childOut: "child output preview",
+    });
+  });
+
+  it("unit: blocks a voice call's marked root and child sides", () => {
+    const voiceDetail = {
+      trace_id: "t1",
+      input: "root input preview",
+      observation_span: [
+        {
+          id: "root",
+          parent_span_id: null,
+          observation_type: "conversation",
+          span_attributes: {},
+          content_unavailable: ["input"],
+        },
+        {
+          id: "turn-1",
+          parent_span_id: "root",
+          input: "turn input preview",
+          output: "turn output full",
+          content_unavailable: ["input"],
+        },
+      ],
+    };
+    expect(
+      findUnavailableMappedVariables(
+        {
+          q: "input",
+          turnIn: "observation_span.1.input",
+          turnOut: "observation_span.1.output",
+        },
+        voiceDetail,
+      ),
+    ).toEqual(["q", "turnIn"]);
+  });
+
+  it("unit: blocks a row-field fallback when the list row marks that side", () => {
+    const rowFields = [{ key: "input", colId: "input", raw: "row preview" }];
+    expect(
+      findUnavailableMappedVariables({ q: "input" }, {}, rowFields, {
+        content_unavailable: ["input"],
+      }),
+    ).toEqual(["q"]);
+    expect(
+      findUnavailableMappedVariables({ q: "input" }, {}, rowFields, {}),
+    ).toEqual([]);
+  });
+
+  it.each(["eval", "composite"])(
+    "unit: refuses a %s run on a Trace row before any request",
+    async (templateType) => {
+      const result = await executeEvalForRow({
+        evalItem: { template_id: "tpl-1", template_type: templateType },
+        rowType: "Trace",
+        currentRow: { trace_id: "t1" },
+        spanDetail: traceDetail,
+        mapping: { question: "input" },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        contentUnavailable: true,
+        errorMessage: contentUnavailableRunMessage(["question"]),
+      });
+      expect(result.errorMessage).toContain("question");
+      expect(POST).not.toHaveBeenCalled();
+    },
+  );
+
+  it("unit: refuses a VoiceCall run mapped to a marked turn", async () => {
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "VoiceCall",
+      currentRow: { trace_id: "t1" },
+      spanDetail: {
+        trace_id: "t1",
+        observation_span: [
+          { id: "root", parent_span_id: null, observation_type: "conversation" },
+          {
+            id: "turn-1",
+            parent_span_id: "root",
+            output: "turn output preview",
+            content_unavailable: ["output"],
+          },
+        ],
+      },
+      mapping: { answer: "observation_span.1.output" },
+    });
+    expect(result).toMatchObject({ ok: false, contentUnavailable: true });
+    expect(POST).not.toHaveBeenCalled();
+  });
+
+  it("unit: still posts a full side of a row whose other side is marked", async () => {
+    POST.mockResolvedValueOnce({ data: { status: true, result: { score: 1 } } });
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1", model: "turing_large" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: traceDetail,
+      mapping: { answer: "output" },
+    });
+    expect(result.ok).toBe(true);
+    expect(POST).toHaveBeenCalledWith("/model-hub/eval-playground/", {
+      template_id: "tpl-1",
+      model: "turing_large",
+      error_localizer: false,
+      config: { mapping: { answer: "root output full" } },
+      trace_id: "t1",
+    });
   });
 });

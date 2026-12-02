@@ -298,6 +298,40 @@ describe("VoiceRightPanel", () => {
     });
   });
 
+  describe("content_unavailable on the call's root span", () => {
+    const observeCall = (rootMarker) => ({
+      id: "call-cu",
+      module: "simulate",
+      status: "completed",
+      provider: "vapi",
+      transcript: [],
+      observation_span: [
+        {
+          id: "root-span",
+          parent_span_id: null,
+          observation_type: "conversation",
+          span_attributes: { "call.duration": 42 },
+          ...(rootMarker && { content_unavailable: rootMarker }),
+        },
+      ],
+    });
+
+    it("unit: marks a call whose root input is only the stored preview", () => {
+      renderWithQueryClient(<VoiceRightPanel data={observeCall(["input"])} />);
+      expect(screen.getByTestId("content-unavailable-chip")).toBeVisible();
+      expect(
+        screen.getByText("Full content unavailable — preview shown"),
+      ).toBeInTheDocument();
+    });
+
+    it("unit: shows no marker for a call with its full content", () => {
+      renderWithQueryClient(<VoiceRightPanel data={observeCall(undefined)} />);
+      expect(
+        screen.queryByTestId("content-unavailable-chip"),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("still has no Scenario tab when there is neither", () => {
     renderWithQueryClient(
       <VoiceRightPanel
