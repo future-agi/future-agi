@@ -109,4 +109,107 @@ describe("GuardrailConfigTab", () => {
       "browser_guardrail_keyword",
     ]);
   });
+
+  it("keeps the saved tool-permissions mode apart from the execution mode", async () => {
+    const onChange = vi.fn();
+
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          rules: [
+            {
+              name: "tool-permissions",
+              mode: "sync",
+              stage: "pre",
+              action: "block",
+              enabled: true,
+              config: {
+                mode: "allowlist",
+                tools: "file_*",
+                apply_to: "request",
+              },
+            },
+          ],
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    const toolPermissionsCard = closestWithButton(
+      screen.getByText("Tool Permissions"),
+    );
+
+    expect(toolPermissionsCard).not.toBeNull();
+
+    // The saved check also shows a Reset button; the other one edits it.
+    const editButton = within(toolPermissionsCard)
+      .getAllByRole("button")
+      .find((button) => button.textContent !== "Reset");
+    fireEvent.click(editButton);
+
+    expect(
+      await screen.findByText("Configure: Tool Permissions"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const check = onChange.mock.calls[0][0].checks["tool-permissions"];
+    expect(check.config).toEqual({
+      mode: "allowlist",
+      tools: "file_*",
+      apply_to: "request",
+    });
+    expect(check.mode).toBe("sync");
+    expect(check.provider).toBe("tool_permission");
+  });
+
+  it("replaces a saved tool-permissions mode the gateway does not enforce", async () => {
+    const onChange = vi.fn();
+
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          rules: [
+            {
+              name: "tool-permissions",
+              mode: "sync",
+              stage: "pre",
+              action: "block",
+              enabled: true,
+              config: {
+                mode: "sync",
+                tools: "file_*",
+                apply_to: "request",
+              },
+            },
+          ],
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    const toolPermissionsCard = closestWithButton(
+      screen.getByText("Tool Permissions"),
+    );
+    const editButton = within(toolPermissionsCard)
+      .getAllByRole("button")
+      .find((button) => button.textContent !== "Reset");
+    fireEvent.click(editButton);
+
+    expect(
+      await screen.findByText("Configure: Tool Permissions"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const check = onChange.mock.calls[0][0].checks["tool-permissions"];
+    expect(check.config).toEqual({
+      mode: "denylist",
+      tools: "file_*",
+      apply_to: "request",
+    });
+    expect(check.mode).toBe("sync");
+  });
 });

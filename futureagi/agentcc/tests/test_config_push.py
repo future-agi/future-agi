@@ -9,7 +9,12 @@ from unittest.mock import patch
 import pytest
 
 from agentcc.models import AgentccOrgConfig
-from agentcc.services.config_push import _build_payload, _transform_guardrails
+from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.config_push import (
+    _build_key_policy,
+    _build_payload,
+    _transform_guardrails,
+)
 
 
 class TestTransformGuardrailsProviderDefaults:
@@ -105,7 +110,7 @@ class TestTransformGuardrailsProviderDefaults:
             ("lasso-guard", "lasso"),
             ("crowdstrike-aidr", "crowdstrike"),
             ("zscaler-guard", "zscaler"),
-            ("tool-permissions", "tool_permissions"),
+            ("tool-permissions", "tool_permission"),
             ("mcp-security", "mcp_security"),
         ],
     )
@@ -195,3 +200,79 @@ class TestTransformGuardrailsProviderDefaults:
             "model": "synthetic-guard-model",
         }
         assert config.guardrails == original
+
+    @patch("agentcc.services.config_push._assemble_providers", return_value={})
+    def test_tool_permissions_pushes_the_provider_the_gateway_builds(
+        self, _mock_providers
+    ):
+        # The gateway builds a tool-permissions check only for the
+        # "tool_permission" provider (toolperm.IsToolPermConfig).
+        config = AgentccOrgConfig(
+            guardrails={
+                "checks": {
+                    "tool-permissions": {
+                        "enabled": True,
+                        "action": "block",
+                        "config": {
+                            "mode": "denylist",
+                            "tools": "file_*",
+                            "apply_to": "request",
+                        },
+                    },
+                },
+            },
+        )
+        original = deepcopy(config.guardrails)
+
+        payload = _build_payload("synthetic-org", config)
+
+        check = payload["guardrails"]["checks"]["tool-permissions"]
+        assert check["enabled"] is True
+        assert check["action"] == "block"
+        assert check["config"] == {
+            "provider": "tool_permission",
+            "mode": "denylist",
+            "tools": "file_*",
+            "apply_to": "request",
+        }
+        assert config.guardrails == original
+
+    def test_key_policy_pushes_the_tool_permissions_provider(self):
+        org_id = "00000000-0000-0000-0000-000000000003"
+        policy = AgentccGuardrailPolicy(
+            id="00000000-0000-0000-0000-000000000001",
+            organization_id=org_id,
+            name="synthetic-tool-permissions",
+            mode="enforce",
+            priority=100,
+            scope="key",
+            applied_keys=["00000000-0000-0000-0000-000000000002"],
+            checks=[
+                {
+                    "name": "tool-permissions",
+                    "enabled": True,
+                    "action": "block",
+                    "config": {
+                        "mode": "denylist",
+                        "tools": "file_*",
+                        "apply_to": "request",
+                    },
+                },
+            ],
+            runs_on_gateway=True,
+        )
+        original = deepcopy(policy.checks)
+
+        entry = _build_key_policy(org_id, policy, ["synthetic-key"])
+
+        check = entry["checks"]["tool-permissions"]
+        assert check["enabled"] is True
+        assert check["action"] == "block"
+        assert check["config"] == {
+            "provider": "tool_permission",
+            "mode": "denylist",
+            "tools": "file_*",
+            "apply_to": "request",
+        }
+        assert "configuration_error" not in check
+        assert policy.checks == original

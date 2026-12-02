@@ -50,6 +50,16 @@ const parseMultilineList = (value) => {
     });
 };
 
+// A strict select only accepts its listed options. A stored value outside them
+// (for example an execution mode saved into a provider's own mode field) would
+// show as blank and be saved again unchanged, so the default is used instead.
+const isUnlistedOption = (field, value) =>
+  field.strictOptions === true &&
+  value !== undefined &&
+  value !== null &&
+  value !== "" &&
+  !(field.options || []).map(String).includes(String(value));
+
 const GuardrailCheckDialog = ({
   open,
   onClose,
@@ -120,9 +130,12 @@ const GuardrailCheckDialog = ({
         const pf = {};
         const mc = {};
         const cfgObj = initialData.config || {};
-        providerMeta.fields.forEach(({ key, defaultValue, type }) => {
+        providerMeta.fields.forEach((field) => {
+          const { key, defaultValue, type } = field;
           const val = initialData[key] ?? cfgObj[key];
-          if (CREDENTIAL_KEYS.has(key) && val) {
+          if (isUnlistedOption(field, val)) {
+            pf[key] = defaultValue ?? "";
+          } else if (CREDENTIAL_KEYS.has(key) && val) {
             pf[key] = CREDENTIAL_MASK;
             mc[key] = val; // remember original
           } else if (type === "multiline-list") {
