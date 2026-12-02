@@ -332,6 +332,76 @@ class TestIsContentKey:
         assert _is_content_key("gen_ai.response.finish_reason") is False
         assert _is_content_key("fi.tool_call_id") is False
 
+    def test_tool_call_arguments_are_content(self):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_span_attributes
+
+        prefix = "llm.output_messages.0.message.tool_calls.0.tool_call.function"
+        name_key, arguments_key = f"{prefix}.name", f"{prefix}.arguments"
+        arguments = json.dumps({"to": "jane.doe@example.com"})
+
+        assert _is_content_key(arguments_key) is True
+        assert _is_content_key(name_key) is False
+        scrubbed = scrub_span_attributes(
+            {name_key: "send_email", arguments_key: arguments}, strict=True
+        )
+
+        assert scrubbed == {
+            name_key: "send_email",
+            arguments_key: json.dumps({"to": "<EMAIL_ADDRESS>"}),
+        }
+
+
+# ---------------------------------------------------------------------------
+# The keys conversion stores as a span's input and output
+# ---------------------------------------------------------------------------
+CONVERSION_KEYS = ("fi.llm.input", "fi.llm.output", "raw.input", "raw.output")
+# The adapters' copies of the input and output text.
+ADAPTER_COPY_KEYS = ("query", "response")
+
+
+class TestConversionKeys:
+    """Conversion stores these keys as the span's input and output columns, and
+    the adapters copy the input and output text to ``query`` and ``response``,
+    so the scrub selects them by their whole names."""
+
+    RAW = "Escalations go to jane.doe@example.com"
+    SCRUBBED = "Escalations go to <EMAIL_ADDRESS>"
+
+    @pytest.mark.parametrize("key", CONVERSION_KEYS + ADAPTER_COPY_KEYS)
+    def test_each_key_is_scrubbed(self, key):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_span_attributes
+
+        assert _is_content_key(key) is True
+        scrubbed = scrub_span_attributes(
+            {key: self.RAW, "fi.span.kind": "LLM"}, strict=True
+        )
+
+        assert scrubbed == {key: self.SCRUBBED, "fi.span.kind": "LLM"}
+
+    def test_a_disabled_project_keeps_them(self):
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        attributes = dict.fromkeys(CONVERSION_KEYS, self.RAW)
+        spans = [{"project_name": "proj", "attributes": dict(attributes)}]
+        scrub_pii_in_span_batch(spans, {"proj": False})
+
+        assert spans[0]["attributes"] == attributes
+
+    def test_longer_sibling_keys_keep_their_handling(self):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_span_attributes
+
+        # A whole-name match: a key that only starts with one of them is judged
+        # by the other rules, as before.
+        assert _is_content_key("fi.llm.input_messages") is True  # "message"
+        assert _is_content_key("raw.input_tokens") is False
+        assert _is_content_key("fi.llm.output_tokens") is False
+        role = "fi.llm.input_messages.0.message.role"
+        scrubbed = scrub_span_attributes(
+            {"fi.llm.input_messages": self.RAW, role: self.RAW}, strict=True
+        )
+
+        assert scrubbed == {"fi.llm.input_messages": self.SCRUBBED, role: self.RAW}
+
 
 # ---------------------------------------------------------------------------
 # scrub_pii_in_span_batch
@@ -685,6 +755,250 @@ class TestParsedResourceAttributes:
         stored = converted["observation_span"]["resource_attributes"]
         assert stored["app.support.message"] == "Escalations go to <EMAIL_ADDRESS>"
         assert stored["service.name"] == "support-bot"
+
+
+# ---------------------------------------------------------------------------
+# Input and output keys, from the OTLP request to the converted span
+# ---------------------------------------------------------------------------
+INPUT_OUTPUT_KEYS = pytest.mark.parametrize(
+    "input_key, output_key",
+    [("fi.llm.input", "fi.llm.output"), ("raw.input", "raw.output")],
+    ids=["fi-llm", "raw"],
+)
+
+
+class TestParsedConversionKeys:
+    """Conversion takes the span's input and output columns from these keys
+    (``fi.llm.*`` first, ``raw.*`` as the fallback) and keeps every attribute in
+    span_attributes and eval_attributes, so none of them may keep a raw value."""
+
+    INPUT = "Escalations go to jane.doe@example.com"
+    OUTPUT = "Forwarded to jane.doe@example.com"
+    SCRUBBED_INPUT = "Escalations go to <EMAIL_ADDRESS>"
+    SCRUBBED_OUTPUT = "Forwarded to <EMAIL_ADDRESS>"
+
+    @staticmethod
+    def _kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(string_value=value))
+
+    def _parsed(self, input_key, output_key):
+        """A protobuf OTLP export, read the way the ingestion task reads one."""
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+        from opentelemetry.proto.resource.v1.resource_pb2 import Resource
+        from opentelemetry.proto.trace.v1.trace_pb2 import (
+            ResourceSpans,
+            ScopeSpans,
+            Span,
+        )
+
+        from tracer.utils.parsers import deserialize_trace_payload
+        from tracer.utils.trace_ingestion import _parse_otel_request
+
+        span = Span(
+            trace_id=b"\x01" * 16,
+            span_id=b"\x02" * 8,
+            name="chat",
+            start_time_unix_nano=1792024600000000000,
+            end_time_unix_nano=1792024601000000000,
+            attributes=[
+                self._kv("fi.span.kind", "LLM"),
+                self._kv(input_key, self.INPUT),
+                self._kv(output_key, self.OUTPUT),
+            ],
+        )
+        resource = Resource(
+            attributes=[
+                self._kv("project_name", "proj"),
+                self._kv("project_type", "observe"),
+            ],
+        )
+        scope_spans = [ScopeSpans(spans=[span])]
+        request = ExportTraceServiceRequest(
+            resource_spans=[ResourceSpans(resource=resource, scope_spans=scope_spans)],
+        )
+        payload = request.SerializeToString()
+        return _parse_otel_request(deserialize_trace_payload(payload, "protobuf"))
+
+    @staticmethod
+    def _converted(spans, *, enabled):
+        """The observation span the ingestion task stores for the first span."""
+        from types import SimpleNamespace
+
+        from tracer.utils import otel
+        from tracer.utils.adapters import normalize_span_attributes
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        # The ingestion task's order: parse, normalize, scrub, convert.
+        normalize_span_attributes(spans)
+        scrub_pii_in_span_batch(spans, {"proj": enabled})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        return converted["observation_span"]
+
+    @INPUT_OUTPUT_KEYS
+    def test_the_converted_span_stores_only_tokens(self, input_key, output_key):
+        spans = self._parsed(input_key, output_key)
+        assert spans[0]["attributes"][input_key] == self.INPUT
+        assert spans[0]["attributes"][output_key] == self.OUTPUT
+
+        stored = self._converted(spans, enabled=True)
+
+        assert stored["input"] == self.SCRUBBED_INPUT
+        assert stored["output"] == self.SCRUBBED_OUTPUT
+        for column in ("span_attributes", "eval_attributes"):
+            assert stored[column][input_key] == self.SCRUBBED_INPUT
+            assert stored[column][output_key] == self.SCRUBBED_OUTPUT
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    @INPUT_OUTPUT_KEYS
+    def test_a_disabled_project_stores_its_values(self, input_key, output_key):
+        stored = self._converted(self._parsed(input_key, output_key), enabled=False)
+
+        assert stored["input"] == self.INPUT
+        assert stored["output"] == self.OUTPUT
+        for column in ("span_attributes", "eval_attributes"):
+            assert stored[column][input_key] == self.INPUT
+            assert stored[column][output_key] == self.OUTPUT
+
+
+# ---------------------------------------------------------------------------
+# The adapters' copies of the input and output text, from the OTLP request to
+# the converted span
+# ---------------------------------------------------------------------------
+class TestParsedAdapterCopyKeys:
+    """The adapters copy the last user message to ``query`` and the first output
+    message's content to ``response`` before the scrub runs, and conversion keeps
+    both in span_attributes and eval_attributes."""
+
+    INPUT = "Escalations go to jane.doe@example.com"
+    OUTPUT = "Forwarded to jane.doe@example.com"
+    SCRUBBED_INPUT = "Escalations go to <EMAIL_ADDRESS>"
+    SCRUBBED_OUTPUT = "Forwarded to <EMAIL_ADDRESS>"
+    ARGUMENTS = json.dumps({"to": "jane.doe@example.com"})
+
+    @staticmethod
+    def _kv(key, value):
+        from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
+
+        return KeyValue(key=key, value=AnyValue(string_value=value))
+
+    def _attributes(self, source):
+        """Span attributes as each SDK exports a chat model call."""
+        if source.startswith("langfuse"):
+            user = {"role": "user", "content": self.INPUT}
+            assistant = {"role": "assistant", "content": self.OUTPUT}
+            if source == "langfuse_tool_call":
+                # The model calls a tool with the address in its arguments.
+                function = {"name": "send_email", "arguments": self.ARGUMENTS}
+                call = {"id": "call_1", "type": "function", "function": function}
+                assistant["tool_calls"] = [call]
+            return {
+                "langfuse.observation.type": "generation",
+                "langfuse.observation.input": json.dumps([user]),
+                "langfuse.observation.output": json.dumps(assistant),
+            }
+        indexed = {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.prompt.0.role": "user",
+            "gen_ai.prompt.0.content": self.INPUT,
+            "gen_ai.completion.0.role": "assistant",
+            "gen_ai.completion.0.content": self.OUTPUT,
+        }
+        if source == "openllmetry":
+            # Any traceloop.* key marks an OpenLLMetry span.
+            return {"traceloop.workflow.name": "support", **indexed}
+        return indexed
+
+    def _parsed(self, source):
+        """A protobuf OTLP export, read the way the ingestion task reads one."""
+        from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+            ExportTraceServiceRequest,
+        )
+        from opentelemetry.proto.resource.v1.resource_pb2 import Resource
+        from opentelemetry.proto.trace.v1.trace_pb2 import (
+            ResourceSpans,
+            ScopeSpans,
+            Span,
+        )
+
+        from tracer.utils.parsers import deserialize_trace_payload
+        from tracer.utils.trace_ingestion import _parse_otel_request
+
+        attributes = self._attributes(source)
+        span = Span(
+            trace_id=b"\x01" * 16,
+            span_id=b"\x02" * 8,
+            name="chat",
+            start_time_unix_nano=1792024600000000000,
+            end_time_unix_nano=1792024601000000000,
+            attributes=[self._kv(key, value) for key, value in attributes.items()],
+        )
+        resource = Resource(
+            attributes=[
+                self._kv("project_name", "proj"),
+                self._kv("project_type", "observe"),
+            ],
+        )
+        scope_spans = [ScopeSpans(spans=[span])]
+        request = ExportTraceServiceRequest(
+            resource_spans=[ResourceSpans(resource=resource, scope_spans=scope_spans)],
+        )
+        payload = request.SerializeToString()
+        return _parse_otel_request(deserialize_trace_payload(payload, "protobuf"))
+
+    @staticmethod
+    def _converted(spans):
+        """The observation span the ingestion task stores for the first span."""
+        from types import SimpleNamespace
+
+        from tracer.utils import otel
+        from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
+
+        scrub_pii_in_span_batch(spans, {"proj": True})
+        project = SimpleNamespace(id="project", trace_type="observe")
+        projects = {("proj", "org", "observe"): project}
+        with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
+            converted = otel._convert_single_span(spans[0], projects, {}, "org")
+        return converted["observation_span"]
+
+    @pytest.mark.parametrize("source", ["langfuse", "openllmetry", "otel_genai"])
+    def test_the_converted_span_stores_only_tokens(self, source):
+        from tracer.utils.adapters import normalize_span_attributes
+
+        spans = self._parsed(source)
+        # The ingestion task's order: parse, normalize, scrub, convert.
+        normalize_span_attributes(spans)
+        assert spans[0]["attributes"]["gen_ai.trace.source"] == source
+        assert spans[0]["attributes"]["query"] == self.INPUT
+        assert spans[0]["attributes"]["response"] == self.OUTPUT
+
+        stored = self._converted(spans)
+
+        for column in ("span_attributes", "eval_attributes"):
+            assert stored[column]["query"] == self.SCRUBBED_INPUT
+            assert stored[column]["response"] == self.SCRUBBED_OUTPUT
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    def test_tool_call_arguments_are_stored_as_tokens(self):
+        from tracer.utils.adapters import normalize_span_attributes
+
+        key = "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments"
+        spans = self._parsed("langfuse_tool_call")
+        normalize_span_attributes(spans)
+        assert spans[0]["attributes"][key] == self.ARGUMENTS
+
+        stored = self._converted(spans)
+
+        # Conversion parses JSON text, so the stored arguments are an object.
+        for column in ("span_attributes", "eval_attributes"):
+            assert stored[column][key] == {"to": "<EMAIL_ADDRESS>"}
+        assert "jane.doe@example.com" not in json.dumps(stored, default=str)
 
 
 # ---------------------------------------------------------------------------

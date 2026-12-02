@@ -153,7 +153,22 @@ def _get_operator_config() -> dict:
 # Content-key heuristic — only scan attribute values that are likely to
 # contain user content (messages, input/output values).  Skip structural
 # keys like model names, span kinds, roles, etc.
+#
+# Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
+# ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
+# ``response`` are where the adapters copy the last user message and the first
+# output message.  All of
+# them are matched by their whole name, before the other rules, so no
+# structural suffix can exclude them and siblings such as
+# ``fi.llm.input_messages`` keep the handling the rules below give them.
+#
+# A tool call's ``.function.arguments`` hold model or user text, so they are
+# content and are not among the structural suffixes; ``.function.name`` is.
 # ---------------------------------------------------------------------------
+_CONTENT_KEYS_EXACT = frozenset(
+    {"fi.llm.input", "fi.llm.output", "raw.input", "raw.output", "query", "response"}
+)
+
 _CONTENT_KEY_SUBSTRINGS = (
     "input.value",
     "output.value",
@@ -176,13 +191,14 @@ _STRUCTURAL_KEY_SUFFIXES = (
     ".finish_reason",
     ".tool_call_id",
     ".function.name",
-    ".function.arguments",
     ".embedding.model",
 )
 
 
 def _is_content_key(key: str) -> bool:
     """Return True if *key* is likely to contain user-generated text."""
+    if key in _CONTENT_KEYS_EXACT:
+        return True
     lower = key.lower()
     # Fast reject — structural keys never contain PII worth scanning.
     if any(lower.endswith(suffix) for suffix in _STRUCTURAL_KEY_SUFFIXES):
