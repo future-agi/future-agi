@@ -45,7 +45,8 @@ TOO_FEW_CALLS = (
 NOTHING_FAILED = "Nothing failed in this run, so there’s nothing to debug."
 RUN_IN_PROGRESS = "Diagnosis is available once every call in this run finishes."
 CALLS_UNFINISHED = (
-    "Some calls in this run didn’t finish, so Debug failures can’t read it."
+    "Some calls in this run are still being scored or never finished."
+    " If this persists, run it again."
 )
 
 
@@ -163,8 +164,8 @@ def debug_failures_refusal(
     Simulation's optimiser analysis refuses the same runs.
 
     A run is read once it is finished and every call in it is terminal. A
-    finished run can keep calls that no step ever closes, so that case has its
-    own words.
+    finished run can keep calls that are still being scored or that no step
+    closed, so that case has its own words.
     """
     if execution.status not in FINISHED_RUN_STATUSES:
         return SimulationInvestigationConflict(

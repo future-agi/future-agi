@@ -87,7 +87,7 @@ describe("FixMyAgentDrawer request errors", () => {
     ],
     [
       "execution_calls_unfinished",
-      "Some calls in this run didn’t finish, so Debug failures can’t read it.",
+      "Some calls in this run are still being scored or never finished. If this persists, run it again.",
       true,
     ],
     ["investigation_too_few_calls", TOO_FEW, false],

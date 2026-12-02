@@ -16,13 +16,17 @@ export const DEBUG_FAILURES_REFUSALS: Readonly<Record<string, string>> = {
 
 export const RUN_IN_PROGRESS_REASON =
   "Diagnosis is available once every call in this run finishes.";
+// A finished run's open call may still be scored or may never close; the page
+// cannot tell which, so the words cover both and suggest running it again.
 export const CALLS_UNFINISHED_REASON =
-  "Some calls in this run didn’t finish, so Debug failures can’t read it.";
+  "Some calls in this run are still being scored or never finished. If this persists, run it again.";
 
 // The server's refusals of a run whose calls have not all finished. Unlike the
-// two above, they can change while the page is open. The environments drawer
-// offers Try again for them. Run Simulation's drawer offers no retry for any
-// refusal: its button opens it only once the run is finished.
+// two above, they may change while the page is open, if the open calls are
+// still running or being scored; a call that never closes keeps the refusal.
+// The environments drawer offers Try again for them. Run Simulation's drawer
+// offers no retry for any refusal: its button opens it only once the run is
+// finished.
 const UNFINISHED_RUN_REFUSALS: Readonly<Record<string, string>> = {
   execution_not_completed: RUN_IN_PROGRESS_REASON,
   execution_calls_unfinished: CALLS_UNFINISHED_REASON,

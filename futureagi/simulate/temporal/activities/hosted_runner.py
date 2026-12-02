@@ -340,10 +340,16 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
         if input.job_phase == "cancelled":
             execution.status = TestExecution.ExecutionStatus.CANCELLED
             execution.save(update_fields=["status"])
+            # Every call whose transport is still open is closed, as the
+            # gateway cancel does. Queued is included defensively: this flow
+            # opens calls only as pending or ongoing, but a queued one left
+            # open would never move on with the child gone. An analysing call
+            # already ran; its scoring still settles it.
             CallExecution.objects.filter(
                 test_execution=execution,
                 status__in=[
                     CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
                     CallExecution.CallStatus.ONGOING,
                 ],
                 deleted=False,
@@ -369,11 +375,13 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # The child is gone, so no result can land on a call it left
             # open. A scoring run can hold such calls too (an eval rerun of a
             # finished call moves a run still in transport into scoring), and
-            # nothing would ever end the run while they stay open.
+            # nothing would ever end the run while they stay open. Queued is
+            # closed with them defensively, matching the gateway cancel.
             CallExecution.objects.filter(
                 test_execution=execution,
                 status__in=[
                     CallExecution.CallStatus.PENDING,
+                    CallExecution.CallStatus.REGISTERED,
                     CallExecution.CallStatus.ONGOING,
                 ],
                 deleted=False,

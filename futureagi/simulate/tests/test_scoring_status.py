@@ -1302,6 +1302,61 @@ def test_mark_terminal_keeps_evaluating_run(
     assert ongoing.status == expected_call
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("phase", "expected_run", "closed_as"),
+    [
+        pytest.param("cancelled", "cancelled", "cancelled", id="cancelled"),
+        pytest.param("failed", "failed", "failed", id="failed"),
+    ],
+)
+def test_mark_terminal_closes_queued_calls(
+    run_test, monkeypatch, phase, expected_run, closed_as
+):
+    """A cancelled or failed runner child also closes a queued call with the
+    pending and ongoing ones, as the gateway cancel does. This flow does not
+    write queued itself; the close is defensive, since nothing would move such
+    a call on once the child is gone. An analysing call already ran and is left
+    for its scoring."""
+    import asyncio
+
+    from simulate.temporal.activities import hosted_runner
+    from simulate.temporal.types.hosted_runner import FinalizeRunnerInput
+    from tracer.services.simulation_investigation import debug_failures_refusal
+
+    async def _inline(fn, /, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(hosted_runner, "_run_db", _inline)
+    monkeypatch.setenv("DJANGO_ALLOW_ASYNC_UNSAFE", "true")
+    run = _run(run_test, "running")
+    queued = _call(run, status=CallExecution.CallStatus.REGISTERED)
+    pending = _call(run, status=CallExecution.CallStatus.PENDING)
+    analysing = _call(run, status=CallExecution.CallStatus.ANALYZING)
+
+    asyncio.run(
+        hosted_runner.finalize_hosted_execution(
+            FinalizeRunnerInput(test_execution_id=str(run.id), job_phase=phase)
+        )
+    )
+
+    run.refresh_from_db()
+    for call in (queued, pending, analysing):
+        call.refresh_from_db()
+    assert run.status == expected_run
+    assert queued.status == closed_as
+    assert pending.status == closed_as
+    assert analysing.status == CallExecution.CallStatus.ANALYZING
+
+    # Once the analysing call settles, every call is closed, so the run is no
+    # longer refused as one with unfinished calls; three calls are too few.
+    analysing.status = CallExecution.CallStatus.COMPLETED
+    analysing.save(update_fields=["status"])
+    refusal = debug_failures_refusal(run)
+    assert refusal is not None
+    assert refusal.code == "investigation_too_few_calls"
+
+
 # --- the one clock and the sweeper ------------------------------------------
 
 

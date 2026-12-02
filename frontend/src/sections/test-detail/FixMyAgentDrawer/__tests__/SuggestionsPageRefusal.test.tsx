@@ -78,7 +78,7 @@ describe("Debug failures drawer on a run the rule refuses", () => {
     ],
     [
       "execution_calls_unfinished",
-      "Some calls in this run didn’t finish, so Debug failures can’t read it.",
+      "Some calls in this run are still being scored or never finished. If this persists, run it again.",
     ],
   ])("says why a %s refusal started no analysis", async (code, words) => {
     server.get.mockImplementation(() => refused(code));

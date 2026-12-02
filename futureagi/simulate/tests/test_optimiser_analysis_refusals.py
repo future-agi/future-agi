@@ -30,7 +30,8 @@ TOO_FEW = "You need at least 15 connected calls to debug failures."
 NOTHING_FAILED = "Nothing failed in this run, so there’s nothing to debug."
 RUN_IN_PROGRESS = "Diagnosis is available once every call in this run finishes."
 CALLS_UNFINISHED = (
-    "Some calls in this run didn’t finish, so Debug failures can’t read it."
+    "Some calls in this run are still being scored or never finished."
+    " If this persists, run it again."
 )
 
 # 14 connected, one of them failing; the voice call that never ran is not connected.

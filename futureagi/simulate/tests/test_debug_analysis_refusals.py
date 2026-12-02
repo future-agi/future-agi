@@ -153,9 +153,9 @@ def test_refuses_a_finished_run_with_a_call_that_did_not_finish(
 
     assert response.status_code == 409
     assert response.json()["code"] == "execution_calls_unfinished"
-    assert (
-        response.json()["detail"]
-        == "Some calls in this run didn’t finish, so Debug failures can’t read it."
+    assert response.json()["detail"] == (
+        "Some calls in this run are still being scored or never finished."
+        " If this persists, run it again."
     )
     _nothing_started(execution)
 
