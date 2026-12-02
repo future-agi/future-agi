@@ -20,6 +20,10 @@ def text_timeline_source(call) -> str | None:
         return "alk_result"
     if isinstance(metadata.get("hosted_harness_receipt"), dict):
         return "hosted_receipt"
+    if getattr(call, "ended_at", None) is None:
+        # No result yet: a call re-run in place keeps the marker and its earlier
+        # chat rows, but neither the receipt nor the call's times.
+        return None
     return "alk_result" if metadata.get("external_runner") == "alk" else None
 
 

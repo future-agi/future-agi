@@ -366,8 +366,9 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
     """Bound the detail copies, not provider evidence. Preserve order across a clamped tie.
 
     A direct result and a hosted receipt fold chat turns alike, so both get per-part
-    and per-turn times. A reader places a part by its observed_start_time_ms, then
-    its start_time_ms. An untimed part is placed at the time of the nearest earlier
+    and per-turn times, except a hosted receipt stored before its tool rows were
+    bounded, which is left as stored. A reader places a part by its
+    observed_start_time_ms, then its start_time_ms. An untimed part is placed at the time of the nearest earlier
     timed part in the same turn's content, as ingestion does for untimed rows; only
     a leading untimed part falls back to the turn's observed_start_time_ms, then the
     turn's start_time_ms. Content order breaks ties. An untimed part stays untimed:
@@ -375,6 +376,15 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
     """
     source = text_timeline_source(call)
     if source not in ("alk_result", "hosted_receipt"):
+        return
+    if (
+        source == "hosted_receipt"
+        and not call.chat_messages.filter(receipt_ordinal__isnull=False).exists()
+    ):
+        # Chat rows stored from a receipt always get a receipt ordinal, at the
+        # same time as its tool and world-action rows are bounded. An older
+        # receipt's rows have none and were not bounded: leave its turns
+        # unprojected too, so they keep their order around those rows.
         return
     window = wall_window_ms(call.started_at, call.ended_at)
     if window is None:
@@ -397,8 +407,8 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
             if observed != turn["start_time_ms"]:
                 turn["observed_start_time_ms"] = observed
     if source == "hosted_receipt":
-        # Hosted tool and world-action rows were projected when the receipt was
-        # stored, observed time kept; projecting again would drop it.
+        # This receipt's tool and world-action rows were bounded when it was
+        # stored, observed time kept; projecting them again would drop it.
         return
     for event in events:
         at = provider_offset_ms(event.get("at"), seconds=True)

@@ -2406,7 +2406,7 @@ class TestTextModeIngestion:
     ):
         transcript = [
             {"speaker_role": "user", "content": "question", "start_time_ms": 0},
-            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 400},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 200},
         ]
         _, detail = result_detail(
             {
@@ -2418,9 +2418,59 @@ class TestTextModeIngestion:
             }
         )
         assert detail["duration_seconds"] == 0
-        assert detail["duration"] == 0.4
+        # The call's window (0.4 s) when no duration was reported; an explicit
+        # zero is a reported duration, so the message span (0.2 s) is kept.
+        assert detail["duration"] == (0.4 if duration is None else 0.2)
         assert detail["reported_duration_ms"] == duration
         assert detail["text_timeline_source"] == "alk_result"
+
+    def test_pending_rerun_is_not_read_as_a_direct_result(
+        self, result_detail, auth_client
+    ):
+        from datetime import UTC, datetime
+
+        from simulate.services.alk_simulate_ingestion import (
+            PREALLOCATED_CALL_METADATA_KEYS,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.utils.chat_timeline import text_timeline_source
+
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 12000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+            }
+        )
+        assert detail["text_timeline_source"] == "alk_result"
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        call = CallExecution.objects.get(pk=call_id)
+        clear_call_for_rerun(call, keep_metadata_keys=PREALLOCATED_CALL_METADATA_KEYS)
+        call.refresh_from_db()
+        # The call keeps its runner marker and earlier chat rows, but has no
+        # result, receipt or times until the new attempt reports.
+        assert call.call_metadata.get("external_runner") == "alk"
+        assert call.ended_at is None
+        assert call.chat_messages.count() == 2
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] is None
+        # Read as stored, not projected again over an open-ended window.
+        assert [turn["start_time_ms"] for turn in detail["transcript"]] == [0, 10000]
+        # An older finished result with only the runner marker is still direct.
+        finished = SimpleNamespace(
+            simulation_call_type="text",
+            call_metadata={"external_runner": "alk"},
+            ended_at=datetime(2026, 1, 2, 3, 4, 15, tzinfo=UTC),
+        )
+        assert text_timeline_source(finished) == "alk_result"
 
     def test_unavailable_receipt_duration_keeps_detail_readable(
         self, result_detail, auth_client

@@ -891,6 +891,67 @@ def test_text_receipt_folded_turn_keeps_its_order_around_a_provider_tool(
     assert (kept["start_time_ms"], kept["observed_start_time_ms"]) == (10000, 10500)
 
 
+def test_older_text_receipt_keeps_its_stored_times_and_order(
+    receipt_channel, auth_client
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"]).timestamp()
+    objects = {}
+    messages = [
+        {"role": "user", "content": "Where is order A1?", "at": start + 9},
+        {"role": "assistant", "content": "A1 shipped yesterday", "at": start + 11},
+    ]
+    digest = _upload(
+        capability, objects, json.dumps({"messages": messages}).encode(), "transcript"
+    )
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    trace = json.dumps({"id": "lookup", "name": "lookup", "at": start + 10.5})
+    _upload(capability, objects, trace.encode(), "tool_trace")
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+    call = job.scenario_registrations.get().call_execution
+    # Stored the way a receipt was before its rows were bounded: no receipt
+    # ordinal, and each part and tool row at its raw offset in a 10 s call.
+    rows = ChatMessageModel.no_workspace_objects.filter(call_execution=call)
+    assert rows.update(receipt_ordinal=None) == 2
+    reply = {
+        "role": "assistant",
+        "content": "A1 shipped yesterday",
+        "start_time_ms": 11000,
+    }
+    assert rows.filter(role="assistant").update(content=[reply]) == 1
+    call.refresh_from_db()
+    provider = copy.deepcopy(call.provider_call_data)
+    traced = provider["livekit"]["tool_calls"]
+    (tool,) = [one for one in traced if one.get("id") == "lookup"]
+    tool.pop("observed_start_time_ms", None)
+    tool["start_time_ms"] = 10500
+    stored = CallExecution.objects.filter(pk=call.pk)
+    assert stored.update(provider_call_data=provider) == 1
+
+    response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+    assert response.status_code == 200, response.content
+    detail = response.json()
+    detail = detail.get("result", detail)
+    assert detail["text_timeline_source"] == "hosted_receipt"
+    transcript = detail["transcript"]
+    # Turns are left as stored, like the tool rows, so neither is bounded.
+    assert [turn["start_time_ms"] for turn in transcript] == [9000, 11000]
+    assert [turn["content"][0]["start_time_ms"] for turn in transcript] == [
+        9000,
+        11000,
+    ]
+    for turn in transcript:
+        assert "observed_start_time_ms" not in turn
+        assert "observed_start_time_ms" not in turn["content"][0]
+    (tool,) = [row for row in detail["function_calls"] if row.get("id") == "lookup"]
+    assert tool["start_time_ms"] == 10500
+    assert "observed_start_time_ms" not in tool
+    placed = [(turn["start_time_ms"], turn["role"]) for turn in transcript]
+    placed.append((tool["start_time_ms"], "tool"))
+    assert [who for _, who in sorted(placed)] == ["user", "tool", "assistant"]
+
+
 def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):
     from django.db import connection
 
