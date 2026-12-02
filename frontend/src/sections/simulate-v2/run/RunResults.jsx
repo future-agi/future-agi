@@ -2521,7 +2521,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                   .filter(Boolean)
                   .join(" and ")
                   .replace(/^./, (c) => c.toUpperCase())}
-                {`. Re-grade it so its scores use the repaired test — ${regrade.stateSaved ? "the stored traces and end-states, read again" : "the stored traces, read again (the end state wasn't saved, so only the conversation checks are re-graded)"}: ${regrade.scenarioIds.length} scenarios, no new calls. The earlier result is kept. What that changes is the test's, not the agent's.`}
+                {`. Re-grade ${regrade.scenarioIds.length} ${regrade.scenarioIds.length === 1 ? "scenario" : "scenarios"} from their saved calls${regrade.stateSaved ? "" : " (conversation checks only)"} — no new calls, earlier result kept.`}
               </>
             ) : latestRegrade.addedEvals ? (
               `Re-evaluated with ${latestRegrade.label} · previous result kept · no new calls.`
@@ -2579,7 +2579,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 whiteSpace: "nowrap",
               }}
             >
-              {`${regrade.label} — ≈ ${regrade.credits.toLocaleString()} credits`}
+              {`Re-grade · ≈ ${regrade.credits.toLocaleString()} credits`}
             </Button>
           )}
         </Stack>

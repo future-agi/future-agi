@@ -336,9 +336,9 @@ export default function DiagnosisPane({
       }
     : null;
   /* The checks pass conversations that didn't do the work (the gaming
-     analyzer's high finding — the verdict says fix them first). An
-     improvement scored by them could win without getting better, so fixing
-     the checks leads and Improve steps back. */
+     analyzer's high finding). An improvement scored by them could win
+     without getting better, so a short note offers to fix them; Run Epoch
+     stays the primary action. */
   const checksFirst =
     report.find((a) => a.severity === "high")?.id === "gaming";
   /* The exact check: the evaluation that passed them (opened on the
@@ -422,7 +422,7 @@ export default function DiagnosisPane({
     : !toFix?.check
       ? toFix
         ? "Fix the score"
-        : "Fix the checks"
+        : "Review the evals"
       : `Fix ${toFix.check.name}`;
   const fixChecks = regradeHere
     ? regradeInPlace
@@ -1561,20 +1561,23 @@ export default function DiagnosisPane({
               the training scenarios. Hand-off stays as the quiet
               alternative for teams that would rather skip the search.
             */}
-            {checksFirst && !running && (
-              <>
-                {fixChecks && (
-                  <Button
-                    size="small"
-                    fullWidth
-                    variant="contained"
-                    color="primary"
-                    onClick={fixChecks}
-                  >
-                    {fixLabel}
-                  </Button>
-                )}
-              </>
+            {/* A heads-up, not the main action: Run Epoch stays primary
+                (user, 2 Dec). */}
+            {checksFirst && !running && fixChecks && (
+              <Stack spacing={0.5} alignItems="flex-start">
+                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                  {"Some checks pass calls that didn't do the work, so scores may read high."}
+                </Typography>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  onClick={fixChecks}
+                  sx={{ borderColor: "divider" }}
+                >
+                  {fixLabel}
+                </Button>
+              </Stack>
             )}
             {voiceFix ? (
               /* Voice agent built outside Future AGI: no search, no PR. */
@@ -1637,17 +1640,15 @@ export default function DiagnosisPane({
                       <Button
                         size="small"
                         fullWidth
-                        variant={
-                          checksFirst && !running ? "outlined" : "contained"
-                        }
-                        color={checksFirst && !running ? "inherit" : "primary"}
+                        variant="contained"
+                        color="primary"
                         disabled={running || !included.length}
                         onClick={onOptimize}
                         startIcon={
                           <Iconify icon="solar:magic-stick-3-bold" width={16} />
                         }
                       >
-                        {`${checksFirst && !running ? "Run Epoch anyway" : "Run Epoch"}${!running && included.length ? ` on ${included.length} ${included.length === 1 ? "fix" : "fixes"}` : ""}`}
+                        {`Run Epoch${!running && included.length ? ` on ${included.length} ${included.length === 1 ? "fix" : "fixes"}` : ""}`}
                       </Button>
                     </Box>
                   </Tooltip>
