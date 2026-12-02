@@ -197,6 +197,11 @@ func TestMetricsServedWhileHealthUnhealthy(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"status":"unhealthy"`) {
 		t.Fatalf("/healthz = %d %s, want 503 unhealthy", rec.Code, rec.Body.String())
 	}
+	// Every refused batch was dead-lettered, so nothing was lost and the body
+	// is not degraded.
+	if strings.Contains(rec.Body.String(), `"degraded`) {
+		t.Fatalf("/healthz degraded without loss: %s", rec.Body.String())
+	}
 
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -266,6 +271,51 @@ func TestMetricsAndHealthReportDeadLetterLoss(t *testing.T) {
 		t.Fatalf("/healthz stats = %+v, want 3 failed dead-letter writes, 6 rows lost", body.Stats)
 	}
 	for _, key := range []string{`"DeadLetterWriteFailures":3`, `"RowsLost":6`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
+		}
+	}
+	// 3 of 3 batches failed: the status code stays 200 and only the body is
+	// degraded.
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/healthz = %d with lost rows, want 200: %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{`"status":"ok"`, `"degraded":true`, `"degraded_reasons":["rows_lost","dead_letter_write_failures"]`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
+		}
+	}
+}
+
+// One lost row is enough to mark the real /healthz degraded, and the status
+// code stays 200.
+func TestHealthDegradedOnOneLostRow(t *testing.T) {
+	clickhouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		http.Error(w, "refused", http.StatusBadRequest)
+	}))
+	defer clickhouse.Close()
+	// A directory cannot be opened as the dead-letter file.
+	writer, err := chwriter.New(chwriter.Config{URL: clickhouse.URL, DeadLetterFile: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := writer.Insert(t.Context(), []map[string]any{{"n": 1}}); err == nil {
+		t.Fatal("a refused insert succeeded")
+	}
+	rec := httptest.NewRecorder()
+	adminHandler(writer, nil, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	// The setup must have lost exactly one row in one failed dead-letter write.
+	for _, key := range []string{`"RowsLost":1,`, `"DeadLetterWriteFailures":1,`} {
+		if !strings.Contains(rec.Body.String(), key) {
+			t.Fatalf("/healthz lacks %s: %s", key, rec.Body.String())
+		}
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/healthz = %d with one lost row, want 200: %s", rec.Code, rec.Body.String())
+	}
+	for _, key := range []string{`"status":"ok"`, `"degraded":true`, `"degraded_reasons":["rows_lost","dead_letter_write_failures"]`} {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("/healthz lacks %s: %s", key, rec.Body.String())
 		}

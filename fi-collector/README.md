@@ -421,7 +421,43 @@ with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
 `/healthz` reports the two writer counters under `stats` too, as
-`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`.
+`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`. While
+either is non-zero, the `/healthz` body also carries `"degraded": true` and
+`degraded_reasons`, a list of `rows_lost` and/or `dead_letter_write_failures`;
+without loss both keys are absent. The counters are totals since the process
+started, so the body stays degraded until the collector restarts.
+
+Lost rows never change the `/healthz` status code, which stays 200 unless more
+than half of over 100 span batches failed. A 503 for lost rows would take the
+pod out of service while ClickHouse is down, the time rows are most likely to
+be lost, and the remaining pods would refuse more data, not less. Alert on the
+counters instead, with one rule per counter (the expressions are separate
+rules, not one query):
+
+```yaml
+- alert: FiCollectorRowsLost
+  expr: increase(fi_collector_writer_rows_lost_total[5m]) > 0
+- alert: FiCollectorDeadLetterWriteFailures
+  expr: increase(fi_collector_writer_dead_letter_write_failures_total[5m]) > 0
+```
+
+`increase()` needs two samples of a series. A pod that is already losing rows
+before its first scrape (for example, one that starts during a rollout while
+ClickHouse is down) first appears with a non-zero counter, so `increase()`
+reports nothing for that loss, while its `/healthz` body is degraded; the
+rules above fire only if the counter grows again. Add a rule per counter on
+the raw value as well; it fires for new series too, and, like the degraded
+body, keeps firing until the collector restarts:
+
+```yaml
+- alert: FiCollectorRowsLostSinceStart
+  expr: fi_collector_writer_rows_lost_total > 0
+- alert: FiCollectorDeadLetterWriteFailuresSinceStart
+  expr: fi_collector_writer_dead_letter_write_failures_total > 0
+```
+
+A `for:` clause does not close this gap for the `increase()` rules; use it,
+if at all, on the raw-value rules.
 
 ### Replaying the dead-letter file
 
