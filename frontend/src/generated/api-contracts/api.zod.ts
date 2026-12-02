@@ -72063,7 +72063,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           no_score: zod.number(),
         }),
         measured: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         duration: zod.object({
           average: zod.number(),
           p50: zod.number(),
