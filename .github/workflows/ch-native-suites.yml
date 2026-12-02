@@ -1,0 +1,81 @@
+name: Native ClickHouse measurement
+
+'on':
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ch-native-suites-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Measure native ClickHouse suites
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # read Backend CI's dev-push database artifact
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: futureagi
+    env:
+      UV_PYTHON: '3.12.3'
+      UV_LINK_MODE: hardlink
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.13.9'
+          enable-cache: false
+      - uses: ./.github/actions/backend-test-packages
+      - id: lock-wheels
+        run: python3 -I .ci/lock_wheels.py key uv.lock >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/lock-wheels-cache
+          key: ${{ steps.lock-wheels.outputs.key }}
+      - name: Stage lock-verified wheels for this run
+        timeout-minutes: 4
+        run: python3 -I .ci/lock_wheels.py fetch uv.lock "$RUNNER_TEMP/lock-wheels-cache" "$RUNNER_TEMP/lock-wheels"
+      - name: Install the locked backend, extras and dev group (including chDB)
+        # This single job consumes the verified wheels in place; no artifact handoff.
+        run: |
+          uv sync --frozen --all-extras --group dev --no-install-package en-core-web-sm
+          python3 -I .ci/lock_wheels.py requirements uv.lock "$RUNNER_TEMP/lock-wheels" "$RUNNER_TEMP/lock-wheels.txt"
+          uv pip install --no-config --python .venv/bin/python --offline --no-deps --require-hashes -r "$RUNNER_TEMP/lock-wheels.txt"
+          python3 -I .ci/lock_wheels.py check uv.lock .venv/bin/python
+      - name: Check measurement workflow structure
+        run: python3 -IS .ci/test_ch_native_suites.py
+      - name: Fetch the newest dev-push dump for these migrate inputs
+        id: saved-db
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          record="$RUNNER_TEMP/migrated-db"
+          if python3 -I .ci/fetch_migrated_db.py "$record"; then
+            echo "record=$record" >> "$GITHUB_OUTPUT"
+          fi
+          echo "seconds=$SECONDS" >> "$GITHUB_OUTPUT"
+      - name: Run each selected file once on owned services
+        timeout-minutes: 120
+        env:
+          SAVED_DB_RECORD: ${{ steps.saved-db.outputs.record }}
+          DB_FETCH_SECONDS: ${{ steps.saved-db.outputs.seconds }}
+        run: bash .ci/measure-ch-native.sh "$RUNNER_TEMP/ch-native"
+      - name: Summarize completed and missing measurements
+        if: always()
+        run: python3 -I .ci/ch_native_suites.py summary "$RUNNER_TEMP/ch-native" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ch-native-measurement-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ch-native/summary.json
+          retention-days: 7
+          if-no-files-found: error

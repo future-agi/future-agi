@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
 from accounts.models.user import User
+from accounts.permissions import RequiresIndependentAuth
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -55,6 +56,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -67,6 +69,13 @@ WEBAUTHN_AUTH_CHALLENGE_KEY = "webauthn_auth_challenge:{}"
 class TOTPRateThrottle(UserRateThrottle):
     scope = "totp"
     rate = "5/min"
+
+    def get_ident(self, request):
+        # Anonymous requests are keyed on the client address: through the
+        # configured proxies when AUTH_TRUSTED_PROXY_CIDRS is set.
+        if trusted_proxies_configured():
+            return get_client_ip(request)[0]
+        return super().get_ident(request)
 
 
 class TwoFactorStatusView(APIView):
@@ -115,7 +124,7 @@ class TwoFactorStatusView(APIView):
 class TOTPSetupView(APIView):
     """POST /accounts/2fa/totp/setup/ - Begin TOTP setup."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -143,7 +152,7 @@ class TOTPSetupView(APIView):
 class TOTPConfirmView(APIView):
     """POST /accounts/2fa/totp/confirm/ - Confirm TOTP with code."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
     throttle_classes = [TOTPRateThrottle]
     _gm = GeneralMethods()
 
@@ -171,7 +180,7 @@ class TOTPConfirmView(APIView):
 class TOTPDisableView(APIView):
     """DELETE /accounts/2fa/totp/ - Disable TOTP."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -398,7 +407,7 @@ class RecoveryCodesView(APIView):
 class RecoveryCodesRegenerateView(APIView):
     """POST /accounts/2fa/recovery-codes/regenerate/ - Generate new codes."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
     _gm = GeneralMethods()
 
     @validated_request(

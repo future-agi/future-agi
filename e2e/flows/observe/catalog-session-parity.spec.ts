@@ -155,17 +155,20 @@ test('OBS-E2E-006: session suggestions select only their own traces', {
   const expectedTraceIds = seeds.slice(0, 2).map(s => s.traceId).sort();
   expect(detail.result.response.map((r: { trace_id: string }) => r.trace_id).sort()).toEqual(expectedTraceIds);
   await expect(page.getByRole('tab', { name: 'Session History', exact: true })).toBeVisible({ timeout: UI_READY });
-  // Closed trace-detail drawers remain mounted alongside the session drawer.
+  // The trace-detail drawer opens alongside the session drawer; scope to the latter.
   const sessionDrawer = page.locator('.MuiDrawer-paper:visible').filter({
     has: page.getByRole('tablist', { name: 'session drawer tabs' }),
   });
   for (const id of expectedTraceIds) await expect(sessionDrawer.getByText(id, { exact: true })
     .filter({ visible: true })).toBeVisible({ timeout: UI_READY });
   for (const seed of seeds.slice(2)) await expect(sessionDrawer.getByText(seed.traceId, { exact: true })).toHaveCount(0);
+  // SessionConversation renders each trace's full ID once, in the response's order.
+  await expect(sessionDrawer.getByTestId('session-trace-id')).toHaveText(
+    detail.result.response.map((r: { trace_id: string }) => r.trace_id), { timeout: UI_READY });
   await testInfo.attach('filtered-session-and-traces', { body: JSON.stringify({ list, detail }), contentType: 'application/json' });
-  // Each card contains its exact trace ID and its own View Trace button.
+  // Each trace section shows its exact trace ID and its own Open trace button.
   const firstTrace = detail.result.response[0].trace_id;
-  await sessionDrawer.getByRole('button', { name: 'View Trace', exact: true }).first().click();
+  await sessionDrawer.getByRole('button', { name: 'Open trace', exact: true }).first().click();
   const opened = seeds.find(s => s.traceId === firstTrace)!;
-  await expect(page.getByText(opened.spanIds[0], { exact: true }).first()).toBeVisible({ timeout: UI_READY });
+  await expect(page.getByText(opened.spanIds[0], { exact: true }).filter({ visible: true }).first()).toBeVisible({ timeout: UI_READY });
 });
