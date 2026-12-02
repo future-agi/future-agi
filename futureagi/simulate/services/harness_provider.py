@@ -1109,6 +1109,7 @@ _SOURCE_FIX_HINTS = {
         "Use the owner/repository form, for example acme/support-agent"
     ),
     "github_ref_invalid": "Use a branch, tag or commit SHA for ref",
+    "github_ref_not_found": "Use a branch, tag or commit SHA the repository has",
     "github_repository_not_found": (
         "Check the owner/repository spelling; for a private repository, choose "
         "Private and install the GitHub App on it"
