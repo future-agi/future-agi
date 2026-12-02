@@ -47,7 +47,8 @@ import {
   lockedVersionSplitInline,
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
-import { runColorValue } from "../runs.constants";
+import { kpisQueryOptions } from "src/hooks/useKpis";
+import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -165,32 +166,26 @@ export default function RunDetail({
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
 
-  // Analytics and an open call drawer don't poll for grading, so both are
-  // refreshed once, when grading on this run finishes and the scores are
-  // final.
   const executionStatus = identity?.executionStatus ?? null;
-  const previousStatus = useRef(executionStatus);
+  const scoringPending = identity?.scoringPending === true;
+  const previous = useRef(null);
   useEffect(() => {
-    const was = previousStatus.current;
-    previousStatus.current = executionStatus;
-    if (
-      executionStatus &&
-      executionStatus !== was &&
-      (was === "evaluating" ||
-        ["completed", "failed", "cancelled"].includes(executionStatus))
-    ) {
-      // A live KPI/summary response is deliberately cached for five minutes,
-      // but terminal grading and reruns change its meaning immediately. Drop
-      // both snapshots so a terminal read cannot reuse `failing_calls: null`.
+    const was = previous.current;
+    previous.current = { executionId, executionStatus, scoringPending };
+    if (!executionStatus || was?.executionId !== executionId) return;
+    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+      !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
+    const gradingChanged = was.executionStatus !== executionStatus &&
+      (was.executionStatus === "evaluating" ||
+        ["completed", "failed", "cancelled"].includes(executionStatus));
+    if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
-      queryClient.invalidateQueries({
-        queryKey: ["test-execution-detail", "KPIS", executionId],
-      });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
-  }, [executionStatus, executionId, queryClient]);
+  }, [executionStatus, scoringPending, executionId, queryClient]);
 
   const openOptimization = (row) =>
     navigate(

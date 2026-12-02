@@ -2669,7 +2669,10 @@ class HarnessCapabilityReportSerializer(serializers.Serializer):
     counts = HarnessCapabilityCountsSerializer()
     blockers = serializers.IntegerField(
         min_value=0,
-        help_text="Blocked rows plus blocked workers: what the run plan counts as blockers.",
+        help_text=(
+            "Blocked rows plus blocked workers. A failed check that names no row is not"
+            " counted."
+        ),
     )
     catalog_version = serializers.CharField()
     rules_version = serializers.CharField()

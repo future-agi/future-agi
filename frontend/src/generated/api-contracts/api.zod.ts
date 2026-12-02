@@ -69887,7 +69887,7 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesResponse = zod.object({
     .number()
     .min(simulateApiHarnessEnvironmentsCapabilitiesResponseBlockersMin)
     .describe(
-      "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+      "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
     ),
   catalog_version: zod.string().min(1),
   rules_version: zod.string().min(1),
@@ -70629,7 +70629,7 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesResponse =
       .number()
       .min(simulateApiHarnessEnvironmentsSelectCapabilitiesResponseBlockersMin)
       .describe(
-        "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+        "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
       ),
     catalog_version: zod.string().min(1),
     rules_version: zod.string().min(1),
@@ -71756,7 +71756,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                 simulateApiHarnessEnvironmentsCompareRunsResponseRunsItemExecutionCapabilitySnapshotBlockersMin,
               )
               .describe(
-                "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
               ),
             catalog_version: zod.string().min(1),
             rules_version: zod.string().min(1),
@@ -77905,6 +77905,7 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
   }),
   comparability: zod.object({
     baseline_run_id: zod.string().min(1),
+    baseline_trials: zod.number(),
     comparable: zod.boolean(),
     differing: zod.array(zod.string().min(1)),
   }),
@@ -98070,7 +98071,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             simulateV3TestExecutionCallsResponseExecutionCapabilitySnapshotBlockersMin,
           )
           .describe(
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           ),
         catalog_version: zod.string().min(1),
         rules_version: zod.string().min(1),
