@@ -181,48 +181,131 @@ DEFAULT_TTS_FALLBACK_PRICING = {"input_per_1M_characters": 15.0}
 DEFAULT_STT_FALLBACK_PRICING = {"input_per_minute": 0.006}
 
 
-def _select_fallback_pricing(
-    token_usage: dict, fallback_pricing: dict | None
-) -> tuple[dict, str]:
-    """
-    Choose a fallback pricing dict based on the token_usage fields.
-
-    Returns a ``(pricing, fallback_type)`` tuple. Mirrors the historical
-    fallback selection so both the "model not found" path and the
-    "unrecognized pricing" path resolve to the same conservative estimates.
-    """
-    if fallback_pricing:
-        return fallback_pricing, "custom"
-    if "images_generated" in token_usage:
-        # Image generation model
-        return DEFAULT_IMAGE_FALLBACK_PRICING, "default_image"
-    if "input_characters" in token_usage:
-        # TTS model
-        return DEFAULT_TTS_FALLBACK_PRICING, "default_tts"
-    if "audio_seconds" in token_usage:
-        # STT model
-        return DEFAULT_STT_FALLBACK_PRICING, "default_stt"
-    # Default to LLM token-based pricing
-    return DEFAULT_FALLBACK_PRICING, "default"
+def _nonnegative_number(value: Any) -> bool:
+    """Finite number >= 0. Bool is excluded because it is an int subclass."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value >= 0
 
 
-def _is_nonnegative_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value >= 0
+def _warn_unknown_pricing(model_name: str, pricing: dict) -> None:
+    logger.warning(
+        f"Unknown pricing structure for model '{model_name}': {pricing}",
+        model=model_name,
+        pricing=pricing,
     )
 
 
-def _compute_costs(pricing: dict, token_usage: dict) -> tuple[float, float, bool]:
-    """
-    Compute (prompt_cost, completion_cost, recognized) for a pricing dict.
+def _per_1k_character_costs(
+    pricing: dict, token_usage: dict
+) -> tuple[float, float] | None:
+    """Bill ``input_per_1k_characters`` / ``output_per_1k_characters``.
 
-    ``recognized`` is False when the pricing dict does not match any known
-    pricing shape (token/character/minute/image based). Callers use this to
-    distinguish a genuine $0 from an unrecognized pricing structure.
+    Returns None when a priced rate is not a usable number (unknown unit).
+    Returns ``(0.0, 0.0)`` when a positive rate has no measured character count,
+    so the caller does not apply a token rate. Token counts are never characters.
     """
+    prompt_cost = 0.0
+    completion_cost = 0.0
+    saw_rate = False
+    for side in ("input", "output"):
+        rate_key = f"{side}_per_1k_characters"
+        if rate_key not in pricing:
+            continue
+        saw_rate = True
+        rate = pricing[rate_key]
+        count = token_usage.get(f"{side}_characters")
+        if not _nonnegative_number(rate):
+            return None
+        # Every priced side needs a measured count. A partial count is not billed.
+        if rate != 0 and not _nonnegative_number(count):
+            return (0.0, 0.0)
+        cost = round(((count or 0) / 1_000) * rate, 6)
+        if side == "input":
+            prompt_cost = cost
+        else:
+            completion_cost = cost
+    if not saw_rate:
+        return None
+    return prompt_cost, completion_cost
+
+
+def calculate_total_cost(
+    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
+) -> dict:
+    """
+    Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
+
+    Supports multiple pricing models:
+    - LLM/Chat: Token-based pricing (input/output tokens)
+    - TTS: Character-based pricing (input characters)
+    - Per-1k-character: ``input_per_1k_characters`` / ``output_per_1k_characters``,
+      billed only when every priced side has a measured character count.
+      Token-only usage stays $0 rather than applying a token rate.
+    - STT: audio duration via ``input_per_minute`` or ``per_minute_audio``.
+      ``per_minute_audio`` is billed only from ``audio_seconds``.
+
+    Unknown units stay $0 and log the existing unknown-pricing warning.
+    A model that is missing from the catalog still uses fallback pricing.
+
+    Args:
+        model_name: The model identifier (e.g., "gpt-4o", "tts-1", "whisper-1")
+        token_usage: Dict with keys depending on model type:
+            For LLM: {"prompt_tokens": int, "completion_tokens": int}
+            For TTS: {"input_characters": int, "prompt_tokens": int, "completion_tokens": int}
+            For STT: {"audio_seconds": float}
+        fallback_pricing: Optional custom fallback pricing dict
+
+    Returns:
+        Dict with keys:
+            - total_cost (float): Total cost in USD (rounded to 6 decimals)
+            - prompt_cost (float): Input cost in USD (rounded to 6 decimals)
+            - completion_cost (float): Output cost in USD (rounded to 6 decimals)
+            - pricing_source (str): "available_models", "fallback", or "default"
+    """
+    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from evaluations.decision_models import is_decision_model
+
+    if is_decision_model(model_name):
+        from evaluations.decision_pricing import calculate_decision_cost
+
+        return calculate_decision_cost(model_name, token_usage)
+
+    # Try to get pricing from available_models.py
+    pricing = get_model_pricing(model_name)
+    pricing_source = "available_models"
+
+    # Fallback chain
+    if pricing is None:
+        # Determine appropriate fallback based on token_usage fields
+        if fallback_pricing:
+            pricing = fallback_pricing
+            fallback_type = "custom"
+        elif "images_generated" in token_usage:
+            # Image generation model
+            pricing = DEFAULT_IMAGE_FALLBACK_PRICING
+            fallback_type = "default_image"
+        elif "input_characters" in token_usage:
+            # TTS model
+            pricing = DEFAULT_TTS_FALLBACK_PRICING
+            fallback_type = "default_tts"
+        elif "audio_seconds" in token_usage:
+            # STT model
+            pricing = DEFAULT_STT_FALLBACK_PRICING
+            fallback_type = "default_stt"
+        else:
+            # Default to LLM token-based pricing
+            pricing = DEFAULT_FALLBACK_PRICING
+            fallback_type = "default"
+
+        logger.warning(
+            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
+            model=model_name,
+            fallback_type=fallback_type,
+        )
+        pricing_source = "fallback" if fallback_pricing else "default"
+
+    # Detect pricing type and calculate accordingly
     prompt_cost = 0.0
     completion_cost = 0.0
 
@@ -230,81 +313,71 @@ def _compute_costs(pricing: dict, token_usage: dict) -> tuple[float, float, bool
     if "input_per_1M_tokens" in pricing and "output_per_1M_tokens" in pricing:
         input_cost_per_1M = pricing["input_per_1M_tokens"]
         output_cost_per_1M = pricing["output_per_1M_tokens"]
-        if not all(
-            _is_nonnegative_number(rate)
-            for rate in (input_cost_per_1M, output_cost_per_1M)
-        ):
-            return 0.0, 0.0, False
-
-        # Provider usage includes cache reads in prompt_tokens. Price that subset at
-        # the model's cache-read rate when the catalog declares one.
-        prompt_tokens = token_usage.get("prompt_tokens") or 0
-        completion_tokens = token_usage.get("completion_tokens") or 0
-        cached_input_tokens = min(
-            max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
-        )
         cached_input_rate = pricing.get("cached_input_per_1M_tokens")
-        if cached_input_rate is not None and not _is_nonnegative_number(
-            cached_input_rate
-        ):
-            return 0.0, 0.0, False
-        if cached_input_rate is None:
-            prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
+        rates = [input_cost_per_1M, output_cost_per_1M]
+        if cached_input_rate is not None:
+            rates.append(cached_input_rate)
+        if not all(_nonnegative_number(rate) for rate in rates):
+            _warn_unknown_pricing(model_name, pricing)
         else:
-            uncached_input_tokens = prompt_tokens - cached_input_tokens
-            prompt_cost = round(
-                (
-                    uncached_input_tokens * input_cost_per_1M
-                    + cached_input_tokens * cached_input_rate
-                )
-                / 1_000_000,
-                6,
+            # Provider usage includes cache reads in prompt_tokens. Price that subset at
+            # the model's cache-read rate when the catalog declares one.
+            prompt_tokens = token_usage.get("prompt_tokens") or 0
+            completion_tokens = token_usage.get("completion_tokens") or 0
+            cached_input_tokens = min(
+                max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
             )
-        completion_cost = round((completion_tokens / 1_000_000) * output_cost_per_1M, 6)
+            if cached_input_rate is None:
+                prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
+            else:
+                uncached_input_tokens = prompt_tokens - cached_input_tokens
+                prompt_cost = round(
+                    (
+                        uncached_input_tokens * input_cost_per_1M
+                        + cached_input_tokens * cached_input_rate
+                    )
+                    / 1_000_000,
+                    6,
+                )
+            completion_cost = round(
+                (completion_tokens / 1_000_000) * output_cost_per_1M, 6
+            )
 
     # Character-based pricing (TTS models)
     elif "input_per_1M_characters" in pricing:
         input_cost_per_1M_chars = pricing["input_per_1M_characters"]
-        if not _is_nonnegative_number(input_cost_per_1M_chars):
-            return 0.0, 0.0, False
-        input_characters = token_usage.get("input_characters") or 0
+        if not _nonnegative_number(input_cost_per_1M_chars):
+            _warn_unknown_pricing(model_name, pricing)
+        else:
+            input_characters = token_usage.get("input_characters") or 0
 
-        prompt_cost = round((input_characters / 1_000_000) * input_cost_per_1M_chars, 6)
-        completion_cost = 0.0  # TTS doesn't have completion cost
+            prompt_cost = round(
+                (input_characters / 1_000_000) * input_cost_per_1M_chars, 6
+            )
+            completion_cost = 0.0  # TTS doesn't have completion cost
 
-    # Character rates require actual counts for every priced side. Missing
-    # counts are not zero usage, and token counts are never character counts.
+    # Per-1k-character pricing. Requires measured counts on every priced side.
     elif "input_per_1k_characters" in pricing or "output_per_1k_characters" in pricing:
-        costs = []
-        for side in ("input", "output"):
-            rate_key = f"{side}_per_1k_characters"
-            if rate_key not in pricing:
-                costs.append(0.0)
-                continue
-            rate = pricing[rate_key]
-            count = token_usage.get(f"{side}_characters")
-            if not _is_nonnegative_number(rate) or (
-                rate != 0 and not _is_nonnegative_number(count)
-            ):
-                return 0.0, 0.0, False
-            costs.append(round((count or 0) / 1_000 * rate, 6) if rate else 0.0)
-        prompt_cost, completion_cost = costs
+        character_costs = _per_1k_character_costs(pricing, token_usage)
+        if character_costs is None:
+            _warn_unknown_pricing(model_name, pricing)
+        else:
+            prompt_cost, completion_cost = character_costs
 
-    # Minute-based pricing (STT models)
-    # Accepts both `input_per_minute` (OpenAI whisper-1) and its
-    # `per_minute_audio` alias (azure/whisper-1) for the identical price.
+    # Minute-based pricing (STT models). ``per_minute_audio`` is the azure alias.
     elif "input_per_minute" in pricing or "per_minute_audio" in pricing:
-        cost_per_minute = pricing.get("input_per_minute")
-        if cost_per_minute is None:
-            cost_per_minute = pricing.get("per_minute_audio")
-        if cost_per_minute is None or not _is_nonnegative_number(cost_per_minute):
-            return 0.0, 0.0, False
-        audio_seconds = token_usage.get("audio_seconds") or 0.0
-
-        # Convert seconds to minutes
-        audio_minutes = audio_seconds / 60.0
-        prompt_cost = round(audio_minutes * cost_per_minute, 6)
-        completion_cost = 0.0  # STT doesn't have completion cost
+        if "input_per_minute" in pricing:
+            cost_per_minute = pricing["input_per_minute"]
+        else:
+            cost_per_minute = pricing["per_minute_audio"]
+        if not _nonnegative_number(cost_per_minute):
+            _warn_unknown_pricing(model_name, pricing)
+        else:
+            # No audio duration -> $0. Do not bill token counts as minutes.
+            audio_seconds = token_usage.get("audio_seconds") or 0.0
+            audio_minutes = audio_seconds / 60.0
+            prompt_cost = round(audio_minutes * cost_per_minute, 6)
+            completion_cost = 0.0  # STT doesn't have completion cost
 
     # Image-based pricing (Image generation models)
     elif "per_image" in pricing or "low_quality_per_image" in pricing:
@@ -330,97 +403,17 @@ def _compute_costs(pricing: dict, token_usage: dict) -> tuple[float, float, bool
         else:
             # Simple per-image pricing (dall-e, imagen, flux, etc.)
             cost_per_image = pricing.get("per_image", DEFAULT_IMAGE_COST_PER_IMAGE)
-        if not _is_nonnegative_number(cost_per_image):
-            return 0.0, 0.0, False
+            # Handle "N/A" or invalid pricing
+            if not isinstance(cost_per_image, (int, float)):
+                cost_per_image = DEFAULT_IMAGE_COST_PER_IMAGE
 
         total_image_cost = cost_per_image * images_generated
         prompt_cost = 0.0  # Image generation doesn't have prompt cost
         completion_cost = round(total_image_cost, 6)
 
     else:
-        # Unrecognized pricing structure
-        return 0.0, 0.0, False
-
-    return prompt_cost, completion_cost, True
-
-
-def calculate_total_cost(
-    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
-) -> dict:
-    """
-    Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
-
-    Supports multiple pricing models:
-    - LLM/Chat: Token-based pricing (input/output tokens)
-    - TTS: Character-based pricing (input characters)
-    - Per-1k-character: explicit input/output character counts for each priced side
-    - STT: Time-based pricing (input_per_minute or per_minute_audio)
-
-    Missing character counts and unsupported/placeholder rates use a labelled
-    estimate. Token counts are never converted to character counts.
-
-    Args:
-        model_name: The model identifier (e.g., "gpt-4o", "tts-1", "whisper-1")
-        token_usage: Dict with keys depending on model type:
-            For LLM: {"prompt_tokens": int, "completion_tokens": int}
-            For TTS: {"input_characters": int, "prompt_tokens": int, "completion_tokens": int}
-            For STT: {"audio_seconds": float}
-        fallback_pricing: Optional custom fallback pricing dict
-
-    Returns:
-        Dict with keys:
-            - total_cost (float): Total cost in USD (rounded to 6 decimals)
-            - prompt_cost (float): Input cost in USD (rounded to 6 decimals)
-            - completion_cost (float): Output cost in USD (rounded to 6 decimals)
-            - pricing_source (str): "available_models", "fallback", or "default".
-              A genuine $0 keeps "available_models"; an unrecognized pricing
-              structure now reports "fallback"/"default" so downstream can tell
-              a real $0 apart from a missed one.
-    """
-    from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
-    from evaluations.decision_models import is_decision_model
-
-    if is_decision_model(model_name):
-        from evaluations.decision_pricing import calculate_decision_cost
-
-        return calculate_decision_cost(model_name, token_usage)
-
-    # Try to get pricing from available_models.py
-    pricing = get_model_pricing(model_name)
-    pricing_source = "available_models"
-
-    # Fallback chain: model not found (or placeholder/non-numeric pricing).
-    if pricing is None:
-        pricing, fallback_type = _select_fallback_pricing(token_usage, fallback_pricing)
-        logger.warning(
-            f"Model '{model_name}' not found in AVAILABLE_MODELS, using fallback pricing",
-            model=model_name,
-            fallback_type=fallback_type,
-        )
-        pricing_source = "fallback" if fallback_pricing else "default"
-
-    # Detect pricing type and calculate accordingly.
-    prompt_cost, completion_cost, recognized = _compute_costs(pricing, token_usage)
-
-    # Unrecognized pricing structure from AVAILABLE_MODELS: do NOT silently bill
-    # $0 with source "available_models". Fall through to fallback pricing and
-    # stamp a detectable source so downstream can distinguish a real $0.
-    if not recognized and pricing_source == "available_models":
-        logger.warning(
-            "model_pricing_fallback_required",
-            model=model_name,
-            pricing=pricing,
-        )
-        pricing, fallback_type = _select_fallback_pricing(token_usage, fallback_pricing)
-        pricing_source = "fallback" if fallback_pricing else "default"
-        prompt_cost, completion_cost, recognized = _compute_costs(pricing, token_usage)
-
-    # A custom fallback may itself be a placeholder or use unsupported units.
-    if not recognized:
-        pricing, _ = _select_fallback_pricing(token_usage, None)
-        pricing_source = "default"
-        prompt_cost, completion_cost, _ = _compute_costs(pricing, token_usage)
-
+        # Unknown pricing structure - log warning and return zero costs
+        _warn_unknown_pricing(model_name, pricing)
     return {
         "total_cost": round(prompt_cost + completion_cost, 6),
         "prompt_cost": prompt_cost,
