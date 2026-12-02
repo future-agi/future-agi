@@ -21,6 +21,10 @@ from ee.falcon_ai.serializers_contracts import (
     FalconErrorResponseSerializer,
     QuickAnalysisResponseSerializer,
 )
+from ee.usage.exceptions import UsageLimitExceeded
+from ee.usage.schemas.event_types import BillingEventType
+from ee.usage.services.metering import check_usage
+from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -76,6 +80,20 @@ class QuickAnalysisView(APIView):
         serializer.is_valid(raise_exception=True)
 
         prompt = serializer.validated_data["prompt"]
+
+        organization = getattr(request, "organization", None)
+        if not organization:
+            return _gm.forbidden_response("No organization context")
+        org_id = str(organization.id)
+
+        # The organization's plan and credit are checked before any model
+        # call, as the chat socket and the Imagine analysis activity do. Both
+        # checks sit outside the provider error handling below, so a denial
+        # keeps its 402 instead of turning into a 502.
+        check_ee_feature(EEFeature.FALCON_AI, org_id=org_id)
+        usage_check = check_usage(org_id, BillingEventType.FALCON_AI_CHAT)
+        if not usage_check.allowed:
+            return UsageLimitExceeded(usage_check).response(_gm)
 
         try:
             import concurrent.futures
