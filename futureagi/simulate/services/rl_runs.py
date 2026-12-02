@@ -52,6 +52,8 @@ _POLICY_SECRET_PREFIX = "rl-policy:"
 # Source kinds whose code we run in the sandbox. ``remote`` is an HTTP endpoint and ``provider``
 # a provider-hosted agent, whose model we cannot reach.
 _SOURCE_KINDS = frozenset({"github", "archive"})
+# A build writes ``chat`` for a text agent; either is an agent a trainer's model can answer for.
+_CHAT_MODALITIES = frozenset({"chat", "text"})
 # Connectors whose model runs at a provider or behind a voice transport.
 _REFUSED_CONNECTORS = frozenset(
     {"vapi", "retell", "retell_chat", "phone", "livekit", "hosted_agent"}
@@ -89,7 +91,7 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
 
 def _require_eligible(environment: HostedHarnessJob) -> None:
     """Refuse an agent whose model the relay cannot stand in front of."""
-    from simulate.services.hosted_harness_gateway import _authored_modality
+    from simulate.services.hosted_harness_gateway import contract_modality
 
     payload = environment.payload or {}
     connector = str((payload.get("agent") or {}).get("connector") or "").lower()
@@ -102,12 +104,23 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
             " be sent to your trainer.",
             422,
         )
-    if _authored_modality(environment) != "text":
+    modality = contract_modality(environment)
+    if modality in _CHAT_MODALITIES:
+        return
+    if modality == "voice":
         raise _refuse(
             "policy_agent_not_chat",
-            "Path B runs chat agents only; this environment's agent is a voice agent.",
+            "Path B runs chat agents only; this environment's agent is a voice agent"
+            " (authored modality 'voice').",
             422,
         )
+    raise _refuse(
+        "policy_agent_modality_unknown",
+        "Path B runs chat agents only; this environment's authored modality is "
+        + (f"{modality!r}" if modality else "not recorded yet")
+        + ", so it cannot be run as one.",
+        422,
+    )
 
 
 def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:

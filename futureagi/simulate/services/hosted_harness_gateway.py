@@ -6992,21 +6992,31 @@ def _offered_eval_catalogue(job: Any, *, seeded: bool = False) -> list[dict[str,
         return []
 
 
+def _contract_modalities(job: Any):
+    """The modality each of a job's authored contracts states, lowercased as written."""
+    for output in job.stage_outputs or []:
+        if not isinstance(output, dict) or output.get("kind") != "contract":
+            continue
+        data = output.get("data")
+        if isinstance(data, dict) and (authored := str(data.get("modality") or "")):
+            yield authored.lower()
+
+
+def contract_modality(job: Any) -> str:
+    """The modality a job's authored contract states, as written (a build writes ``chat``
+    for a text agent); empty where none exists yet."""
+    return next(_contract_modalities(job), "")
+
+
 def _authored_modality(job: Any) -> str:
     """Voice or text where a contract has been authored, empty where none exists yet.
 
     Empty is the ordinary case at launch on a fresh run and must stay distinguishable from a
     contract that really says text, or a voice run is filtered down to the wrong catalogue.
     """
-    for output in job.stage_outputs or []:
-        if not isinstance(output, dict) or output.get("kind") != "contract":
-            continue
-        data = output.get("data")
-        if isinstance(data, dict):
-            authored = str(data.get("modality") or "").lower()
-            if authored in {"text", "voice"}:
-                return authored
-    return ""
+    return next(
+        (one for one in _contract_modalities(job) if one in {"text", "voice"}), ""
+    )
 
 
 def _secret_safe(value: Any, *, key: str = "") -> Any:

@@ -292,6 +292,8 @@ def test_a_test_task_is_refused_as_the_front_door_refuses_it(
             "policy_agent_not_source",
         ),
         ({"connector": "auto"}, None, "voice", "policy_agent_not_chat"),
+        ({"connector": "auto"}, None, "avatar", "policy_agent_modality_unknown"),
+        ({"connector": "auto"}, None, "", "policy_agent_modality_unknown"),
     ],
 )
 def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(
@@ -316,7 +318,25 @@ def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(
 
     assert response.status_code == 422
     assert response.json()["error"] == code
+    if code != "policy_agent_not_source":
+        # The refusal says what it saw, so a chat agent is never told it is a voice agent.
+        assert (modality or "not recorded") in response.json()["message"]
     assert started == []
+
+
+@pytest.mark.parametrize("modality", ["chat", "text", "CHAT"])
+def test_a_built_chat_agent_is_eligible_whichever_way_its_contract_says_chat(
+    trainer, chat_agent, started, modality
+):
+    """A real build writes ``chat`` in its contract's modality, not ``text``."""
+    environment = chat_agent.environment
+    environment.stage_outputs = [{"kind": "contract", "data": {"modality": modality}}]
+    environment.save(update_fields=["stage_outputs", "updated_at"])
+
+    response = _start(trainer)
+
+    assert response.status_code == 201, response.content
+    assert started
 
 
 @pytest.mark.parametrize(
