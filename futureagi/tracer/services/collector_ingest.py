@@ -97,6 +97,7 @@ def resolve_workspace_emit_credentials(
         "type": _WORKSPACE_EMIT_KEY_TYPE,
         "deleted": False,
     }
+    key: OrgApiKey | None
     try:
         key, _ = OrgApiKey.no_workspace_objects.get_or_create(
             defaults={"name": _WORKSPACE_EMIT_KEY_NAME, "user": None},
