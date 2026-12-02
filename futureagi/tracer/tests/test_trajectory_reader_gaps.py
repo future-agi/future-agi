@@ -33,6 +33,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
     CONTENT_HYDRATED,
     CONTENT_MISSING,
     CONTENT_UNAVAILABLE_KEY,
+    CONTENT_UNAVAILABLE_TEXT,
     CSV_UNAVAILABLE_PREFIX,
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -203,9 +204,7 @@ def _list_request(validated):
     ],
     ids=["items_not_yet_visible", "content_unavailable"],
 )
-def test_observe_lists_and_export_answer_503_for_trajectory_errors(
-    error, retry_after
-):
+def test_observe_lists_and_export_answer_503_for_trajectory_errors(error, retry_after):
     from accounts.authentication import custom_exception_handler
     from tracer.views.trace import TraceView
 
@@ -375,6 +374,48 @@ def test_composite_execute_refuses_a_marked_context_with_a_503(
     composite.run_eval.assert_not_called()
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("adhoc", [False, True], ids=["execute", "execute_adhoc"])
+def test_composite_execute_refuses_only_the_sides_its_mapping_reads(
+    composite, missing, adhoc
+):
+    # The browser sends each mapped value's path in config.mapping_paths. The
+    # value was read from the full output: the marked input is not refused,
+    # and no child sees its preview.
+    response = composite.post(
+        adhoc=adhoc,
+        config={"mapping_paths": {"input": "output"}},
+        span_context=_span_details_context(missing),
+    )
+    assert response.status_code == 200, response.data
+    call = composite.run_eval.call_args
+    assert call.kwargs["span_context"]["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert call.kwargs["span_context"]["output"] == OUTPUT
+    # The paths never reach a child's runtime config.
+    assert "mapping_paths" not in call.args[0]
+
+    # The value was read from the marked input: refused.
+    for path in ("input", "input.messages.0.content", "span_attributes.input.value"):
+        response = composite.post(
+            adhoc=adhoc,
+            config={"mapping_paths": {"input": path}},
+            span_context=_span_details_context(missing),
+        )
+        assert response.status_code == 503, response.data
+        assert response.data["code"] == "trace_content_unsupported"
+        composite.run_eval.assert_not_called()
+
+    # A trace row: the posted row's sides are the root's input and output.
+    trace_row = {"id": TRACE_ID, "input": PREVIEW, CONTENT_UNAVAILABLE_KEY: ["input"]}
+    for path, status in (("input", 503), ("output", 200), ("input.mime_type", 200)):
+        response = composite.post(
+            adhoc=adhoc,
+            config={"mapping_paths": {"input": path}},
+            trace_context=trace_row,
+        )
+        assert response.status_code == status, response.data
+
+
 # --------------------------------------------------------------------------- #
 # B4: eval playground, Trace / VoiceCall rows (trace_id + resolved mapping)
 # --------------------------------------------------------------------------- #
@@ -411,14 +452,20 @@ def trace_playground(auth_client, monkeypatch):
         created_at=None,
     )
 
+    reads: list[bool] = []
+
     def post(spans=None, *, error=None, **body):
-        def read(_trace_id, _org):
-            if error is not None:
+        def read(_trace_id, _org, *, content=True):
+            reads.append(content)
+            # ``error`` is what the hydrating read raises; the metadata-only
+            # read hydrates nothing.
+            if error is not None and content:
                 raise error
             return trace, list(spans or ())
 
-        # Re-reads the trace's spans with the hydrating reader.
+        # Re-reads the trace's spans, with hydration when content is needed.
         monkeypatch.setattr(separate_evals, "_playground_trace_and_spans", read)
+        reads.clear()
         run_eval.reset_mock()
         body = {"template_id": str(uuid.uuid4()), "model": "", **body}
         return auth_client.post(
@@ -427,7 +474,7 @@ def trace_playground(auth_client, monkeypatch):
             format="json",
         )
 
-    return SimpleNamespace(post=post, run_eval=run_eval)
+    return SimpleNamespace(post=post, run_eval=run_eval, reads=reads)
 
 
 @pytest.mark.django_db
@@ -459,11 +506,71 @@ def test_eval_playground_trace_row_with_an_unavailable_span_is_a_503(
     assert response.status_code == 503, response.data
     trace_playground.run_eval.assert_not_called()
 
+    # The root's preview read through the detail's top level (``input``).
+    response = trace_playground.post(
+        [missing], mapping={"input": PREVIEW}, mapping_paths={"input": "input"}
+    )
+    assert response.status_code == 503, response.data
+    trace_playground.run_eval.assert_not_called()
+
     # With no mapped value nothing reads span content: the trace's metadata
     # summary is evaluated as before.
     response = trace_playground.post([missing])
     assert response.status_code == 200, response.data
     trace_playground.run_eval.assert_called_once()
+
+
+# The paths the browser resolved the mapped values from (rowPathWalker.js),
+# against a trace whose root input is full and whose child input is only its
+# stored preview (spans.N and observation_span.1 are that child).
+_PATHS_READING_FULL_CONTENT = [
+    {"q": "input"},
+    {"q": "spans.0.input"},
+    {"q": "spans.1.output"},
+    {"q": "spans.1.input.mime_type"},
+    {"q": "spans.1.name"},
+    {"q": "observation_span.0.span_attributes.input.value"},
+    {"q": "observation_span.1.output"},
+]
+_PATHS_READING_A_PREVIEW = [
+    {"q": "spans.1.input"},
+    {"q": "spans.1.input.messages.0.content"},
+    {"q": "spans.1.span_attributes.input.value"},
+    {"q": "observation_span.1.input"},
+    {"q": "input", "a": "spans.1.input"},
+]
+
+
+def _path_ids(paths):
+    return "+".join(paths.values())
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("paths", _PATHS_READING_FULL_CONTENT, ids=_path_ids)
+def test_eval_playground_trace_row_evaluates_mapped_full_content(
+    trace_playground, full, missing, paths
+):
+    child = replace(missing, id="span-2", parent_span_id=full.id)
+    mapping = dict.fromkeys(paths, "mapped value")
+    response = trace_playground.post(
+        [full, child], mapping=mapping, mapping_paths=paths
+    )
+    assert response.status_code == 200, response.data
+    assert trace_playground.run_eval.call_args.args[1] == mapping
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("paths", _PATHS_READING_A_PREVIEW, ids=_path_ids)
+def test_eval_playground_trace_row_refuses_a_mapped_preview(
+    trace_playground, full, missing, paths
+):
+    child = replace(missing, id="span-2", parent_span_id=full.id)
+    response = trace_playground.post(
+        [full, child], mapping=dict.fromkeys(paths, PREVIEW), mapping_paths=paths
+    )
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "trace_content_unsupported"
+    trace_playground.run_eval.assert_not_called()
 
 
 @pytest.mark.django_db
@@ -476,6 +583,53 @@ def test_eval_playground_trace_row_hydration_failure_is_not_swallowed(
     assert response.status_code == 503, response.data
     assert response["Retry-After"] == "5"
     trace_playground.run_eval.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_eval_playground_trace_row_metadata_answers_during_a_hydration_lag(
+    trace_playground, full
+):
+    # The hydrating read would fail (items not visible yet), but no mapped
+    # value reads span content: the metadata-only read answers.
+    response = trace_playground.post([full], error=_not_yet_visible())
+    assert response.status_code == 200, response.data
+    assert trace_playground.reads == [False]
+    context = trace_playground.run_eval.call_args.kwargs["trace_context"]
+    assert [s["id"] for s in context["spans"]] == [full.id]
+
+    response = trace_playground.post(
+        [full],
+        error=_not_yet_visible(),
+        mapping={"label": "trace"},
+        mapping_paths={"label": "spans.0.name"},
+    )
+    assert response.status_code == 200, response.data
+    assert trace_playground.reads == [False]
+
+
+@pytest.mark.django_db
+def test_playground_metadata_read_never_hydrates(monkeypatch, organization, full):
+    from model_hub.views import separate_evals
+
+    class _Lagging(FakeReader):
+        # The hydrating read: items of an items_v1 span not visible yet.
+        def list_by_trace(self, *_args, **_kwargs):
+            raise _not_yet_visible()
+
+    reader = _Lagging([full], newest_trace_project=PROJECT_ID, get_trace_row=None)
+    monkeypatch.setattr(READER, lambda: reader)
+
+    trace, spans = separate_evals._playground_trace_and_spans(
+        TRACE_ID, organization, content=False
+    )
+    assert (str(trace.id), spans) == (TRACE_ID, [full])
+    assert [call[0] for call in reader.calls] == [
+        "newest_trace_project",
+        "get_trace_row",
+        "scalar_metrics_by_trace_ids",
+    ]
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        separate_evals._playground_trace_and_spans(TRACE_ID, organization)
 
 
 # --------------------------------------------------------------------------- #
@@ -682,9 +836,7 @@ def test_navigation_marks_a_missing_message_unavailable_never_its_preview(
 @pytest.mark.parametrize(
     ("op", "value"), [("contains", "needle"), ("not_contains", "absent")]
 )
-def test_navigation_filter_never_matches_an_unavailable_message(
-    monkeypatch, op, value
-):
+def test_navigation_filter_never_matches_an_unavailable_message(monkeypatch, op, value):
     from tracer.services.clickhouse.v2.query_builders import session_analytics
     from tracer.utils import session as session_utils
 
@@ -803,3 +955,50 @@ def test_shared_trace_hydration_failure_is_a_retryable_503_not_gone(
     )
     assert response.status_code == 503
     assert response["Retry-After"] == "5"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("error", "retry_after"),
+    [
+        (TrajectoryHydrationUnavailable("items_not_yet_visible"), "5"),
+        (TrajectoryContentUnavailable("gone", span_ids=("s",), surface="x"), None),
+    ],
+    ids=["items_not_yet_visible", "content_unavailable"],
+)
+def test_shared_issue_trace_and_sidebar_answer_503_not_not_found(
+    monkeypatch, error, retry_after
+):
+    from rest_framework.test import APIRequestFactory
+
+    from tracer.models.shared_link import ResourceType
+    from tracer.views import shared_link
+
+    link = SimpleNamespace(
+        id="link-1",
+        resource_type=ResourceType.ERROR_FEED_ISSUE.value,
+        resource_id="issue-1",
+        organization=None,
+        workspace=None,
+    )
+    monkeypatch.setattr(
+        shared_link, "_check_shared_link_access", lambda _request, _token: (link, None)
+    )
+
+    def unreadable(*_args, **_kwargs):
+        raise error
+
+    # The issue's trace detail and its sidebar both read the trace's spans.
+    monkeypatch.setattr(shared_link, "_resolve_shared_issue_trace", unreadable)
+    monkeypatch.setattr(shared_link, "_shared_issue_scope", unreadable)
+    factory = APIRequestFactory()
+    trace_response = shared_link.resolve_shared_issue_trace(
+        factory.get(f"/tracer/shared/t/traces/{TRACE_ID}/"), "t", TRACE_ID
+    )
+    sidebar_response = shared_link.SharedIssueSidebarView.as_view()(
+        factory.get("/tracer/shared/t/sidebar/", {"trace_id": TRACE_ID}), token="t"
+    )
+
+    for response in (trace_response, sidebar_response):
+        assert response.status_code == 503
+        assert response.headers.get("Retry-After") == retry_after

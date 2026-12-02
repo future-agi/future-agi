@@ -174,8 +174,9 @@ class SpanScope:
 
 @dataclass(frozen=True)
 class SpanScalarMetrics:
-    """A span's scalar metrics only, read WITHOUT any content or trajectory
-    pointer column. See ``CHSpanReader.scalar_metrics_by_trace_ids``."""
+    """A span's scalar metrics and metadata only, read WITHOUT any content or
+    trajectory pointer column. See ``CHSpanReader.scalar_metrics_by_trace_ids``.
+    """
 
     id: str
     trace_id: str
@@ -183,6 +184,13 @@ class SpanScalarMetrics:
     latency_ms: int
     cost: float | None
     total_tokens: int
+    name: str = ""
+    observation_type: str = ""
+    status: str = ""
+    status_message: str = ""
+    model: str = ""
+    start_time: datetime | None = None
+    end_time: datetime | None = None
 
 
 # The columns ``scalar_metrics_by_trace_ids`` reads, in ``SpanScalarMetrics``
@@ -197,6 +205,13 @@ _SCALAR_METRIC_COLUMNS: tuple[str, ...] = (
     "latency_ms",
     "if(attrs_string['fi.cost.kind'] = 'unknown', NULL, cost) AS cost",
     "total_tokens",
+    "name",
+    "observation_type",
+    "status",
+    "status_message",
+    "model",
+    "start_time",
+    "end_time",
 )
 
 
@@ -1594,9 +1609,12 @@ class CHSpanReader:
         project_ids: Iterable[str] | None = None,
     ) -> list[SpanScalarMetrics]:
         """Latency, cost and tokens of every span of ``trace_ids``, with the
-        span, trace and parent ids, in (trace_id, start_time, id) order.
+        span, trace and parent ids and the span's name, type, status, model
+        and times, in (trace_id, start_time, id) order.
 
-        For a caller that needs no span content (run metrics). The statement
+        For a caller that needs no span content (run metrics, the eval
+        playground's trace summary when no mapped value reads a span's input
+        or output). The statement
         is the same with and without the trajectory store: it projects no
         content and no pointer column, issues no items query and does not
         consult the trajectory read state, so an items_v1 span reads exactly

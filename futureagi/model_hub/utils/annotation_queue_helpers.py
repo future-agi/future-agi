@@ -1277,6 +1277,65 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
+def render_source_cache(items):
+    """``(cache, unreadable)`` for a list page: a :class:`CollectorSourceCache`
+    over *items*, and ``{str(item.pk): error}`` for the items whose source
+    content cannot be read right now.
+
+    One batch read serves the page. A trajectory read error (an items_v1
+    span whose items are not visible yet, content that is gone) fails that
+    whole batch, so only then is each item read on its own: an item that
+    still fails is returned with its error and renders as unavailable (see
+    :func:`source_preview_unavailable`), and the rest of the page renders as
+    usual. One such item never fails the whole list."""
+    try:
+        return CollectorSourceCache.for_items(items), {}
+    except _TRAJECTORY_READ_ERRORS:
+        pass
+    spans, sessions, trace_roots = {}, {}, {}
+    unreadable = {}
+    for item in items or []:
+        try:
+            cache = CollectorSourceCache.for_items([item])
+        except _TRAJECTORY_READ_ERRORS as exc:
+            unreadable[str(item.pk)] = exc
+            continue
+        spans.update(cache._spans)
+        sessions.update(cache._sessions)
+        trace_roots.update(cache._trace_roots)
+    logger.warning(
+        "annotation_queue_source_content_unavailable",
+        count=len(unreadable),
+        item_ids=sorted(unreadable),
+    )
+    cache = CollectorSourceCache(
+        spans=spans, sessions=sessions, trace_roots=trace_roots
+    )
+    return cache, unreadable
+
+
+def source_preview_unavailable(item, error):
+    """Grid payload for an item whose source content cannot be read right now
+    (:func:`render_source_cache`): never the ``deleted`` sentinel and never a
+    preview of the content. ``content_pending`` is True when a retry can
+    help (items not visible yet), False when the content is gone."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    pending = bool(getattr(error, "retryable", False))
+    return {
+        "type": item.source_type,
+        "error": (
+            "Content is not available yet. Refresh in a moment."
+            if pending
+            else "Full content unavailable."
+        ),
+        "content_pending": pending,
+        CONTENT_UNAVAILABLE_KEY: ["input", "output"],
+    }
+
+
 def dataset_cells_by_row(items):
     """Batch the dataset-row cell read for a render/export page: ``{row_id(str): [Cell]}``.
 

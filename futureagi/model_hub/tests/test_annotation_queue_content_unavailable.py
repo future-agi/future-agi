@@ -12,12 +12,16 @@ A span whose items are not readable yet (``TrajectoryHydrationUnavailable``)
 is not a deleted span: the source reads raise, and both exports answer a
 retryable 503 instead of writing blank rows or exporting the item as
 deleted. Only the add path, which reads a source for its identity and status
-alone, keeps its fail-open.
+alone, keeps its fail-open. A ClickHouse error that is not a trajectory read
+error keeps the exports' fail-open read. The items list page marks such an
+item (``content_pending``) and renders the rest, and the preview backfill
+skips only the chunk that holds it.
 
 A span whose content was rebuilt in full, and an inline span, export as
 before. The CH reader is stubbed as in ``test_annotation_queues_ch_sources``.
 """
 
+import uuid
 from dataclasses import replace
 from unittest import mock
 
@@ -25,6 +29,7 @@ import pytest
 from rest_framework import status
 from structlog.testing import capture_logs
 
+from model_hub.models.annotation_queues import QueueItem
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
 from model_hub.models.develop_dataset import Cell, Dataset, Row
 from model_hub.tests.test_annotation_queues_ch_sources import (
@@ -77,6 +82,30 @@ class _ItemsNotVisibleReaderCM(_MultiSpanReaderCM):
         raise TrajectoryHydrationUnavailable("items_not_yet_visible")
 
     list_by_ids = get = roots_by_trace_ids = _not_yet_visible
+
+
+class _OneSpanNotVisibleReaderCM(_MultiSpanReaderCM):
+    """The hydrating reader while one items_v1 span's items are not visible on
+    this replica yet: a batch read that includes that span raises."""
+
+    def __init__(self, spans, lagging_id):
+        super().__init__(spans)
+        self._lagging_id = str(lagging_id)
+
+    def list_by_ids(self, span_ids, **kwargs):
+        if self._lagging_id in {str(span_id) for span_id in span_ids}:
+            raise TrajectoryHydrationUnavailable("items_not_yet_visible")
+        return super().list_by_ids(span_ids, **kwargs)
+
+
+class _SpanReadsFailReaderCM(_MultiSpanReaderCM):
+    """Every span read fails with a ClickHouse error that is not a trajectory
+    read error."""
+
+    def _unreachable(self, *_args, **_kwargs):
+        raise RuntimeError("Code: 210. Connection refused")
+
+    list_by_ids = get = roots_by_trace_ids = _unreachable
 
 
 @pytest.mark.django_db
@@ -191,7 +220,6 @@ class TestPreviewBackfillSkipsUnavailableContent:
         from model_hub.management.commands.backfill_queue_item_source_preview import (
             backfill_queue_item_source_previews,
         )
-        from model_hub.models.annotation_queues import QueueItem
 
         project = _project(organization, workspace)
         queue = _queue(organization, workspace, user, project)
@@ -322,3 +350,107 @@ class TestItemsNotVisibleIsNotADeletedSource:
 
         assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
         assert resp["Retry-After"] == "5"
+
+    def test_other_clickhouse_errors_keep_exporting_the_items_as_deleted(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        queue = _queue(organization, workspace, user, project)
+        spans = _spans(project.id)
+        for span in spans:
+            _span_item(organization, workspace, queue, span, project)
+
+        # Only a trajectory read error fails an export; a ClickHouse outage
+        # keeps the fail-open read it had before.
+        with mock.patch(
+            CH_READER_PATH, return_value=_SpanReadsFailReaderCM(list(spans))
+        ):
+            resp = auth_client.get(
+                f"{QUEUE_URL}{queue.id}/export/", {"export_format": "json"}
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        rows = _result(resp)
+        assert len(rows) == len(spans)
+        assert all(row["source"].get("deleted") is True for row in rows)
+
+
+@pytest.mark.django_db
+class TestQueueItemListShowsAnUnreadableItem:
+    def test_one_item_not_visible_yet_does_not_fail_the_page(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _project(organization, workspace)
+        queue = _queue(organization, workspace, user, project)
+        spans = _spans(project.id)
+        items = [
+            _span_item(organization, workspace, queue, span, project) for span in spans
+        ]
+        QueueItem.all_objects.filter(id__in=[i.id for i in items]).update(
+            source_preview=None
+        )
+        lagging = _OneSpanNotVisibleReaderCM(list(spans), spans[0].id)
+
+        with mock.patch(CH_READER_PATH, return_value=lagging):
+            resp = auth_client.get(f"{QUEUE_URL}{queue.id}/items/", {"limit": 50})
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        previews = {row["id"]: row["source_preview"] for row in resp.data["results"]}
+        # Marked as not readable yet: never deleted, never the preview.
+        pending = previews[str(items[0].id)]
+        assert pending["content_pending"] is True
+        assert pending[CONTENT_UNAVAILABLE_KEY] == ["input", "output"]
+        assert "deleted" not in pending
+        assert PREVIEW not in str(pending)
+        # The rest of the page renders as usual.
+        for item in items[1:]:
+            preview = previews[str(item.id)]
+            assert preview["type"] == "observation_span"
+            assert "the full question" in preview["input_preview"]
+
+
+@pytest.mark.django_db
+class TestPreviewBackfillSkipsOnlyAnUnreadableChunk:
+    def test_the_group_continues_after_a_chunk_not_visible_yet(
+        self, organization, workspace, user
+    ):
+        from model_hub.management.commands.backfill_queue_item_source_preview import (
+            backfill_queue_item_source_previews,
+        )
+
+        project = _project(organization, workspace)
+        queue = _queue(organization, workspace, user, project)
+        _missing, hydrated, inline = _spans(project.id)
+        unreadable = _make_chspan(project_id=project.id)
+        # The lowest id: the group's first chunk is the unreadable one.
+        first = QueueItem.objects.create(
+            id=uuid.UUID(int=1),
+            queue=queue,
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id=unreadable.id,
+            project=project,
+            organization=organization,
+            workspace=workspace,
+            status=QueueItemStatus.PENDING.value,
+        )
+        others = [
+            _span_item(organization, workspace, queue, span, project)
+            for span in (hydrated, inline)
+        ]
+        QueueItem.all_objects.filter(queue=queue).update(source_preview=None)
+        reader = _OneSpanNotVisibleReaderCM(
+            [unreadable, hydrated, inline], unreadable.id
+        )
+
+        with mock.patch(CH_READER_PATH, return_value=reader):
+            stamped, skipped, failed = backfill_queue_item_source_previews(
+                queue_id=queue.id, chunk_size=1
+            )
+
+        # Only that chunk failed; the next chunks of the group were stamped.
+        assert (stamped, skipped, failed) == (2, 0, 1)
+        first.refresh_from_db()
+        assert first.source_preview is None
+        for item in others:
+            item.refresh_from_db()
+            assert "the full question" in item.source_preview["input_preview"]

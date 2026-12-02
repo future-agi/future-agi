@@ -174,9 +174,11 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_TEXT,
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
     require_full_content,
+    unavailable_sides,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.services.exact_aggregation_cache import (
@@ -5176,14 +5178,105 @@ def _persist_composite_evaluation(
 
 COMPOSITE_EVAL_CONSUMER = "composite_eval"
 
+# The sides of a span a mapped value can be read from, as the browser maps
+# them (frontend/src/sections/evals/utils/rowPathWalker.js and
+# components/traceDetailDrawer/contentUnavailable.js): a dotted path whose
+# key is ``input`` or ``output`` or lies under one, except
+# ``<side>.mime_type``. An explicit ``span_attributes`` prefix reads the same
+# span's sides; ``spans.N`` (trace detail) and ``observation_span.N`` (voice
+# call detail) address one span of the trace by index.
+_MAPPED_SIDES = ("input", "output")
+_ATTRIBUTE_BAG_KEYS = ("span_attributes", "spanAttributes")
+_SPAN_COLLECTION_KEYS = ("spans", "observation_span")
+
+
+def _mapped_side(segments) -> str | None:
+    """The side of one span that the path ``segments`` (relative to that span)
+    reads, else None."""
+    if segments and segments[0] in _ATTRIBUTE_BAG_KEYS:
+        segments = segments[1:]
+    key = ".".join(segments)
+    for side in _MAPPED_SIDES:
+        if key == side or (key.startswith(f"{side}.") and key != f"{side}.mime_type"):
+            return side
+    return None
+
+
+def _mapped_paths(mapping, mapping_paths) -> dict[str, str] | None:
+    """The dotted path each mapped variable's value was resolved from, by
+    variable. ``{}`` with no mapped value. None when a mapped variable comes
+    without its path: that value cannot be tied to a side, so every side of
+    every span counts as read (fail closed)."""
+    if not isinstance(mapping, dict) or not mapping:
+        return {}
+    paths = mapping_paths if isinstance(mapping_paths, dict) else {}
+    resolved = {}
+    for variable in mapping:
+        path = paths.get(variable)
+        if not isinstance(path, str) or not path:
+            return None
+        resolved[variable] = path
+    return resolved
+
+
+def _path_reads_a_side(path: str) -> bool:
+    segments = path.split(".")
+    if segments[0] in _SPAN_COLLECTION_KEYS:
+        segments = segments[2:]
+    return _mapped_side(segments) is not None
+
+
+def _context_sides_read(paths: dict[str, str] | None) -> set[str]:
+    """The sides of a posted span_context / trace_context (the row itself)
+    that the mapped values were read from. A ``spans.N`` /
+    ``observation_span.N`` path reads one span of the trace, not the posted
+    row."""
+    if paths is None:
+        return set(_MAPPED_SIDES)
+    sides = set()
+    for path in paths.values():
+        segments = path.split(".")
+        if segments[0] in _SPAN_COLLECTION_KEYS:
+            continue
+        side = _mapped_side(segments)
+        if side is not None:
+            sides.add(side)
+    return sides
+
+
+def _require_full_mapped_context(context, paths, *, consumer: str):
+    """Refuse a posted context whose side a mapped value was read from is only
+    the stored preview (``TrajectoryContentUnavailable``, 503 from the global
+    handler). A marked side no mapped value reads is not refused: the context
+    handed to the evaluator holds the fixed marker there instead of the
+    preview, so ``{{span}}`` / ``{{span.input}}`` never render a preview as
+    content. Returns that context."""
+    if not isinstance(context, dict):
+        return context
+    require_full_content(context, consumer=consumer, sides=_context_sides_read(paths))
+    sides = unavailable_sides(context)
+    if not sides:
+        return context
+    return {**context, **dict.fromkeys(sides, CONTENT_UNAVAILABLE_TEXT)}
+
 
 def _require_full_composite_context(req) -> None:
     """A span_context (or trace_context) the client built from a span or
     trace row whose full content was not read carries the
-    ``content_unavailable`` marker: no child evaluates its preview as content.
-    Raises ``TrajectoryContentUnavailable`` (503 from the global handler)."""
-    require_full_content(
-        [req.span_context, req.trace_context], consumer=COMPOSITE_EVAL_CONSUMER
+    ``content_unavailable`` marker. Only the sides the mapped values were
+    read from are refused (the browser's per-variable rule); their paths
+    come in ``config.mapping_paths``, which is taken out of the config the
+    children run with. Without a path for every mapped value, any marked
+    side is refused. No child evaluates a preview as content."""
+    mapping_paths = (
+        req.config.pop("mapping_paths", None) if isinstance(req.config, dict) else None
+    )
+    paths = _mapped_paths(req.mapping, mapping_paths)
+    req.span_context = _require_full_mapped_context(
+        req.span_context, paths, consumer=COMPOSITE_EVAL_CONSUMER
+    )
+    req.trace_context = _require_full_mapped_context(
+        req.trace_context, paths, consumer=COMPOSITE_EVAL_CONSUMER
     )
 
 
@@ -7079,7 +7172,11 @@ class VersionCompareView(APIView):
             return self._gm.bad_request("Evaluation versions could not be compared")
 
 
-def _playground_trace_and_spans(trace_id, org):
+def _playground_trace_and_spans(trace_id, org, *, content=True):
+    """The trace and its spans in (start_time, id) order. With
+    ``content=False`` the spans carry metadata only
+    (``scalar_metrics_by_trace_ids``): no input/output is read and nothing is
+    hydrated, so items of an items_v1 span not readable yet cannot fail it."""
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
@@ -7102,8 +7199,62 @@ def _playground_trace_and_spans(trace_id, org):
                 if row
                 else Trace(id=trace_id, project_id=project_id)
             )
-        spans = reader.list_by_trace(str(trace.id), project_id=str(trace.project_id))
+        if content:
+            spans = reader.list_by_trace(
+                str(trace.id), project_id=str(trace.project_id)
+            )
+        else:
+            spans = reader.scalar_metrics_by_trace_ids(
+                [str(trace.id)], project_id=str(trace.project_id)
+            )
     return trace, spans
+
+
+def _mapped_trace_sides(spans, paths: dict[str, str]) -> list[tuple[Any, str]]:
+    """The (span, side) pairs the mapped ``paths`` read, resolved as the
+    browser resolved them against the trace or voice-call detail.
+
+    ``spans.N`` is the Nth span of the trace in (start_time, id) order (the
+    order of ``spans``). ``observation_span.N`` is the voice detail's list:
+    the conversation root first, then every child span. Any other path reads
+    the detail's top level, which copies the root span's input and output
+    (the first parentless span, and for a voice call its conversation root).
+    """
+    parentless = [s for s in spans if not s.parent_span_id]
+    conversation = next(
+        (s for s in parentless if s.observation_type == "conversation"), None
+    )
+    roots = parentless[:1]
+    if conversation is not None and conversation is not roots[0]:
+        roots.append(conversation)
+    voice = [conversation or (parentless[0] if parentless else None)]
+    voice += [s for s in spans if s.parent_span_id]
+    read = []
+    for path in paths.values():
+        segments = path.split(".")
+        targets = roots
+        if segments[0] in _SPAN_COLLECTION_KEYS:
+            ordered = spans if segments[0] == "spans" else voice
+            index = segments[1] if len(segments) > 1 else ""
+            if not index.isdigit() or int(index) >= len(ordered):
+                continue
+            targets = [ordered[int(index)]]
+            segments = segments[2:]
+        side = _mapped_side(segments)
+        if side is not None:
+            read.extend((s, side) for s in targets if s is not None)
+    return read
+
+
+def _require_full_mapped_trace_content(spans, paths) -> None:
+    """Refuse (``TrajectoryContentUnavailable``, 503) a trace row whose span
+    side a mapped value was read from is only the stored preview. Without a
+    path for every mapped value, any span with such a side is refused."""
+    if paths is None:
+        require_full_content(spans, consumer=EVAL_PLAYGROUND_CONSUMER)
+        return
+    for span, side in _mapped_trace_sides(spans, paths):
+        require_full_content(span, consumer=EVAL_PLAYGROUND_CONSUMER, sides=(side,))
 
 
 def _chspan_to_eval_playground_view(ch_span):
@@ -7270,18 +7421,24 @@ class EvalPlayGroundAPIView(APIView):
                     logger.warning(f"Failed to fetch span {_span_id}: {_e}")
             if trace_context is None and _trace_id:
                 try:
-                    _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
-                    if _t and mapping:
-                        # Trace and voice rows send ``mapping`` values the
-                        # browser resolved from the trace or voice detail
-                        # (spans.N.input, ...), without the paths, so a value
-                        # cannot be tied to the span it came from. The spans
-                        # were re-read with hydration above: when any span's
-                        # full content is unavailable, the request is refused
-                        # (503) rather than a preview evaluated as content.
-                        require_full_content(
-                            _ch_spans, consumer=EVAL_PLAYGROUND_CONSUMER
-                        )
+                    # Trace and voice rows send the ``mapping`` values the
+                    # browser resolved from the trace or voice detail, with
+                    # their paths in ``mapping_paths`` (spans.N.input, input,
+                    # ...). Only the span sides those paths read are refused
+                    # when they are only the stored preview (503). With no
+                    # mapped value reading an input or output, the trace's
+                    # metadata summary needs no content: its spans are read
+                    # without hydration, so items not readable yet cannot
+                    # fail it.
+                    _paths = _mapped_paths(mapping, mapping_paths)
+                    _reads_content = _paths is None or any(
+                        _path_reads_a_side(path) for path in _paths.values()
+                    )
+                    _t, _ch_spans = _playground_trace_and_spans(
+                        _trace_id, org, content=_reads_content
+                    )
+                    if _t and _reads_content:
+                        _require_full_mapped_trace_content(_ch_spans, _paths)
                     if _t:
                         # Aggregate all live spans; only the inline list is capped.
                         _span_count = len(_ch_spans)
@@ -7343,9 +7500,9 @@ class EvalPlayGroundAPIView(APIView):
                             "spans": _span_summaries,
                         }
                 except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-                    # Never evaluated against a preview, nor without the
-                    # trace's spans because their items were not readable
-                    # yet: the request answers 503.
+                    # A mapped value is never evaluated against a preview, nor
+                    # without the span content it was read from because its
+                    # items were not readable yet: the request answers 503.
                     raise
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")

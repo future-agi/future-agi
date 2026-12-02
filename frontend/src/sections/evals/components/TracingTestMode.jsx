@@ -81,6 +81,7 @@ import {
   buildCompositeCtx,
   contentUnavailableRunMessage,
   findUnavailableMappedVariables,
+  mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
 import {
@@ -1833,6 +1834,12 @@ const TracingTestMode = React.forwardRef(
         const compositeConfig = buildCompositeRuntimeConfig({
           codeParams,
         });
+        // The paths the mapped values came from: the server re-checks only
+        // the sides they read.
+        const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
+        if (Object.keys(paths).length) compositeConfig.mapping_paths = paths;
+        const tracePaths =
+          rowType === "Trace" || rowType === "VoiceCall" ? paths : {};
 
         const { data } = isComposite
           ? compositeAdhocConfig
@@ -1870,6 +1877,9 @@ const TracingTestMode = React.forwardRef(
                   ? { params: codeParams }
                   : {}),
               },
+              ...(Object.keys(tracePaths).length
+                ? { mapping_paths: tracePaths }
+                : {}),
               ...autoCtx,
             });
 

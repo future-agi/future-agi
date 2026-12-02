@@ -3558,11 +3558,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
-        # A failed source read fails the export (503 for trajectory content
-        # not readable yet) instead of exporting the items as deleted.
-        ch_source_cache = CollectorSourceCache.for_items(
-            items_list, caller="export", raise_on_error=True
-        )
+        # Trajectory content not readable yet fails the export (503) instead
+        # of exporting the items as deleted; any other ClickHouse error keeps
+        # the fail-open read (those items export as deleted).
+        ch_source_cache = CollectorSourceCache.for_items(items_list, caller="export")
         cell_cache = dataset_cells_by_row(items_list)
 
         result = []
@@ -3857,12 +3856,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if status_filter:
             items_qs = items_qs.filter(status=status_filter)
         items_list = list(items_qs.order_by("order", "created_at"))
-        # Read the sources before any dataset is created or written: a failed
-        # source read (503 for trajectory content not readable yet) fails the
-        # export visibly, never as blank rows or an empty new dataset.
-        ch_source_cache = CollectorSourceCache.for_items(
-            items_list, caller="export", raise_on_error=True
-        )
+        # Read the sources before any dataset is created or written: trajectory
+        # content not readable yet fails the export visibly (503), never as
+        # blank rows or an empty new dataset. Any other ClickHouse error keeps
+        # the fail-open read (those items export as deleted).
+        ch_source_cache = CollectorSourceCache.for_items(items_list, caller="export")
         cell_cache = dataset_cells_by_row(items_list)
 
         if dataset_id:

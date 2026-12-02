@@ -64,8 +64,12 @@ def backfill_queue_item_source_previews(
         CollectorSourceCache,
         resolve_source_preview,
     )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        TrajectoryHydrationUnavailable,
+    )
 
-    emit = write or (lambda _msg: None)
+    emit =write or (lambda _msg: None)
     chunk_size = max(1, chunk_size)
     sleep = max(0.0, sleep)
     stamped = skipped = failed = 0
@@ -145,6 +149,26 @@ def backfill_queue_item_source_previews(
                             to_update, ["source_preview"], batch_size=chunk_size
                         )
                         stamped += len(to_update)
+                except (
+                    TrajectoryContentUnavailable,
+                    TrajectoryHydrationUnavailable,
+                ) as exc:
+                    # Content of this chunk is not readable yet (or is gone):
+                    # nothing of it was stamped, so its rows stay NULL and keep
+                    # the live read. Step past it; the group's next chunks
+                    # still run.
+                    failed += len(chunk)
+                    logger.warning(
+                        "queue_item_preview_backfill_chunk_content_unavailable",
+                        project_id=str(project_id),
+                        source_type=source_type,
+                        count=len(chunk),
+                        error_type=type(exc).__name__,
+                    )
+                    offset += len(chunk)
+                    if sleep:
+                        time.sleep(sleep)
+                    continue
                 except Exception as exc:
                     failed += len(chunk)
                     logger.warning(

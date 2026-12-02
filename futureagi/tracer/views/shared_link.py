@@ -319,6 +319,11 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The trace exists; its content cannot be read right now. The global
+        # handler answers 503 (Retry-After when retrying can help), as for
+        # _resolve_resource, never the 404 "not found".
+        raise
     except Exception:
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
@@ -371,6 +376,9 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A 503 from the global handler, as for the issue's trace.
+            raise
         except Exception:
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None

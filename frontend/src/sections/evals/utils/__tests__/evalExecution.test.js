@@ -596,12 +596,35 @@ describe("content_unavailable mapped values", () => {
       mapping: { answer: "output" },
     });
     expect(result.ok).toBe(true);
+    // The path travels with the value: the server re-checks only that side.
     expect(POST).toHaveBeenCalledWith("/model-hub/eval-playground/", {
       template_id: "tpl-1",
       model: "turing_large",
       error_localizer: false,
       config: { mapping: { answer: "root output full" } },
+      mapping_paths: { answer: "output" },
       trace_id: "t1",
     });
+  });
+
+  it("unit: sends a composite run's mapped paths in its config", async () => {
+    POST.mockResolvedValueOnce({ data: { status: true, result: {} } });
+    await executeEvalForRow({
+      evalItem: { template_id: "tpl-c", template_type: "composite" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: traceDetail,
+      mapping: { answer: "output", childIn: "spans.0.input" },
+    });
+    expect(POST).toHaveBeenCalledWith(
+      "/model-hub/eval-templates/tpl-c/composite/execute/",
+      expect.objectContaining({
+        mapping: { answer: "root output full", childIn: "child input full" },
+        config: {
+          mapping_paths: { answer: "output", childIn: "spans.0.input" },
+        },
+        trace_context: { trace_id: "t1" },
+      }),
+    );
   });
 });
