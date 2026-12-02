@@ -1211,7 +1211,10 @@ class TestSuiteMembersSearchAndPaging:
             {"limit": "many"},
             {"cursor": -1},
             {"cursor": "abc"},
+            {"cursor": 2**31},
+            {"cursor": 10**20},
             {"search": "x" * 201},
+            {"unrelated": "x"},
         ],
     )
     def test_invalid_params_are_refused(

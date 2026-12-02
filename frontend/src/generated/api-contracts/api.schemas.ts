@@ -35020,18 +35020,13 @@ export interface HarnessSuiteMemberApi {
   number: number;
   name: string;
   use_case: string;
-  /** @minLength 1 */
-  issue_cluster_id: string;
-  issue_project_id: string;
+  issue_cluster_id: string | null;
+  issue_project_id: string | null;
 }
 
 export interface HarnessSuiteMemberPageApi {
   items: HarnessSuiteMemberApi[];
-  /**
-   * The cursor for the next page; null on the last.
-   * @minLength 1
-   */
-  next: string;
+  next: string | null;
   /** Every match, across all pages. */
   total: number;
 }
@@ -60224,6 +60219,7 @@ export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPagePar
     /**
      * The previous page's next.
      * @minimum 0
+     * @maximum 2147483647
      */
     cursor?: number;
   };

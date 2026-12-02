@@ -77701,6 +77701,7 @@
                         "description": "The previous page's next.",
                         "required": false,
                         "type": "integer",
+                        "maximum": 2147483647,
                         "minimum": 0
                     }
                 ],

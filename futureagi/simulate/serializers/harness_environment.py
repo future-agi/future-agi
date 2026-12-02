@@ -3096,7 +3096,10 @@ class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
         required=False, min_value=1, max_value=200, help_text="Page size; 50 if unset."
     )
     cursor = serializers.IntegerField(
-        min_value=0, required=False, help_text="The previous page's next."
+        min_value=0,
+        max_value=2**31 - 1,
+        required=False,
+        help_text="The previous page's next.",
     )
 
 

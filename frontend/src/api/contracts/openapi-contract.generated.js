@@ -41437,6 +41437,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
               schema: {
                 type: "integer",
                 minimum: 0,
+                maximum: 2147483647,
               },
             },
           },

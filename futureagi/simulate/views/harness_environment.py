@@ -786,6 +786,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @validated_request(
         query_serializer=HarnessSuiteMembersQuerySerializer,
         responses={200: HarnessSuiteMemberPageSerializer},
+        reject_unknown_fields=True,
     )
     @action(
         detail=True,

@@ -80379,8 +80379,8 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponseItem
     number: zod.number(),
     name: zod.string(),
     use_case: zod.string(),
-    issue_cluster_id: zod.string().min(1),
-    issue_project_id: zod.string().uuid(),
+    issue_cluster_id: zod.union([zod.string().min(1), zod.null()]),
+    issue_project_id: zod.union([zod.string().uuid(), zod.null()]),
   });
 export const SimulateApiHarnessEnvironmentsVersionsSuiteSuiteMembersResponse =
   zod.array(
@@ -80402,6 +80402,7 @@ export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQu
 export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryLimitMax = 200;
 
 export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin = 0;
+export const simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMax = 2147483647;
 
 export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryParams =
   zod.object({
@@ -80425,6 +80426,9 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQu
       .min(
         simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMin,
       )
+      .max(
+        simulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQueryCursorMax,
+      )
       .optional()
       .describe("The previous page's next."),
   });
@@ -80437,14 +80441,17 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageRe
         number: zod.number(),
         name: zod.string(),
         use_case: zod.string(),
-        issue_cluster_id: zod.string().min(1),
-        issue_project_id: zod.string().uuid(),
+        issue_cluster_id: zod.union([zod.string().min(1), zod.null()]),
+        issue_project_id: zod.union([zod.string().uuid(), zod.null()]),
       }),
     ),
-    next: zod
-      .string()
-      .min(1)
-      .describe("The cursor for the next page; null on the last."),
+    next: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe("The cursor for the next page; null on the last."),
+      zod.null(),
+    ]),
     total: zod.number().describe("Every match, across all pages."),
   });
 
