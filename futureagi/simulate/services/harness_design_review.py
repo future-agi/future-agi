@@ -956,7 +956,7 @@ def _store_approved_contract(job: HostedHarnessJob, review: dict[str, Any]) -> s
             status_code=503,
         )
     edits = review.get("edits") or []
-    edited = apply_edits_to_contract(source, edits)
+    edited = apply_edits_to_contract(source, edits) if edits else source
     if edits and len(contract_bytes(edited)) > SEED_MAX_BYTES:
         raise HostedHarnessError(
             "design_too_large",
