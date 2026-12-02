@@ -28,6 +28,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 from rest_framework import status
+from structlog.testing import capture_logs
 
 from conftest import create_categorical_label
 
@@ -38,7 +39,7 @@ from model_hub.models.annotation_queues import (
     AutomationRule,
     QueueItem,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices, QueueItemStatus
+from model_hub.models.choices import AnnotatorRole
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.score import Score
@@ -72,6 +73,7 @@ def allow_advanced_api_entitlements():
             )
         yield
 
+
 QUEUE_URL = "/model-hub/annotation-queues/"
 LABEL_URL = "/model-hub/annotations-labels/"
 
@@ -79,8 +81,6 @@ LABEL_URL = "/model-hub/annotations-labels/"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
 
 
 def _create_queue(auth_client, name="Test Queue", **extra):
@@ -482,6 +482,203 @@ class TestImportExportAnnotations:
         assert resp.status_code == status.HTTP_200_OK
         ann = Score.objects.get(queue_item=item, label=label, deleted=False)
         assert ann.annotator == user2
+
+    def _member_client(self, queue_id, member, role, workspace):
+        from conftest import WorkspaceAwareAPIClient
+
+        AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=member,
+            role=role,
+            roles=[role],
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=member)
+        client.set_workspace(workspace)
+        return client
+
+    def test_import_for_another_annotator_requires_queue_manager(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Imp Delegate Denied")
+        label = _create_label(organization, workspace, name="L-ImpDeny")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        member = _second_user(organization, workspace)
+        other_annotator = _second_user(organization, workspace)
+        Score.objects.create(
+            source_type="dataset_row",
+            dataset_row=row,
+            label=label,
+            annotator=other_annotator,
+            value="Positive",
+            notes="original note",
+            score_source="human",
+            queue_item=item,
+            organization=organization,
+            workspace=workspace,
+        )
+        member_client = self._member_client(
+            queue_id, member, AnnotatorRole.ANNOTATOR.value, workspace
+        )
+
+        resp = member_client.post(
+            f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+            {
+                "annotator_id": str(other_annotator.id),
+                "annotations": [
+                    {
+                        "label_id": str(label.id),
+                        "value": "Negative",
+                        "notes": "replacement note",
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+        scores = list(
+            Score.no_workspace_objects.filter(
+                queue_item=item, label=label, deleted=False
+            )
+        )
+        assert len(scores) == 1
+        assert scores[0].annotator_id == other_annotator.id
+        assert scores[0].value == "Positive"
+        assert scores[0].notes == "original note"
+        member_client.stop_workspace_injection()
+
+    def test_import_without_delegation_is_bound_to_caller(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Imp Self")
+        label = _create_label(organization, workspace, name="L-ImpSelf")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        member = _second_user(organization, workspace)
+        member_client = self._member_client(
+            queue_id, member, AnnotatorRole.ANNOTATOR.value, workspace
+        )
+        import_url = f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/"
+
+        first_resp = member_client.post(
+            import_url,
+            {"annotations": [{"label_id": str(label.id), "value": "Positive"}]},
+            format="json",
+        )
+        own_id_resp = member_client.post(
+            import_url,
+            {
+                "annotator_id": str(member.id),
+                "annotations": [{"label_id": str(label.id), "value": "Negative"}],
+            },
+            format="json",
+        )
+
+        assert first_resp.status_code == status.HTTP_200_OK, first_resp.data
+        assert own_id_resp.status_code == status.HTTP_200_OK, own_id_resp.data
+        scores = list(
+            Score.no_workspace_objects.filter(
+                queue_item=item, label=label, deleted=False
+            )
+        )
+        assert len(scores) == 1
+        assert scores[0].annotator_id == member.id
+        assert scores[0].value == "Negative"
+        member_client.stop_workspace_injection()
+
+    def test_queue_manager_can_import_for_another_annotator(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Imp Delegate Manager")
+        label = _create_label(organization, workspace, name="L-ImpMgr")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        manager = _second_user(organization, workspace)
+        other_annotator = _second_user(organization, workspace)
+        manager_client = self._member_client(
+            queue_id, manager, AnnotatorRole.MANAGER.value, workspace
+        )
+
+        resp = manager_client.post(
+            f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+            {
+                "annotator_id": str(other_annotator.id),
+                "annotations": [{"label_id": str(label.id), "value": "Negative"}],
+            },
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = Score.no_workspace_objects.get(
+            queue_item=item, label=label, deleted=False
+        )
+        assert score.annotator_id == other_annotator.id
+        assert score.value == "Negative"
+        manager_client.stop_workspace_injection()
+
+    def test_delegated_import_logs_before_writes_when_a_later_entry_fails(
+        self, auth_client, organization, workspace
+    ):
+        queue_id = _create_queue(auth_client, name="Imp Delegate Partial")
+        label = _create_label(organization, workspace, name="L-ImpPartial")
+        _attach_label_to_queue(queue_id, label)
+        _, row = _create_dataset_row(organization, workspace)
+        item = _add_item(auth_client, queue_id, row)
+
+        manager = _second_user(organization, workspace)
+        other_annotator = _second_user(organization, workspace)
+        manager_client = self._member_client(
+            queue_id, manager, AnnotatorRole.MANAGER.value, workspace
+        )
+
+        with capture_logs() as logs:
+            resp = manager_client.post(
+                f"{QUEUE_URL}{queue_id}/items/{item.id}/annotations/import/",
+                {
+                    "annotator_id": str(other_annotator.id),
+                    "annotations": [
+                        {"label_id": str(label.id), "value": "Negative"},
+                        {"label_id": str(label.id), "value": "Not An Option"},
+                    ],
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        score = Score.no_workspace_objects.get(
+            queue_item=item, label=label, deleted=False
+        )
+        assert score.annotator_id == other_annotator.id
+        assert score.value == "Negative"
+
+        events = [entry["event"] for entry in logs]
+        [started] = [
+            entry for entry in logs if entry["event"] == "annotation_import_delegated"
+        ]
+        assert started["importer_id"] == str(manager.id)
+        assert started["annotator_id"] == str(other_annotator.id)
+        assert started["queue_item_id"] == str(item.id)
+        assert started["requested"] == 2
+        [finished] = [
+            entry
+            for entry in logs
+            if entry["event"] == "annotation_import_delegated_finished"
+        ]
+        assert finished["importer_id"] == str(manager.id)
+        assert finished["annotator_id"] == str(other_annotator.id)
+        assert finished["imported"] == 1
+        assert events.index("annotation_import_delegated") < events.index(
+            "annotation_import_delegated_finished"
+        )
+        manager_client.stop_workspace_injection()
 
     def test_import_duplicate_updates_existing(
         self, auth_client, organization, workspace
@@ -1001,7 +1198,8 @@ class TestExportToDataset:
         # Second annotator
         second = _second_user(organization, workspace)
         AnnotationQueueAnnotator.objects.get_or_create(
-            queue_id=queue_id, user=second,
+            queue_id=queue_id,
+            user=second,
             defaults={"role": "annotator"},
         )
         Score.objects.create(
@@ -1423,7 +1621,8 @@ class TestReviewWorkflow:
         # A different user submits so the reviewer (auth_client) can approve
         user2 = _second_user(organization, workspace)
         AnnotationQueueAnnotator.objects.get_or_create(
-            queue_id=queue_id, user=user2,
+            queue_id=queue_id,
+            user=user2,
             defaults={"role": "annotator"},
         )
         Score.objects.create(
@@ -1462,7 +1661,8 @@ class TestReviewWorkflow:
         # A different user submits so the reviewer can request changes
         user2 = _second_user(organization, workspace)
         AnnotationQueueAnnotator.objects.get_or_create(
-            queue_id=queue_id, user=user2,
+            queue_id=queue_id,
+            user=user2,
             defaults={"role": "annotator"},
         )
         Score.objects.create(
@@ -1533,7 +1733,8 @@ class TestReviewWorkflow:
         # A different user submits so the reviewer can approve
         user2 = _second_user(organization, workspace)
         AnnotationQueueAnnotator.objects.get_or_create(
-            queue_id=queue_id, user=user2,
+            queue_id=queue_id,
+            user=user2,
             defaults={"role": "annotator"},
         )
         Score.objects.create(
@@ -1559,4 +1760,3 @@ class TestReviewWorkflow:
         item.refresh_from_db()
         assert item.reviewed_by == user
         assert item.reviewed_at is not None
-

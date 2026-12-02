@@ -32,7 +32,6 @@ export const resolveScenarioSelection = async (
   return picked;
 };
 
-// Every scenario key in the suite — the run route needs keys, and an empty
-// selection is refused, so "run all" names them explicitly.
-export const listAllScenarioKeys = (jobId) =>
-  resolveScenarioSelection(jobId, { mode: "all", pick: (r) => r.scenario_key });
+// A row added only in the unsaved changes has nothing saved to run yet.
+export const runnableScenarioKey = (r) =>
+  r.draft_change === "added" ? null : r.scenario_key;
