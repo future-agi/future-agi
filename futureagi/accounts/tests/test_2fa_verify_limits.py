@@ -3,7 +3,9 @@
 import threading
 import uuid
 from types import SimpleNamespace
+from unittest.mock import patch
 
+import pyotp
 import pytest
 from django.core.cache import cache
 from django.utils import timezone
@@ -14,6 +16,8 @@ from rest_framework import status
 from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.services import two_factor_challenge
+from accounts.services.recovery_service import generate_recovery_codes
+from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from accounts.services.two_factor_challenge import (
     MAX_ATTEMPTS,
     create_challenge,
@@ -154,3 +158,64 @@ def test_a_completed_password_reset_clears_the_account_limits(api_client, user):
     assert cache.get(f"2fa_rate:{user.id}:{FIFTEEN_MINUTES}") is None
     assert cache.get(f"2fa_rate:{user.id}:{ONE_DAY}") is None
     assert _attempt(user) is True
+
+
+def _use_up_account_window(user):
+    for _ in range(15):
+        assert _attempt(user)
+
+
+def _refused(response):
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "access" not in response.json()
+
+
+@pytest.mark.django_db
+def test_totp_verification_holds_the_account_limit(api_client, user):
+    _device, _uri, secret = create_totp_device(user)
+    confirm_totp_device(user, pyotp.TOTP(secret).now())
+    _use_up_account_window(user)
+
+    # A correct code: only the limit can refuse it.
+    response = api_client.post(
+        "/accounts/2fa/verify/totp/",
+        {
+            "challenge_token": create_challenge(user, ["totp"]),
+            "code": pyotp.TOTP(secret).now(),
+        },
+        format="json",
+    )
+    _refused(response)
+
+
+@pytest.mark.django_db
+def test_recovery_code_verification_holds_the_account_limit(api_client, user):
+    codes = generate_recovery_codes(user)
+    _use_up_account_window(user)
+
+    # A correct, unused code: only the limit can refuse it.
+    response = api_client.post(
+        "/accounts/2fa/verify/recovery/",
+        {"challenge_token": create_challenge(user, ["recovery"]), "code": codes[0]},
+        format="json",
+    )
+    _refused(response)
+
+
+@pytest.mark.django_db
+def test_passkey_verification_holds_the_account_limit(api_client, user):
+    _use_up_account_window(user)
+
+    with patch(
+        "accounts.views.two_factor_views.verify_authentication"
+    ) as verify_authentication:
+        response = api_client.post(
+            "/accounts/2fa/verify/passkey/",
+            {
+                "challenge_token": create_challenge(user, ["passkey"]),
+                "credential": {},
+            },
+            format="json",
+        )
+    _refused(response)
+    verify_authentication.assert_not_called()
