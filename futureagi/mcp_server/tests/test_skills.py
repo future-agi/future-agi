@@ -65,6 +65,9 @@ def test_skills_registry_count_and_default_group():
         ]
         == 100
     )
+    assert {"frontmatter_key", "frontmatter_op", "frontmatter_value"} <= set(
+        required_tool(registry, "list_skills").request["parameters"]["query"]
+    )
     manifest_tool = required_tool(registry, "get_skill")
     assert manifest_tool.input_schema["properties"]["file_limit"]["maximum"] == 25
     assert manifest_tool.input_schema["properties"]["file_offset"]["maximum"] == 200
