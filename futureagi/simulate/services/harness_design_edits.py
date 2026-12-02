@@ -178,7 +178,9 @@ def record_refusal(job_id: Any, refused: dict[str, Any]) -> None:
     question so the changes do not vanish without a word."""
     with transaction.atomic():
         job = HostedHarnessJob.objects.select_for_update().filter(id=job_id).first()
-        stored = _stored(job) if job is not None else None
+        if job is None:
+            return
+        stored = _stored(job)
         if stored is None:
             return
         _write(

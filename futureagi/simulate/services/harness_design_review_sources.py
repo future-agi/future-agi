@@ -33,12 +33,12 @@ def _kb_entries(selection: dict[str, Any]) -> list[dict[str, Any]]:
 def _file_names(
     job: HostedHarnessJob, document_ids: list[str], entries: list[dict[str, Any]]
 ) -> dict[tuple[str, ...], str]:
-    origins = [("document", one) for one in document_ids] + [
+    origins: list[tuple[str, ...]] = [("document", one) for one in document_ids] + [
         ("kb", str(entry["kb_id"]), str(file_id))
         for entry in entries
         for file_id in entry.get("file_ids") or []
     ]
-    found = [
+    found: list[dict[str, Any]] = [
         {
             "origin": (
                 {"document_id": origin[1]}
