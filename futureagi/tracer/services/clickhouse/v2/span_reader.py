@@ -290,6 +290,7 @@ _CUTOFF_SETTINGS = {
     "ignore_data_skipping_indices": "auto_minmax_index_created_at",
 }
 _FEED_TRACE_BATCH_SIZE = 1000
+_SESSION_TRACE_IDS_BATCH_SIZE = 1000
 # trace_units runs on the shared tables when someone opens Run Epoch on an issue: it
 # may not run long or take much memory, whatever the project's size.
 _TRACE_UNIT_SETTINGS = {
@@ -2909,21 +2910,25 @@ class CHSpanReader:
             return {}
         # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["trace_id IN %(tids)s", "parent_span_id = ''"]
-        params: dict[str, Any] = {"tids": tuple(trace_ids)}
+        params: dict[str, Any] = {}
         if project_ids:
             where.append("project_id IN %(pids)s")
             params["pids"] = tuple(project_ids)
-        rows = self._client.query(
+        sql = (
             "SELECT toString(trace_id) AS tid, min(start_time) AS st "
             "FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "GROUP BY toString(trace_id)",
-            parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
-        ).result_rows
+            "GROUP BY toString(trace_id)"
+        )
         result: dict[str, datetime | None] = dict.fromkeys(trace_ids)
-        for tid, st in rows:
-            result[tid] = st
+        for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
+            batch = trace_ids[start : start + _FEED_TRACE_BATCH_SIZE]
+            rows = self._client.query(
+                sql,
+                parameters={**params, "tids": tuple(batch)},
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            result.update(rows)
         return result
 
     # ─── Scan-sweep: completed-trace candidates since a watermark ────────────
@@ -3415,6 +3420,59 @@ class CHSpanReader:
         return [str(r[0]) for r in rows]
 
     # ─── Distinct trace ids of ONE session (the session→trace_ids fix) ────────
+    def session_trace_ids_map(
+        self, project_id: str, session_ids: Iterable[str]
+    ) -> dict[str, list[str]]:
+        """Return trace ids for many sessions in bounded, project-scoped FINAL reads.
+
+        The remap lookup is bounded to the requested ids.  The span candidate
+        subquery uses all raw aliases before FINAL, while the resolved predicate
+        keeps latest-version and tombstone semantics.  Results are copied back
+        to every requested alias in a consolidation group.
+        """
+        from tracer.services.clickhouse.v2.id_remap_sql import (
+            literal_survivor_map_subquery,
+        )
+
+        if not project_id:
+            return {}
+        askers, aliases = self.resolve_ids("trace_session_id_remap", session_ids)
+        resolved = resolved_id_expr("spans.trace_session_id", "ts_remap")
+        remap = literal_survivor_map_subquery(
+            any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
+        )
+        # Four UUID lists share the server's 256 KiB statement budget. Split
+        # after expansion: a single requested ID may have thousands of aliases.
+        raw_ids = list(aliases)
+        by_survivor: dict[str, set[str]] = {}
+        for start in range(0, len(raw_ids), _SESSION_TRACE_IDS_BATCH_SIZE):
+            raw = raw_ids[start : start + _SESSION_TRACE_IDS_BATCH_SIZE]
+            survivors = [aliases[r] for r in raw]
+            rows = self._client.query(
+                f"SELECT DISTINCT toString({resolved}) AS sid, toString(spans.trace_id) AS tid "
+                f"FROM spans FINAL LEFT JOIN ({remap}) AS ts_remap "
+                "ON spans.trace_session_id = ts_remap.any_id "
+                "WHERE spans.project_id = %(p)s "
+                "AND spans.trace_id IN (SELECT trace_id FROM spans "
+                "WHERE project_id = %(p)s AND trace_session_id IN %(aliases)s) "
+                f"AND {resolved} IN %(survivors)s",
+                parameters={
+                    "p": str(project_id),
+                    "survivors": tuple(set(survivors)),
+                    "aliases": tuple(raw),
+                    "remap_ids": raw,
+                    "remap_survivors": survivors,
+                },
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            for survivor, trace_id in rows:
+                by_survivor.setdefault(str(survivor), set()).add(str(trace_id))
+        return {
+            caller: list(by_survivor.get(survivor, ()))
+            for survivor, callers in askers.items()
+            for caller in callers
+        }
+
     def session_trace_ids(self, project_id: str, session_id: str) -> list[str]:
         """Distinct ``trace_id`` of every (live) span belonging to ``session_id``
         — the CH re-derivation of the dead ``Trace.session`` reverse-FK walk
@@ -3445,54 +3503,9 @@ class CHSpanReader:
         re-keyed by the id-remap — only the session surrogate is), suitable for a
         downstream ``Trace.objects.filter(id__in=…)``.
         """
-        if not project_id or not session_id:
-            return []
-        from tracer.services.clickhouse.v2.id_remap_sql import (
-            literal_survivor_map_subquery,
+        return self.session_trace_ids_map(project_id, [session_id]).get(
+            str(session_id), []
         )
-
-        askers, aliases = self.resolve_ids("trace_session_id_remap", [session_id])
-        resolved_input = next(iter(askers))
-        remap = literal_survivor_map_subquery(
-            any_ids_param="remap_ids", survivor_ids_param="remap_survivors"
-        )
-        session_join = (
-            f"LEFT JOIN ({remap}) AS ts_remap "
-            "ON spans.trace_session_id = ts_remap.any_id"
-        )
-        session_pred = (
-            f"{resolved_id_expr('spans.trace_session_id', 'ts_remap')} = %(sid)s"
-        )
-        # Keep membership behind the join: a raw session-id predicate could
-        # use its bloom index before FINAL and resurrect a span that moved.
-        # The resolved predicate is computed through the remap join, so no index
-        # can serve it and the read scanned every span of the project (219k
-        # spans and ~30 MB of memory for a 6-span session). Narrow the FINAL
-        # read to the traces holding a span with a raw id that can resolve to
-        # this session -- the survivor or any id remapped onto it. They are
-        # found without FINAL, so a span whose session changed in a later
-        # version is still a candidate; ``trace_id`` is stable across versions,
-        # so its bloom index prunes safely under FINAL; and the resolved
-        # predicate still decides membership.
-        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
-        rows = self._client.query(
-            f"SELECT DISTINCT toString(spans.trace_id) AS tid "
-            f"FROM spans FINAL {session_join} "
-            f"WHERE spans.project_id = %(p)s "
-            f"AND spans.trace_id IN ("
-            f"SELECT trace_id FROM spans "
-            f"WHERE project_id = %(p)s AND trace_session_id IN %(aliases)s"
-            f") AND {session_pred}",
-            parameters={
-                "p": str(project_id),
-                "sid": resolved_input,
-                "aliases": tuple(aliases),
-                "remap_ids": list(aliases),
-                "remap_survivors": list(aliases.values()),
-            },
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
-        ).result_rows
-        return [str(r[0]) for r in rows]
 
     # ─── Group-by name with aggregates (error_analysis tool patterns) ────────
     def per_project_group_by_name(

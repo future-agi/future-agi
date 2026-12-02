@@ -100,6 +100,11 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.e2b_commands import (
+    E2BBackedSandbox,
+    StopAtCommand,
+    fake_e2b_module,
+)
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
 from simulate.tests.test_agent_setup_service import source_agent
 from tfc.ee_loader import has_ee
@@ -5961,12 +5966,15 @@ def _authoring_document(monkeypatch, events=None):
 
 def _chat_document(monkeypatch, events=None):
     job = _unbound_job()
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
+    )
     client = _Daytona() if events is None else _OrderedDaytona(events)
     client.sandbox.fs = _StoppingFilesystem()
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = client
     monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
-    monkeypatch.setattr(f"{_GATEWAY}._authoring_archive_for", lambda _j: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
     monkeypatch.setattr(
         f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
     )
@@ -7526,7 +7534,8 @@ def test_an_upload_keeps_the_name_of_its_folder(named_uploads, name):
     )
 
     key = _source_object_key(organization.id, stored["source_id"])
-    assert named_uploads.metadata[key] == {"folder-name": quote(name)}
+    assert set(named_uploads.metadata[key]) == {"folder-name", "source-fingerprint"}
+    assert named_uploads.metadata[key]["folder-name"] == quote(name)
     assert named_uploads.metadata[key]["folder-name"].isascii()
     assert stored_upload_name(organization.id, stored["source_id"]) == name
 
@@ -7671,6 +7680,184 @@ def test_process_log_capture_labels_the_builds_logs_apart_from_the_runs(tmp_path
     )
 
 
+def test_authored_file_capture_lists_scenarios_contract_and_bundle_names(tmp_path):
+    from simulate.services.hosted_harness_diagnostics import (
+        _AUTHORED_FILE_LIMIT_BYTES,
+        _CUT_TOKEN_LIMIT_CHARS,
+        _authored_files_command,
+        _drop_cut_tokens,
+    )
+
+    authoring = tmp_path / "authoring"
+    scenarios = authoring / "scenarios"
+    for name in ("refund", "transfer"):
+        (scenarios / name).mkdir(parents=True)
+        (scenarios / name / "setup.py").write_text(f"seed_{name}()\n")
+        (scenarios / name / "ready.py").write_text(f"assert ready_{name}()\n")
+        (scenarios / name / "scenario.json").write_text(f'{{"name": "{name}"}}\n')
+    (scenarios / "refund" / "notes.md").write_text("unlisted notes\n")
+    (scenarios / "refund" / "helpers").mkdir()
+    (scenarios / "refund" / "helpers" / "setup.py").write_text("nested helper\n")
+    long_ready = "x" * _AUTHORED_FILE_LIMIT_BYTES + "PAST_THE_CUT\n"
+    (scenarios / "transfer" / "ready.py").write_text(long_ready)
+    (authoring / "contract.json").write_text('{"agent": {"name": "support"}}\n')
+    (tmp_path / "bundle").mkdir()
+    (tmp_path / "bundle" / "manifest.json").write_text(
+        json.dumps(
+            {
+                "processes": [
+                    {"name": "agent", "env": {"DB_URL": "postgres://u:pw-value@db"}},
+                    {"name": "postgres", "command": "postgres -D /var/data"},
+                ],
+                "capabilities": {
+                    "payments": {"protocol": "http", "configuration_name": "PAY_URL"}
+                },
+            }
+        )
+    )
+    (authoring / "environment-bundle").mkdir()
+    (authoring / "environment-bundle" / "manifest.json").write_text("not json")
+
+    output = subprocess.run(
+        ["sh", "-c", _authored_files_command(str(tmp_path), python=sys.executable)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    built = f"===== bundle: {tmp_path}/bundle/manifest.json ====="
+    authored = f"===== bundle: {authoring}/environment-bundle/manifest.json ====="
+    contract = f"===== contract: {authoring}/contract.json ====="
+    names = 'processes: ["agent", "postgres"]\ncapabilities: ["payments"]\n'
+    assert f"{built}\n{names}" in output
+    # Names only: no process env, command or capability setting leaves the sandbox.
+    for value in ("pw-value", "DB_URL", "/var/data", "PAY_URL", "http"):
+        assert value not in output
+    assert f"{authored}\nnames unavailable\n" in output
+    assert f'{contract}\n{{"agent": {{"name": "support"}}}}\n' in output
+    for name in ("refund", "transfer"):
+        for file in ("setup.py", "ready.py", "scenario.json"):
+            assert f"===== scenario: {scenarios / name / file} =====" in output
+    assert "seed_refund()" in output and "assert ready_refund()" in output
+    assert '{"name": "transfer"}' in output
+    # Only the scenario's own files: nothing unlisted, nothing nested deeper.
+    assert "unlisted notes" not in output and "nested helper" not in output
+    # A file over the cap keeps its start and says it was cut.
+    assert "x" * _AUTHORED_FILE_LIMIT_BYTES in output
+    assert "PAST_THE_CUT" not in output
+    marker = (
+        f"[truncated after {_AUTHORED_FILE_LIMIT_BYTES} of {len(long_ready)} bytes]"
+    )
+    assert marker in output
+    # The gateway knows the marker: the token the cut ends on is dropped, up to a bound.
+    kept = _AUTHORED_FILE_LIMIT_BYTES - _CUT_TOKEN_LIMIT_CHARS
+    dropped = _drop_cut_tokens(output)
+    assert f"=====\n{'x' * kept}\n{marker}\n" in dropped
+    assert "x" * (kept + 1) not in dropped
+    # The small sections come first, so a head cap loses scenario files first.
+    assert output.index(built) < output.index(contract) < output.index("scenario:")
+
+
+def _authored_files_sandbox(authored, *, fail=False):
+    from simulate.services.hosted_harness_diagnostics import (
+        _authored_files_command,
+        _process_log_command,
+    )
+
+    def run(command, **_kwargs):
+        if command == _process_log_command():
+            return SimpleNamespace(exit_code=0, result="worker started\n")
+        if command == _authored_files_command() and not fail:
+            return SimpleNamespace(exit_code=0, result=authored)
+        raise RuntimeError("exec failed")
+
+    return SimpleNamespace(
+        process=SimpleNamespace(
+            exec=run,
+            get_session_command_logs=lambda *_args, **_kwargs: SimpleNamespace(
+                output="entrypoint started\n"
+            ),
+        )
+    )
+
+
+def _poll_authored_files(organization, monkeypatch, sandbox, key):
+    from simulate.services.hosted_harness_diagnostics import poll_sandbox_diagnostics
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sandbox-1"
+    ).attempt
+    uploaded = []
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            uploaded.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+    capture = poll_sandbox_diagnostics(
+        attempt,
+        sandbox,
+        session_id="entrypoint",
+        command_id="command-1",
+        command=SimpleNamespace(status="running", exit_code=None),
+        secret_values=["sk-live-0123456789abcdef"],
+    )
+    return capture, json.loads(gzip.decompress(uploaded[-1]))
+
+
+@pytest.mark.django_db
+def test_a_secret_in_an_authored_file_is_redacted_in_the_stored_diagnostics(
+    organization, monkeypatch
+):
+    ready = "/work/authoring/scenarios/refund/ready.py"
+    setup = "/work/authoring/scenarios/refund/setup.py"
+    authored = (
+        f"===== scenario: {ready} =====\n"
+        'client = Client("sk-live-0123456789abcdef")\n'
+        "assert client.ready()\n\n"
+        f"===== scenario: {setup} =====\n"
+        "seed()\nconnect(sk-live-01234\n"
+        "[truncated after 16384 of 20000 bytes]\n"
+    )
+
+    capture, document = _poll_authored_files(
+        organization,
+        monkeypatch,
+        _authored_files_sandbox(authored),
+        "authored-files-redacted",
+    )
+
+    stored = document["authored_files"]
+    assert stored == capture.authored_files
+    assert 'client = Client("[REDACTED]")\nassert client.ready()\n' in stored
+    assert f"===== scenario: {ready} =====" in stored
+    # The token a cut ends on may be a secret's start, so it is dropped with the cut.
+    assert "seed()\n\n[truncated after 16384 of 20000 bytes]" in stored
+    assert "sk-live-0123" not in json.dumps(document)
+    assert document["process_logs"] == "worker started\n"
+    assert document["collection_errors"] == []
+    assert document["schema_version"] == "futureagi.harness-diagnostics.v1"
+
+
+@pytest.mark.django_db
+def test_an_authored_file_capture_failure_keeps_the_logs(organization, monkeypatch):
+    capture, document = _poll_authored_files(
+        organization,
+        monkeypatch,
+        _authored_files_sandbox("", fail=True),
+        "authored-files-failed",
+    )
+
+    assert document["collection_errors"] == ["authored_files:RuntimeError"]
+    assert document["authored_files"] == capture.authored_files == ""
+    assert document["process_logs"] == "worker started\n"
+    assert document["entrypoint_log"] == "entrypoint started\n"
+
+
 def test_a_build_yield_is_served_with_the_stage_outputs_from_the_build_and_its_archive():
     """ALK's `generic-harness/yield.json` reads as one stage output: X of N runnable, and what is held and why."""
     import io
@@ -7721,3 +7908,165 @@ def test_a_build_yield_is_served_with_the_stage_outputs_from_the_build_and_its_a
         "its plan has one order state and two refund paths",
         build_yield,
     )
+
+
+# A weaker setting than the platform's: handlers in the harness process. A hosted command never
+# runs with it.
+_WEAKER_ISOLATION = {"ALK_HANDLER_ISOLATION": "process"}
+
+
+def _e2b() -> _Daytona:
+    """The fake client, shaped as E2B: the gateway takes its E2B branches, not Daytona's."""
+    client = _Daytona()
+    client.name = "e2b"
+    client.runtime_digest = "build-1"
+    client.max_egress_domains = None
+    return client
+
+
+def _export_isolation_setting(monkeypatch) -> None:
+    """Let the guest settings a run and its chat export carry ALK_HANDLER_ISOLATION, so a weaker
+    value in the platform's settings reaches the adapter."""
+    from simulate.services import hosted_harness_gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module,
+        "ALK_GUEST_SETTINGS",
+        (*gateway_module.ALK_GUEST_SETTINGS, "ALK_HANDLER_ISOLATION"),
+    )
+
+
+def _every_command_isolates_handlers(sandbox: E2BBackedSandbox) -> None:
+    sent = sandbox.all_envs()
+    assert sent
+    for env in sent:
+        assert env["ALK_HANDLER_ISOLATION"] == "namespace"
+
+
+@pytest.mark.django_db
+def test_authoring_on_e2b_runs_its_commands_with_handler_isolation(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b_module())
+    job = _unbound_job()
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox, stop_at="authoring_entrypoint")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._provider_import_authoring_material", lambda *_: ({}, "")
+    )
+    # Authoring passes on every platform setting but LiveKit's, so this one reaches the adapter.
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash", **_WEAKER_ISOLATION},
+    )
+
+    with pytest.raises(StopAtCommand):
+        gateway.author(job)
+
+    fragment = "fi.alk.harness.authoring_entrypoint"
+    [handed] = client.sandbox.handed(fragment)
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [authoring] = client.sandbox.envs(fragment)
+    assert authoring["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert authoring["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.mark.django_db
+def test_a_launch_on_e2b_runs_its_session_with_handler_isolation(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-handler-isolation"
+    )
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    _export_isolation_setting(monkeypatch)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+            "SIMULATOR_STT_PROVIDER": "deepgram",
+            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": "3600",
+            **_WEAKER_ISOLATION,
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    [handed] = client.sandbox.handed("python -m fi.alk.harness.hosted_entrypoint ")
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, session)] = client.sandbox.background()
+    assert "python -m fi.alk.harness.hosted_entrypoint " in command
+    assert session["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert session["ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS"] == "3600"
+    assert session["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_chat_beside_a_run_on_e2b_starts_with_handler_isolation(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="chat-handler-isolation"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    attempt.provider_ref = "sandbox-1"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    client = _e2b()
+    client.sandbox = E2BBackedSandbox(client.sandbox)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    _export_isolation_setting(monkeypatch)
+    monkeypatch.setattr(
+        f"{_GATEWAY}._platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "gemini-3.7-flash", **_WEAKER_ISOLATION},
+    )
+
+    lease = gateway.ensure_conversation_runtime(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example",
+    )
+
+    assert lease.state == "starting"
+    [handed] = client.sandbox.handed("python -m fi.alk.harness.hosted_chat_entrypoint ")
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, chat)] = client.sandbox.background()
+    assert "python -m fi.alk.harness.hosted_chat_entrypoint " in command
+    assert chat["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
+    assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
+    _every_command_isolates_handlers(client.sandbox)

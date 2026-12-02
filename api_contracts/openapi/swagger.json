@@ -72415,13 +72415,6 @@
                         "format": "uuid"
                     },
                     {
-                        "name": "tree",
-                        "in": "formData",
-                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
-                        "required": true,
-                        "type": "file"
-                    },
-                    {
                         "name": "summary",
                         "in": "formData",
                         "required": false,
@@ -72457,6 +72450,13 @@
                         "type": "integer",
                         "maximum": 50000,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tree",
+                        "in": "formData",
+                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
+                        "required": true,
+                        "type": "file"
                     }
                 ],
                 "responses": {
@@ -72476,6 +72476,42 @@
                 "consumes": [
                     "multipart/form-data"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+                "description": "Submit a coding agent's fix for a finished run as its changes on the run's",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixCodingAgentChanges"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -74040,6 +74076,175 @@
                 }
             ]
         },
+        "/simulate/api/harness-environment-designs/": {
+            "post": {
+                "operationId": "simulate_api_harness-environment-designs_create",
+                "description": "Environment designs: the harness designs an environment from requirements (and a root\ntemplate and documents) and seals it as the organization's own release. The job is followed\nlike any harness job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDesignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-environment-designs/documents/": {
+            "post": {
+                "operationId": "simulate_api_harness-environment-designs_documents",
+                "description": "Environment designs: the harness designs an environment from requirements (and a root\ntemplate and documents) and seals it as the organization's own release. The job is followed\nlike any harness job.",
+                "parameters": [
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "description": "One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD.",
+                        "required": true,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDesignDocumentResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "415": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-environment-designs/{id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_harness-environment-designs_continue_design",
+                "description": "Continue a design that stopped at an unanswered question, as a new design job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessDesignContinueRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_list",
@@ -74133,7 +74338,7 @@
             "get": {
                 "operationId": "simulate_api_harness-environments_read",
                 "summary": "One environment: overview, contract, world, scenarios, evaluations, settings.",
-                "description": "Same shape whichever door built it. A section the pipeline has not reached\nyet is null, so the client renders \"building\" rather than an empty pane. A\ncoding agent's read leaves out the held-back cases.",
+                "description": "Same shape whichever door built it. A section the pipeline has not reached\nyet is null, so the client renders \"building\" rather than an empty pane. A\ncoding agent's read leaves out the held-back cases.\nDesigns and adaptations are also read here.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -74404,7 +74609,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74480,7 +74685,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -74512,7 +74717,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/HarnessActorList"
+                            "$ref": "#/definitions/HarnessActorWritten"
                         }
                     },
                     "default": {
@@ -77077,6 +77282,297 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/sources/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_sources",
+                "description": "The secret-safe source summary from the current draft or version.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceSummary"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/sources/capabilities/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_sources_source_capabilities",
+                "description": "Formats, limits, and the draft basis for adding sources.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceCapabilities"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/sources/imports/accept/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_sources_imports_accept_source_import",
+                "description": "Accept a prepared review into the existing Environment draft.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceAccept"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceAcceptResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceAcceptPending"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/sources/imports/prepare/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_sources_imports_prepare_source_import",
+                "description": "Capture authorized KB bytes and prepare a source review.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourcePrepare"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourcePrepareResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_sources_uploads_prepare_source_upload",
+                "description": "Capture one direct upload and prepare the same source review.",
+                "parameters": [
+                    {
+                        "name": "import_ref",
+                        "in": "formData",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "expected_revision",
+                        "in": "formData",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "idempotency_key",
+                        "in": "formData",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "expected_environment_version_id",
+                        "in": "formData",
+                        "required": true,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "target_table",
+                        "in": "formData",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "expected_draft_id",
+                        "in": "formData",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid",
+                        "x-nullable": true
+                    },
+                    {
+                        "name": "expected_draft_revision",
+                        "in": "formData",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    {
+                        "name": "purpose",
+                        "in": "formData",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "policy",
+                            "reference",
+                            "seed_records"
+                        ]
+                    },
+                    {
+                        "name": "file",
+                        "in": "formData",
+                        "required": false,
+                        "type": "file"
+                    },
+                    {
+                        "name": "files",
+                        "in": "formData",
+                        "description": "Repeat this multipart field for each file in the batch.",
+                        "required": false,
+                        "type": "file"
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourcePrepareResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "consumes": [
+                    "multipart/form-data",
+                    "application/x-www-form-urlencoded"
+                ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/verify/": {
             "post": {
                 "operationId": "simulate_api_harness-environments_verify",
@@ -77985,17 +78481,24 @@
                 "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
                 "parameters": [
                     {
+                        "name": "archive",
+                        "in": "formData",
+                        "description": "One source ZIP, instead of files and paths.",
+                        "required": false,
+                        "type": "file"
+                    },
+                    {
                         "name": "files",
                         "in": "formData",
                         "description": "Repeat this field once for every source file.",
-                        "required": true,
+                        "required": false,
                         "type": "file"
                     },
                     {
                         "name": "paths",
                         "in": "formData",
                         "description": "Repeat in file order with each repository-relative path.",
-                        "required": true,
+                        "required": false,
                         "type": "string"
                     },
                     {
@@ -78397,7 +78900,453 @@
                 "operationId": "simulate_api_harness-jobs_scenarios",
                 "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
                 "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number from 1, or last for the last page.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Scenarios per page; any other value takes the default.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Every word must match.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "description": "number, name or use_case; prefix - to reverse.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "group_by",
+                        "in": "query",
+                        "description": "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "lifecycle",
+                        "in": "query",
+                        "description": "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "environment_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "suite_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -78415,6 +79364,7 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -78531,6 +79481,121 @@
             },
             "parameters": []
         },
+        "/simulate/api/harness-releases/customize/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize",
+                "description": "Build a private copy of a ready environment with the person's change. The builder\nstarts from the ready world; the copy is sealed as this organization's own release and\nthe original stays as it was. The job is followed like any harness job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseCustomizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize_continue_customization",
+                "description": "Continue a copy whose design paused on an unanswered question: it starts again from\nthe workspace it paused in and asks that question again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-releases/fit/": {
             "post": {
                 "operationId": "simulate_api_harness-releases_fit",
@@ -78572,6 +79637,300 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/simulate/api/harness-source-reviews/": {
+            "post": {
+                "operationId": "simulate_api_harness-source-reviews_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewRead"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-source-reviews/{id}/": {
+            "get": {
+                "operationId": "simulate_api_harness-source-reviews_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewRead"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-source-reviews/{id}/accept/": {
+            "post": {
+                "operationId": "simulate_api_harness-source-reviews_accept",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewAccept"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewRead"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-source-reviews/{id}/cancel/": {
+            "post": {
+                "operationId": "simulate_api_harness-source-reviews_cancel",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewCancel"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewRead"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-source-reviews/{id}/reprepare/": {
+            "post": {
+                "operationId": "simulate_api_harness-source-reviews_reprepare",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewReprepare"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceReviewRead"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-source-reviews/{id}/scenario-generation/": {
+            "get": {
+                "operationId": "simulate_api_harness-source-reviews_scenario-generation_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceScenarioGeneration"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_harness-source-reviews_scenario-generation_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessSourceScenarioGeneration"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/simulate/api/harness/attempts/{id}/artifacts/manifest/": {
             "post": {
@@ -85545,6 +86904,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "description": "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -180543,7 +181910,8 @@
                 "prompt": {
                     "title": "Prompt",
                     "type": "string",
-                    "maxLength": 65536
+                    "maxLength": 65536,
+                    "minLength": 1
                 },
                 "settings": {
                     "$ref": "#/definitions/HarnessAgentConfigChange"
@@ -185312,6 +186680,31 @@
                 }
             }
         },
+        "AgentFixChangedFile": {
+            "required": [
+                "path",
+                "added",
+                "removed"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "added": {
+                    "title": "Added",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "AgentFixOutsideCandidate": {
             "required": [
                 "summary",
@@ -185328,6 +186721,12 @@
                     "type": "integer",
                     "maximum": 4,
                     "minimum": 1
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             },
             "x-nullable": true
@@ -186048,6 +187447,85 @@
                     "title": "Cost limit usd",
                     "type": "number",
                     "x-nullable": true
+                }
+            }
+        },
+        "AgentFixSentFile": {
+            "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+            "required": [
+                "path",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentFixCodingAgentChanges": {
+            "required": [
+                "source_run_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                },
+                "base_commit": {
+                    "title": "Base commit",
+                    "description": "A GitHub agent's change is refused unless this is the brief's base_commit.",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    }
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "files": {
+                    "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixSentFile"
+                    },
+                    "default": []
+                },
+                "deleted_paths": {
+                    "description": "Each file of the brief the change deletes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "minLength": 1
+                    },
+                    "default": []
                 }
             }
         },
@@ -187009,7 +188487,8 @@
                 "counted",
                 "must_pass_regressions",
                 "patch_available",
-                "pull_request_url"
+                "pull_request_url",
+                "changed_files"
             ],
             "type": "object",
             "properties": {
@@ -187093,6 +188572,12 @@
                 "pull_request_url": {
                     "title": "Pull request url",
                     "type": "string"
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             }
         },
@@ -188924,6 +190409,15 @@
                 "agent": {
                     "$ref": "#/definitions/HarnessAgent"
                 },
+                "credential_values": {
+                    "title": "Credential values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 65536,
+                        "minLength": 1
+                    }
+                },
                 "name": {
                     "title": "Name",
                     "type": "string",
@@ -188965,6 +190459,42 @@
                 }
             }
         },
+        "HarnessJobSourceReview": {
+            "required": [
+                "id",
+                "state",
+                "revision",
+                "draft_digest",
+                "schema_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "draft_digest": {
+                    "title": "Draft digest",
+                    "type": "string"
+                },
+                "schema_digest": {
+                    "title": "Schema digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
         "HarnessJobInfo": {
             "required": [
                 "job_id",
@@ -189003,6 +190533,9 @@
                         "x-json-value": true,
                         "description": "Any valid JSON value."
                     }
+                },
+                "source_review": {
+                    "$ref": "#/definitions/HarnessJobSourceReview"
                 },
                 "runtime": {
                     "title": "Runtime",
@@ -190172,6 +191705,193 @@
                 }
             }
         },
+        "HarnessSourceSelection": {
+            "required": [
+                "kind",
+                "kb_id"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "knowledge_base"
+                    ]
+                },
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "file_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "whole_collection": {
+                    "title": "Whole collection",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "HarnessDesignSourceSelection": {
+            "type": "object",
+            "properties": {
+                "document_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": [],
+                    "maxItems": 100
+                },
+                "document_purposes": {
+                    "title": "Document purposes",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                            "policy",
+                            "reference",
+                            "seed_records"
+                        ]
+                    },
+                    "default": {}
+                },
+                "knowledge_base": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceSelection"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "HarnessDesignRequest": {
+            "required": [
+                "name",
+                "requirements",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "requirements": {
+                    "title": "Requirements",
+                    "type": "string",
+                    "maxLength": 20000,
+                    "minLength": 1
+                },
+                "personal_data_mode": {
+                    "title": "Personal data mode",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "synthetic_replace",
+                        "keep"
+                    ]
+                },
+                "modality": {
+                    "title": "Modality",
+                    "type": "string",
+                    "enum": [
+                        "chat",
+                        "voice"
+                    ],
+                    "default": "chat"
+                },
+                "template_suite_id": {
+                    "title": "Template suite id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
+                },
+                "target_table": {
+                    "title": "Target table",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "document_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 100
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessDesignDocumentResponse": {
+            "required": [
+                "id",
+                "name",
+                "content_type",
+                "sha256",
+                "size"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "content_type": {
+                    "title": "Content type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "sha256": {
+                    "title": "Sha256",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "size": {
+                    "title": "Size",
+                    "type": "integer"
+                }
+            }
+        },
+        "HarnessDesignContinueRequest": {
+            "required": [
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
         "HarnessEnvironmentAgentRef": {
             "required": [
                 "id",
@@ -190257,8 +191977,9 @@
                     "title": "Status",
                     "type": "string",
                     "enum": [
-                        "awaiting_approval",
                         "building",
+                        "designing",
+                        "awaiting_approval",
                         "running",
                         "completed",
                         "failed"
@@ -190539,8 +192260,9 @@
                     "title": "Status",
                     "type": "string",
                     "enum": [
-                        "awaiting_approval",
                         "building",
+                        "designing",
+                        "awaiting_approval",
                         "running",
                         "completed",
                         "failed"
@@ -194455,6 +196177,150 @@
                 }
             }
         },
+        "HarnessActorWritten": {
+            "required": [
+                "actors",
+                "source",
+                "revision",
+                "record_schemas",
+                "actions",
+                "channels",
+                "loudness",
+                "reserved_ids",
+                "knowledge_sources",
+                "has_caller",
+                "record_max_chars",
+                "channel_options",
+                "id_hint",
+                "limit_fields",
+                "side_defaults",
+                "field_options",
+                "upload",
+                "trigger_fields",
+                "new_actor",
+                "role_note"
+            ],
+            "type": "object",
+            "properties": {
+                "actors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActor"
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "saved"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "record_schemas": {
+                    "title": "Record schemas",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "actions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessWorldAction"
+                    }
+                },
+                "channels": {
+                    "title": "Channels",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "loudness": {
+                    "$ref": "#/definitions/HarnessActorLoudness"
+                },
+                "reserved_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "knowledge_sources": {
+                    "$ref": "#/definitions/HarnessActorKnowledgeSources"
+                },
+                "limits": {
+                    "$ref": "#/definitions/HarnessActorLimits"
+                },
+                "actor_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "unresolved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorUnresolved"
+                    }
+                },
+                "has_caller": {
+                    "title": "Has caller",
+                    "type": "boolean"
+                },
+                "record_max_chars": {
+                    "title": "Record max chars",
+                    "type": "integer"
+                },
+                "channel_options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorChannelOption"
+                    }
+                },
+                "id_hint": {
+                    "title": "Id hint",
+                    "type": "string"
+                },
+                "limit_fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessActorLimitField"
+                    }
+                },
+                "side_defaults": {
+                    "$ref": "#/definitions/HarnessActorSideDefaults"
+                },
+                "field_options": {
+                    "$ref": "#/definitions/HarnessActorFieldOptions"
+                },
+                "upload": {
+                    "$ref": "#/definitions/HarnessActorUpload"
+                },
+                "trigger_fields": {
+                    "title": "Trigger fields",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "new_actor": {
+                    "$ref": "#/definitions/HarnessActor"
+                },
+                "role_note": {
+                    "title": "Role note",
+                    "description": "Set when the typed role took another actor's spelling of it; empty otherwise.",
+                    "type": "string"
+                }
+            }
+        },
         "HarnessActorSeen": {
             "required": [
                 "input",
@@ -196325,7 +198191,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -197071,7 +198937,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -197701,6 +199567,31 @@
                 }
             }
         },
+        "HarnessCompareRunComparability": {
+            "description": "Against the baseline; the baseline's own is always comparable.",
+            "required": [
+                "comparable",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "comparable": {
+                    "title": "Comparable",
+                    "description": "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "different_versions",
+                            "different_split"
+                        ]
+                    }
+                }
+            }
+        },
         "SimulateRunV3ScoringCounts": {
             "required": [
                 "not_applicable",
@@ -197789,6 +199680,7 @@
             "required": [
                 "execution",
                 "is_baseline",
+                "comparability",
                 "summary",
                 "status_counts",
                 "histograms"
@@ -197801,6 +199693,9 @@
                 "is_baseline": {
                     "title": "Is baseline",
                     "type": "boolean"
+                },
+                "comparability": {
+                    "$ref": "#/definitions/HarnessCompareRunComparability"
                 },
                 "summary": {
                     "$ref": "#/definitions/SimulateRunV3CallsSummary"
@@ -199288,6 +201183,54 @@
                 }
             }
         },
+        "HarnessReviewSourceChange": {
+            "required": [
+                "source_id",
+                "action",
+                "filename",
+                "role",
+                "rows",
+                "rules"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed"
+                    ]
+                },
+                "filename": {
+                    "title": "Filename",
+                    "type": "string"
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
         "HarnessReviewChange": {
             "required": [
                 "id",
@@ -199453,6 +201396,13 @@
                         }
                     },
                     "x-nullable": true
+                },
+                "source_changes": {
+                    "description": "The uploaded-sources manifest change: each source added or removed, as a person reads it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReviewSourceChange"
+                    }
                 }
             }
         },
@@ -202855,6 +204805,7 @@
         "HarnessRunReportComparability": {
             "required": [
                 "baseline_run_id",
+                "baseline_trials",
                 "comparable",
                 "differing"
             ],
@@ -202864,6 +204815,10 @@
                     "title": "Baseline run id",
                     "type": "string",
                     "minLength": 1
+                },
+                "baseline_trials": {
+                    "title": "Baseline trials",
+                    "type": "integer"
                 },
                 "comparable": {
                     "title": "Comparable",
@@ -204046,6 +206001,303 @@
                 }
             }
         },
+        "HarnessSourceSummary": {
+            "required": [
+                "draft",
+                "snapshot_digest",
+                "sources",
+                "validation_status"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_generation": {
+                    "title": "Scenario generation",
+                    "type": "object"
+                },
+                "generation_review_id": {
+                    "title": "Generation review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "draft": {
+                    "title": "Draft",
+                    "type": "boolean"
+                },
+                "snapshot_digest": {
+                    "title": "Snapshot digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "sources": {
+                    "title": "Sources",
+                    "type": "object"
+                },
+                "validation_status": {
+                    "title": "Validation status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessSourceCapabilities": {
+            "required": [
+                "upload",
+                "knowledge_base",
+                "environment_version_id",
+                "draft",
+                "participant_visibility_enabled",
+                "participant_visibility_reason"
+            ],
+            "type": "object",
+            "properties": {
+                "upload": {
+                    "title": "Upload",
+                    "type": "object"
+                },
+                "knowledge_base": {
+                    "title": "Knowledge base",
+                    "type": "object"
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "draft": {
+                    "title": "Draft",
+                    "type": "object"
+                },
+                "participant_visibility_enabled": {
+                    "title": "Participant visibility enabled",
+                    "type": "boolean"
+                },
+                "participant_visibility_reason": {
+                    "title": "Participant visibility reason",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessSourceDraftRef": {
+            "required": [
+                "id",
+                "revision"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "HarnessSourceAccept": {
+            "required": [
+                "import_ref",
+                "expected_environment_version_id",
+                "expected_draft",
+                "expected_draft_digest",
+                "review"
+            ],
+            "type": "object",
+            "properties": {
+                "import_ref": {
+                    "title": "Import ref",
+                    "type": "string",
+                    "maxLength": 16384,
+                    "minLength": 1
+                },
+                "expected_environment_version_id": {
+                    "title": "Expected environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "expected_draft": {
+                    "$ref": "#/definitions/HarnessSourceDraftRef"
+                },
+                "expected_draft_digest": {
+                    "title": "Expected draft digest",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "review": {
+                    "title": "Review",
+                    "type": "object"
+                }
+            }
+        },
+        "HarnessSourceAcceptResponse": {
+            "required": [
+                "review_id",
+                "accepted_revision",
+                "draft",
+                "snapshot_digest",
+                "sources",
+                "diagnostics",
+                "validation"
+            ],
+            "type": "object",
+            "properties": {
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "accepted_revision": {
+                    "title": "Accepted revision",
+                    "type": "integer"
+                },
+                "draft": {
+                    "title": "Draft",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "snapshot_digest": {
+                    "title": "Snapshot digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "sources": {
+                    "title": "Sources",
+                    "type": "object"
+                },
+                "diagnostics": {
+                    "title": "Diagnostics",
+                    "type": "object"
+                },
+                "validation": {
+                    "title": "Validation",
+                    "type": "object"
+                }
+            }
+        },
+        "HarnessSourceAcceptPending": {
+            "required": [
+                "review_id",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "accepting"
+                    ]
+                }
+            }
+        },
+        "HarnessSourcePrepare": {
+            "required": [
+                "expected_environment_version_id",
+                "expected_draft"
+            ],
+            "type": "object",
+            "properties": {
+                "import_ref": {
+                    "title": "Import ref",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "expected_environment_version_id": {
+                    "title": "Expected environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "target_table": {
+                    "title": "Target table",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "expected_draft": {
+                    "$ref": "#/definitions/HarnessSourceDraftRef"
+                },
+                "selection": {
+                    "$ref": "#/definitions/HarnessSourceSelection"
+                }
+            }
+        },
+        "HarnessSourcePrepareResponse": {
+            "required": [
+                "import_ref",
+                "revision",
+                "state",
+                "draft_digest",
+                "draft",
+                "suggested_purposes",
+                "capabilities"
+            ],
+            "type": "object",
+            "properties": {
+                "import_ref": {
+                    "title": "Import ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "draft_digest": {
+                    "title": "Draft digest",
+                    "type": "string"
+                },
+                "draft": {
+                    "title": "Draft",
+                    "type": "object"
+                },
+                "suggested_purposes": {
+                    "title": "Suggested purposes",
+                    "type": "object"
+                },
+                "capabilities": {
+                    "$ref": "#/definitions/HarnessSourceCapabilities"
+                }
+            }
+        },
         "HarnessVerifyCreate": {
             "required": [
                 "agent_version_id"
@@ -204091,6 +206343,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -204108,7 +206361,8 @@
                 "held_back_pass_rate",
                 "limited_validation",
                 "held_back_by",
-                "locked_version"
+                "locked_version",
+                "read_cases_left_out"
             ],
             "type": "object",
             "properties": {
@@ -204124,6 +206378,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -204178,6 +206433,12 @@
                 },
                 "locked_version": {
                     "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "read_cases_left_out": {
+                    "title": "Read cases left out",
+                    "description": "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -204951,6 +207212,15 @@
             ],
             "type": "object",
             "properties": {
+                "test_focus": {
+                    "title": "Test focus",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
+                },
                 "schema_version": {
                     "title": "Schema version",
                     "type": "string",
@@ -205031,6 +207301,15 @@
             ],
             "type": "object",
             "properties": {
+                "test_focus": {
+                    "title": "Test focus",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "source_selection": {
+                    "$ref": "#/definitions/HarnessDesignSourceSelection"
+                },
                 "schema_version": {
                     "title": "Schema version",
                     "type": "string",
@@ -205450,6 +207729,11 @@
                     "maxLength": 20000,
                     "minLength": 1
                 },
+                "source_review_id": {
+                    "title": "Source review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "client_request_id": {
                     "title": "Client request id",
                     "type": "string",
@@ -205506,6 +207790,27 @@
                     "type": "string",
                     "maxLength": 128,
                     "minLength": 1
+                }
+            }
+        },
+        "HarnessScenarioSourceCitation": {
+            "required": [
+                "filename"
+            ],
+            "type": "object",
+            "properties": {
+                "filename": {
+                    "title": "Filename",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "row": {
+                    "title": "Row",
+                    "type": "integer"
                 }
             }
         },
@@ -205740,6 +208045,12 @@
             ],
             "type": "object",
             "properties": {
+                "source_citations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessScenarioSourceCitation"
+                    }
+                },
                 "id": {
                     "title": "Id",
                     "type": "string",
@@ -206494,6 +208805,46 @@
             },
             "x-nullable": true
         },
+        "HarnessReleaseProvenance": {
+            "required": [
+                "target",
+                "document",
+                "sha256"
+            ],
+            "type": "object",
+            "properties": {
+                "target": {
+                    "title": "Target",
+                    "description": "`table:<name>` for imported rows, else the attached file's path.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "document": {
+                    "title": "Document",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "part": {
+                    "title": "Part",
+                    "type": "string"
+                },
+                "sha256": {
+                    "title": "Sha256",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "replaced": {
+                    "title": "Replaced",
+                    "description": "Personal details replaced with made-up ones.",
+                    "type": "integer"
+                }
+            }
+        },
         "HarnessReleaseTool": {
             "required": [
                 "name",
@@ -206721,6 +209072,34 @@
             },
             "x-nullable": true
         },
+        "HarnessReleaseSource": {
+            "description": "For a private copy, the ready environment it was customized from.",
+            "required": [
+                "digest",
+                "name",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessRelease": {
             "required": [
                 "id",
@@ -206728,10 +209107,12 @@
                 "name",
                 "system",
                 "parent",
+                "provenance",
                 "tools",
                 "policy",
                 "suites",
-                "catalogue"
+                "catalogue",
+                "derived_from"
             ],
             "type": "object",
             "properties": {
@@ -206757,6 +209138,12 @@
                 "parent": {
                     "$ref": "#/definitions/HarnessReleaseParent"
                 },
+                "provenance": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseProvenance"
+                    }
+                },
                 "tools": {
                     "type": "array",
                     "items": {
@@ -206774,6 +209161,9 @@
                 },
                 "catalogue": {
                     "$ref": "#/definitions/HarnessReleaseCatalogue"
+                },
+                "derived_from": {
+                    "$ref": "#/definitions/HarnessReleaseSource"
                 }
             }
         },
@@ -206788,6 +209178,41 @@
                     "items": {
                         "$ref": "#/definitions/HarnessRelease"
                     }
+                }
+            }
+        },
+        "HarnessReleaseCustomizeRequest": {
+            "required": [
+                "suite_id",
+                "name",
+                "change",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "suite_id": {
+                    "title": "Suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "change": {
+                    "title": "Change",
+                    "description": "What should change in the copy, in the person's words.",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -206816,6 +209241,444 @@
                         "minLength": 1,
                         "x-nullable": true
                     }
+                }
+            }
+        },
+        "HarnessSourceScope": {
+            "required": [
+                "kind",
+                "id"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "environment",
+                        "design",
+                        "build_job"
+                    ]
+                },
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "schema_digest": {
+                    "title": "Schema digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "expected_draft": {
+                    "$ref": "#/definitions/HarnessSourceDraftRef"
+                },
+                "target_table": {
+                    "title": "Target table",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "SourceSchemaRepair": {
+            "required": [
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "text_fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 256
+                },
+                "identity_fields": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 256
+                },
+                "separate_entity": {
+                    "title": "Separate entity",
+                    "type": "boolean"
+                },
+                "manual_relationships": {
+                    "title": "Manual relationships",
+                    "type": "boolean"
+                }
+            }
+        },
+        "HarnessSourceReviewCreate": {
+            "required": [
+                "scope",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "document_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": [],
+                    "maxItems": 100
+                },
+                "document_purposes": {
+                    "title": "Document purposes",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "enum": [
+                            "policy",
+                            "reference",
+                            "seed_records"
+                        ]
+                    },
+                    "default": {}
+                },
+                "knowledge_base": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceSelection"
+                    },
+                    "default": []
+                },
+                "scope": {
+                    "$ref": "#/definitions/HarnessSourceScope"
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "schema_repairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SourceSchemaRepair"
+                    }
+                }
+            }
+        },
+        "HarnessSourceScenarioCitation": {
+            "required": [
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "row": {
+                    "title": "Row",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessSourceGeneratedScenario": {
+            "required": [
+                "scenario_key",
+                "name",
+                "citations"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "citations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceScenarioCitation"
+                    }
+                }
+            }
+        },
+        "HarnessSourceScenarioGeneration": {
+            "required": [
+                "id",
+                "review_id",
+                "state",
+                "source_digest",
+                "generated_scenarios",
+                "suite_draft",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "queued",
+                        "running",
+                        "completed",
+                        "failed",
+                        "stale"
+                    ]
+                },
+                "source_digest": {
+                    "title": "Source digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generated_scenarios": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceGeneratedScenario"
+                    }
+                },
+                "suite_draft": {
+                    "title": "Suite draft",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessSourceReviewRead": {
+            "required": [
+                "id",
+                "state",
+                "revision",
+                "scope",
+                "draft_digest",
+                "preview",
+                "receipt",
+                "expires_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "reading",
+                        "needs_repair",
+                        "ready",
+                        "accepting",
+                        "accepted",
+                        "cancelled",
+                        "expired"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "object"
+                },
+                "draft_digest": {
+                    "title": "Draft digest",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "preview": {
+                    "title": "Preview",
+                    "type": "object"
+                },
+                "receipt": {
+                    "title": "Receipt",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "acceptance_error": {
+                    "title": "Acceptance error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "scenario_generation": {
+                    "$ref": "#/definitions/HarnessSourceScenarioGeneration"
+                }
+            }
+        },
+        "HarnessSourceReviewAccept": {
+            "required": [
+                "expected_revision",
+                "expected_draft_digest",
+                "expected_schema_digest",
+                "decisions",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "expected_draft_digest": {
+                    "title": "Expected draft digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "expected_schema_digest": {
+                    "title": "Expected schema digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "decisions": {
+                    "title": "Decisions",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "HarnessSourceReviewCancel": {
+            "required": [
+                "expected_revision",
+                "expected_draft_digest"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "expected_draft_digest": {
+                    "title": "Expected draft digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessSourceReviewReprepare": {
+            "required": [
+                "expected_revision",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "target_table": {
+                    "title": "Target table",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "schema_repairs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SourceSchemaRepair"
+                    }
+                },
+                "redact_text_sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 100
+                },
+                "synthetic_text_sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 100
+                },
+                "keep_text_sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 100
                 }
             }
         },
@@ -221214,7 +224077,8 @@
                 "step",
                 "steps",
                 "count",
-                "states"
+                "states",
+                "inputs"
             ],
             "type": "object",
             "properties": {
@@ -221224,6 +224088,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -221255,11 +224120,21 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
                             "absent"
                         ]
+                    }
+                },
+                "inputs": {
+                    "description": "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
                     }
                 }
             },
@@ -221336,7 +224211,9 @@
                     "type": "string",
                     "enum": [
                         "handoff",
-                        "tool_call"
+                        "tool_call",
+                        "said",
+                        "reply"
                     ]
                 },
                 "from_kind": {
@@ -221346,7 +224223,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ]
                 },
                 "from_id": {
@@ -221370,7 +224248,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ],
                     "x-nullable": true
                 },
@@ -221409,6 +224288,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -221427,6 +224307,7 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
@@ -221469,6 +224350,62 @@
             },
             "x-nullable": true
         },
+        "RouteComparisonRow": {
+            "description": "Every column either trial took, in column order.",
+            "required": [
+                "column",
+                "same",
+                "differs"
+            ],
+            "type": "object",
+            "properties": {
+                "column": {
+                    "title": "Column",
+                    "description": "The column's index in `columns`.",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "differs": {
+                    "title": "Differs",
+                    "description": "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                    "type": "string",
+                    "enum": [
+                        "end",
+                        "input"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "RouteComparison": {
+            "description": "Null unless `compare` was sent.",
+            "required": [
+                "trials",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "rows": {
+                    "description": "Every column either trial took, in column order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RouteComparisonRow"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "TrialRoutesResponse": {
             "required": [
                 "scenario_key",
@@ -221476,7 +224413,8 @@
                 "trials",
                 "columns",
                 "split",
-                "same_route"
+                "same_route",
+                "comparison"
             ],
             "type": "object",
             "properties": {
@@ -221507,6 +224445,9 @@
                 "same_route": {
                     "title": "Same route",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/RouteComparison"
                 }
             }
         },

@@ -29,6 +29,9 @@ class HostedHarnessJob(BaseModel):
         FINALIZING = "finalizing", "Finalizing"
         CLEANING_UP = "cleaning_up", "Cleaning up"
         RETRY_WAIT = "retry_wait", "Retry wait"
+        # A copy whose design paused on an unanswered question: its workspace is kept, and
+        # Continue starts it again from there. Not terminal, and no sandbox is running.
+        PARKED = "parked", "Parked"
         COMPLETED = "completed", "Completed"
         FAILED = "failed", "Failed"
         CANCELED = "canceled", "Canceled"
@@ -395,6 +398,7 @@ class HostedHarnessScenario(BaseModel):
     archive_reason = models.CharField(
         max_length=255, blank=True, default="", db_default=""
     )
+    reviewed_source_locations = models.JSONField(null=True, editable=False)
     archived_content = models.JSONField(null=True, blank=True)
     # The document's sources, plus each file source's stored resolution and matched digest.
     sources = models.JSONField(null=True, blank=True)

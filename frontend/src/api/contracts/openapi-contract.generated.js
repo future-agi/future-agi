@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1378,
+  endpointCount: 1388,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -38787,6 +38787,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+      post: {
+        operationId:
+          "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AgentFixCodingAgentChanges",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/AgentFixRun",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/agent-fix-runs/coding-agent-brief/": {
       get: {
         operationId: "simulate_api_agent-fix-runs_brief",
@@ -39579,6 +39599,88 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environment-designs/": {
+      post: {
+        operationId: "simulate_api_harness-environment-designs_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessDesignRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          422: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environment-designs/documents/": {
+      post: {
+        operationId: "simulate_api_harness-environment-designs_documents",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessDesignDocumentResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          413: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          415: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environment-designs/{id}/continue/": {
+      post: {
+        operationId: "simulate_api_harness-environment-designs_continue_design",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessDesignContinueRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/": {
       get: {
         operationId: "simulate_api_harness-environments_list",
@@ -39602,13 +39704,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           agent_definition_id: {
-            required: false,
-            schema: {
-              type: "string",
-              format: "uuid",
-            },
-          },
-          project_id: {
             required: false,
             schema: {
               type: "string",
@@ -39791,7 +39886,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/HarnessActorList",
+            $ref: "#/definitions/HarnessActorWritten",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -39834,7 +39929,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         queryParameters: {},
         responses: {
           200: {
-            $ref: "#/definitions/HarnessActorList",
+            $ref: "#/definitions/HarnessActorWritten",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -39857,7 +39952,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         responses: {
           200: {
-            $ref: "#/definitions/HarnessActorList",
+            $ref: "#/definitions/HarnessActorWritten",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -40541,24 +40636,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
-      {
-        get: {
-          operationId: "simulate_api_harness-environments_evidence_import_case",
-          runtimeRequestValidation: false,
-          runtimeResponseValidation: true,
-          requestBody: null,
-          queryParameters: {},
-          responses: {
-            200: {
-              $ref: "#/definitions/EvidenceImportCaseDetail",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
     "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
       {
         post: {
@@ -40572,7 +40649,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           queryParameters: {},
           responses: {
             202: {
-              $ref: "#/definitions/EvidenceImportReview",
+              $ref: "#/definitions/EvidenceImport",
             },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -40580,147 +40657,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
-      {
-        post: {
-          operationId:
-            "simulate_api_harness-environments_stop_evidence_drafting",
-          runtimeRequestValidation: true,
-          runtimeResponseValidation: true,
-          requestBody: {
-            $ref: "#/definitions/EmptyRequest",
-          },
-          queryParameters: {},
-          responses: {
-            202: {
-              $ref: "#/definitions/EvidenceImportReview",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
-      {
-        post: {
-          operationId: "simulate_api_harness-environments_merge_evidence_cases",
-          runtimeRequestValidation: true,
-          runtimeResponseValidation: true,
-          requestBody: {
-            $ref: "#/definitions/EvidenceImportMerge",
-          },
-          queryParameters: {},
-          responses: {
-            200: {
-              $ref: "#/definitions/EvidenceImportReview",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
-      {
-        post: {
-          operationId:
-            "simulate_api_harness-environments_reject_evidence_cases",
-          runtimeRequestValidation: true,
-          runtimeResponseValidation: true,
-          requestBody: {
-            $ref: "#/definitions/EvidenceImportReject",
-          },
-          queryParameters: {},
-          responses: {
-            200: {
-              $ref: "#/definitions/EvidenceImportReview",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
-      {
-        get: {
-          operationId:
-            "simulate_api_harness-environments_evidence_import_review",
-          runtimeRequestValidation: false,
-          runtimeResponseValidation: true,
-          requestBody: null,
-          queryParameters: {},
-          responses: {
-            200: {
-              $ref: "#/definitions/EvidenceImportReview",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
-    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
-      {
-        post: {
-          operationId: "simulate_api_harness-environments_run_evidence_epoch",
-          runtimeRequestValidation: true,
-          runtimeResponseValidation: true,
-          requestBody: {
-            $ref: "#/definitions/EvidenceImportRunEpoch",
-          },
-          queryParameters: {},
-          responses: {
-            200: {
-              $ref: "#/definitions/EvidenceImportReview",
-            },
-            default: {
-              $ref: "#/definitions/ManagementAPIErrorResponse",
-            },
-          },
-        },
-      },
-    "/simulate/api/harness-environments/{id}/evidence-sources/peek/": {
-      get: {
-        operationId: "simulate_api_harness-environments_peek_evidence_source",
-        runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
-        requestBody: null,
-        queryParameters: {
-          project_id: {
-            required: true,
-            schema: {
-              type: "string",
-              format: "uuid",
-            },
-          },
-          kind: {
-            required: true,
-            schema: {
-              type: "string",
-              enum: ["session", "trace", "call"],
-            },
-          },
-          id: {
-            required: true,
-            schema: {
-              type: "string",
-              minLength: 1,
-              maxLength: 64,
-            },
-          },
-        },
-        responses: {
-          200: {
-            $ref: "#/definitions/EvidencePeek",
-          },
-          default: {
-            $ref: "#/definitions/ManagementAPIErrorResponse",
-          },
-        },
-      },
-    },
     "/simulate/api/harness-environments/{id}/files/": {
       post: {
         operationId: "simulate_api_harness-environments_upload_file",
@@ -41158,6 +41094,111 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/sources/": {
+      get: {
+        operationId: "simulate_api_harness-environments_sources",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceSummary",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/sources/capabilities/": {
+      get: {
+        operationId:
+          "simulate_api_harness-environments_sources_source_capabilities",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceCapabilities",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/sources/imports/accept/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_sources_imports_accept_source_import",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourceAccept",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceAcceptResponse",
+          },
+          202: {
+            $ref: "#/definitions/HarnessSourceAcceptPending",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/sources/imports/prepare/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_sources_imports_prepare_source_import",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourcePrepare",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourcePrepareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/sources/uploads/prepare/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_sources_uploads_prepare_source_upload",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourcePrepareResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/verify/": {
       post: {
         operationId: "simulate_api_harness-environments_verify",
@@ -41792,10 +41833,409 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/simulate/api/harness-jobs/{id}/scenarios/": {
       get: {
         operationId: "simulate_api_harness-jobs_scenarios",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          search: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          ordering: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          group_by: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          lifecycle: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          agent_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          environment_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          suite_version_id: {
+            required: false,
+            schema: {
+              type: "string",
+            },
+          },
+          name: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          name_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          use_case: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          use_case_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          instruction_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.name": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.name_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.accent": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.accent_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.languages": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.languages_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.age_group": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.age_group_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.gender": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.gender_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.location": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.location_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.personality": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.personality_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.communication_style": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "persona.communication_style_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          background_noise: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          background_noise_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          actors: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          actors_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_intensity": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.overlay_intensity_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.task": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          "coverage.task_not": {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          sub_goals: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          sub_goals_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          keywords: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          keywords_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+          status_not: {
+            required: false,
+            schema: {
+              type: "array",
+              items: {
+                type: "string",
+              },
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/HarnessScenarioListResponse",
@@ -41859,6 +42299,63 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-releases/customize/": {
+      post: {
+        operationId: "simulate_api_harness-releases_customize",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessReleaseCustomizeRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          400: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+      post: {
+        operationId:
+          "simulate_api_harness-releases_customize_continue_customization",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          202: {
+            $ref: "#/definitions/HarnessJobRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-releases/fit/": {
       post: {
         operationId: "simulate_api_harness-releases_fit",
@@ -41871,6 +42368,150 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessReleaseFitResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/": {
+      post: {
+        operationId: "simulate_api_harness-source-reviews_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourceReviewCreate",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/HarnessSourceReviewRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/{id}/": {
+      get: {
+        operationId: "simulate_api_harness-source-reviews_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceReviewRead",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/{id}/accept/": {
+      post: {
+        operationId: "simulate_api_harness-source-reviews_accept",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourceReviewAccept",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceReviewRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/{id}/cancel/": {
+      post: {
+        operationId: "simulate_api_harness-source-reviews_cancel",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourceReviewCancel",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceReviewRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/{id}/reprepare/": {
+      post: {
+        operationId: "simulate_api_harness-source-reviews_reprepare",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessSourceReviewReprepare",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceReviewRead",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-source-reviews/{id}/scenario-generation/": {
+      get: {
+        operationId:
+          "simulate_api_harness-source-reviews_scenario-generation_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceScenarioGeneration",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId:
+          "simulate_api_harness-source-reviews_scenario-generation_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/HarnessSourceScenarioGeneration",
           },
           403: {
             $ref: "#/definitions/ViewerReadOnlyError",
@@ -45648,6 +46289,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "boolean",
               default: false,
+            },
+          },
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              minLength: 1,
             },
           },
         },
@@ -63213,6 +63861,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "must_pass_regressions",
         "patch_available",
         "pull_request_url",
+        "changed_files",
       ],
       type: "object",
       properties: {
@@ -63290,6 +63939,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pull_request_url: {
           title: "Pull request url",
           type: "string",
+        },
+        changed_files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixChangedFile",
+          },
         },
       },
     },
@@ -63444,6 +64099,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description: "The prompt the coding agent follows, in markdown.",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    AgentFixCodingAgentChanges: {
+      required: ["source_run_id"],
+      type: "object",
+      properties: {
+        source_run_id: {
+          title: "Source run id",
+          type: "string",
+          format: "uuid",
+        },
+        summary: {
+          title: "Summary",
+          type: "string",
+          default: "",
+          maxLength: 2000,
+        },
+        base_commit: {
+          title: "Base commit",
+          description:
+            "A GitHub agent's change is refused unless this is the brief's base_commit.",
+          type: "string",
+          default: "",
+          maxLength: 64,
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+        },
+        budget_credits: {
+          title: "Budget credits",
+          description:
+            "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        files: {
+          description:
+            "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixSentFile",
+          },
+          default: [],
+        },
+        deleted_paths: {
+          description: "Each file of the brief the change deletes.",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 1024,
+            minLength: 1,
+          },
+          default: [],
         },
       },
     },
@@ -64992,6 +65707,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Prompt",
           type: "string",
           maxLength: 65536,
+          minLength: 1,
         },
         settings: {
           $ref: "#/definitions/HarnessAgentConfigChange",
@@ -73500,12 +74216,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "object",
           default: {},
         },
-        is_production: {
-          title: "Is production",
-          description:
-            "Tag the rows as production traffic: evidence imports of the dataset make regression tests.",
-          type: "boolean",
-        },
       },
     },
     DatasetCellDataRequest: {
@@ -78043,7 +78753,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 6000,
+          maxItems: 20,
           minItems: 1,
         },
         expected_drafts: {
@@ -78072,209 +78782,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    EvidenceImportCaseDetail: {
-      required: [
-        "id",
-        "source_id",
-        "name",
-        "status",
-        "reason",
-        "source_available",
-        "scenario_key",
-        "scenario_name",
-        "new_checks",
-        "changed_since_import",
-        "also_from",
-        "duplicate_of",
-        "trace_ids",
-        "started_at",
-        "ended_at",
-        "transcript",
-        "tool_calls",
-        "tool_inputs",
-        "tool_outputs",
-        "starting_state",
-        "labels",
-        "expected_outcome",
-        "source_ref",
-        "reason_code",
-        "shows",
-        "draft",
-        "notes",
-        "evidence_class",
-        "redaction_counts",
-        "tools",
-      ],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-        },
-        source_id: {
-          title: "Source id",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          description:
-            "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
-          type: "string",
-        },
-        status: {
-          title: "Status",
-          type: "string",
-          enum: [
-            "pending",
-            "queued",
-            "rejected",
-            "merged",
-            "unavailable",
-            "drafted",
-            "blocked",
-            "added",
-            "discarded",
-            "duplicate",
-          ],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        source_available: {
-          title: "Source available",
-          description:
-            "False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored.",
-          type: "boolean",
-        },
-        scenario_key: {
-          title: "Scenario key",
-          description: "The drafted scenario's key, once drafted.",
-          type: "string",
-        },
-        scenario_name: {
-          title: "Scenario name",
-          description:
-            "The drafted scenario's title, once drafted; blank when the builder gave none.",
-          type: "string",
-        },
-        new_checks: {
-          description:
-            "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceNewCheck",
-          },
-        },
-        changed_since_import: {
-          title: "Changed since import",
-          description:
-            "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
-          type: "boolean",
-          "x-nullable": true,
-        },
-        also_from: {
-          title: "Also from",
-          description:
-            "How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.",
-          type: "integer",
-          minimum: 0,
-        },
-        duplicate_of: {
-          $ref: "#/definitions/EvidenceDuplicateOf",
-        },
-        trace_ids: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        started_at: {
-          title: "Started at",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-        ended_at: {
-          title: "Ended at",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-        transcript: {
-          $ref: "#/definitions/EvidenceTranscript",
-        },
-        tool_calls: {
-          $ref: "#/definitions/EvidenceToolCalls",
-        },
-        tool_inputs: {
-          $ref: "#/definitions/EvidencePart",
-        },
-        tool_outputs: {
-          $ref: "#/definitions/EvidencePart",
-        },
-        starting_state: {
-          $ref: "#/definitions/EvidencePart",
-        },
-        labels: {
-          $ref: "#/definitions/EvidenceLabels",
-        },
-        expected_outcome: {
-          $ref: "#/definitions/EvidenceExpectedOutcome",
-        },
-        source_ref: {
-          title: "Source ref",
-          type: "string",
-        },
-        reason_code: {
-          title: "Reason code",
-          type: "string",
-          enum: [
-            "",
-            "no_starting_state",
-            "not_drafted",
-            "builder_changed_environment",
-            "drafting_failed",
-            "timed_out",
-            "unreadable_draft",
-            "no_version",
-          ],
-        },
-        shows: {
-          title: "Shows",
-          type: "string",
-          enum: ["", "failure", "success", "partial"],
-        },
-        draft: {
-          $ref: "#/definitions/EvidenceDraft",
-        },
-        notes: {
-          $ref: "#/definitions/EvidenceDraftNotes",
-        },
-        evidence_class: {
-          title: "Evidence class",
-          description:
-            "observed: the starting state was recorded. synthetic: the starting records are made up and labelled. conversation: no starting state, so checks on records are unmeasured.",
-          type: "string",
-          enum: ["observed", "synthetic", "conversation"],
-        },
-        redaction_counts: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceRedactionCount",
-          },
-        },
-        tools: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceTool",
-          },
-        },
-      },
-    },
     EvidenceImportCreate: {
       required: ["source_kind"],
       type: "object",
@@ -78292,28 +78799,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         ids: {
           description:
-            "Session, call and trace imports: session ids, or the trace ids of calls or traces, in the order picked. Dataset imports: row ids, or with selected_all_rows the rows left out.",
+            "Session, call, trace and dataset imports: session ids, the trace ids of calls or traces, or row ids, in the order picked.",
           type: "array",
           items: {
             type: "string",
             format: "uuid",
           },
-          maxItems: 2000,
-        },
-        selection: {
-          $ref: "#/definitions/EvidenceSelection",
+          maxItems: 20,
+          minItems: 1,
         },
         dataset_id: {
           title: "Dataset id",
           description: "Dataset imports: the dataset.",
           type: "string",
           format: "uuid",
-        },
-        selected_all_rows: {
-          title: "Selected all rows",
-          description: "Dataset imports: every row of the dataset, except ids.",
-          type: "boolean",
-          default: false,
         },
         columns: {
           $ref: "#/definitions/EvidenceDatasetColumns",
@@ -78330,69 +78829,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         production: {
           title: "Production",
           description:
-            "Transcript imports: the person says they come from production. Unsaid, they are not called production evidence. A dataset import reads its dataset's Production tag instead and ignores this.",
+            "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
           type: "boolean",
-        },
-        goal: {
-          title: "Goal",
-          description:
-            "What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal.",
-          type: "string",
-          enum: ["reproduce", "preserve", "variants"],
-          default: "reproduce",
-        },
-        starting_data: {
-          title: "Starting data",
-          description:
-            "For a case whose record holds no starting state: synthetic makes it up and labels it; conversation drafts a conversation-only test; blocked keeps the case blocked, with no builder turn.",
-          type: "string",
-          enum: ["synthetic", "conversation", "blocked"],
-          default: "synthetic",
-        },
-        suite: {
-          title: "Suite",
-          description:
-            "The named suite the added scenarios join; blank for none.",
-          type: "string",
-          default: "",
-          maxLength: 120,
-        },
-        tags: {
-          type: "array",
-          items: {
-            type: "string",
-            maxLength: 40,
-            minLength: 1,
-          },
-          default: [],
-          maxItems: 10,
         },
       },
     },
     EvidenceImportDraft: {
+      required: ["case_ids"],
       type: "object",
       properties: {
         case_ids: {
           description:
-            "The import's waiting cases the environment's builder drafts, 20 at a time.",
+            "The import's waiting cases the environment's builder drafts.",
           type: "array",
           items: {
             type: "string",
             format: "uuid",
           },
-          default: [],
-          maxItems: 6000,
-        },
-        all_pending: {
-          title: "All pending",
-          description: "Every waiting case of the import, instead of case_ids.",
-          type: "boolean",
-          default: false,
+          maxItems: 20,
+          minItems: 1,
         },
         shows: {
           title: "Shows",
-          description:
-            "What the person says each case records, by case id; the import's goal says it for the rest.",
+          description: "What the person says each case records, by case id.",
           type: "object",
           additionalProperties: {
             type: "string",
@@ -78410,8 +78869,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "source_available",
         "case_count",
         "added_count",
-        "drafted_count",
-        "queued_count",
         "status",
         "created_at",
         "can_discard",
@@ -78452,19 +78909,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
-        drafted_count: {
-          title: "Drafted count",
-          description: "Cases drafted and waiting for review.",
-          type: "integer",
-          minimum: 0,
-        },
-        queued_count: {
-          title: "Queued count",
-          description:
-            "Cases waiting for their batch or in the batch drafting now.",
-          type: "integer",
-          minimum: 0,
-        },
         status: {
           title: "Status",
           description:
@@ -78482,273 +78926,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "False while the builder drafts its cases. Discarding an import with added cases discards only the cases not added.",
           type: "boolean",
-        },
-      },
-    },
-    EvidenceImportMerge: {
-      required: ["case_ids", "keep"],
-      type: "object",
-      properties: {
-        case_ids: {
-          type: "array",
-          items: {
-            type: "string",
-            format: "uuid",
-          },
-          maxItems: 6000,
-          minItems: 1,
-        },
-        keep: {
-          title: "Keep",
-          description: "The drafted case that stays; the others merge into it.",
-          type: "string",
-          format: "uuid",
-        },
-      },
-    },
-    EvidenceImportReject: {
-      required: ["case_ids", "reason"],
-      type: "object",
-      properties: {
-        case_ids: {
-          type: "array",
-          items: {
-            type: "string",
-            format: "uuid",
-          },
-          maxItems: 6000,
-          minItems: 1,
-        },
-        reason: {
-          title: "Reason",
-          description: "Why the person rejects the drafts; kept on each case.",
-          type: "string",
-          maxLength: 255,
-          minLength: 1,
-        },
-      },
-    },
-    EvidenceImportReview: {
-      required: [
-        "id",
-        "source_kind",
-        "source_name",
-        "project_id",
-        "dataset_id",
-        "created_at",
-        "production",
-        "simulated",
-        "drafting",
-        "goal",
-        "starting_data",
-        "suite",
-        "tags",
-        "progress",
-        "epoch_blocker",
-        "epoch_defaults",
-        "epoch",
-        "cases",
-      ],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-        },
-        source_kind: {
-          title: "Source kind",
-          type: "string",
-          enum: ["session", "call", "trace", "transcript", "dataset"],
-        },
-        source_name: {
-          title: "Source name",
-          description:
-            "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
-          type: "string",
-          minLength: 1,
-          "x-nullable": true,
-        },
-        project_id: {
-          title: "Project id",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        dataset_id: {
-          title: "Dataset id",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        created_at: {
-          title: "Created at",
-          type: "string",
-          format: "date-time",
-        },
-        production: {
-          title: "Production",
-          type: "boolean",
-        },
-        simulated: {
-          title: "Simulated",
-          type: "boolean",
-        },
-        drafting: {
-          title: "Drafting",
-          description: "True while a batch drafts or more wait for theirs.",
-          type: "boolean",
-        },
-        goal: {
-          title: "Goal",
-          type: "string",
-          enum: ["reproduce", "preserve", "variants"],
-        },
-        starting_data: {
-          title: "Starting data",
-          type: "string",
-          enum: ["synthetic", "conversation", "blocked"],
-        },
-        suite: {
-          title: "Suite",
-          type: "string",
-        },
-        tags: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        progress: {
-          $ref: "#/definitions/EvidenceProgress",
-        },
-        epoch_blocker: {
-          $ref: "#/definitions/AgentFixFailure",
-        },
-        epoch_defaults: {
-          $ref: "#/definitions/AgentFixIssueDefaults",
-        },
-        epoch: {
-          $ref: "#/definitions/EvidenceEpoch",
-        },
-        cases: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceReviewCase",
-          },
-        },
-      },
-    },
-    EvidenceImportRunEpoch: {
-      required: ["surfaces", "budget_credits", "case_ids"],
-      type: "object",
-      properties: {
-        surfaces: {
-          type: "array",
-          items: {
-            type: "string",
-            enum: ["prompt", "tools", "settings", "code"],
-          },
-          minItems: 1,
-        },
-        locked_paths: {
-          type: "array",
-          items: {
-            type: "string",
-            maxLength: 512,
-            minLength: 1,
-          },
-          default: [],
-        },
-        budget_credits: {
-          title: "Budget credits",
-          type: "integer",
-          maximum: 50000,
-          minimum: 1,
-        },
-        max_minutes: {
-          title: "Max minutes",
-          type: "integer",
-          maximum: 1440,
-          minimum: 1,
-        },
-        allowed_models: {
-          type: "array",
-          items: {
-            type: "string",
-            maxLength: 200,
-            minLength: 1,
-          },
-          maxItems: 50,
-        },
-        reply_latency_margin_pct: {
-          title: "Reply latency margin pct",
-          type: "integer",
-          maximum: 1000,
-          minimum: 0,
-        },
-        cost_margin_pct: {
-          title: "Cost margin pct",
-          type: "integer",
-          maximum: 1000,
-          minimum: 0,
-        },
-        cost_limit_usd: {
-          title: "Cost limit usd",
-          type: "number",
-          "x-nullable": true,
-        },
-        case_ids: {
-          description:
-            "The import's drafted cases to keep; every other case of the import is discarded.",
-          type: "array",
-          items: {
-            type: "string",
-            format: "uuid",
-          },
-          maxItems: 6000,
-          minItems: 1,
-        },
-      },
-    },
-    EvidencePeek: {
-      required: [
-        "turns",
-        "turns_more",
-        "tool_calls",
-        "starting_state",
-        "outcome",
-      ],
-      type: "object",
-      properties: {
-        turns: {
-          description: "The first turns.",
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidencePeekTurn",
-          },
-        },
-        turns_more: {
-          title: "Turns more",
-          type: "integer",
-          minimum: 0,
-        },
-        tool_calls: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidencePeekToolCall",
-          },
-        },
-        starting_state: {
-          title: "Starting state",
-          type: "string",
-          enum: ["recorded", "not_recorded"],
-        },
-        outcome: {
-          title: "Outcome",
-          type: "string",
-          enum: ["failed", "passed", "unknown"],
         },
       },
     },
@@ -82018,6 +82195,148 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessActorWritten: {
+      required: [
+        "actors",
+        "source",
+        "revision",
+        "record_schemas",
+        "actions",
+        "channels",
+        "loudness",
+        "reserved_ids",
+        "knowledge_sources",
+        "has_caller",
+        "record_max_chars",
+        "channel_options",
+        "id_hint",
+        "limit_fields",
+        "side_defaults",
+        "field_options",
+        "upload",
+        "trigger_fields",
+        "new_actor",
+        "role_note",
+      ],
+      type: "object",
+      properties: {
+        actors: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessActor",
+          },
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          enum: ["draft", "saved"],
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+        },
+        record_schemas: {
+          title: "Record schemas",
+          type: "object",
+          additionalProperties: true,
+        },
+        actions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessWorldAction",
+          },
+        },
+        channels: {
+          title: "Channels",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+        },
+        loudness: {
+          $ref: "#/definitions/HarnessActorLoudness",
+        },
+        reserved_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        knowledge_sources: {
+          $ref: "#/definitions/HarnessActorKnowledgeSources",
+        },
+        limits: {
+          $ref: "#/definitions/HarnessActorLimits",
+        },
+        actor_models: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        unresolved: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessActorUnresolved",
+          },
+        },
+        has_caller: {
+          title: "Has caller",
+          type: "boolean",
+        },
+        record_max_chars: {
+          title: "Record max chars",
+          type: "integer",
+        },
+        channel_options: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessActorChannelOption",
+          },
+        },
+        id_hint: {
+          title: "Id hint",
+          type: "string",
+        },
+        limit_fields: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessActorLimitField",
+          },
+        },
+        side_defaults: {
+          $ref: "#/definitions/HarnessActorSideDefaults",
+        },
+        field_options: {
+          $ref: "#/definitions/HarnessActorFieldOptions",
+        },
+        upload: {
+          $ref: "#/definitions/HarnessActorUpload",
+        },
+        trigger_fields: {
+          title: "Trigger fields",
+          type: "object",
+          additionalProperties: {
+            type: "array",
+            items: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+        },
+        new_actor: {
+          $ref: "#/definitions/HarnessActor",
+        },
+        role_note: {
+          title: "Role note",
+          description:
+            "Set when the typed role took another actor's spelling of it; empty otherwise.",
+          type: "string",
+        },
+      },
+    },
     HarnessAdaptationApproved: {
       required: ["id"],
       type: "object",
@@ -82318,7 +82637,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },
@@ -82615,6 +82934,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 20000,
           minLength: 1,
+        },
+        source_review_id: {
+          title: "Source review id",
+          type: "string",
+          format: "uuid",
         },
         client_request_id: {
           title: "Client request id",
@@ -83100,6 +83424,106 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         validation: {
           $ref: "#/definitions/HarnessPairValidation",
+        },
+      },
+    },
+    HarnessDesignContinueRequest: {
+      required: ["idempotency_key"],
+      type: "object",
+      properties: {
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    HarnessDesignDocumentResponse: {
+      required: ["id", "name", "content_type", "sha256", "size"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        content_type: {
+          title: "Content type",
+          type: "string",
+          minLength: 1,
+        },
+        sha256: {
+          title: "Sha256",
+          type: "string",
+          minLength: 1,
+        },
+        size: {
+          title: "Size",
+          type: "integer",
+        },
+      },
+    },
+    HarnessDesignRequest: {
+      required: ["name", "requirements", "idempotency_key"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        requirements: {
+          title: "Requirements",
+          type: "string",
+          maxLength: 20000,
+          minLength: 1,
+        },
+        personal_data_mode: {
+          title: "Personal data mode",
+          type: "string",
+          enum: ["none", "synthetic_replace", "keep"],
+        },
+        modality: {
+          title: "Modality",
+          type: "string",
+          enum: ["chat", "voice"],
+          default: "chat",
+        },
+        template_suite_id: {
+          title: "Template suite id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
+        },
+        target_table: {
+          title: "Target table",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        document_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
       },
     },
@@ -83984,6 +84408,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["agent", "artifacts"],
       type: "object",
       properties: {
+        test_focus: {
+          title: "Test focus",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
+        },
         schema_version: {
           title: "Schema version",
           type: "string",
@@ -84472,6 +84905,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["agent", "artifacts"],
       type: "object",
       properties: {
+        test_focus: {
+          title: "Test focus",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        source_selection: {
+          $ref: "#/definitions/HarnessDesignSourceSelection",
+        },
         schema_version: {
           title: "Schema version",
           type: "string",
@@ -84661,6 +85103,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent: {
           $ref: "#/definitions/HarnessAgent",
         },
+        credential_values: {
+          title: "Credential values",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            maxLength: 65536,
+            minLength: 1,
+          },
+        },
         name: {
           title: "Name",
           type: "string",
@@ -84699,6 +85150,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["review", "run"],
           default: "review",
+        },
+      },
+    },
+    HarnessReleaseCustomizeRequest: {
+      required: ["suite_id", "name", "change", "idempotency_key"],
+      type: "object",
+      properties: {
+        suite_id: {
+          title: "Suite id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        change: {
+          title: "Change",
+          description: "What should change in the copy, in the person's words.",
+          type: "string",
+          maxLength: 4000,
+          minLength: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
         },
       },
     },
@@ -85700,6 +86181,153 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessSourceAccept: {
+      required: [
+        "import_ref",
+        "expected_environment_version_id",
+        "expected_draft",
+        "expected_draft_digest",
+        "review",
+      ],
+      type: "object",
+      properties: {
+        import_ref: {
+          title: "Import ref",
+          type: "string",
+          maxLength: 16384,
+          minLength: 1,
+        },
+        expected_environment_version_id: {
+          title: "Expected environment version id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_draft: {
+          $ref: "#/definitions/HarnessSourceDraftRef",
+        },
+        expected_draft_digest: {
+          title: "Expected draft digest",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        review: {
+          title: "Review",
+          type: "object",
+        },
+      },
+    },
+    HarnessSourceAcceptPending: {
+      required: ["review_id", "state"],
+      type: "object",
+      properties: {
+        review_id: {
+          title: "Review id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["accepting"],
+        },
+      },
+    },
+    HarnessSourceAcceptResponse: {
+      required: [
+        "review_id",
+        "accepted_revision",
+        "draft",
+        "snapshot_digest",
+        "sources",
+        "diagnostics",
+        "validation",
+      ],
+      type: "object",
+      properties: {
+        review_id: {
+          title: "Review id",
+          type: "string",
+          format: "uuid",
+        },
+        accepted_revision: {
+          title: "Accepted revision",
+          type: "integer",
+        },
+        draft: {
+          title: "Draft",
+          type: "object",
+          "x-nullable": true,
+        },
+        snapshot_digest: {
+          title: "Snapshot digest",
+          type: "string",
+          minLength: 1,
+        },
+        sources: {
+          title: "Sources",
+          type: "object",
+        },
+        diagnostics: {
+          title: "Diagnostics",
+          type: "object",
+        },
+        validation: {
+          title: "Validation",
+          type: "object",
+        },
+      },
+    },
+    HarnessSourceCapabilities: {
+      required: [
+        "upload",
+        "knowledge_base",
+        "environment_version_id",
+        "draft",
+        "participant_visibility_enabled",
+        "participant_visibility_reason",
+      ],
+      type: "object",
+      properties: {
+        upload: {
+          title: "Upload",
+          type: "object",
+        },
+        knowledge_base: {
+          title: "Knowledge base",
+          type: "object",
+        },
+        environment_version_id: {
+          title: "Environment version id",
+          type: "string",
+          format: "uuid",
+        },
+        draft: {
+          title: "Draft",
+          type: "object",
+        },
+        participant_visibility_enabled: {
+          title: "Participant visibility enabled",
+          type: "boolean",
+        },
+        participant_visibility_reason: {
+          title: "Participant visibility reason",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     HarnessSourceChanges: {
       required: ["from_version", "to_version", "changes", "truncated"],
       type: "object",
@@ -85723,6 +86351,405 @@ export const OPENAPI_CONTRACT = Object.freeze({
         truncated: {
           title: "Truncated",
           type: "boolean",
+        },
+      },
+    },
+    HarnessSourcePrepare: {
+      required: ["expected_environment_version_id", "expected_draft"],
+      type: "object",
+      properties: {
+        import_ref: {
+          title: "Import ref",
+          type: "string",
+          format: "uuid",
+        },
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        expected_environment_version_id: {
+          title: "Expected environment version id",
+          type: "string",
+          format: "uuid",
+        },
+        target_table: {
+          title: "Target table",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        expected_draft: {
+          $ref: "#/definitions/HarnessSourceDraftRef",
+        },
+        selection: {
+          $ref: "#/definitions/HarnessSourceSelection",
+        },
+      },
+    },
+    HarnessSourcePrepareResponse: {
+      required: [
+        "import_ref",
+        "revision",
+        "state",
+        "draft_digest",
+        "draft",
+        "suggested_purposes",
+        "capabilities",
+      ],
+      type: "object",
+      properties: {
+        import_ref: {
+          title: "Import ref",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        draft_digest: {
+          title: "Draft digest",
+          type: "string",
+        },
+        draft: {
+          title: "Draft",
+          type: "object",
+        },
+        suggested_purposes: {
+          title: "Suggested purposes",
+          type: "object",
+        },
+        capabilities: {
+          $ref: "#/definitions/HarnessSourceCapabilities",
+        },
+      },
+    },
+    HarnessSourceReviewAccept: {
+      required: [
+        "expected_revision",
+        "expected_draft_digest",
+        "expected_schema_digest",
+        "decisions",
+        "idempotency_key",
+      ],
+      type: "object",
+      properties: {
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        expected_draft_digest: {
+          title: "Expected draft digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        expected_schema_digest: {
+          title: "Expected schema digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        decisions: {
+          title: "Decisions",
+          type: "object",
+          additionalProperties: true,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+      },
+    },
+    HarnessSourceReviewCancel: {
+      required: ["expected_revision", "expected_draft_digest"],
+      type: "object",
+      properties: {
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        expected_draft_digest: {
+          title: "Expected draft digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
+    HarnessSourceReviewCreate: {
+      required: ["scope", "idempotency_key"],
+      type: "object",
+      properties: {
+        document_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        document_purposes: {
+          title: "Document purposes",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: ["policy", "reference", "seed_records"],
+          },
+          default: {},
+        },
+        knowledge_base: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSourceSelection",
+          },
+          default: [],
+        },
+        scope: {
+          $ref: "#/definitions/HarnessSourceScope",
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        schema_repairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SourceSchemaRepair",
+          },
+        },
+      },
+    },
+    HarnessSourceReviewRead: {
+      required: [
+        "id",
+        "state",
+        "revision",
+        "scope",
+        "draft_digest",
+        "preview",
+        "receipt",
+        "expires_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: [
+            "reading",
+            "needs_repair",
+            "ready",
+            "accepting",
+            "accepted",
+            "cancelled",
+            "expired",
+          ],
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+        },
+        scope: {
+          title: "Scope",
+          type: "object",
+        },
+        draft_digest: {
+          title: "Draft digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        preview: {
+          title: "Preview",
+          type: "object",
+        },
+        receipt: {
+          title: "Receipt",
+          type: "object",
+          "x-nullable": true,
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+        },
+        acceptance_error: {
+          title: "Acceptance error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scenario_generation: {
+          $ref: "#/definitions/HarnessSourceScenarioGeneration",
+        },
+      },
+    },
+    HarnessSourceReviewReprepare: {
+      required: ["expected_revision", "idempotency_key"],
+      type: "object",
+      properties: {
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        target_table: {
+          title: "Target table",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        schema_repairs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/SourceSchemaRepair",
+          },
+        },
+        redact_text_sources: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+        synthetic_text_sources: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+        keep_text_sources: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 100,
+        },
+      },
+    },
+    HarnessSourceScenarioGeneration: {
+      required: [
+        "id",
+        "review_id",
+        "state",
+        "source_digest",
+        "generated_scenarios",
+        "suite_draft",
+        "error",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        review_id: {
+          title: "Review id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["queued", "running", "completed", "failed", "stale"],
+        },
+        source_digest: {
+          title: "Source digest",
+          type: "string",
+          minLength: 1,
+        },
+        generated_scenarios: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSourceGeneratedScenario",
+          },
+        },
+        suite_draft: {
+          title: "Suite draft",
+          type: "object",
+          "x-nullable": true,
+        },
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    HarnessSourceSummary: {
+      required: ["draft", "snapshot_digest", "sources", "validation_status"],
+      type: "object",
+      properties: {
+        scenario_generation: {
+          title: "Scenario generation",
+          type: "object",
+        },
+        generation_review_id: {
+          title: "Generation review id",
+          type: "string",
+          format: "uuid",
+        },
+        draft: {
+          title: "Draft",
+          type: "boolean",
+        },
+        snapshot_digest: {
+          title: "Snapshot digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        sources: {
+          title: "Sources",
+          type: "object",
+        },
+        validation_status: {
+          title: "Validation status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -86164,6 +87191,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -86182,6 +87210,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "limited_validation",
         "held_back_by",
         "locked_version",
+        "read_cases_left_out",
       ],
       type: "object",
       properties: {
@@ -86197,6 +87226,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "finalizing",
             "cleaning_up",
             "retry_wait",
+            "parked",
             "completed",
             "failed",
             "canceled",
@@ -86251,6 +87281,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         locked_version: {
           $ref: "#/definitions/RunLockedVersionLabel",
+        },
+        read_cases_left_out: {
+          title: "Read cases left out",
+          description:
+            "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -111701,6 +112738,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "columns",
         "split",
         "same_route",
+        "comparison",
       ],
       type: "object",
       properties: {
@@ -111731,6 +112769,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         same_route: {
           title: "Same route",
           type: "boolean",
+        },
+        comparison: {
+          $ref: "#/definitions/RouteComparison",
         },
       },
     },
@@ -116368,6 +117409,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentFixChangedFile: {
+      required: ["path", "added", "removed"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          minLength: 1,
+        },
+        added: {
+          title: "Added",
+          type: "integer",
+          minimum: 0,
+        },
+        removed: {
+          title: "Removed",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     AgentFixFailure: {
       required: ["code", "message"],
       type: "object",
@@ -116532,6 +117594,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max: {
           title: "Max",
           type: "integer",
+        },
+      },
+    },
+    AgentFixSentFile: {
+      description:
+        "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+      required: ["path", "content"],
+      type: "object",
+      properties: {
+        path: {
+          title: "Path",
+          type: "string",
+          maxLength: 1024,
+          minLength: 1,
+        },
+        content: {
+          title: "Content",
+          type: "string",
         },
       },
     },
@@ -126164,9 +127244,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "pending",
-            "queued",
-            "rejected",
-            "merged",
             "unavailable",
             "drafted",
             "blocked",
@@ -126306,300 +127383,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    EvidenceDraft: {
-      required: [
-        "name",
-        "instruction",
-        "tests",
-        "use_case",
-        "fixture",
-        "sub_goals",
-        "actors",
-        "door_problem",
-      ],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-        },
-        instruction: {
-          title: "Instruction",
-          type: "string",
-        },
-        tests: {
-          title: "Tests",
-          type: "string",
-        },
-        use_case: {
-          title: "Use case",
-          type: "string",
-        },
-        fixture: {
-          title: "Fixture",
-          type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-        sub_goals: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceDraftCheck",
-          },
-        },
-        actors: {
-          description: "The scenario's actors, as a run reads them.",
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceDraftActor",
-          },
-        },
-        door_problem: {
-          title: "Door problem",
-          type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-      },
-      "x-nullable": true,
-    },
-    EvidenceDraftNotes: {
-      required: ["happened", "assumptions"],
-      type: "object",
-      properties: {
-        happened: {
-          title: "Happened",
-          type: "string",
-        },
-        assumptions: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-      },
-      "x-nullable": true,
-    },
-    EvidenceDuplicateOf: {
-      description:
-        "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
-      required: ["import_id", "case_id", "scenario_name"],
-      type: "object",
-      properties: {
-        import_id: {
-          title: "Import id",
-          description: "The import holding the case.",
-          type: "string",
-          format: "uuid",
-        },
-        case_id: {
-          title: "Case id",
-          type: "string",
-          format: "uuid",
-        },
-        scenario_name: {
-          title: "Scenario name",
-          description: "Its drafted scenario's title; blank until drafted.",
-          type: "string",
-        },
-      },
-      "x-nullable": true,
-    },
-    EvidenceExpectedOutcome: {
-      description:
-        "What a dataset row's expected outcome column says should happen.",
-      required: ["status", "reason", "text"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        text: {
-          title: "Text",
-          type: "string",
-        },
-      },
-    },
-    EvidenceLabels: {
-      required: ["status", "reason", "labels"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        labels: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceLabel",
-          },
-        },
-      },
-    },
-    EvidenceNewCheck: {
-      description:
-        "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
-      required: ["name", "what"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        what: {
-          title: "What",
-          type: "string",
-        },
-      },
-    },
-    EvidencePart: {
-      description: "Whether the tool calls recorded their inputs.",
-      required: ["status", "reason"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-      },
-    },
-    EvidenceRedactionCount: {
-      required: ["entity", "count", "replacement"],
-      type: "object",
-      properties: {
-        entity: {
-          title: "Entity",
-          type: "string",
-          enum: [
-            "names",
-            "phone_numbers",
-            "emails",
-            "addresses",
-            "account_numbers",
-            "other",
-          ],
-        },
-        count: {
-          title: "Count",
-          type: "integer",
-          minimum: 0,
-        },
-        replacement: {
-          title: "Replacement",
-          description: "One replacement, never the value it replaced.",
-          type: "string",
-        },
-      },
-    },
-    EvidenceTool: {
-      required: ["name", "in_world"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        in_world: {
-          title: "In world",
-          description:
-            "False for a tool only production has: the world has none.",
-          type: "boolean",
-        },
-      },
-    },
-    EvidenceToolCalls: {
-      required: ["status", "reason", "calls"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        calls: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceToolCall",
-          },
-        },
-      },
-    },
-    EvidenceTranscript: {
-      required: ["status", "reason", "turns"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        turns: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceTurn",
-          },
-        },
-      },
-    },
     EvidenceDatasetColumns: {
       description: "Dataset imports: the columns to read.",
+      required: ["conversation"],
       type: "object",
       properties: {
-        roles: {
-          title: "Roles",
-          description:
-            "Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            enum: [
-              "request",
-              "account",
-              "persona",
-              "expected",
-              "record",
-              "ignore",
-            ],
-          },
-        },
         conversation: {
           title: "Conversation",
           description:
-            'Older shape: the conversation column (chat messages as JSON, lines that start "User:" or "Agent:", or plain text).',
+            'The conversation: chat messages as JSON, or lines that start "User:" or "Agent:".',
           type: "string",
           format: "uuid",
         },
         labels: {
-          description: "Older shape: columns read as the row's labels.",
+          description: "Columns read as the row's labels.",
           type: "array",
           items: {
             type: "string",
@@ -126610,142 +127407,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         expected: {
           title: "Expected",
-          description: "Older shape: the column that says what should happen.",
+          description: "The column that says what should happen.",
           type: "string",
           format: "uuid",
           "x-nullable": true,
-        },
-      },
-    },
-    EvidenceSelection: {
-      description:
-        "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
-      required: ["mode", "source_type", "project_id"],
-      type: "object",
-      properties: {
-        mode: {
-          title: "Mode",
-          type: "string",
-          enum: ["filter"],
-        },
-        source_type: {
-          title: "Source type",
-          type: "string",
-          enum: [
-            "call_execution",
-            "observation_span",
-            "trace",
-            "trace_session",
-          ],
-        },
-        project_id: {
-          title: "Project id",
-          type: "string",
-          format: "uuid",
-        },
-        filter: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: {
-              column_id: {
-                type: "string",
-                description:
-                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
-              },
-              property_id: {
-                type: "string",
-                description:
-                  "Optional stable namespaced Property Registry identity.",
-              },
-              display_name: {
-                type: "string",
-                description: "Optional UI label for chips and saved views.",
-              },
-              source: {
-                type: "string",
-                description:
-                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
-              },
-              output_type: {
-                type: "string",
-                description:
-                  "Optional metric output type metadata used by eval and annotation filters.",
-              },
-              group: {
-                type: "integer",
-                minimum: 0,
-                maximum: 2147483647,
-                description:
-                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
-              },
-              filter_config: {
-                type: "object",
-                properties: {
-                  filter_type: {
-                    type: "string",
-                    description:
-                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
-                  },
-                  filter_op: {
-                    type: "string",
-                    description:
-                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
-                  },
-                  filter_value: {
-                    description:
-                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
-                  },
-                  col_type: {
-                    type: "string",
-                    description:
-                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
-                  },
-                  attribute_value_types: {
-                    type: "array",
-                    items: {
-                      type: "string",
-                      enum: ["string", "number", "boolean"],
-                      "x-nullable": true,
-                    },
-                    description:
-                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
-                  },
-                },
-                required: ["filter_type", "filter_op"],
-                additionalProperties: false,
-              },
-            },
-            required: ["column_id", "filter_config"],
-            additionalProperties: false,
-          },
-          default: [],
-        },
-        exclude_ids: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-          default: [],
-        },
-        cursor: {
-          title: "Cursor",
-          description:
-            "Opaque continuation returned by a previous filter-mode add. Reuse the same selection fields and queue when continuing.",
-          type: "string",
-          maxLength: 4096,
-          minLength: 1,
-        },
-        remove_simulation_calls: {
-          title: "Remove simulation calls",
-          type: "boolean",
-          default: false,
-        },
-        is_voice_call: {
-          title: "Is voice call",
-          type: "boolean",
-          default: false,
         },
       },
     },
@@ -126774,303 +127439,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 500000,
           minLength: 1,
-        },
-      },
-    },
-    EvidenceEpoch: {
-      required: [
-        "state",
-        "job_id",
-        "baseline_run_id",
-        "baseline_run_test_id",
-        "fix_run_id",
-        "ending",
-      ],
-      type: "object",
-      properties: {
-        state: {
-          title: "State",
-          type: "string",
-          enum: ["measuring", "launched", "ended"],
-        },
-        job_id: {
-          title: "Job id",
-          type: "string",
-          format: "uuid",
-        },
-        baseline_run_id: {
-          title: "Baseline run id",
-          description:
-            "The baseline run's page id (its test execution); null until the run has one.",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        baseline_run_test_id: {
-          title: "Baseline run test id",
-          description: "The baseline run's test, for its page's path.",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        fix_run_id: {
-          title: "Fix run id",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        ending: {
-          $ref: "#/definitions/AgentFixFailure",
-        },
-      },
-      "x-nullable": true,
-    },
-    EvidenceProgress: {
-      required: [
-        "total",
-        "pending",
-        "queued",
-        "drafting",
-        "drafted",
-        "blocked",
-        "rejected",
-        "merged",
-        "added",
-        "batch_size",
-        "batches_done",
-        "batches_total",
-        "stopped",
-        "stopped_reason",
-        "stopped_message",
-      ],
-      type: "object",
-      properties: {
-        total: {
-          title: "Total",
-          type: "integer",
-          minimum: 0,
-        },
-        pending: {
-          title: "Pending",
-          type: "integer",
-          minimum: 0,
-        },
-        queued: {
-          title: "Queued",
-          description: "Waiting for their batch.",
-          type: "integer",
-          minimum: 0,
-        },
-        drafting: {
-          title: "Drafting",
-          description: "In the batch the builder drafts now.",
-          type: "integer",
-          minimum: 0,
-        },
-        drafted: {
-          title: "Drafted",
-          type: "integer",
-          minimum: 0,
-        },
-        blocked: {
-          title: "Blocked",
-          type: "integer",
-          minimum: 0,
-        },
-        rejected: {
-          title: "Rejected",
-          type: "integer",
-          minimum: 0,
-        },
-        merged: {
-          title: "Merged",
-          type: "integer",
-          minimum: 0,
-        },
-        added: {
-          title: "Added",
-          type: "integer",
-          minimum: 0,
-        },
-        batch_size: {
-          title: "Batch size",
-          type: "integer",
-          minimum: 1,
-        },
-        batches_done: {
-          title: "Batches done",
-          description: "Batches settled since drafting last started.",
-          type: "integer",
-          minimum: 0,
-        },
-        batches_total: {
-          title: "Batches total",
-          description:
-            "batches_done plus the batches the queued and drafting cases still need.",
-          type: "integer",
-          minimum: 0,
-        },
-        stopped: {
-          title: "Stopped",
-          description: "Stop was asked: no further batch starts.",
-          type: "boolean",
-        },
-        stopped_reason: {
-          title: "Stopped reason",
-          description:
-            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
-          type: "string",
-          enum: ["user", "usage_limit"],
-          "x-nullable": true,
-        },
-        stopped_message: {
-          title: "Stopped message",
-          description:
-            "What the drafting view says about the stop, in plain words; blank while not stopped.",
-          type: "string",
-        },
-      },
-    },
-    EvidenceReviewCase: {
-      required: [
-        "id",
-        "source_id",
-        "source_ref",
-        "name",
-        "status",
-        "reason_code",
-        "reason",
-        "scenario_name",
-        "shows",
-        "variant",
-        "variant_of",
-        "merged_into",
-        "sources",
-      ],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-        },
-        source_id: {
-          title: "Source id",
-          type: "string",
-          minLength: 1,
-        },
-        source_ref: {
-          title: "Source ref",
-          description:
-            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
-          type: "string",
-        },
-        name: {
-          title: "Name",
-          description:
-            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
-          type: "string",
-        },
-        status: {
-          title: "Status",
-          type: "string",
-          enum: [
-            "pending",
-            "queued",
-            "rejected",
-            "merged",
-            "unavailable",
-            "drafted",
-            "blocked",
-            "added",
-            "discarded",
-            "duplicate",
-          ],
-        },
-        reason_code: {
-          title: "Reason code",
-          description:
-            "Why a case is blocked, as a code; the builder's own text is never sent.",
-          type: "string",
-          enum: [
-            "",
-            "no_starting_state",
-            "not_drafted",
-            "builder_changed_environment",
-            "drafting_failed",
-            "timed_out",
-            "unreadable_draft",
-            "no_version",
-          ],
-        },
-        reason: {
-          title: "Reason",
-          description: "A rejected case's reason, as the person gave it.",
-          type: "string",
-        },
-        scenario_name: {
-          title: "Scenario name",
-          type: "string",
-        },
-        shows: {
-          title: "Shows",
-          type: "string",
-          enum: ["", "failure", "success", "partial"],
-        },
-        variant: {
-          title: "Variant",
-          description: "0 for the source; 1 and 2 for generated variants.",
-          type: "integer",
-          minimum: 0,
-        },
-        variant_of: {
-          title: "Variant of",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        merged_into: {
-          title: "Merged into",
-          type: "string",
-          format: "uuid",
-          "x-nullable": true,
-        },
-        sources: {
-          description: "Its own source, then the sources merged into it.",
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceSourceRef",
-          },
-        },
-      },
-    },
-    EvidencePeekToolCall: {
-      required: ["name", "failed"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-        },
-        failed: {
-          title: "Failed",
-          type: "boolean",
-        },
-      },
-    },
-    EvidencePeekTurn: {
-      description: "The first turns.",
-      required: ["role", "text"],
-      type: "object",
-      properties: {
-        role: {
-          title: "Role",
-          type: "string",
-          enum: ["user", "agent"],
-        },
-        text: {
-          title: "Text",
-          type: "string",
         },
       },
     },
@@ -131210,6 +131578,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: [
         "execution",
         "is_baseline",
+        "comparability",
         "summary",
         "status_counts",
         "histograms",
@@ -131222,6 +131591,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_baseline: {
           title: "Is baseline",
           type: "boolean",
+        },
+        comparability: {
+          $ref: "#/definitions/HarnessCompareRunComparability",
         },
         summary: {
           $ref: "#/definitions/SimulateRunV3CallsSummary",
@@ -131676,6 +132048,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessDesignSourceSelection: {
+      type: "object",
+      properties: {
+        document_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          default: [],
+          maxItems: 100,
+        },
+        document_purposes: {
+          title: "Document purposes",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: ["policy", "reference", "seed_records"],
+          },
+          default: {},
+        },
+        knowledge_base: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSourceSelection",
+          },
+          default: [],
+        },
+      },
+    },
     HarnessReviewChange: {
       required: [
         "id",
@@ -131835,6 +132237,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             },
           },
           "x-nullable": true,
+        },
+        source_changes: {
+          description:
+            "The uploaded-sources manifest change: each source added or removed, as a person reads it.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReviewSourceChange",
+          },
         },
       },
     },
@@ -132611,8 +133021,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: [
-            "awaiting_approval",
             "building",
+            "designing",
+            "awaiting_approval",
             "running",
             "completed",
             "failed",
@@ -132998,8 +133409,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Status",
           type: "string",
           enum: [
-            "awaiting_approval",
             "building",
+            "designing",
+            "awaiting_approval",
             "running",
             "completed",
             "failed",
@@ -133625,6 +134037,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "x-json-value": true,
             description: "Any valid JSON value.",
           },
+        },
+        source_review: {
+          $ref: "#/definitions/HarnessJobSourceReview",
         },
         runtime: {
           title: "Runtime",
@@ -134351,10 +134766,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "name",
         "system",
         "parent",
+        "provenance",
         "tools",
         "policy",
         "suites",
         "catalogue",
+        "derived_from",
       ],
       type: "object",
       properties: {
@@ -134380,6 +134797,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         parent: {
           $ref: "#/definitions/HarnessReleaseParent",
         },
+        provenance: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessReleaseProvenance",
+          },
+        },
         tools: {
           type: "array",
           items: {
@@ -134397,6 +134820,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         catalogue: {
           $ref: "#/definitions/HarnessReleaseCatalogue",
+        },
+        derived_from: {
+          $ref: "#/definitions/HarnessReleaseSource",
         },
       },
     },
@@ -134726,13 +135152,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessRunReportComparability: {
-      required: ["baseline_run_id", "comparable", "differing"],
+      required: [
+        "baseline_run_id",
+        "baseline_trials",
+        "comparable",
+        "differing",
+      ],
       type: "object",
       properties: {
         baseline_run_id: {
           title: "Baseline run id",
           type: "string",
           minLength: 1,
+        },
+        baseline_trials: {
+          title: "Baseline trials",
+          type: "integer",
         },
         comparable: {
           title: "Comparable",
@@ -135428,11 +135863,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "max_turns",
         "status",
         "call_execution_id",
-        "suite",
-        "tags",
       ],
       type: "object",
       properties: {
+        source_citations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessScenarioSourceCitation",
+          },
+        },
         id: {
           title: "Id",
           type: "string",
@@ -135536,19 +135975,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
-        },
-        suite: {
-          title: "Suite",
-          description:
-            "The named suite a person put it in when adding it; blank for none.",
-          type: "string",
-        },
-        tags: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
         },
         group: {
           title: "Group",
@@ -135697,6 +136123,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessSourceDraftRef: {
+      required: ["id", "revision"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
     HarnessSourceChange: {
       required: ["kind", "ref", "before", "after", "cited_by"],
       type: "object",
@@ -135727,6 +136170,136 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+        },
+      },
+    },
+    HarnessSourceSelection: {
+      required: ["kind", "kb_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["knowledge_base"],
+        },
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+        whole_collection: {
+          title: "Whole collection",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    HarnessSourceScope: {
+      required: ["kind", "id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: ["environment", "design", "build_job"],
+        },
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+          minimum: 1,
+        },
+        schema_digest: {
+          title: "Schema digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        environment_version_id: {
+          title: "Environment version id",
+          type: "string",
+          format: "uuid",
+        },
+        expected_draft: {
+          $ref: "#/definitions/HarnessSourceDraftRef",
+        },
+        target_table: {
+          title: "Target table",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    SourceSchemaRepair: {
+      required: ["source_id"],
+      type: "object",
+      properties: {
+        source_id: {
+          title: "Source id",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        text_fields: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 256,
+        },
+        identity_fields: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 255,
+            minLength: 1,
+          },
+          maxItems: 256,
+        },
+        separate_entity: {
+          title: "Separate entity",
+          type: "boolean",
+        },
+        manual_relationships: {
+          title: "Manual relationships",
+          type: "boolean",
+        },
+      },
+    },
+    HarnessSourceGeneratedScenario: {
+      required: ["scenario_key", "name", "citations"],
+      type: "object",
+      properties: {
+        scenario_key: {
+          title: "Scenario key",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        citations: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/HarnessSourceScenarioCitation",
           },
         },
       },
@@ -156990,14 +157563,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         kind: {
           title: "Kind",
           type: "string",
-          enum: ["handoff", "tool_call"],
+          enum: ["handoff", "tool_call", "said", "reply"],
         },
         from_kind: {
           title: "From kind",
           description:
             "Who asked, or called the tool: a worker, the coordinator, or unknown when the record does not say.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
         },
         from_id: {
           title: "From id",
@@ -157017,7 +157590,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "To kind",
           description: "Null on a tool-call column.",
           type: "string",
-          enum: ["worker", "coordinator", "unknown"],
+          enum: ["worker", "coordinator", "unknown", "caller"],
           "x-nullable": true,
         },
         to_id: {
@@ -157039,6 +157612,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
       },
+    },
+    RouteComparison: {
+      description: "Null unless `compare` was sent.",
+      required: ["trials", "rows"],
+      type: "object",
+      properties: {
+        trials: {
+          type: "array",
+          items: {
+            type: "integer",
+          },
+        },
+        rows: {
+          description: "Every column either trial took, in column order.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/RouteComparisonRow",
+          },
+        },
+      },
+      "x-nullable": true,
     },
     RouteSplit: {
       description: "Null when every trial took the same route.",
@@ -158625,6 +159219,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 4,
           minimum: 1,
+        },
+        changed_files: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentFixChangedFile",
+          },
         },
       },
       "x-nullable": true,
@@ -161038,9 +161638,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "derived_datasets",
         "created_at",
         "dataset_type",
-        "source",
-        "is_production",
-        "updated_at",
       ],
       type: "object",
       properties: {
@@ -161079,23 +161676,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset type",
           type: "string",
           minLength: 1,
-        },
-        source: {
-          title: "Source",
-          description:
-            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
-          type: "string",
-          minLength: 1,
-        },
-        is_production: {
-          title: "Is production",
-          description: "A person tagged its rows as production traffic.",
-          type: "boolean",
-        },
-        updated_at: {
-          title: "Updated at",
-          type: "string",
-          format: "date-time",
         },
       },
     },
@@ -163227,6 +163807,148 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       additionalProperties: true,
     },
+    EvidenceDuplicateOf: {
+      description:
+        "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
+      required: ["import_id", "case_id", "scenario_name"],
+      type: "object",
+      properties: {
+        import_id: {
+          title: "Import id",
+          description: "The import holding the case.",
+          type: "string",
+          format: "uuid",
+        },
+        case_id: {
+          title: "Case id",
+          type: "string",
+          format: "uuid",
+        },
+        scenario_name: {
+          title: "Scenario name",
+          description: "Its drafted scenario's title; blank until drafted.",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    EvidenceExpectedOutcome: {
+      description:
+        "What a dataset row's expected outcome column says should happen.",
+      required: ["status", "reason", "text"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+      },
+    },
+    EvidenceLabels: {
+      required: ["status", "reason", "labels"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        labels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceLabel",
+          },
+        },
+      },
+    },
+    EvidenceNewCheck: {
+      description:
+        "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+      required: ["name", "what"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+      },
+    },
+    EvidencePart: {
+      description: "Whether the tool calls recorded their inputs.",
+      required: ["status", "reason"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+      },
+    },
+    EvidenceToolCalls: {
+      required: ["status", "reason", "calls"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceToolCall",
+          },
+        },
+      },
+    },
+    EvidenceTranscript: {
+      required: ["status", "reason", "turns"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        turns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceTurn",
+          },
+        },
+      },
+    },
     EvidenceRedactionFinding: {
       required: [
         "case_id",
@@ -163302,207 +164024,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Revision",
           type: "integer",
           minimum: 0,
-        },
-      },
-    },
-    EvidenceDraftActor: {
-      description: "The scenario's actors, as a run reads them.",
-      required: ["id"],
-      type: "object",
-      properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          minLength: 1,
-        },
-        instruction: {
-          title: "Instruction",
-          type: "string",
-        },
-        knowledge: {
-          type: "array",
-          items: {
-            type: "object",
-            additionalProperties: true,
-          },
-        },
-        trigger: {
-          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
-        },
-        actions: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceDraftActorAction",
-          },
-        },
-      },
-    },
-    EvidenceDraftCheck: {
-      required: ["name", "what", "critical", "new"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        what: {
-          title: "What",
-          type: "string",
-        },
-        critical: {
-          title: "Critical",
-          type: "boolean",
-        },
-        new: {
-          title: "New",
-          description:
-            "Added to the environment's checks when the draft is added.",
-          type: "boolean",
-        },
-      },
-    },
-    EvidenceLabel: {
-      required: ["name", "kind", "value", "notes", "target"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        kind: {
-          title: "Kind",
-          type: "string",
-          minLength: 1,
-        },
-        value: {
-          title: "Value",
-          type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-        notes: {
-          title: "Notes",
-          type: "string",
-        },
-        target: {
-          title: "Target",
-          description: "row: a dataset row's label column.",
-          type: "string",
-          enum: ["session", "trace", "span", "row"],
-        },
-      },
-    },
-    EvidenceToolCall: {
-      required: [
-        "span_id",
-        "trace_id",
-        "name",
-        "at",
-        "failed",
-        "error",
-        "input",
-        "output",
-        "input_truncated",
-        "output_truncated",
-      ],
-      type: "object",
-      properties: {
-        span_id: {
-          title: "Span id",
-          type: "string",
-          minLength: 1,
-        },
-        trace_id: {
-          title: "Trace id",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          type: "string",
-        },
-        at: {
-          title: "At",
-          type: "string",
-          format: "date-time",
-        },
-        failed: {
-          title: "Failed",
-          type: "boolean",
-        },
-        error: {
-          title: "Error",
-          type: "string",
-        },
-        input: {
-          title: "Input",
-          type: "string",
-        },
-        output: {
-          title: "Output",
-          type: "string",
-        },
-        input_truncated: {
-          title: "Input truncated",
-          type: "boolean",
-        },
-        output_truncated: {
-          title: "Output truncated",
-          type: "boolean",
-        },
-      },
-    },
-    EvidenceTurn: {
-      required: ["role", "text", "truncated", "trace_id", "at"],
-      type: "object",
-      properties: {
-        role: {
-          title: "Role",
-          type: "string",
-          enum: ["user", "agent"],
-        },
-        text: {
-          title: "Text",
-          type: "string",
-        },
-        truncated: {
-          title: "Truncated",
-          type: "boolean",
-        },
-        trace_id: {
-          title: "Trace id",
-          description: "Blank for a turn no trace recorded.",
-          type: "string",
-        },
-        at: {
-          title: "At",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-      },
-    },
-    EvidenceSourceRef: {
-      description: "Its own source, then the sources merged into it.",
-      required: ["case_id", "source_id", "source_ref"],
-      type: "object",
-      properties: {
-        case_id: {
-          title: "Case id",
-          type: "string",
-          format: "uuid",
-        },
-        source_id: {
-          title: "Source id",
-          type: "string",
-          minLength: 1,
-        },
-        source_ref: {
-          title: "Source ref",
-          type: "string",
         },
       },
     },
@@ -166303,6 +166824,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessCompareRunComparability: {
+      description:
+        "Against the baseline; the baseline's own is always comparable.",
+      required: ["comparable", "reasons"],
+      type: "object",
+      properties: {
+        comparable: {
+          title: "Comparable",
+          description:
+            "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+          type: "boolean",
+        },
+        reasons: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["different_versions", "different_split"],
+          },
+        },
+      },
+    },
     CallActorFacetValue: {
       required: [
         "value",
@@ -166385,6 +166927,44 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Has older",
           description: "Items before `oldest_sequence` this read leaves out.",
           type: "boolean",
+        },
+      },
+    },
+    HarnessReviewSourceChange: {
+      required: ["source_id", "action", "filename", "role", "rows", "rules"],
+      type: "object",
+      properties: {
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          enum: ["added", "removed"],
+        },
+        filename: {
+          title: "Filename",
+          type: "string",
+        },
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+          "x-nullable": true,
+        },
+        rules: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },
@@ -167372,6 +167952,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessJobSourceReview: {
+      required: ["id", "state", "revision", "draft_digest", "schema_digest"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+        },
+        revision: {
+          title: "Revision",
+          type: "integer",
+        },
+        draft_digest: {
+          title: "Draft digest",
+          type: "string",
+        },
+        schema_digest: {
+          title: "Schema digest",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+    },
     HarnessDiagnostics: {
       required: ["size", "final", "error"],
       type: "object",
@@ -167736,6 +168346,68 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    },
+    HarnessReleaseProvenance: {
+      required: ["target", "document", "sha256"],
+      type: "object",
+      properties: {
+        target: {
+          title: "Target",
+          description:
+            "`table:<name>` for imported rows, else the attached file's path.",
+          type: "string",
+          minLength: 1,
+        },
+        document: {
+          title: "Document",
+          type: "string",
+          minLength: 1,
+        },
+        part: {
+          title: "Part",
+          type: "string",
+        },
+        sha256: {
+          title: "Sha256",
+          type: "string",
+          minLength: 1,
+        },
+        rows: {
+          title: "Rows",
+          type: "integer",
+          "x-nullable": true,
+        },
+        replaced: {
+          title: "Replaced",
+          description: "Personal details replaced with made-up ones.",
+          type: "integer",
+        },
+      },
+    },
+    HarnessReleaseSource: {
+      description:
+        "For a private copy, the ready environment it was customized from.",
+      required: ["digest", "name", "title"],
+      type: "object",
+      properties: {
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        title: {
+          title: "Title",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessReleaseTool: {
       required: ["name", "description", "mutates_state"],
@@ -168235,6 +168907,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessScenarioSourceCitation: {
+      required: ["filename"],
+      type: "object",
+      properties: {
+        filename: {
+          title: "Filename",
+          type: "string",
+          minLength: 1,
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        row: {
+          title: "Row",
+          type: "integer",
+        },
+      },
+    },
     HarnessScenarioRegistrationResponse: {
       required: ["scenario_key", "scenario_id"],
       type: "object",
@@ -168253,6 +168944,27 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Call execution id",
           type: "string",
           format: "uuid",
+        },
+      },
+    },
+    HarnessSourceScenarioCitation: {
+      required: ["source_id"],
+      type: "object",
+      properties: {
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+          "x-nullable": true,
+        },
+        row: {
+          title: "Row",
+          type: "integer",
+          "x-nullable": true,
         },
       },
     },
@@ -172661,7 +173373,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },
@@ -180449,6 +181161,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RouteComparisonRow: {
+      description: "Every column either trial took, in column order.",
+      required: ["column", "same", "differs"],
+      type: "object",
+      properties: {
+        column: {
+          title: "Column",
+          description: "The column's index in `columns`.",
+          type: "integer",
+        },
+        same: {
+          title: "Same",
+          description:
+            "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        differs: {
+          title: "Differs",
+          description:
+            "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+          type: "string",
+          enum: ["end", "input"],
+          "x-nullable": true,
+        },
+      },
+    },
     RouteSplitGroup: {
       required: ["state", "count", "states", "trials"],
       type: "object",
@@ -180459,6 +181198,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -180478,6 +181218,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             enum: [
               "step",
               "failed",
+              "refused",
               "no_answer",
               "cut_off",
               "repeated",
@@ -180496,7 +181237,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RouteCell: {
       description:
         "One per column; null when the trial has no route to compare.",
-      required: ["state", "step", "steps", "count", "states"],
+      required: ["state", "step", "steps", "count", "states", "inputs"],
       type: "object",
       properties: {
         state: {
@@ -180505,6 +181246,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: [
             "step",
             "failed",
+            "refused",
             "no_answer",
             "cut_off",
             "repeated",
@@ -180538,11 +181280,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             enum: [
               "step",
               "failed",
+              "refused",
               "no_answer",
               "cut_off",
               "repeated",
               "absent",
             ],
+          },
+        },
+        inputs: {
+          description:
+            "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+            "x-nullable": true,
           },
         },
       },
@@ -182683,78 +183436,128 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    EvidenceDraftActorAction: {
-      required: ["action"],
+    EvidenceLabel: {
+      required: ["name", "kind", "value", "notes", "target"],
       type: "object",
       properties: {
-        action: {
-          title: "Action",
+        name: {
+          title: "Name",
           type: "string",
           minLength: 1,
         },
-        arguments: {
-          title: "Arguments",
-          type: "object",
-        },
-        trigger: {
-          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
-        },
-      },
-    },
-    HarnessEnvironmentCallActorTrigger: {
-      type: "object",
-      properties: {
         kind: {
           title: "Kind",
           type: "string",
-          enum: [
-            "always",
-            "after_seconds",
-            "on_tool",
-            "contacted",
-            "probability",
-            "mid_journey",
-            "on_keyword",
-            "conditional",
-          ],
+          minLength: 1,
         },
-        seconds: {
-          title: "Seconds",
-          type: "number",
-        },
-        turn: {
-          title: "Turn",
-          type: "integer",
-        },
-        tool: {
-          title: "Tool",
-          type: "string",
-        },
-        on_call: {
-          title: "On call",
-          type: "integer",
-        },
-        words: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        p: {
-          title: "P",
-          type: "number",
-        },
-        collection: {
-          title: "Collection",
-          type: "string",
-        },
-        where: {
-          title: "Where",
+        value: {
+          title: "Value",
           type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        notes: {
+          title: "Notes",
+          type: "string",
+        },
+        target: {
+          title: "Target",
+          description: "row: a dataset row's label column.",
+          type: "string",
+          enum: ["session", "trace", "span", "row"],
         },
       },
-      "x-nullable": true,
+    },
+    EvidenceToolCall: {
+      required: [
+        "span_id",
+        "trace_id",
+        "name",
+        "at",
+        "failed",
+        "error",
+        "input",
+        "output",
+        "input_truncated",
+        "output_truncated",
+      ],
+      type: "object",
+      properties: {
+        span_id: {
+          title: "Span id",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        input: {
+          title: "Input",
+          type: "string",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+        },
+        input_truncated: {
+          title: "Input truncated",
+          type: "boolean",
+        },
+        output_truncated: {
+          title: "Output truncated",
+          type: "boolean",
+        },
+      },
+    },
+    EvidenceTurn: {
+      required: ["role", "text", "truncated", "trace_id", "at"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "agent"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        trace_id: {
+          title: "Trace id",
+          description: "Blank for a turn no trace recorded.",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
     },
     ExperimentComparisonMetrics: {
       required: ["raw", "normalized"],
@@ -183468,6 +184271,61 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    HarnessEnvironmentCallActorTrigger: {
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          enum: [
+            "always",
+            "after_seconds",
+            "on_tool",
+            "contacted",
+            "probability",
+            "mid_journey",
+            "on_keyword",
+            "conditional",
+          ],
+        },
+        seconds: {
+          title: "Seconds",
+          type: "number",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+        },
+        on_call: {
+          title: "On call",
+          type: "integer",
+        },
+        words: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+        collection: {
+          title: "Collection",
+          type: "string",
+        },
+        where: {
+          title: "Where",
+          type: "object",
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],

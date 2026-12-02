@@ -25,11 +25,7 @@ import {
 
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
-import {
-  type EpochGroup,
-  type EpochsBack,
-  groupByEnvironment,
-} from "./epochGroups";
+import { type EpochGroup, groupByEnvironment } from "./epochGroups";
 
 const EPOCHS_COPY = {
   title: "Epochs",
@@ -115,11 +111,8 @@ export default function EpochsPage() {
     STATUS_OPTIONS.find((o) => o.value === status) ?? STATUS_OPTIONS[0];
   const setPage = (next: number) =>
     change({ page: next > 0 ? String(next + 1) : null });
-  // What an epoch opened from here returns to.
-  const back: EpochsBack = {
-    path: location.pathname,
-    search: location.search,
-  };
+  // What an epoch opened from here returns to: this page as it is, filters and all.
+  const backTo = `${location.pathname}${location.search}`;
 
   const {
     fixes,
@@ -286,7 +279,7 @@ export default function EpochsPage() {
           groups={groups}
           grouped={grouped}
           agentTypes={agentTypes}
-          back={back}
+          backTo={backTo}
           isLoading={isLoading}
           emptyMessage={
             error && !isNotFound(error)
@@ -312,7 +305,13 @@ export default function EpochsPage() {
         )}
       </Box>
       {/* Mounted only while open: its agent list is read when someone starts one. */}
-      {creating && <NewEpochDrawer open onClose={() => setCreating(false)} />}
+      {creating && (
+        <NewEpochDrawer
+          open
+          onClose={() => setCreating(false)}
+          backTo={backTo}
+        />
+      )}
     </Box>
   );
 }

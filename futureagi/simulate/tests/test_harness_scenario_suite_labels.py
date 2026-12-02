@@ -78,8 +78,8 @@ def test_a_scenario_sits_under_each_of_its_tags(auth_client, organization, works
     }
 
 
-PREVIOUS = ("simulate", "0132_merge_readiness_fix_and_locked_version_index")
-CURRENT = ("simulate", "0133_evidence_import_batches_and_review")
+PREVIOUS = ("simulate", "0136_merge_call_snapshot_costs_and_source_review")
+CURRENT = ("simulate", "0137_evidence_import_batches_and_review")
 
 
 @pytest.mark.django_db(transaction=True)

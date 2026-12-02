@@ -5,7 +5,7 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.parsers import MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -18,8 +18,13 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
-from simulate.selectors.agent_environments import owned_by, owned_by_any
+from simulate.selectors.agent_environments import (
+    environment_jobs,
+    owned_by,
+    owned_by_any,
+)
 from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
+from simulate.selectors.agent_fix_outside import cases_readable, import_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -37,6 +42,7 @@ from simulate.selectors.evidence_review import (
 )
 from simulate.selectors.held_back import (
     coding_agent_key,
+    coding_agent_reader,
     detail_without,
     members_without,
     refusal_body,
@@ -76,6 +82,7 @@ from simulate.serializers.harness_actors import (
     HarnessActorViewQuerySerializer,
     HarnessActorViewSerializer,
     HarnessActorWriteSerializer,
+    HarnessActorWrittenSerializer,
     HarnessEnvironmentFileRoleSerializer,
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
@@ -136,7 +143,16 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioValidateSerializer,
     HarnessScenarioValidationQuerySerializer,
     HarnessScenarioValidationStatusSerializer,
+    HarnessSourceAcceptPendingSerializer,
+    HarnessSourceAcceptResponseSerializer,
+    HarnessSourceAcceptSerializer,
+    HarnessSourceCapabilitiesSerializer,
     HarnessSourceChangesSerializer,
+    HarnessSourceFileListInspector,
+    HarnessSourcePrepareResponseSerializer,
+    HarnessSourcePrepareSerializer,
+    HarnessSourceSummarySerializer,
+    HarnessSourceUploadPrepareSerializer,
     HarnessSuiteMemberSerializer,
     HarnessUnlockForbiddenSerializer,
     HarnessUnlockVersionSerializer,
@@ -198,7 +214,11 @@ from simulate.services.harness_provider import (
     request_workspace,
     scope_jobs,
 )
-from simulate.services.harness_verify import require_default_suite, start_verify
+from simulate.services.harness_verify import (
+    require_default_suite,
+    require_held_back,
+    start_verify,
+)
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -338,6 +358,16 @@ def _uuid_or_none(value):
         return None
 
 
+def _bundle(request, job, evidence_import, evidence=None):
+    """An import as its caller reads it: a coding agent's read leaves out the cases its
+    environment holds back from it, and keeps the ones it reads shown (import_readable)."""
+    return import_bundle(
+        evidence_import,
+        evidence,
+        readable=import_readable(request, job, evidence_import),
+    )
+
+
 def _editable_import(job, identifier):
     """An import this page may draft, add or discard. An Error Feed issue's import
     belongs to its epoch, whose page finishes it."""
@@ -377,19 +407,42 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
 
-    def _scoped_jobs(self, request):
-        # An adaptation in review is listed until it's done, awaiting approval of its design
-        # first; see LISTED.
-        return listed_environments(request)
+    def _scoped_jobs(
+        self, request, *, designs: bool = False, adaptations: bool = False
+    ):
+        # The environments workspace is the page of a design and of an adaptation as well.
+        # A design is listed, read and renamed like an environment; an adaptation is only
+        # read (the composition it produces is the environment that gets listed). Neither
+        # takes an environment action: neither has an agent to run or evaluate. Without
+        # adaptations, an adaptation in review is listed until it's done; see LISTED.
+        jobs = (
+            scope_jobs(
+                environment_jobs().filter(organization=request_organization(request)),
+                request,
+            )
+            if adaptations
+            else listed_environments(request)
+        )
+        if not designs:
+            from simulate.services.harness_designs import DESIGN_JOBS
 
-    def _queryset(self, request):
-        return annotate_for_list(self._scoped_jobs(request))
+            jobs = jobs.exclude(DESIGN_JOBS)
+        return jobs
 
-    def _job(self, request, pk):
+    def _queryset(self, request, *, designs: bool = False, adaptations: bool = False):
+        return annotate_for_list(
+            self._scoped_jobs(request, designs=designs, adaptations=adaptations)
+        )
+
+    def _job(self, request, pk, *, designs: bool = False, adaptations: bool = False):
         identifier = _uuid_or_none(pk)
         if identifier is None:
             return None
-        return self._queryset(request).filter(id=identifier).first()
+        return (
+            self._queryset(request, designs=designs, adaptations=adaptations)
+            .filter(id=identifier)
+            .first()
+        )
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
@@ -807,7 +860,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["POST"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -841,7 +894,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["PUT"],
         reject_unknown_fields=True,
         validation_error_response=_actor_write_refused,
@@ -854,7 +907,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
-        responses={200: HarnessActorListSerializer},
+        responses={200: HarnessActorWrittenSerializer},
         request_methods=["DELETE"],
         operation_id="simulate_api_harness-environments_delete_actor",
     )
@@ -1046,6 +1099,149 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(list_drafts(job))
+
+    @validated_request(responses={200: HarnessSourceCapabilitiesSerializer})
+    @action(detail=True, methods=["get"], url_path="sources/capabilities")
+    def source_capabilities(self, request, pk=None):
+        """Formats, limits, and the draft basis for adding sources."""
+        from simulate.services.harness_sources import source_capabilities
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(source_capabilities(job))
+
+    @validated_request(responses={200: HarnessSourceSummarySerializer})
+    @action(detail=True, methods=["get"], url_path="sources")
+    def sources(self, request, pk=None):
+        """The secret-safe source summary from the current draft or version."""
+        from simulate.services.harness_sources import source_summary
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        from simulate.services.harness_source_reviews import require_source_scope
+
+        scope = (
+            None
+            if coding_agent_key(request)
+            else require_source_scope(request, write=False)
+        )
+        return Response(source_summary(job, reviewer_scope=scope))
+
+    @viewer_denied("prepare environment sources")
+    @validated_request(
+        request_serializer=HarnessSourcePrepareSerializer,
+        responses={200: HarnessSourcePrepareResponseSerializer},
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="sources/imports/prepare")
+    def prepare_source_import(self, request, pk=None):
+        """Capture authorized KB bytes and prepare a source review."""
+        from simulate.services.harness_sources import (
+            prepare_source_import,
+            reprepare_environment_import,
+        )
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        if "import_ref" in body:
+            return Response(
+                reprepare_environment_import(request, job, body, body["expected_draft"])
+            )
+        return Response(
+            prepare_source_import(
+                request,
+                job,
+                body["selection"],
+                target_table=body.get("target_table"),
+                expected_environment_version_id=body["expected_environment_version_id"],
+                expected_draft=body["expected_draft"],
+            )
+        )
+
+    @viewer_denied("prepare environment source uploads")
+    @validated_request(
+        request_serializer=HarnessSourceUploadPrepareSerializer,
+        responses={200: HarnessSourcePrepareResponseSerializer},
+        reject_unknown_fields=True,
+        field_inspectors=[HarnessSourceFileListInspector],
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="sources/uploads/prepare",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def prepare_source_upload(self, request, pk=None):
+        """Capture one direct upload and prepare the same source review."""
+        from simulate.services.harness_sources import (
+            prepare_upload_import,
+            reprepare_environment_import,
+        )
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        expected_draft = {
+            "id": body.get("expected_draft_id"),
+            "revision": body["expected_draft_revision"],
+        }
+        if "import_ref" in body:
+            return Response(
+                reprepare_environment_import(request, job, body, expected_draft)
+            )
+        return Response(
+            prepare_upload_import(
+                job,
+                body["files"],
+                target_table=body.get("target_table"),
+                purpose=body.get("purpose"),
+                expected_environment_version_id=body["expected_environment_version_id"],
+                expected_draft=expected_draft,
+            )
+        )
+
+    @viewer_denied("accept environment sources")
+    @validated_request(
+        request_serializer=HarnessSourceAcceptSerializer,
+        responses={
+            200: HarnessSourceAcceptResponseSerializer,
+            202: HarnessSourceAcceptPendingSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="sources/imports/accept")
+    def accept_source_import(self, request, pk=None):
+        """Accept a prepared review into the existing Environment draft."""
+        from simulate.services.harness_sources import accept_source_import
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        result = accept_source_import(
+            request,
+            job,
+            import_ref=body["import_ref"],
+            review=body["review"],
+            expected_environment_version_id=body["expected_environment_version_id"],
+            expected_draft=body["expected_draft"],
+            expected_draft_digest=body["expected_draft_digest"],
+            expected_revision=body.get("expected_revision"),
+            idempotency_key=body.get("idempotency_key"),
+        )
+        # Accepting runs in the background; the review carries the receipt once done.
+        pending = result.get("state") == "accepting"
+        return Response(result, status=202 if pending else 200)
 
     @validated_request(responses={200: HarnessDraftReviewSerializer})
     @action(detail=True, methods=["get"], url_path="drafts/review")
@@ -1358,6 +1554,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        if coding_agent_reader(request) is not None:
+            # Its cases must join the cases shown to it (import_readable), which
+            # needs a suite version: refused before anything is imported.
+            require_held_back(job)
         body = request.validated_data
         settings = ImportSettings(
             goal=body["goal"],
@@ -1377,7 +1577,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 settings=settings,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import)).data,
+                EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
                 status=status.HTTP_201_CREATED,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
@@ -1398,7 +1598,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 settings=settings,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+                EvidenceImportSerializer(
+                    _bundle(request, job, evidence_import, evidence)
+                ).data,
                 status=status.HTTP_201_CREATED,
             )
         project = evidence_project(
@@ -1427,7 +1629,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             selection=selection,
         )
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+            EvidenceImportSerializer(
+                _bundle(request, job, evidence_import, evidence)
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -1444,7 +1648,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(
-            EvidenceImportListItemSerializer(open_evidence_imports(job), many=True).data
+            EvidenceImportListItemSerializer(
+                open_evidence_imports(job, readable=cases_readable(request, job)),
+                many=True,
+            ).data
         )
 
     @validated_request(
@@ -1466,7 +1673,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(EvidenceImportSerializer(import_bundle(evidence_import)).data)
+        return Response(
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data
+        )
 
     @swagger_auto_schema(
         responses={204: "Discarded"},
@@ -1742,7 +1951,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Evidence import not found")
         return Response(
             EvidenceImportAddResponseSerializer(
-                {"saved": saved, "evidence_import": import_bundle(evidence_import)}
+                {
+                    "saved": saved,
+                    "evidence_import": _bundle(request, job, evidence_import),
+                }
             ).data
         )
 
@@ -2023,6 +2235,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.selectors.debug_failures import connected_call_counts
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare import run_versions
         from simulate.services.run_compare_page import build_compare_page
         from simulate.views.run_results_v3 import _execution_payload
 
@@ -2073,7 +2286,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 "Compare this run once it finishes",
                 details=details,
             )
-        page = build_compare_page(runs, query)
+        pinned = run_version_labels(wanted, readiness=True)
+        page = build_compare_page(runs, query, run_versions(wanted, pinned))
         # The run detail's ordinal: its place among the run test's runs.
         ordinals = (
             user_executions()
@@ -2087,7 +2301,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
-        pinned = run_version_labels(wanted, readiness=True)
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
@@ -2113,7 +2326,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        scoped = self._scoped_jobs(request)
+        scoped = self._scoped_jobs(request, designs=True)
         jobs = with_epoch_pickable(
             filter_for_list(
                 with_version_contract(annotate_for_list(scoped)),
@@ -2144,8 +2357,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         Same shape whichever door built it. A section the pipeline has not reached
         yet is null, so the client renders "building" rather than an empty pane. A
         coding agent's read leaves out the held-back cases.
+        Designs and adaptations are also read here.
         """
-        job = self._job(request, pk)
+        job = self._job(request, pk, designs=True, adaptations=True)
         if job is None:
             return Response(
                 {"detail": "Environment not found"},
@@ -2168,7 +2382,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         records how it was built, and editing that would make the provenance the
         contract tab shows a claim rather than a record.
         """
-        job = self._job(request, pk)
+        job = self._job(request, pk, designs=True)
         if job is None:
             return Response(
                 {"detail": "Environment not found"},
@@ -2195,7 +2409,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """
         from simulate.services.hosted_harness import delete_environment
 
-        job = self._job(request, pk)
+        job = self._job(request, pk, designs=True)
         if job is None:
             return Response(
                 {"detail": "Environment not found"},
