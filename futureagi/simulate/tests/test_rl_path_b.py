@@ -646,8 +646,36 @@ def test_the_launch_sends_the_key_only_in_secrets_json_and_opens_the_trainer_hos
     assert "trainer.example.com" in job["metadata"]["egress_allowed_hosts"]
 
 
+@pytest.mark.parametrize(
+    ("agent_secrets", "closed"),
+    [
+        (
+            {"OPENAI_API_KEY": "o", "ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "g"},
+            {
+                "api.openai.com",
+                "api.anthropic.com",
+                "generativelanguage.googleapis.com",
+            },
+        ),
+        # The agent's own base URL is the trainer's host, or our gateway: both stay open.
+        (
+            {
+                "OPENAI_API_KEY": "o",
+                "OPENAI_BASE_URL": "https://trainer.example.com/v1",
+            },
+            set(),
+        ),
+        (
+            {
+                "OPENAI_API_KEY": "o",
+                "OPENAI_BASE_URL": "https://gateway.example.test/v1",
+            },
+            set(),
+        ),
+    ],
+)
 def test_a_path_b_agent_cannot_reach_its_own_model_provider(
-    trainer, chat_agent, started, settings, monkeypatch
+    trainer, chat_agent, started, settings, monkeypatch, agent_secrets, closed
 ):
     """Path B plan, decision 1: an agent that ignores the relay must not answer without the trainer."""
     from simulate.services.hosted_harness_gateway import PlatformSecretResolver
@@ -666,10 +694,7 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
     monkeypatch.setattr(
         PlatformSecretResolver,
         "resolve",
-        lambda self, job: {
-            "OPENAI_API_KEY": "sk-agent-own",
-            "ANTHROPIC_API_KEY": "sk-ant",
-        },
+        lambda self, job: dict(agent_secrets),
     )
     client = _Daytona()
     gateway = object.__new__(HostedHarnessGateway)
@@ -689,5 +714,6 @@ def test_a_path_b_agent_cannot_reach_its_own_model_provider(
 
     allowed = set(client.params.allowed_domains)
     assert "trainer.example.com" in allowed
-    assert not allowed & {"api.openai.com", "api.anthropic.com"}
+    assert not allowed & closed
     assert "gateway.example.test" in allowed  # the simulator's model stays reachable
+    assert "platform.example.com" in allowed

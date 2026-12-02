@@ -2372,17 +2372,6 @@ def _validate_resolved_egress_domains(
         _validate_egress_host(domain)
 
 
-def _model_provider_hosts(secrets_map: Mapping[str, Any]) -> set[str]:
-    """The model hosts an agent's own OpenAI or Anthropic key would reach."""
-    values = {str(name).upper(): value for name, value in secrets_map.items()}
-    hosts: set[str] = set()
-    if "OPENAI_API_KEY" in values:
-        hosts.add(_base_url_host(values, OPENAI_BASE_ALIASES) or "api.openai.com")
-    if "ANTHROPIC_API_KEY" in values:
-        hosts.add(_base_url_host(values, ANTHROPIC_BASE_ALIASES) or "api.anthropic.com")
-    return hosts
-
-
 def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     """Return provider hosts implied by credential aliases and provider selectors."""
     aliases = {str(name).upper().removeprefix("SIMULATOR_") for name in secrets_map}
@@ -3224,12 +3213,20 @@ class HostedHarnessGateway:
             platform_host,
         )
         if policy is not None:
-            allowed_domains.add(_hostname_from_url(policy[0]))
-            # The agent's model is the trainer's: the hosts its own model keys would open stay
-            # closed, so it cannot answer without the trainer. The simulator's stay open.
-            allowed_domains -= _model_provider_hosts(
-                secrets_map
-            ) - _provider_egress_domains(simulator_env)
+            # The agent's model is the trainer's: the provider hosts its own keys would open
+            # stay closed, so it cannot answer without the trainer. Hosts the run itself needs
+            # (the trainer's, the simulator's providers and gateway, Platform) stay open.
+            # shortcut: exact hosts only, so a provider host the simulator shares (Vertex),
+            # a customer wildcard covering one, or unrestricted egress leaves it reachable;
+            # policy_not_called still leaves such an episode unlabelled.
+            policy_host = _hostname_from_url(policy[0])
+            needed = _provider_egress_domains(simulator_env) | {
+                policy_host,
+                platform_host,
+                _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+            }
+            allowed_domains -= _provider_egress_domains(secrets_map) - needed
+            allowed_domains.add(policy_host)
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.

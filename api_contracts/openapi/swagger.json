@@ -251577,23 +251577,75 @@
                     "minLength": 1
                 },
                 "provenance": {
-                    "title": "Provenance",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
+                    "$ref": "#/definitions/RlProvenance"
                 },
                 "observations": {
-                    "title": "Observations",
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string",
-                        "x-nullable": true
-                    }
+                    "$ref": "#/definitions/RlObservations"
                 }
             },
             "x-nullable": true
+        },
+        "RlReleaseRef": {
+            "required": [
+                "name",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlProvenance": {
+            "required": [
+                "environment",
+                "suite",
+                "task",
+                "split"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/RlReleaseRef"
+                },
+                "suite": {
+                    "$ref": "#/definitions/RlReleaseRef"
+                },
+                "task": {
+                    "title": "Task",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "split": {
+                    "title": "Split",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "RlObservations": {
+            "required": [
+                "sub_goals"
+            ],
+            "type": "object",
+            "properties": {
+                "sub_goals": {
+                    "title": "Sub goals",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean",
+                        "x-nullable": true
+                    }
+                }
+            }
         },
         "RlPolicy": {
             "required": [

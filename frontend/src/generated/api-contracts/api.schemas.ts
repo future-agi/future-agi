@@ -37292,9 +37292,27 @@ export interface RlRunApi {
   state: string;
 }
 
-export type RlEpisodeGradingApiProvenance = { [key: string]: string };
+export interface RlReleaseRefApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
 
-export type RlEpisodeGradingApiObservations = { [key: string]: string };
+export interface RlProvenanceApi {
+  environment: RlReleaseRefApi;
+  suite: RlReleaseRefApi;
+  /** @minLength 1 */
+  task: string;
+  /** @minLength 1 */
+  split: string;
+}
+
+export type RlObservationsApiSubGoals = { [key: string]: boolean };
+
+export interface RlObservationsApi {
+  sub_goals: RlObservationsApiSubGoals;
+}
 
 export interface RlEpisodeGradingApi {
   graded: boolean;
@@ -37306,8 +37324,8 @@ export interface RlEpisodeGradingApi {
   detail: string;
   /** @minLength 1 */
   reward_definition: string;
-  provenance: RlEpisodeGradingApiProvenance;
-  observations: RlEpisodeGradingApiObservations;
+  provenance: RlProvenanceApi;
+  observations: RlObservationsApi;
 }
 
 export interface RlTranscriptLineApi {

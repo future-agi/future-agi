@@ -43,15 +43,31 @@ class RlRunSerializer(serializers.Serializer):
     state = serializers.CharField()
 
 
+class RlReleaseRefSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    digest = serializers.CharField()
+
+
+class RlProvenanceSerializer(serializers.Serializer):
+    environment = RlReleaseRefSerializer()
+    suite = RlReleaseRefSerializer()
+    task = serializers.CharField()
+    split = serializers.CharField()
+
+
+class RlObservationsSerializer(serializers.Serializer):
+    # Each task sub-goal's outcome (true, false, or null when undecided); never part of the reward.
+    sub_goals = serializers.DictField(child=serializers.BooleanField(allow_null=True))
+
+
 class RlEpisodeGradingSerializer(serializers.Serializer):
     graded = serializers.BooleanField()
     status = serializers.CharField()
     code = serializers.CharField(allow_null=True)
     detail = serializers.CharField(allow_null=True)
     reward_definition = serializers.CharField()
-    provenance = serializers.DictField()
-    # Each task sub-goal's outcome (true, false, or null when undecided); never part of the reward.
-    observations = serializers.DictField()
+    provenance = RlProvenanceSerializer()
+    observations = RlObservationsSerializer()
 
 
 class RlTranscriptLineSerializer(serializers.Serializer):
