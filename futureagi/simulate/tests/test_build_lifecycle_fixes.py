@@ -22,6 +22,8 @@ from simulate.services.harness_design_review import (
     REVIEW_KEY,
     add_edit,
     approve,
+    approved_contract_key,
+    approved_seed_key,
     fail_design_reading,
     fail_stale_reading,
     open_review_after_reading,
@@ -39,6 +41,9 @@ from simulate.tasks.harness_agent_versions import (
     read_agent_for_design_review,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.test_harness_agent_creation import _body as _create_body
+from simulate.tests.test_harness_agent_creation import _post as _create
+from simulate.tests.test_harness_agent_creation import gates  # noqa: F401
 from simulate.tests.test_harness_design_review import (  # noqa: F401
     APPROVED_KEY,
     CONTRACT,
@@ -63,8 +68,11 @@ START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 READ = "simulate.services.agent_reading_sandbox.read_version_contract"
 ACTIVITY_INFO = "tfc.logging.temporal.context.try_activity_info"
-READ_KEY = "agent-contracts/org/agent/version/read.json"
-EDITED_KEY = "environment-contracts/org/env/approved.json"
+ORG_ID = uuid.uuid4()
+ENV_ID = uuid.uuid4()
+VERSION_ID = uuid.uuid4()
+READ_KEY = f"agent-contracts/{ORG_ID}/{uuid.uuid4()}/{VERSION_ID}/read.json"
+EDITED_KEY = f"environment-contracts/{ORG_ID}/{ENV_ID}/approved.json"
 BASE_URL = "https://platform.example.com"
 
 run_reading = read_agent_for_design_review._original_func
@@ -97,18 +105,20 @@ def _age_reading(job, seconds):
 
 def _approved_job(**review):
     return SimpleNamespace(
-        id=uuid.uuid4(),
+        id=ENV_ID,
+        organization_id=ORG_ID,
         payload={
             "metadata": {
                 REVIEW_KEY: {
                     "status": APPROVED,
+                    "agent_version_id": str(VERSION_ID),
                     "approved_contract_key": "",
                     "source_contract_key": READ_KEY,
                     **review,
                 }
             }
         },
-        agent_version_id=uuid.uuid4(),
+        agent_version_id=VERSION_ID,
     )
 
 
@@ -311,6 +321,90 @@ class TestApprovedSeed:
         )
 
 
+class TestStoredReviewKeys:
+    @pytest.fixture(autouse=True)
+    def seeding_on(self, settings):
+        settings.HARNESS_SEED_CONTRACT_ENABLED = True
+
+    @pytest.mark.parametrize(
+        "review",
+        [
+            {
+                "approved_contract_key": (
+                    f"environment-contracts/{ORG_ID}/{uuid.uuid4()}/approved.json"
+                )
+            },
+            {
+                "approved_seed_key": (
+                    f"environment-contracts/{uuid.uuid4()}/{ENV_ID}/approved.json"
+                )
+            },
+            {"approved_seed_key": "uploads/another-org/secret.json"},
+            {
+                "approved_seed_key": (
+                    f"environment-contracts/{ORG_ID}/{ENV_ID}/../../x/approved.json"
+                )
+            },
+            {
+                "source_contract_key": (
+                    f"agent-contracts/{uuid.uuid4()}/agent/{VERSION_ID}/read.json"
+                )
+            },
+            {
+                "source_contract_key": (
+                    f"agent-contracts/{ORG_ID}/agent/{uuid.uuid4()}/read.json"
+                )
+            },
+        ],
+    )
+    def test_a_key_outside_the_environment_is_never_read(self, review):
+        job = _approved_job(**review)
+
+        with (
+            patch("simulate.services.agent_contracts.read_contract") as read,
+            patch(STORED, return_value=None),
+        ):
+            assert _seed_contract_for(job) is None
+
+        read.assert_not_called()
+        assert approved_seed_key(job) == ""
+        assert approved_contract_key(job) == ""
+
+    def test_the_environments_own_keys_are_read(self):
+        job = _approved_job(approved_contract_key=EDITED_KEY)
+
+        assert approved_contract_key(job) == EDITED_KEY
+        assert approved_seed_key(job) == EDITED_KEY
+        assert approved_seed_key(_approved_job()) == READ_KEY
+
+
+@pytest.mark.django_db
+def test_a_client_cannot_send_its_own_design_review(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    settings,
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_PROVIDER = "hosted"
+    review = {
+        "status": APPROVED,
+        "approved_contract_key": "environment-contracts/other/env/approved.json",
+        "approved_seed_key": "environment-contracts/other/env/approved.json",
+    }
+
+    response = _create(
+        client, workspace, _create_body(metadata={"name": "x", REVIEW_KEY: review})
+    )
+
+    assert response.status_code == 400
+    assert b"metadata contains reserved execution-control keys" in response.content
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        workspace=workspace
+    ).exists()
+    gates.start.assert_not_called()
+
+
 @pytest.mark.django_db
 def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
     from simulate.services.hosted_harness import record_cleanup
@@ -349,7 +443,12 @@ def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkey
         "metadata": {
             **(job.payload.get("metadata") or {}),
             "seeded_contract": True,
-            REVIEW_KEY: {"status": APPROVED, "approved_contract_key": EDITED_KEY},
+            REVIEW_KEY: {
+                "status": APPROVED,
+                "approved_contract_key": (
+                    f"environment-contracts/{organization.id}/{job.id}/approved.json"
+                ),
+            },
         },
     }
     job.save(update_fields=["payload"])

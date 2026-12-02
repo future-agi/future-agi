@@ -137,24 +137,49 @@ def approved_contract_key(job: HostedHarnessJob) -> str:
     review = stored_review(job)
     if review is None or review.get("status") != APPROVED:
         return ""
-    return str(review.get("approved_contract_key") or "")
+    return _environment_key(job, review.get("approved_contract_key"))
 
 
 def approved_seed_key(job: HostedHarnessJob) -> str:
     review = stored_review(job)
     if review is None or review.get("status") != APPROVED:
         return ""
-    return str(
-        review.get("approved_seed_key")
-        or review.get("approved_contract_key")
-        or _reviewed_key(review)
-    )
+    approved = review.get("approved_seed_key") or review.get("approved_contract_key")
+    if approved:
+        return _environment_key(job, approved)
+    return _own_reviewed_key(job, review)
 
 
 def _reviewed_key(review: dict[str, Any]) -> str:
     return str(
         review.get("reviewed_contract_key") or review.get("source_contract_key") or ""
     )
+
+
+def _environment_key(job: HostedHarnessJob, key: Any) -> str:
+    key = str(key or "")
+    parts = key.split("/")
+    own = (
+        len(parts) == 4
+        and parts[:3]
+        == ["environment-contracts", str(job.organization_id), str(job.id)]
+        and parts[3].endswith(".json")
+    )
+    return key if own else ""
+
+
+def _own_reviewed_key(job: HostedHarnessJob, review: dict[str, Any]) -> str:
+    key = _reviewed_key(review)
+    parts = key.split("/")
+    version_id = str(review.get("agent_version_id") or "")
+    of_version = (
+        bool(version_id)
+        and len(parts) == 5
+        and parts[:2] == ["agent-contracts", str(job.organization_id)]
+        and parts[3] == version_id
+        and parts[4].endswith(".json")
+    )
+    return key if of_version else _environment_key(job, key)
 
 
 def _keep_reviewed_contract(
@@ -948,7 +973,7 @@ def _store_approved_contract(job: HostedHarnessJob, review: dict[str, Any]) -> s
 
     if agent_changed(review):
         raise _agent_changed_refusal()
-    source = read_contract(_reviewed_key(review))
+    source = read_contract(_own_reviewed_key(job, review))
     if source is None:
         raise HostedHarnessError(
             "design_contract_unreadable",
@@ -1097,8 +1122,8 @@ def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
             != str(review_id)
         ):
             return False
-        seed_key = str(
-            review.get("approved_seed_key") or review.get("approved_contract_key") or ""
+        seed_key = _environment_key(
+            job, review.get("approved_seed_key") or review.get("approved_contract_key")
         )
         _back_to_waiting(job, review)
     if seed_key:
