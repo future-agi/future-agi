@@ -5,6 +5,7 @@ import { createTheme } from "@mui/material/styles";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 
 const axiosGetMock = vi.hoisted(() => vi.fn());
+const tagEditorPropsSpy = vi.hoisted(() => vi.fn());
 
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGetMock },
@@ -13,7 +14,12 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-vi.mock("./TagEditor", () => ({ default: () => <div>tags</div> }));
+vi.mock("./TagEditor", () => ({
+  default: (props) => {
+    tagEditorPropsSpy(props);
+    return <div>tags</div>;
+  },
+}));
 
 import ObserveListView from "./ObserveListView";
 
@@ -80,6 +86,24 @@ const healthDotColor = (cell) => {
 describe("ObserveListView", () => {
   beforeEach(() => {
     axiosGetMock.mockReset();
+    tagEditorPropsSpy.mockReset();
+  });
+
+  describe("Tags cell", () => {
+    it("passes the project's id and name to the tag editor", async () => {
+      respondWith([project({ last_active: minutesAgo(2) })]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(tagEditorPropsSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            projectId: "p1",
+            projectName: "Checkout Service",
+          }),
+        ),
+      );
+    });
   });
 
   describe("Last Active cell", () => {
