@@ -21,13 +21,13 @@ import {
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import ListToolbar from "src/components/list-toolbar";
 import { FilterPanel } from "src/components/filter-panel";
 import { useRunCalls } from "src/api/simulate-environments/runDetail";
 import {
   listMatchingCalls,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
-import { AGENT_TYPES } from "src/sections/agents/constants";
 
 import SectionCard from "../../../../components/SectionCard";
 import EmptyState from "../../../../components/EmptyState";
@@ -38,12 +38,20 @@ import RerunSelectionBar from "./RerunSelectionBar";
 import { TraceGroupByPicker, TraceColumnsPicker } from "./TracePickers";
 import StatusFilterChips from "./StatusFilterChips";
 import {
+  buildTraceFilterFields,
+  countFilterValues,
+  panelResultToFilters,
+  statusChipOf,
+  toServerFilters,
+  withStatusChip,
+} from "./traceFilters";
+import {
   CLOSED_GROUP_VIEW,
   GROUPINGS,
-  OUTCOME_LABELS,
   VOICE_ONLY_COLUMNS,
   compactHiddenSx,
   defaultTraceColumns,
+  isChatRun,
   toolbarButtonSx,
 } from "./traceTable.constants";
 
@@ -128,19 +136,7 @@ export default function RunTraceTable({
   const expandedForRef = useRef(null);
   const [filters, setFilters] = useState(initialFilters);
 
-  const serverFilters = useMemo(() => {
-    const next = {};
-    if (filters.callExecutionId?.length)
-      next.call_execution_id = filters.callExecutionId;
-    if (filters.goal?.length) next.goal = filters.goal;
-    if (filters.goal_not?.length) next.goal_not = filters.goal_not;
-    if (filters.subGoal?.length) next.sub_goal = filters.subGoal;
-    if (filters.subGoal_not?.length) next.sub_goal_not = filters.subGoal_not;
-    if (filters.status?.length) next.status = filters.status;
-    if (filters.status_not?.length) next.status_not = filters.status_not;
-    if (filters.goal_outcome?.length) next.goal_outcome = filters.goal_outcome;
-    return next;
-  }, [filters]);
+  const serverFilters = useMemo(() => toServerFilters(filters), [filters]);
 
   // A pager click opens the new page at its first row. Not on a drawer step:
   // there the open call's row scrolls itself into view. The table scrolls in
@@ -151,6 +147,7 @@ export default function RunTraceTable({
   // the card never hugs a few rows. Measured, because the header above it
   // varies in height; re-measured on resize.
   const [boxHeight, setBoxHeight] = useState(null);
+  const toolbarRef = useRef(null);
   const measureBox = useCallback(() => {
     const top = scrollRef.current?.getBoundingClientRect().top;
     if (top == null) return;
@@ -162,6 +159,15 @@ export default function RunTraceTable({
     measureBox();
     window.addEventListener("resize", measureBox);
     return () => window.removeEventListener("resize", measureBox);
+  }, [measureBox]);
+  // The toolbar wraps, and its status bar grows and shrinks with the counts,
+  // so its height moves the box's top without a window resize.
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbar || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => measureBox());
+    observer.observe(toolbar);
+    return () => observer.disconnect();
   }, [measureBox]);
 
   // Follow the drawer: when prev/next lands on a call on another page, show
@@ -194,13 +200,15 @@ export default function RunTraceTable({
     count = 0,
     groups = [],
     facets = {},
+    levelLabels,
     statusCounts: serverStatusCounts = {},
     totalPages = 1,
     agentType = null,
     runActive = false,
     isLoading,
+    isFirstLoad = false,
     error,
-  } = useRunCalls(executionId, listQuery);
+  } = useRunCalls(executionId, { ...listQuery, keepPrevious: true });
 
   // Calls ticked for a re-run. The selection survives paging: "all matching"
   // is a mode with the unticked calls as exceptions, never a list of ids.
@@ -333,12 +341,7 @@ export default function RunTraceTable({
     measureBox();
   }, [bannerShown, measureBox]);
 
-  // A chat run has no voice metrics. Without the run's agent type, the calls
-  // decide.
-  const chatRun = agentType
-    ? agentType === AGENT_TYPES.CHAT
-    : tasks.length > 0 &&
-      tasks.every((t) => t.simulationCallType === AGENT_TYPES.CHAT);
+  const chatRun = isChatRun(agentType, tasks);
   const shownColumns = useMemo(
     () =>
       chatRun
@@ -375,45 +378,45 @@ export default function RunTraceTable({
     [columns],
   );
 
-  const goalOptions = useMemo(
-    () => (facets.goal ?? []).map((item) => item.value),
-    [facets.goal],
-  );
-  const subGoalOptions = useMemo(
-    () => (facets.sub_goal ?? []).map((item) => item.value),
-    [facets.sub_goal],
-  );
+  // Each facet, not the object: a missing one defaults to a new object per render.
+  const {
+    goal: goalFacet,
+    sub_goal: subGoalFacet,
+    persona: personaFacet,
+    age: ageFacet,
+    attack: attackFacet,
+    task: taskFacet,
+    actor: actorFacet,
+  } = facets;
   const filterFields = useMemo(
-    () => [
-      {
-        value: "goal",
-        label: "Use case",
-        type: "enum",
-        choices: goalOptions,
-      },
-      {
-        value: "subGoal",
-        label: "Sub-goal",
-        type: "enum",
-        choices: subGoalOptions,
-      },
-      {
-        value: "status",
-        label: "Status",
-        type: "enum",
-        choices: Object.keys(OUTCOME_LABELS),
-        choiceLabels: OUTCOME_LABELS,
-      },
+    () =>
+      buildTraceFilterFields(
+        {
+          goal: goalFacet,
+          sub_goal: subGoalFacet,
+          persona: personaFacet,
+          age: ageFacet,
+          attack: attackFacet,
+          task: taskFacet,
+          actor: actorFacet,
+        },
+        levelLabels,
+      ),
+    [
+      goalFacet,
+      subGoalFacet,
+      personaFacet,
+      ageFacet,
+      attackFacet,
+      taskFacet,
+      actorFacet,
+      levelLabels,
     ],
-    [goalOptions, subGoalOptions],
   );
   // Calls handed over from a diagnosis issue; shown as their own chip rather than
   // a Filter-panel field, since the panel cannot express an id list.
   const affectedCalls = filters.callExecutionId?.length || 0;
-  const filterCount = Object.values(filters).reduce(
-    (a, v) => a + (v?.length || 0),
-    0,
-  );
+  const filterCount = countFilterValues(filters);
 
   // Counted under every filter but status, so the chips don't empty each other.
   const statusCounts = useMemo(
@@ -428,40 +431,15 @@ export default function RunTraceTable({
   );
   // The chips and the panel's Status field edit the same filter; a chip lights
   // up only when it alone describes it.
-  const statusChip = filters.status_not?.length
-    ? ""
-    : filters.status?.length === 1
-      ? filters.status[0]
-      : filters.status?.length
-        ? ""
-        : "all";
+  const statusChip = statusChipOf(filters);
 
   // The panel edits its own fields; the affected-calls scope stays until its chip
   // is dismissed.
   const { callExecutionId, ...panelFilters } = filters;
   const keepScope = (next) =>
     callExecutionId ? { ...next, callExecutionId } : next;
-  const applyFilters = (result) => {
-    if (!result) {
-      setFilters(keepScope({}));
-      return;
-    }
-    if (Array.isArray(result)) {
-      const flat = {};
-      result.forEach((r) => {
-        const values = Array.isArray(r.value)
-          ? r.value
-          : r.value != null
-            ? [r.value]
-            : [];
-        if (values.length)
-          flat[r.field] = [...(flat[r.field] || []), ...values];
-      });
-      setFilters(keepScope(flat));
-    } else {
-      setFilters(keepScope(result));
-    }
-  };
+  const applyFilters = (result) =>
+    setFilters(keepScope(panelResultToFilters(result)));
 
   // Like a "select all" box: on only while every group on screen is open,
   // however they were opened.
@@ -603,15 +581,9 @@ export default function RunTraceTable({
       <StatusFilterChips
         value={statusChip}
         counts={statusCounts}
+        firstLoad={isFirstLoad}
         onChange={(value) => {
-          setFilters((current) => {
-            const {
-              status: _status,
-              status_not: _statusNot,
-              ...rest
-            } = current;
-            return value === "all" ? rest : { ...rest, status: [value] };
-          });
+          setFilters((current) => withStatusChip(current, value));
           setPage(1);
         }}
       />
@@ -652,146 +624,160 @@ export default function RunTraceTable({
 
   return (
     <>
-      <SectionCard
-        title={title}
-        action={action}
-        wrap
-        sx={{ containerType: "inline-size" }}
-      >
-        {banner && (
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="center"
+      {/* The toolbar sits above the table card, as on the other list pages;
+          the card holds only the table and its pager. The wrapper is the
+          container the toolbar's compact layout measures. */}
+      <Box sx={{ containerType: "inline-size" }}>
+        <Box ref={toolbarRef}>
+          <ListToolbar
             flexWrap="wrap"
-            gap={1}
-            sx={{
-              px: 2,
-              py: 0.75,
-              typography: "s3",
-              color: "text.subtitle",
-              bgcolor: "background.neutral",
-              borderTop: "1px solid",
-              borderBottom: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            {banner}
-          </Stack>
-        )}
-        {/* A fixed-height box, like the Scenarios tab: the card keeps its size
-            whatever the row count, and the pager below never moves. The table
-            scrolls inside it, in its own box. */}
-        <Box
-          ref={scrollRef}
-          sx={{
-            // Without a pager, the box takes the pager's room too.
-            height:
-              boxHeight == null
-                ? "calc(100dvh - 400px)"
-                : boxHeight + (showPager ? 0 : PAGER_ROW_PX),
-            overflowY: "auto",
-          }}
-        >
-          {isLoading ? (
-            <EmptyState icon="solar:hourglass-linear" title="Loading calls…" />
-          ) : error ? (
-            <EmptyState
-              icon="solar:danger-triangle-linear"
-              title="Couldn't load calls"
-              body="Something went wrong loading this run's calls. Try again."
-            />
-          ) : tasks.length === 0 ? (
-            <EmptyState
-              icon="solar:filter-linear"
-              title="No calls match that filter"
-            />
-          ) : (
-            <TraceTable
-              key={groupBy}
-              columns={shownColumns}
-              groups={groups}
-              rows={groupBy ? null : tasks}
-              evals={shownEvals}
-              subGoalEvals={subGoalEvals}
-              groupView={groupView}
-              onGroupViewChange={setGroupView}
-              expandedForRef={expandedForRef}
-              firstColumnLabel={
-                groupBy
-                  ? GROUPINGS.find((g) => g.id === groupBy)?.label
-                  : undefined
-              }
-              onOpen={onOpenCall}
-              activeCallId={activeCallId}
-              scrollRef={tableScrollRef}
-              runActive={runActive}
-              renderEvalHeaderAction={
-                evalActions
-                  ? (e) => (
-                      <IconButton
-                        size="small"
-                        aria-label={`Actions for ${e.name}`}
-                        onClick={(event) =>
-                          setEvalMenuFor({
-                            evalId: e.id,
-                            name: e.name,
-                            anchorEl: event.currentTarget,
-                          })
-                        }
-                      >
-                        <Iconify
-                          icon="solar:menu-dots-vertical-linear"
-                          width={16}
-                          sx={{ color: "text.subtitle" }}
-                        />
-                      </IconButton>
-                    )
-                  : null
-              }
-              selection={tableSelection}
-            />
-          )}
-        </Box>
-        {showPager && (
-          <Stack
-            direction="row"
-            alignItems="center"
+            useFlexGap
             justifyContent="space-between"
-            flexWrap="wrap"
-            gap={1}
-            sx={{
-              px: 2,
-              py: 1.5,
-              borderTop: "1px solid",
-              borderColor: "divider",
-            }}
+            sx={{ columnGap: 2, rowGap: 1.25 }}
           >
-            <Typography
+            {title}
+            {action}
+          </ListToolbar>
+        </Box>
+        <SectionCard>
+          {banner && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="center"
+              flexWrap="wrap"
+              gap={1}
               sx={{
+                px: 2,
+                py: 0.75,
                 typography: "s3",
                 color: "text.subtitle",
-                fontVariantNumeric: "tabular-nums",
+                bgcolor: "background.neutral",
+                borderTop: "1px solid",
+                borderBottom: "1px solid",
+                borderColor: "divider",
               }}
             >
-              Showing {rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()}{" "}
-              of {count.toLocaleString()}
-            </Typography>
-            <Pagination
-              size="small"
-              shape="rounded"
-              count={totalPages}
-              page={page}
-              onChange={(_, value) => {
-                setPage(value);
-                tableScrollRef.current?.scrollTo?.({ top: 0 });
+              {banner}
+            </Stack>
+          )}
+          {/* A fixed-height box, like the Scenarios tab: the card keeps its size
+            whatever the row count, and the pager below never moves. The table
+            scrolls inside it, in its own box. */}
+          <Box
+            ref={scrollRef}
+            sx={{
+              // Without a pager, the box takes the pager's room too.
+              height:
+                boxHeight == null
+                  ? "calc(100dvh - 400px)"
+                  : boxHeight + (showPager ? 0 : PAGER_ROW_PX),
+              overflowY: "auto",
+            }}
+          >
+            {isLoading ? (
+              <EmptyState
+                icon="solar:hourglass-linear"
+                title="Loading calls…"
+              />
+            ) : error ? (
+              <EmptyState
+                icon="solar:danger-triangle-linear"
+                title="Couldn't load calls"
+                body="Something went wrong loading this run's calls. Try again."
+              />
+            ) : tasks.length === 0 ? (
+              <EmptyState
+                icon="solar:filter-linear"
+                title="No calls match that filter"
+              />
+            ) : (
+              <TraceTable
+                key={groupBy}
+                columns={shownColumns}
+                groups={groups}
+                rows={groupBy ? null : tasks}
+                evals={shownEvals}
+                subGoalEvals={subGoalEvals}
+                groupView={groupView}
+                onGroupViewChange={setGroupView}
+                expandedForRef={expandedForRef}
+                firstColumnLabel={
+                  groupBy
+                    ? GROUPINGS.find((g) => g.id === groupBy)?.label
+                    : undefined
+                }
+                onOpen={onOpenCall}
+                activeCallId={activeCallId}
+                scrollRef={tableScrollRef}
+                runActive={runActive}
+                renderEvalHeaderAction={
+                  evalActions
+                    ? (e) => (
+                        <IconButton
+                          size="small"
+                          aria-label={`Actions for ${e.name}`}
+                          onClick={(event) =>
+                            setEvalMenuFor({
+                              evalId: e.id,
+                              name: e.name,
+                              anchorEl: event.currentTarget,
+                            })
+                          }
+                        >
+                          <Iconify
+                            icon="solar:menu-dots-vertical-linear"
+                            width={16}
+                            sx={{ color: "text.subtitle" }}
+                          />
+                        </IconButton>
+                      )
+                    : null
+                }
+                selection={tableSelection}
+              />
+            )}
+          </Box>
+          {showPager && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              flexWrap="wrap"
+              gap={1}
+              sx={{
+                px: 2,
+                py: 1.5,
+                borderTop: "1px solid",
+                borderColor: "divider",
               }}
-              siblingCount={1}
-              boundaryCount={1}
-            />
-          </Stack>
-        )}
-      </SectionCard>
+            >
+              <Typography
+                sx={{
+                  typography: "s3",
+                  color: "text.subtitle",
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                Showing {rangeStart.toLocaleString()}–
+                {rangeEnd.toLocaleString()} of {count.toLocaleString()}
+              </Typography>
+              <Pagination
+                size="small"
+                shape="rounded"
+                count={totalPages}
+                page={page}
+                onChange={(_, value) => {
+                  setPage(value);
+                  tableScrollRef.current?.scrollTo?.({ top: 0 });
+                }}
+                siblingCount={1}
+                boundaryCount={1}
+              />
+            </Stack>
+          )}
+        </SectionCard>
+      </Box>
 
       <FilterPanel
         anchorEl={filterAnchor}

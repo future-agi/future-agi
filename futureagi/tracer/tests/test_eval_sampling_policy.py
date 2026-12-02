@@ -171,7 +171,7 @@ def test_query_bounds_scope_remap_and_parameterized_attributes():
     )
     with patch(
         "tracer.selectors.eval_tasks.row_resolver._build_sample_query",
-        return_value=("SELECT id FROM scoped_test_ids", {}),
+        return_value=("SELECT trace_id, id FROM scoped_test_ids", {}),
     ):
         sql, params = SamplingQuery(task, clean, "version", NOW).members()
     assert "contact' OR" not in sql
@@ -180,7 +180,13 @@ def test_query_bounds_scope_remap_and_parameterized_attributes():
     assert "s.start_time >= %(sp_start)s AND s.start_time < %(sp_end)s" in sql
     assert "created_at < %(sp_snapshot)s" in sql
     assert "fromUnixTimestamp64Nano(toInt64(_version), 'UTC')" in sql
-    assert "source_arrival < %(sp_snapshot)s" in sql
+    assert (
+        "PREWHERE project_id = %(sp_project)s AND trace_id IN ("
+        "SELECT trace_id FROM spans PREWHERE project_id = %(sp_project)s AND toStartOfHour"
+        in sql
+    )
+    assert "_version < %(sp_snapshot_ns)s" in sql
+    assert "updated_at < %(sp_snapshot)s" in sql
     assert "trace_session_id_remap" in sql and "end_user_id_remap" in sql
     assert "GROUP BY any_id" in sql  # many-old-to-one-new cannot fan out
     assert "min(r.rule_index)" in sql  # overlap belongs to first matching stratum

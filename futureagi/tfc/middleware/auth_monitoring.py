@@ -1,6 +1,8 @@
 import structlog
 from django.core.cache import cache
 
+from tfc.utils import client_ip
+
 logger = structlog.get_logger(__name__)
 
 # Whether the current cache outage has been logged: once per outage, not per
@@ -44,6 +46,8 @@ class AuthMonitoringMiddleware:
         _cache_outage_logged = False
 
     def get_client_ip(self, request):
+        if client_ip.trusted_proxies_configured():
+            return client_ip.get_client_ip(request)[0]
         x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
         return (
             x_forwarded_for.split(",")[0]

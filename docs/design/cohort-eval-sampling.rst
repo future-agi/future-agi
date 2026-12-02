@@ -104,7 +104,7 @@ Only selected closed members need durable rows. New units first arriving after
 that cohort's freeze are excluded even if their event times lie in the window.
 Late rows of already selected units keep the original stratum and k/N. A cohort
 is certified (``complete``) only after its whole membership stream has been
-written; a failed or interrupted stream deletes the uncertified cohort, and a
+written; a failed or interrupted stream normally deletes the uncertified cohort, and a
 later attempt that finds an uncertified cohort whose lease has lapsed discards
 it before freezing again. No partially materialized first page can masquerade
 as an exact quota.
@@ -117,6 +117,22 @@ after the window end. In-window rows that arrive within ``S`` of the window's
 end are therefore counted, and a replica lagging by less than ``S`` reads the
 same population. A certified cohort never waits again. Previews do not apply
 the margin; they count what is visible now and are not reservations.
+
+For a non-Instant historical task with a closed policy, the first workflow
+reconcile waits until the task's original ``created_at + S``. Temporal owns
+this timer: restart does not start a fresh margin and a continue-as-new hop
+skips the initial reconcile. This does not change ``frozen_at`` to creation
+time. The ClickHouse clock at the actual read still sets the cutoff; clock
+skew, a late wake or intervening arrivals can change membership.
+
+During a rolling upgrade an older status activity returns no deadline and
+that run takes the original path. A compatible first reconcile and initial
+reap check the locked task row before writing; an older activity worker
+ignores the opt-in, including the prior race that can reap a stale entry
+after a pause. If the task stops mid-stream the compatible worker leaves
+any unfinished lease to expire rather than writing cleanup after the stop.
+An older workflow worker may be unable to replay a new timer: the workflow
+task then needs a compatible poller to resume the same execution.
 
 Live mode uses the same stable SHA-256, compared with the exact integer
 threshold ``floor(rate / 100 * 2**256)``. The inclusion probability is rate/100.
@@ -211,9 +227,11 @@ audit" tab, present only for policy tasks.
   read budget and the per-actor preview admission), so strata whose quota is
   zero are reported too. A stratum whose re-read population or quota no longer
   equals the persisted ``population_size`` and member count is marked
-  ``changed`` (deleted rows or identity merges since the freeze); the persisted
-  ``N`` is kept because the stored weights used it. An uncertified cohort
-  (still freezing) is refused with 409. This is a count consistency check,
+  ``changed`` (for example, if the pre-freeze span revisions are no longer
+  retained, or identities have merged). A post-freeze span tombstone alone
+  does not change the re-read while the pre-freeze revision remains available.
+  The persisted ``N`` is kept because the stored weights used it. An uncertified
+  cohort (still freezing) is refused with 409. This is a count consistency check,
   not proof of identical membership: same-size substitutions can go undetected.
   Closed rejected decisions and per-cell hash cutoffs are not persisted.
 * Live cohorts: every first decision is persisted (selected and rejected), so
@@ -252,9 +270,12 @@ policy, 409 uncertified cohort). The real-ClickHouse
 ``test_closed_audit_endpoint_reports_frozen_design_weights_and_balance``
 freezes a five-cell design, checks every per-cell number, ``n_eff =
 13824/1693``, the weighted population of 48, the locale balance and the
-unsampled stratum, then deletes one selected-cell contact after the freeze and
-sees that stratum flagged ``changed``. ``test_srm_false_alarm_and_power``
-measured, with seeded simulation, 7 false alarms in 10,000 correct runs
+unsampled stratum. A post-freeze tombstone leaves the cell at ``match`` and
+integrity at ``ok`` while the older revisions are retained. Removing the span
+history for that contact changes just its cell to ``changed``; the audit keeps
+the persisted population of 20 and reports ``attention``.
+``test_srm_false_alarm_and_power`` measured, with seeded simulation,
+7 false alarms in 10,000 correct runs
 (2,000 units at 10%) and 1,000 of 1,000 detections of a 5% relative
 under-selection in a 200,000-unit stratum at 10%.
 
