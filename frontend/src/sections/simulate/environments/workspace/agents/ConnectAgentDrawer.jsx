@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   ButtonBase,
@@ -18,7 +19,9 @@ import {
 } from "@mui/material";
 import FormProvider from "src/components/hook-form";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
+import { useAgentVersion } from "src/api/agents/agentDetail";
+import ContentSkeleton from "src/components/content-skeleton";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import AgentVersionSelect from "src/sections/agent-playground/connected/detail/AgentVersionSelect";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
@@ -40,6 +43,15 @@ import HostedForm from "../../buildDrawer/forms/HostedForm";
 import LiveKitForm from "../../buildDrawer/forms/LiveKitForm";
 import PhoneForm from "../../buildDrawer/forms/PhoneForm";
 import { BTN_SX, T12, focusRing } from "../../buildDrawer/drawerStyles";
+import {
+  useAdaptedVersion,
+  useFit,
+} from "../../buildDrawer/starts/useAgentFit";
+import WorldFitReport from "../../buildDrawer/starts/WorldFitReport";
+import { pairedRows, pairingOf } from "../../buildDrawer/starts/worldFit";
+
+// LiveKit and phone agents have no tools of their own to pair with a world's.
+const NO_TOOLS = new Set(["livekit", "phone"]);
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
 // Hosted, LiveKit and phone use the forms that can finish a connect; the
@@ -115,16 +127,16 @@ const SEARCH_FROM = 6;
 
 const skeletonSx = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
 
-// The version to test: the agent's versions a page at a time, the one in
-// production picked first. A sample agent has no versions.
+// The version to test: the agent's versions a page at a time, picked first as
+// "Use with my agent" does (the active version, else the latest). A sample
+// agent has no versions.
 function VersionField({ agent }) {
   const { control, getValues, setValue } = useFormContext();
-  const detail = useAgentDetail(agent.sample ? null : agent.id);
-  const activeVersionId = detail.data?.activeVersionId;
+  const adapted = useAdaptedVersion(agent.sample ? null : agent.id);
+  const defaultId = adapted.version?.id;
   useEffect(() => {
-    if (activeVersionId && !getValues("versionId"))
-      setValue("versionId", activeVersionId);
-  }, [activeVersionId, getValues, setValue]);
+    if (defaultId && !getValues("versionId")) setValue("versionId", defaultId);
+  }, [defaultId, getValues, setValue]);
   if (agent.sample)
     return (
       <Typography sx={{ ...T12, color: "text.secondary" }}>
@@ -136,7 +148,7 @@ function VersionField({ agent }) {
       <Typography sx={{ ...T12, color: "text.secondary" }}>
         Version to test
       </Typography>
-      {detail.isError ? (
+      {adapted.error ? (
         <Typography sx={{ ...T12, color: "error.main" }}>
           Couldn&apos;t load this agent&apos;s versions.
         </Typography>
@@ -289,10 +301,12 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
           >
             {agents.map((a) => {
               const on = a.id === picked?.id;
+              const noTools = NO_TOOLS.has(a.source);
               return (
                 <FormControlLabel
                   key={a.id}
                   value={a.id}
+                  disabled={noTools}
                   control={
                     <Radio size="small" inputProps={{ "aria-label": a.name }} />
                   }
@@ -314,6 +328,14 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
                       >
                         {metaOf(a)}
                       </Typography>
+                      {noTools && (
+                        <Typography
+                          sx={{ typography: "s3", color: "text.secondary" }}
+                        >
+                          No tools of its own to pair with this world&apos;s, so
+                          it can&apos;t be tested here.
+                        </Typography>
+                      )}
                     </Box>
                   }
                   sx={{
@@ -419,9 +441,44 @@ export default function ConnectAgentDrawer({
     },
     [getValues, reset],
   );
+  // How the picked version fits this environment's suite, as "Use with my
+  // agent" checks it; the person can change the pairing.
+  const suiteId = env?.suiteId || null;
+  const fitVersionId =
+    picked && !picked.sample && suiteId ? versionId || null : null;
+  const [edited, setEdited] = useState({ versionId: null, pairing: null });
+  const pairing = edited.versionId === fitVersionId ? edited.pairing : null;
+  const fitQuery = useFit({ suiteId, agentVersionId: fitVersionId, pairing });
+  const fit = fitQuery.fit && {
+    ...fitQuery.fit,
+    rows: pairedRows(fitQuery.fit, pairing),
+  };
+  const noAgentTools =
+    Boolean(fit && fitQuery.counted) && !(fit.agent_tools || []).length;
+  // A long list leaves the version and the fit below the fold: bring them up.
+  const fitRef = useRef(null);
+  const fitShown = Boolean(fit || fitQuery.error);
+  useEffect(() => {
+    if (fitVersionId && fitShown)
+      fitRef.current?.scrollIntoView?.({
+        behavior: reduce ? "auto" : "smooth",
+        block: "nearest",
+      });
+  }, [fitVersionId, fitShown, reduce]);
+  const pair = (worldTool, agentTool) =>
+    setEdited((was) => ({
+      versionId: fitVersionId,
+      pairing: {
+        ...((was.versionId === fitVersionId && was.pairing) ||
+          pairingOf(fit.rows)),
+        [worldTool]: agentTool,
+      },
+    }));
   const ready =
     !!picked &&
-    (picked.sample || (!!versionId && !!version.data && !version.isError));
+    (picked.sample || (!!versionId && !!version.data && !version.isError)) &&
+    !noAgentTools &&
+    !(fitVersionId && (!fit || !fitQuery.counted));
   const submit = () =>
     onPick({
       agentId: picked.id,
@@ -430,6 +487,7 @@ export default function ConnectAgentDrawer({
       versionLabel: picked.sample ? picked.latestLabel : version.data.label,
       source: picked.source ?? null,
       sample: Boolean(picked.sample),
+      ...(fit ? { suiteId, pairing: pairingOf(fit.rows) } : {}),
     });
   // { onConnected, item? } while the second drawer is open.
   const [connecting, setConnecting] = useState(null);
@@ -515,9 +573,47 @@ export default function ConnectAgentDrawer({
                 onConnectNew={() => setConnecting({})}
               />
             </FormProvider>
+            <Collapse
+              in={Boolean(fitVersionId)}
+              timeout={reduce ? 0 : "auto"}
+              unmountOnExit
+            >
+              <Box ref={fitRef} sx={{ pt: 2.5, scrollMarginBottom: 16 }}>
+                {fitQuery.error ? (
+                  <Alert
+                    severity="error"
+                    sx={T12}
+                    action={
+                      <Button
+                        size="small"
+                        color="inherit"
+                        onClick={() => fitQuery.retry()}
+                      >
+                        Retry
+                      </Button>
+                    }
+                  >
+                    {errorMessage(fitQuery.error)}
+                  </Alert>
+                ) : fit ? (
+                  <WorldFitReport
+                    agentName={picked.name}
+                    fit={fit}
+                    counting={!fitQuery.counted}
+                    onPair={pair}
+                  />
+                ) : (
+                  <ContentSkeleton
+                    rows={3}
+                    label="Reading your agent's tools"
+                  />
+                )}
+              </Box>
+            </Collapse>
           </Box>
           <Stack
             direction="row"
+            alignItems="center"
             justifyContent="flex-end"
             spacing={1}
             sx={{
@@ -527,6 +623,12 @@ export default function ConnectAgentDrawer({
               borderColor: "divider",
             }}
           >
+            {noAgentTools && (
+              <Typography sx={{ ...T12, color: "text.secondary", flex: 1 }}>
+                This agent has no tools of its own to pair with this
+                world&apos;s. Choose another agent.
+              </Typography>
+            )}
             <Button
               size="small"
               onClick={onClose}
@@ -582,6 +684,8 @@ ConnectAgentDrawer.propTypes = {
   env: PropTypes.shape({
     agentType: PropTypes.string,
     surface: PropTypes.string,
+    // The design's suite, from its job's design_result.
+    suiteId: PropTypes.string,
   }),
   // The pick made before, so Change opens on it.
   current: PropTypes.object,

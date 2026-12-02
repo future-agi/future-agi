@@ -923,7 +923,13 @@ export default function EnvironmentWorkspace() {
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
           // Built by the builder from a design: it has no agent of its own.
-          ...(designJob ? { fromDesign: true } : {}),
+          // Its suite is what an agent is fitted and adapted to.
+          ...(designJob
+            ? {
+                fromDesign: true,
+                suiteId: metadata.design_result?.suite?.id || null,
+              }
+            : {}),
         }
       : env;
 
