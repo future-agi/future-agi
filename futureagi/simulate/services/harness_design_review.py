@@ -196,6 +196,7 @@ def create_design_review(
     contract: dict[str, Any],
 ) -> None:
     from simulate.services.agent_contracts import reading_digest, version_contract_key
+    from simulate.services.harness_source_reviews import restart_build_review_window
 
     version_id = runtime.agent_version_id
     _write(
@@ -223,6 +224,7 @@ def create_design_review(
     )
     job.current_stage = AWAITING_STAGE
     job.save(update_fields=["payload", "current_stage", "updated_at"])
+    restart_build_review_window(job)
 
 
 def begin_design_review(
@@ -383,9 +385,11 @@ def _close_reading(
     message: str,
     retryable: bool,
 ) -> None:
+    from simulate.services.harness_source_reviews import close_owner_review
     from simulate.services.hosted_harness import project_terminal_job_onto_run
 
     now = timezone.now()
+    close_owner_review(job)
     _write(job, {**review, "status": READING_FAILED})
     job.state = HostedHarnessJob.State.FAILED
     job.current_stage = "failed"
@@ -1055,6 +1059,54 @@ def _retry_source_accept(
     return locked
 
 
+def _back_to_waiting(job: HostedHarnessJob, review: dict[str, Any]) -> None:
+    _write(
+        job,
+        {
+            **review,
+            "status": AWAITING_APPROVAL,
+            "approved_by": None,
+            "approved_at": None,
+            "approved_contract_key": "",
+            "approved_seed_key": "",
+        },
+    )
+    job.state = HostedHarnessJob.State.RECEIVED
+    job.current_stage = AWAITING_STAGE
+    job.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+
+def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
+    from simulate.services.agent_contracts import remove_contract
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    with transaction.atomic():
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .filter(id=job_id)
+            .first()
+        )
+        review = stored_review(job) if job is not None else None
+        if (
+            job is None
+            or review is None
+            or review.get("status") != APPROVED
+            or job.state != HostedHarnessJob.State.QUEUED
+            or job.current_stage != AWAITING_REVIEW
+            or ((job.payload or {}).get("metadata") or {}).get("source_review_id")
+            != str(review_id)
+        ):
+            return False
+        seed_key = str(
+            review.get("approved_seed_key") or review.get("approved_contract_key") or ""
+        )
+        _back_to_waiting(job, review)
+    if seed_key:
+        remove_contract(seed_key)
+    logger.info("design_review_reopened_sources_refused", environment_id=str(job_id))
+    return True
+
+
 def approve(
     job: HostedHarnessJob,
     *,
@@ -1155,22 +1207,7 @@ def approve(
                 and current.get("status") == APPROVED
             )
             if still_queued:
-                _write(
-                    reverted,
-                    {
-                        **current,
-                        "status": AWAITING_APPROVAL,
-                        "approved_by": None,
-                        "approved_at": None,
-                        "approved_contract_key": "",
-                        "approved_seed_key": "",
-                    },
-                )
-                reverted.state = HostedHarnessJob.State.RECEIVED
-                reverted.current_stage = AWAITING_STAGE
-                reverted.save(
-                    update_fields=["payload", "state", "current_stage", "updated_at"]
-                )
+                _back_to_waiting(reverted, current)
         if seed_key and still_queued:
             remove_contract(seed_key)
         logger.warning(

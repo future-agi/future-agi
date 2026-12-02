@@ -1053,16 +1053,65 @@ def _acceptance_stale(row: HarnessSourceReview) -> bool:
     return timezone.now() >= since + timedelta(seconds=SOURCE_REVIEW_BUDGET_SECONDS)
 
 
+def _due(row: HarnessSourceReview) -> bool:
+    return row.expires_at <= timezone.now() and row.state in {
+        State.READING,
+        *_REVIEWABLE,
+    }
+
+
+def _waits_on_design_reading(
+    row: HarnessSourceReview, owner: HostedHarnessJob | None
+) -> bool:
+    from simulate.services.harness_design_review import READING, stored_review
+
+    if row.owner_kind != Owner.BUILD_JOB or owner is None:
+        return False
+    metadata = (owner.payload or {}).get("metadata") or {}
+    review = stored_review(owner)
+    return (
+        owner.state == HostedHarnessJob.State.RECEIVED
+        and metadata.get("source_review_id") == str(row.id)
+        and review is not None
+        and review.get("status") == READING
+    )
+
+
+def restart_build_review_window(owner: HostedHarnessJob) -> None:
+    review_id = ((owner.payload or {}).get("metadata") or {}).get("source_review_id")
+    if not review_id or not _build_selection(owner, Owner.BUILD_JOB):
+        return
+    HarnessSourceReview.objects.filter(
+        pk=review_id,
+        owner=owner,
+        owner_kind=Owner.BUILD_JOB,
+        state__in=[State.READING, *_REVIEWABLE],
+    ).update(
+        expires_at=timezone.now()
+        + timedelta(seconds=sources.IMPORT_REF_MAX_AGE_SECONDS)
+    )
+
+
 @transaction.atomic
 def _expire(row: HarnessSourceReview) -> HarnessSourceReview:
+    stale = row.state == State.ACCEPTING and _acceptance_stale(row)
+    if not stale and not _due(row):
+        return row
+    owner = (
+        HostedHarnessJob.no_workspace_objects.select_for_update()
+        .filter(pk=row.owner_id)
+        .first()
+    )
     # A worker lost mid-acceptance never runs its failure path; give the review back for a retry.
-    if row.state == State.ACCEPTING and _acceptance_stale(row):
+    if stale:
         _fail_acceptance(row.id, _attempt(row), "source_acceptance_timed_out")
         row.refresh_from_db()
-    if row.expires_at <= timezone.now() and row.state in {State.READING, *_REVIEWABLE}:
-        HarnessSourceReview.objects.filter(pk=row.id, revision=row.revision).update(
-            state=State.EXPIRED, revision=row.revision + 1, preview={}
-        )
+    if _due(row):
+        if _waits_on_design_reading(row, owner):
+            return row
+        HarnessSourceReview.objects.filter(
+            pk=row.id, revision=row.revision, expires_at=row.expires_at
+        ).update(state=State.EXPIRED, revision=row.revision + 1, preview={})
         row.refresh_from_db()
         if row.state == State.EXPIRED:
             _end_parked_owner(row)
@@ -1395,20 +1444,22 @@ def _attempt(row: HarnessSourceReview) -> str | None:
     return (row.acceptance or {}).get("attempt")
 
 
-def _fail_acceptance(review_id, attempt: str | None, code: str) -> None:
+def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
     """Put the review back where it was accepted from, with the error, ready for a retry."""
     row = HarnessSourceReview.objects.filter(
         pk=review_id, state=State.ACCEPTING, acceptance__attempt=attempt
     ).first()
     if row is None:
-        return
-    HarnessSourceReview.objects.filter(
-        pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
-    ).update(
-        state=(row.acceptance or {}).get("return_state") or State.READY,
-        acceptance_key="",
-        acceptance_digest="",
-        acceptance={"error": code},
+        return False
+    return bool(
+        HarnessSourceReview.objects.filter(
+            pk=row.pk, state=State.ACCEPTING, acceptance__attempt=attempt
+        ).update(
+            state=(row.acceptance or {}).get("return_state") or State.READY,
+            acceptance_key="",
+            acceptance_digest="",
+            acceptance={"error": code},
+        )
     )
 
 
@@ -1463,7 +1514,13 @@ def process_acceptance(review_id, *, retry_available=False) -> None:
         retryable = not isinstance(exc, HostedHarnessError) or exc.retryable
         if retryable and retry_available:
             raise
-        _fail_acceptance(row.id, attempt, code)
+        failed = _fail_acceptance(row.id, attempt, code)
+        if failed and row.owner_kind == Owner.BUILD_JOB:
+            from simulate.services.harness_design_review import (
+                reopen_after_sources_refused,
+            )
+
+            reopen_after_sources_refused(row.owner_id, row.id)
         if retryable:
             raise
 
