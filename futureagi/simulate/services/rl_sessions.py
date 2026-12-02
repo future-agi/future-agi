@@ -50,6 +50,7 @@ from simulate.services.hosted_sandbox import (
     SandboxCommandRequest,
     SandboxLaunchSpec,
     SandboxNotFoundError,
+    SandboxPreview,
 )
 from simulate.services.sandbox_relay import (
     MAX_REQUEST_BYTES,
@@ -705,9 +706,7 @@ def _upstream(
     if len(body) > MAX_REQUEST_BYTES:
         raise _refuse("request_too_large", "request body is too large", 413)
     try:
-        preview = sandbox_preview(
-            session.provider_ref, SANDBOX_PORT, expires_in_seconds=IDLE_SECONDS
-        )
+        preview = _preview(session.provider_ref)
         return requests.request(
             method,
             target_url(preview.url, path, ""),
@@ -730,6 +729,7 @@ def _upstream(
         logger.warning(
             "rl relay failed session=%s: %s: %s", session.id, type(exc).__name__, exc
         )
+        _PREVIEWS.pop(session.provider_ref, None)
         if _sandbox_gone(session):
             # The episode cannot be recovered on another sandbox: it ends with no reward, and
             # the trainer drops the sample and opens a new session. The sweep deletes the sandbox.
@@ -747,6 +747,27 @@ def _upstream(
             status_code=502,
             retryable=True,
         ) from exc
+
+
+# A sandbox's address by provider ref, with when it was looked up: one lookup on the provider's
+# control plane per sandbox and window, not one per relayed call, which at 20 sessions hit
+# E2B's limits. Reused well inside the preview's own lifetime (IDLE_SECONDS); a failed call
+# drops it. Per process, so each web worker looks up once.
+_PREVIEWS: dict[str, tuple[SandboxPreview, float]] = {}
+_PREVIEW_REUSE_SECONDS = 300
+
+
+def _preview(provider_ref: str) -> SandboxPreview:
+    hit = _PREVIEWS.get(provider_ref)
+    if hit is not None and time.monotonic() - hit[1] < _PREVIEW_REUSE_SECONDS:
+        return hit[0]
+    preview = sandbox_preview(
+        provider_ref, SANDBOX_PORT, expires_in_seconds=IDLE_SECONDS
+    )
+    if len(_PREVIEWS) > 4096:
+        _PREVIEWS.clear()  # dead sandboxes' entries; a live one is looked up again
+    _PREVIEWS[provider_ref] = (preview, time.monotonic())
+    return preview
 
 
 def _sandbox_gone(session: RlSession) -> bool:
