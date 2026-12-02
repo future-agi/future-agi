@@ -14,11 +14,11 @@ import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from io import BytesIO
 from itertools import pairwise
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import structlog
+from django.core.files.base import File
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -164,6 +164,7 @@ class ALKSimulateNothingToCreateError(ALKSimulateIngestionError):
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_RECORDING_CHUNK_BYTES = 1024 * 1024
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -181,7 +182,7 @@ class RecordingUploadResult:
 
 def store_alk_recording(
     call_execution: CallExecution,
-    audio_bytes: bytes,
+    recording: File,
     *,
     filename: str | None = None,
     expected_sha256: str | None = None,
@@ -194,15 +195,22 @@ def store_alk_recording(
     ``ensure_bucket``/``bucket_exists``, which needs list-bucket permission
     the prod HMAC credentials do not grant. Bucket lifecycle here is owned
     by infra (Terraform / Helm); this path only writes objects into it.
+
+    The recording is hashed in chunks and streamed to storage from its file,
+    so it is never held in memory as a whole.
     """
     if call_execution.simulation_call_type != CallExecution.SimulationCallType.VOICE:
         raise ALKSimulateInvalidCallTypeError(
             "Recording uploads are only valid for VOICE call executions"
         )
-    if not audio_bytes:
+    size = recording.size
+    if not size:
         raise ALKSimulateIngestionError("recording upload was empty")
 
-    digest = hashlib.sha256(audio_bytes).hexdigest()
+    hasher = hashlib.sha256()
+    for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+        hasher.update(chunk)
+    digest = hasher.hexdigest()
     expected = (expected_sha256 or "").removeprefix("sha256:").lower()
     if expected and digest != expected:
         raise ALKSimulateIngestionError("recording sha256 did not match uploaded bytes")
@@ -237,11 +245,12 @@ def store_alk_recording(
             f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
         )
         client = get_storage_client()
+        recording.seek(0)
         client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=object_key,
-            data=BytesIO(audio_bytes),
-            length=len(audio_bytes),
+            data=cast(BinaryIO, recording),
+            length=size,
             content_type=content_type,
         )
         recording_url = get_object_url(UPLOAD_BUCKET_NAME, object_key)

@@ -13,13 +13,19 @@ backend never touches the bytes).
 
 from __future__ import annotations
 
-import os
-
 import structlog
+from django.conf import settings
+from django.core.files.uploadhandler import (
+    FileUploadHandler,
+    TemporaryFileUploadHandler,
+)
 from django.http import Http404
+from django.http.multipartparser import MultiPartParser as DjangoMultiPartParser
+from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
-from rest_framework.parsers import MultiPartParser
+from rest_framework.exceptions import ParseError
+from rest_framework.parsers import DataAndFiles, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ViewSet
 
@@ -49,22 +55,35 @@ from simulate.services.alk_simulate_ingestion import (
     provision_alk_sim_run_test,
     store_alk_recording,
 )
+from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
-# Reject oversized recording uploads before reading them into memory (the read
-# holds ~3x the file resident, and FILE_UPLOAD_MAX_MEMORY_SIZE is 1 GB). The
-# default covers the model's max call (max_call_duration_in_minutes ≤ 180): an
-# 8 kHz 16-bit WAV is ~1 MB/min mono, ~2 MB/min stereo, so 180 min ≈ 345 MB.
-# Env-tunable for higher sample rates. NOTE: the proper DoS fix is to stream the
-# upload straight to storage (uploaded.chunks()) rather than read() it whole —
-# deferred; this ceiling bounds the blast radius in the meantime.
-_MAX_RECORDING_UPLOAD_BYTES = (
-    int(os.getenv("ALK_MAX_RECORDING_UPLOAD_MB", "512")) * 1024 * 1024
-)
-
 logger = structlog.get_logger(__name__)
+
+
+class RecordingMultiPartParser(MultiPartParser):
+    """Write the recording to a temporary file whatever its size.
+
+    The global FILE_UPLOAD_MAX_MEMORY_SIZE would keep recordings of up to 1 GB
+    in memory. The request body itself is already capped by
+    ``RecordingBodyLimit`` before Django reads it.
+    """
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        context = parser_context or {}
+        request = context["request"]
+        meta = request.META.copy()
+        meta["CONTENT_TYPE"] = media_type
+        handlers: list[FileUploadHandler] = [TemporaryFileUploadHandler(request)]
+        encoding = context.get("encoding", settings.DEFAULT_CHARSET)
+        try:
+            parser = DjangoMultiPartParser(meta, stream, handlers, encoding)
+            data, files = parser.parse()
+        except MultiPartParserError as exc:
+            raise ParseError(f"Multipart form parse error - {exc}") from exc
+        return DataAndFiles(data, files)
 
 
 class ALKSimulateIngestionViewSet(ViewSet):
@@ -305,7 +324,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         detail=False,
         methods=["post"],
         url_path=r"call-executions/(?P<call_execution_id>[0-9a-fA-F-]{36})/recording",
-        parser_classes=[MultiPartParser],
+        parser_classes=[RecordingMultiPartParser],
     )
     @validated_request(
         request_serializer=ALKSimulateRecordingUploadRequestSerializer,
@@ -332,20 +351,12 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 "recording upload requires a 'file' multipart field"
             )
 
+        limit = recording_upload_limit_bytes()
         size = getattr(uploaded, "size", None)
-        if size is not None and size > _MAX_RECORDING_UPLOAD_BYTES:
+        if size is not None and size > limit:
             return self.gm.bad_request(
-                f"recording exceeds the {_MAX_RECORDING_UPLOAD_BYTES // (1024 * 1024)} MB limit"
+                f"recording exceeds the {limit // (1024 * 1024)} MB limit"
             )
-
-        try:
-            audio_bytes = uploaded.read()
-        except Exception:
-            logger.exception(
-                "alk_recording_upload_read_failed",
-                call_execution_id=str(call_execution_id),
-            )
-            return self.gm.bad_request("failed to read uploaded recording")
 
         filename = (
             request.data.get("filename") or getattr(uploaded, "name", None) or None
@@ -354,7 +365,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
         try:
             outcome = store_alk_recording(
                 call_execution,
-                audio_bytes,
+                uploaded,
                 filename=filename,
                 expected_sha256=request.validated_data.get("sha256"),
                 kind=request.validated_data.get("kind", "combined"),
