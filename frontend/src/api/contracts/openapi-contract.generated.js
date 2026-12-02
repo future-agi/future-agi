@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1388,
+  endpointCount: 1396,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -37292,10 +37292,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         responses: {
           200: {
-            type: "array",
-            items: {
-              $ref: "#/definitions/AgentDefinitionListResponse",
-            },
+            $ref: "#/definitions/AgentDefinitionListPaginatedResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
@@ -38112,6 +38109,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": {
+      get: {
+        operationId: "simulate_agent-definitions_versions_values_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentVersionValuesResponse",
+          },
+          404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           default: {
@@ -39710,6 +39727,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               format: "uuid",
             },
           },
+          project_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
           search: {
             required: false,
             schema: {
@@ -40636,6 +40660,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
+      {
+        get: {
+          operationId: "simulate_api_harness-environments_evidence_import_case",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportCaseDetail",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
     "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
       {
         post: {
@@ -40649,7 +40691,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           queryParameters: {},
           responses: {
             202: {
-              $ref: "#/definitions/EvidenceImport",
+              $ref: "#/definitions/EvidenceImportReview",
             },
             default: {
               $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -40657,6 +40699,147 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
         },
       },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_stop_evidence_drafting",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EmptyRequest",
+          },
+          queryParameters: {},
+          responses: {
+            202: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
+      {
+        post: {
+          operationId: "simulate_api_harness-environments_merge_evidence_cases",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EvidenceImportMerge",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
+      {
+        post: {
+          operationId:
+            "simulate_api_harness-environments_reject_evidence_cases",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EvidenceImportReject",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
+      {
+        get: {
+          operationId:
+            "simulate_api_harness-environments_evidence_import_review",
+          runtimeRequestValidation: false,
+          runtimeResponseValidation: true,
+          requestBody: null,
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
+      {
+        post: {
+          operationId: "simulate_api_harness-environments_run_evidence_epoch",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            $ref: "#/definitions/EvidenceImportRunEpoch",
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              $ref: "#/definitions/EvidenceImportReview",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/simulate/api/harness-environments/{id}/evidence-sources/peek/": {
+      get: {
+        operationId: "simulate_api_harness-environments_peek_evidence_source",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          project_id: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          kind: {
+            required: true,
+            schema: {
+              type: "string",
+              enum: ["session", "trace", "call"],
+            },
+          },
+          id: {
+            required: true,
+            schema: {
+              type: "string",
+              minLength: 1,
+              maxLength: 64,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/EvidencePeek",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/files/": {
       post: {
         operationId: "simulate_api_harness-environments_upload_file",
@@ -63326,266 +63509,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    AgentDefinitionListResponse: {
+    AgentDefinitionListPaginatedResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
       type: "object",
       properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
+        count: {
+          title: "Count",
+          type: "integer",
         },
-        agent_name: {
-          title: "Agent name",
-          description: "Name of the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        agent_type: {
-          title: "Agent type",
-          type: "string",
-          enum: ["voice", "text"],
-          readOnly: true,
-        },
-        contact_number: {
-          title: "Contact number",
-          description: "Phone number associated with the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        inbound: {
-          title: "Inbound",
-          description: "Whether the agent handles inbound calls",
-          type: "boolean",
-          readOnly: true,
-        },
-        target_speaks_first: {
-          title: "Target speaks first",
-          description:
-            "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-          type: "boolean",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        description: {
-          title: "Description",
-          description:
-            "Detailed description of the AI agent's purpose and capabilities",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        assistant_id: {
-          title: "Assistant id",
-          description: "External identifier for the assistant",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        provider: {
-          title: "Provider",
-          description: "Provider of the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        language: {
-          title: "Language",
-          description: "Language of the agent",
-          type: "string",
-          enum: [
-            "ar",
-            "bg",
-            "zh",
-            "cs",
-            "da",
-            "nl",
-            "en",
-            "fi",
-            "fr",
-            "de",
-            "el",
-            "hi",
-            "hu",
-            "id",
-            "it",
-            "ja",
-            "ko",
-            "ms",
-            "no",
-            "pl",
-            "pt",
-            "ro",
-            "ru",
-            "sk",
-            "es",
-            "sv",
-            "tr",
-            "uk",
-            "vi",
-          ],
-          readOnly: true,
-          "x-nullable": true,
-        },
-        languages: {
-          type: "array",
-          items: {
-            title: "Languages",
-            description: "Language of the agent",
-            type: "string",
-            enum: [
-              "ar",
-              "bg",
-              "zh",
-              "cs",
-              "da",
-              "nl",
-              "en",
-              "fi",
-              "fr",
-              "de",
-              "el",
-              "hi",
-              "hu",
-              "id",
-              "it",
-              "ja",
-              "ko",
-              "ms",
-              "no",
-              "pl",
-              "pt",
-              "ro",
-              "ru",
-              "sk",
-              "es",
-              "sv",
-              "tr",
-              "uk",
-              "vi",
-            ],
-          },
-          readOnly: true,
-          "x-nullable": true,
-        },
-        websocket_url: {
-          title: "Websocket url",
-          description:
-            "WebSocket URL for real-time communication with the agent",
+        next: {
+          title: "Next",
           type: "string",
           format: "uri",
-          readOnly: true,
           minLength: 1,
           "x-nullable": true,
         },
-        websocket_headers: {
-          title: "Websocket headers",
-          description: "Headers to be sent to the websocket server",
-          type: "object",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        workspace: {
-          title: "Workspace",
+        previous: {
+          title: "Previous",
           type: "string",
-          format: "uuid",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        knowledge_base: {
-          title: "Knowledge base",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        organization: {
-          title: "Organization",
-          description: "Organization this agent definition belongs to",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-        },
-        created_at: {
-          title: "Created at",
-          type: "string",
-          format: "date-time",
-          readOnly: true,
-        },
-        updated_at: {
-          title: "Updated at",
-          type: "string",
-          format: "date-time",
-          readOnly: true,
-        },
-        latest_version: {
-          title: "Latest version",
-          type: "string",
-          readOnly: true,
-        },
-        latest_version_id: {
-          title: "Latest version id",
-          type: "string",
-          readOnly: true,
-        },
-        model_details: {
-          title: "Model details",
-          description: "Details of the model",
-          type: "object",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        model: {
-          title: "Model",
-          description: "Model of the agent",
-          type: "string",
-          readOnly: true,
+          format: "uri",
           minLength: 1,
           "x-nullable": true,
         },
-        agent_kind: {
-          title: "Agent kind",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        source: {
-          title: "Source",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        version_count: {
-          title: "Version count",
+        total_pages: {
+          title: "Total pages",
           type: "integer",
-          readOnly: true,
         },
-        environment_count: {
-          title: "Environment count",
+        current_page: {
+          title: "Current page",
           type: "integer",
-          readOnly: true,
         },
-        tested_by_environment: {
-          title: "Tested by environment",
-          type: "boolean",
-          readOnly: true,
-        },
-        environments: {
+        results: {
           type: "array",
           items: {
-            $ref: "#/definitions/RunEnvironmentRef",
+            $ref: "#/definitions/AgentDefinitionListResponse",
           },
-          readOnly: true,
-        },
-        observe_project: {
-          $ref: "#/definitions/ObserveProjectRef",
         },
       },
     },
@@ -65721,6 +65686,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        remove_names: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
       },
     },
     AgentVersionChangeResponse: {
@@ -65737,6 +65712,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         up_to_date: {
           title: "Up to date",
           type: "boolean",
+          readOnly: true,
+        },
+        missing_required_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        followers_to_rebuild: {
+          title: "Followers to rebuild",
+          type: "integer",
           readOnly: true,
         },
       },
@@ -66346,6 +66334,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         version: {
           $ref: "#/definitions/AgentVersionResponse",
+        },
+      },
+    },
+    AgentVersionValuesResponse: {
+      type: "object",
+      properties: {
+        names: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentValueName",
+          },
+          readOnly: true,
+        },
+        missing_required_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        made_by_environment: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
         },
       },
     },
@@ -78753,7 +78769,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "string",
             format: "uuid",
           },
-          maxItems: 20,
+          maxItems: 6000,
           minItems: 1,
         },
         expected_drafts: {
@@ -78782,6 +78798,209 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    EvidenceImportCaseDetail: {
+      required: [
+        "id",
+        "source_id",
+        "name",
+        "status",
+        "reason",
+        "source_available",
+        "scenario_key",
+        "scenario_name",
+        "new_checks",
+        "changed_since_import",
+        "also_from",
+        "duplicate_of",
+        "trace_ids",
+        "started_at",
+        "ended_at",
+        "transcript",
+        "tool_calls",
+        "tool_inputs",
+        "tool_outputs",
+        "starting_state",
+        "labels",
+        "expected_outcome",
+        "source_ref",
+        "reason_code",
+        "shows",
+        "draft",
+        "notes",
+        "evidence_class",
+        "redaction_counts",
+        "tools",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          description:
+            "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "pending",
+            "queued",
+            "rejected",
+            "merged",
+            "unavailable",
+            "drafted",
+            "blocked",
+            "added",
+            "discarded",
+            "duplicate",
+          ],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        source_available: {
+          title: "Source available",
+          description:
+            "False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored.",
+          type: "boolean",
+        },
+        scenario_key: {
+          title: "Scenario key",
+          description: "The drafted scenario's key, once drafted.",
+          type: "string",
+        },
+        scenario_name: {
+          title: "Scenario name",
+          description:
+            "The drafted scenario's title, once drafted; blank when the builder gave none.",
+          type: "string",
+        },
+        new_checks: {
+          description:
+            "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceNewCheck",
+          },
+        },
+        changed_since_import: {
+          title: "Changed since import",
+          description:
+            "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
+          type: "boolean",
+          "x-nullable": true,
+        },
+        also_from: {
+          title: "Also from",
+          description:
+            "How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.",
+          type: "integer",
+          minimum: 0,
+        },
+        duplicate_of: {
+          $ref: "#/definitions/EvidenceDuplicateOf",
+        },
+        trace_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        started_at: {
+          title: "Started at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        transcript: {
+          $ref: "#/definitions/EvidenceTranscript",
+        },
+        tool_calls: {
+          $ref: "#/definitions/EvidenceToolCalls",
+        },
+        tool_inputs: {
+          $ref: "#/definitions/EvidencePart",
+        },
+        tool_outputs: {
+          $ref: "#/definitions/EvidencePart",
+        },
+        starting_state: {
+          $ref: "#/definitions/EvidencePart",
+        },
+        labels: {
+          $ref: "#/definitions/EvidenceLabels",
+        },
+        expected_outcome: {
+          $ref: "#/definitions/EvidenceExpectedOutcome",
+        },
+        source_ref: {
+          title: "Source ref",
+          type: "string",
+        },
+        reason_code: {
+          title: "Reason code",
+          type: "string",
+          enum: [
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ],
+        },
+        shows: {
+          title: "Shows",
+          type: "string",
+          enum: ["", "failure", "success", "partial"],
+        },
+        draft: {
+          $ref: "#/definitions/EvidenceDraft",
+        },
+        notes: {
+          $ref: "#/definitions/EvidenceDraftNotes",
+        },
+        evidence_class: {
+          title: "Evidence class",
+          description:
+            "observed: the starting state was recorded. synthetic: the starting records are made up and labelled. conversation: no starting state, so checks on records are unmeasured.",
+          type: "string",
+          enum: ["observed", "synthetic", "conversation"],
+        },
+        redaction_counts: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceRedactionCount",
+          },
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceTool",
+          },
+        },
+      },
+    },
     EvidenceImportCreate: {
       required: ["source_kind"],
       type: "object",
@@ -78799,20 +79018,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         ids: {
           description:
-            "Session, call, trace and dataset imports: session ids, the trace ids of calls or traces, or row ids, in the order picked.",
+            "Session, call and trace imports: session ids, or the trace ids of calls or traces, in the order picked. Dataset imports: row ids, or with selected_all_rows the rows left out.",
           type: "array",
           items: {
             type: "string",
             format: "uuid",
           },
-          maxItems: 20,
-          minItems: 1,
+          maxItems: 2000,
+        },
+        selection: {
+          $ref: "#/definitions/EvidenceSelection",
         },
         dataset_id: {
           title: "Dataset id",
           description: "Dataset imports: the dataset.",
           type: "string",
           format: "uuid",
+        },
+        selected_all_rows: {
+          title: "Selected all rows",
+          description: "Dataset imports: every row of the dataset, except ids.",
+          type: "boolean",
+          default: false,
         },
         columns: {
           $ref: "#/definitions/EvidenceDatasetColumns",
@@ -78832,26 +79059,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
           type: "boolean",
         },
+        goal: {
+          title: "Goal",
+          description:
+            "What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal.",
+          type: "string",
+          enum: ["reproduce", "preserve", "variants"],
+          default: "reproduce",
+        },
+        starting_data: {
+          title: "Starting data",
+          description:
+            "For a case whose record holds no starting state: synthetic makes it up and labels it; conversation drafts a conversation-only test; blocked keeps the case blocked, with no builder turn.",
+          type: "string",
+          enum: ["synthetic", "conversation", "blocked"],
+          default: "synthetic",
+        },
+        suite: {
+          title: "Suite",
+          description:
+            "The named suite the added scenarios join; blank for none.",
+          type: "string",
+          default: "",
+          maxLength: 120,
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 40,
+            minLength: 1,
+          },
+          default: [],
+          maxItems: 10,
+        },
       },
     },
     EvidenceImportDraft: {
-      required: ["case_ids"],
       type: "object",
       properties: {
         case_ids: {
           description:
-            "The import's waiting cases the environment's builder drafts.",
+            "The import's waiting cases the environment's builder drafts, 20 at a time.",
           type: "array",
           items: {
             type: "string",
             format: "uuid",
           },
-          maxItems: 20,
-          minItems: 1,
+          default: [],
+          maxItems: 6000,
+        },
+        all_pending: {
+          title: "All pending",
+          description: "Every waiting case of the import, instead of case_ids.",
+          type: "boolean",
+          default: false,
         },
         shows: {
           title: "Shows",
-          description: "What the person says each case records, by case id.",
+          description:
+            "What the person says each case records, by case id; the import's goal says it for the rest.",
           type: "object",
           additionalProperties: {
             type: "string",
@@ -78869,6 +79136,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "source_available",
         "case_count",
         "added_count",
+        "drafted_count",
+        "queued_count",
         "status",
         "created_at",
         "can_discard",
@@ -78909,6 +79178,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           minimum: 0,
         },
+        drafted_count: {
+          title: "Drafted count",
+          description: "Cases drafted and waiting for review.",
+          type: "integer",
+          minimum: 0,
+        },
+        queued_count: {
+          title: "Queued count",
+          description:
+            "Cases waiting for their batch or in the batch drafting now.",
+          type: "integer",
+          minimum: 0,
+        },
         status: {
           title: "Status",
           description:
@@ -78926,6 +79208,273 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "False while the builder drafts its cases. Discarding an import with added cases discards only the cases not added.",
           type: "boolean",
+        },
+      },
+    },
+    EvidenceImportMerge: {
+      required: ["case_ids", "keep"],
+      type: "object",
+      properties: {
+        case_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6000,
+          minItems: 1,
+        },
+        keep: {
+          title: "Keep",
+          description: "The drafted case that stays; the others merge into it.",
+          type: "string",
+          format: "uuid",
+        },
+      },
+    },
+    EvidenceImportReject: {
+      required: ["case_ids", "reason"],
+      type: "object",
+      properties: {
+        case_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6000,
+          minItems: 1,
+        },
+        reason: {
+          title: "Reason",
+          description: "Why the person rejects the drafts; kept on each case.",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    EvidenceImportReview: {
+      required: [
+        "id",
+        "source_kind",
+        "source_name",
+        "project_id",
+        "dataset_id",
+        "created_at",
+        "production",
+        "simulated",
+        "drafting",
+        "goal",
+        "starting_data",
+        "suite",
+        "tags",
+        "progress",
+        "epoch_blocker",
+        "epoch_defaults",
+        "epoch",
+        "cases",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        source_kind: {
+          title: "Source kind",
+          type: "string",
+          enum: ["session", "call", "trace", "transcript", "dataset"],
+        },
+        source_name: {
+          title: "Source name",
+          description:
+            "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        production: {
+          title: "Production",
+          type: "boolean",
+        },
+        simulated: {
+          title: "Simulated",
+          type: "boolean",
+        },
+        drafting: {
+          title: "Drafting",
+          description: "True while a batch drafts or more wait for theirs.",
+          type: "boolean",
+        },
+        goal: {
+          title: "Goal",
+          type: "string",
+          enum: ["reproduce", "preserve", "variants"],
+        },
+        starting_data: {
+          title: "Starting data",
+          type: "string",
+          enum: ["synthetic", "conversation", "blocked"],
+        },
+        suite: {
+          title: "Suite",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        progress: {
+          $ref: "#/definitions/EvidenceProgress",
+        },
+        epoch_blocker: {
+          $ref: "#/definitions/AgentFixFailure",
+        },
+        epoch_defaults: {
+          $ref: "#/definitions/AgentFixIssueDefaults",
+        },
+        epoch: {
+          $ref: "#/definitions/EvidenceEpoch",
+        },
+        cases: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceReviewCase",
+          },
+        },
+      },
+    },
+    EvidenceImportRunEpoch: {
+      required: ["surfaces", "budget_credits", "case_ids"],
+      type: "object",
+      properties: {
+        surfaces: {
+          type: "array",
+          items: {
+            type: "string",
+            enum: ["prompt", "tools", "settings", "code"],
+          },
+          minItems: 1,
+        },
+        locked_paths: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 512,
+            minLength: 1,
+          },
+          default: [],
+        },
+        budget_credits: {
+          title: "Budget credits",
+          type: "integer",
+          maximum: 50000,
+          minimum: 1,
+        },
+        max_minutes: {
+          title: "Max minutes",
+          type: "integer",
+          maximum: 1440,
+          minimum: 1,
+        },
+        allowed_models: {
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 200,
+            minLength: 1,
+          },
+          maxItems: 50,
+        },
+        reply_latency_margin_pct: {
+          title: "Reply latency margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+        cost_margin_pct: {
+          title: "Cost margin pct",
+          type: "integer",
+          maximum: 1000,
+          minimum: 0,
+        },
+        cost_limit_usd: {
+          title: "Cost limit usd",
+          type: "number",
+          "x-nullable": true,
+        },
+        case_ids: {
+          description:
+            "The import's drafted cases to keep; every other case of the import is discarded.",
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6000,
+          minItems: 1,
+        },
+      },
+    },
+    EvidencePeek: {
+      required: [
+        "turns",
+        "turns_more",
+        "tool_calls",
+        "starting_state",
+        "outcome",
+      ],
+      type: "object",
+      properties: {
+        turns: {
+          description: "The first turns.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidencePeekTurn",
+          },
+        },
+        turns_more: {
+          title: "Turns more",
+          type: "integer",
+          minimum: 0,
+        },
+        tool_calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidencePeekToolCall",
+          },
+        },
+        starting_state: {
+          title: "Starting state",
+          type: "string",
+          enum: ["recorded", "not_recorded"],
+        },
+        outcome: {
+          title: "Outcome",
+          type: "string",
+          enum: ["failed", "passed", "unknown"],
         },
       },
     },
@@ -84823,6 +85372,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         facts: {
           $ref: "#/definitions/HarnessNudgeFacts",
+        },
+        missing_values: {
+          description:
+            "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
         trigger_agent_version: {
           $ref: "#/definitions/RunVersionLabel",
@@ -101199,7 +101757,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         failing_calls: {
           title: "Failing calls",
           description:
-            "Calls whose outcome is failed or error, as Debug failures counts them. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
+            "Calls whose outcome is failed or error, excluding hosted harness errors not attributed to the agent. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,
@@ -117220,7 +117778,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["ok", "blocked"],
+          enum: ["ok", "warning", "blocked"],
           readOnly: true,
         },
         message: {
@@ -117393,6 +117951,274 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    AgentDefinitionListResponse: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        agent_name: {
+          title: "Agent name",
+          description: "Name of the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        agent_type: {
+          title: "Agent type",
+          type: "string",
+          enum: ["voice", "text"],
+          readOnly: true,
+        },
+        contact_number: {
+          title: "Contact number",
+          description: "Phone number associated with the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        inbound: {
+          title: "Inbound",
+          description: "Whether the agent handles inbound calls",
+          type: "boolean",
+          readOnly: true,
+        },
+        target_speaks_first: {
+          title: "Target speaks first",
+          description:
+            "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          description:
+            "Detailed description of the AI agent's purpose and capabilities",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        assistant_id: {
+          title: "Assistant id",
+          description: "External identifier for the assistant",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider: {
+          title: "Provider",
+          description: "Provider of the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        language: {
+          title: "Language",
+          description: "Language of the agent",
+          type: "string",
+          enum: [
+            "ar",
+            "bg",
+            "zh",
+            "cs",
+            "da",
+            "nl",
+            "en",
+            "fi",
+            "fr",
+            "de",
+            "el",
+            "hi",
+            "hu",
+            "id",
+            "it",
+            "ja",
+            "ko",
+            "ms",
+            "no",
+            "pl",
+            "pt",
+            "ro",
+            "ru",
+            "sk",
+            "es",
+            "sv",
+            "tr",
+            "uk",
+            "vi",
+          ],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        languages: {
+          type: "array",
+          items: {
+            title: "Languages",
+            description: "Language of the agent",
+            type: "string",
+            enum: [
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ],
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        websocket_url: {
+          title: "Websocket url",
+          description:
+            "WebSocket URL for real-time communication with the agent",
+          type: "string",
+          format: "uri",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        websocket_headers: {
+          title: "Websocket headers",
+          description: "Headers to be sent to the websocket server",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        knowledge_base: {
+          title: "Knowledge base",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        organization: {
+          title: "Organization",
+          description: "Organization this agent definition belongs to",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        latest_version: {
+          title: "Latest version",
+          description: "Get the latest version number for the agent.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        latest_version_id: {
+          title: "Latest version id",
+          description: "Get the latest version id for the agent.",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        model_details: {
+          title: "Model details",
+          description: "Details of the model",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        model: {
+          title: "Model",
+          description: "Model of the agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_kind: {
+          title: "Agent kind",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version_count: {
+          title: "Version count",
+          type: "integer",
+          readOnly: true,
+        },
+        environment_count: {
+          title: "Environment count",
+          type: "integer",
+          readOnly: true,
+        },
+        tested_by_environment: {
+          title: "Tested by environment",
+          type: "boolean",
+          readOnly: true,
+        },
+        environments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunEnvironmentRef",
+          },
+          readOnly: true,
+        },
+        observe_project: {
+          $ref: "#/definitions/ObserveProjectRef",
         },
       },
     },
@@ -119172,13 +119998,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         outcome_failed: {
           title: "Outcome failed",
-          description: "Failed plus errored receipts.",
+          description:
+            "Failed verdicts, including errors attributed to the agent.",
           type: "integer",
           "x-nullable": true,
         },
         outcome_errored: {
           title: "Outcome errored",
-          description: "Errored receipts, also counted in outcome_failed.",
+          description:
+            "Non-agent errors, excluded from failed verdicts and scoring.",
           type: "integer",
           "x-nullable": true,
         },
@@ -119210,7 +120038,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pass_rate: {
           title: "Pass rate",
           description:
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           type: "integer",
           maximum: 100,
           minimum: 0,
@@ -119218,7 +120046,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scored: {
           title: "Scored",
-          description: "The pass rate's base; null for a run without receipts.",
+          description:
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
           type: "integer",
           "x-nullable": true,
         },
@@ -119687,6 +120516,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         process: {
           title: "Process",
           type: "string",
+        },
+      },
+    },
+    AgentValueName: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
+          readOnly: true,
+        },
+        made_by_environment: {
+          title: "Made by environment",
+          type: "boolean",
+          readOnly: true,
+        },
+        provider_key: {
+          title: "Provider key",
+          type: "boolean",
+          readOnly: true,
         },
       },
     },
@@ -127258,6 +128113,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: [
             "pending",
+            "queued",
+            "rejected",
+            "merged",
             "unavailable",
             "drafted",
             "blocked",
@@ -127397,20 +128255,300 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    EvidenceDatasetColumns: {
-      description: "Dataset imports: the columns to read.",
-      required: ["conversation"],
+    EvidenceDraft: {
+      required: [
+        "name",
+        "instruction",
+        "tests",
+        "use_case",
+        "fixture",
+        "sub_goals",
+        "actors",
+        "door_problem",
+      ],
       type: "object",
       properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        instruction: {
+          title: "Instruction",
+          type: "string",
+        },
+        tests: {
+          title: "Tests",
+          type: "string",
+        },
+        use_case: {
+          title: "Use case",
+          type: "string",
+        },
+        fixture: {
+          title: "Fixture",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        sub_goals: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftCheck",
+          },
+        },
+        actors: {
+          description: "The scenario's actors, as a run reads them.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActor",
+          },
+        },
+        door_problem: {
+          title: "Door problem",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+      "x-nullable": true,
+    },
+    EvidenceDraftNotes: {
+      required: ["happened", "assumptions"],
+      type: "object",
+      properties: {
+        happened: {
+          title: "Happened",
+          type: "string",
+        },
+        assumptions: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+      },
+      "x-nullable": true,
+    },
+    EvidenceDuplicateOf: {
+      description:
+        "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
+      required: ["import_id", "case_id", "scenario_name"],
+      type: "object",
+      properties: {
+        import_id: {
+          title: "Import id",
+          description: "The import holding the case.",
+          type: "string",
+          format: "uuid",
+        },
+        case_id: {
+          title: "Case id",
+          type: "string",
+          format: "uuid",
+        },
+        scenario_name: {
+          title: "Scenario name",
+          description: "Its drafted scenario's title; blank until drafted.",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
+    },
+    EvidenceExpectedOutcome: {
+      description:
+        "What a dataset row's expected outcome column says should happen.",
+      required: ["status", "reason", "text"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+      },
+    },
+    EvidenceLabels: {
+      required: ["status", "reason", "labels"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        labels: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceLabel",
+          },
+        },
+      },
+    },
+    EvidenceNewCheck: {
+      description:
+        "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+      required: ["name", "what"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+      },
+    },
+    EvidencePart: {
+      description: "Whether the tool calls recorded their inputs.",
+      required: ["status", "reason"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+      },
+    },
+    EvidenceRedactionCount: {
+      required: ["entity", "count", "replacement"],
+      type: "object",
+      properties: {
+        entity: {
+          title: "Entity",
+          type: "string",
+          enum: [
+            "names",
+            "phone_numbers",
+            "emails",
+            "addresses",
+            "account_numbers",
+            "other",
+          ],
+        },
+        count: {
+          title: "Count",
+          type: "integer",
+          minimum: 0,
+        },
+        replacement: {
+          title: "Replacement",
+          description: "One replacement, never the value it replaced.",
+          type: "string",
+        },
+      },
+    },
+    EvidenceTool: {
+      required: ["name", "in_world"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        in_world: {
+          title: "In world",
+          description:
+            "False for a tool only production has: the world has none.",
+          type: "boolean",
+        },
+      },
+    },
+    EvidenceToolCalls: {
+      required: ["status", "reason", "calls"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceToolCall",
+          },
+        },
+      },
+    },
+    EvidenceTranscript: {
+      required: ["status", "reason", "turns"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["present", "partial", "truncated", "missing", "unreadable"],
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        turns: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceTurn",
+          },
+        },
+      },
+    },
+    EvidenceDatasetColumns: {
+      description: "Dataset imports: the columns to read.",
+      type: "object",
+      properties: {
+        roles: {
+          title: "Roles",
+          description:
+            "Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            enum: [
+              "request",
+              "account",
+              "persona",
+              "expected",
+              "record",
+              "ignore",
+            ],
+          },
+        },
         conversation: {
           title: "Conversation",
           description:
-            'The conversation: chat messages as JSON, or lines that start "User:" or "Agent:".',
+            'Older shape: the conversation column (chat messages as JSON, lines that start "User:" or "Agent:", or plain text).',
           type: "string",
           format: "uuid",
         },
         labels: {
-          description: "Columns read as the row's labels.",
+          description: "Older shape: columns read as the row's labels.",
           type: "array",
           items: {
             type: "string",
@@ -127421,10 +128559,142 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         expected: {
           title: "Expected",
-          description: "The column that says what should happen.",
+          description: "Older shape: the column that says what should happen.",
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+      },
+    },
+    EvidenceSelection: {
+      description:
+        "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
+      required: ["mode", "source_type", "project_id"],
+      type: "object",
+      properties: {
+        mode: {
+          title: "Mode",
+          type: "string",
+          enum: ["filter"],
+        },
+        source_type: {
+          title: "Source type",
+          type: "string",
+          enum: [
+            "call_execution",
+            "observation_span",
+            "trace",
+            "trace_session",
+          ],
+        },
+        project_id: {
+          title: "Project id",
+          type: "string",
+          format: "uuid",
+        },
+        filter: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              column_id: {
+                type: "string",
+                description:
+                  "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              },
+              property_id: {
+                type: "string",
+                description:
+                  "Optional stable namespaced Property Registry identity.",
+              },
+              display_name: {
+                type: "string",
+                description: "Optional UI label for chips and saved views.",
+              },
+              source: {
+                type: "string",
+                description:
+                  "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              },
+              output_type: {
+                type: "string",
+                description:
+                  "Optional metric output type metadata used by eval and annotation filters.",
+              },
+              group: {
+                type: "integer",
+                minimum: 0,
+                maximum: 2147483647,
+                description:
+                  "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              },
+              filter_config: {
+                type: "object",
+                properties: {
+                  filter_type: {
+                    type: "string",
+                    description:
+                      "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                  },
+                  filter_op: {
+                    type: "string",
+                    description:
+                      "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                  },
+                  filter_value: {
+                    description:
+                      "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                  },
+                  col_type: {
+                    type: "string",
+                    description:
+                      "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                  },
+                  attribute_value_types: {
+                    type: "array",
+                    items: {
+                      type: "string",
+                      enum: ["string", "number", "boolean"],
+                      "x-nullable": true,
+                    },
+                    description:
+                      "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                  },
+                },
+                required: ["filter_type", "filter_op"],
+                additionalProperties: false,
+              },
+            },
+            required: ["column_id", "filter_config"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+        exclude_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
+        },
+        cursor: {
+          title: "Cursor",
+          description:
+            "Opaque continuation returned by a previous filter-mode add. Reuse the same selection fields and queue when continuing.",
+          type: "string",
+          maxLength: 4096,
+          minLength: 1,
+        },
+        remove_simulation_calls: {
+          title: "Remove simulation calls",
+          type: "boolean",
+          default: false,
+        },
+        is_voice_call: {
+          title: "Is voice call",
+          type: "boolean",
+          default: false,
         },
       },
     },
@@ -127453,6 +128723,303 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           maxLength: 500000,
           minLength: 1,
+        },
+      },
+    },
+    EvidenceEpoch: {
+      required: [
+        "state",
+        "job_id",
+        "baseline_run_id",
+        "baseline_run_test_id",
+        "fix_run_id",
+        "ending",
+      ],
+      type: "object",
+      properties: {
+        state: {
+          title: "State",
+          type: "string",
+          enum: ["measuring", "launched", "ended"],
+        },
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        baseline_run_id: {
+          title: "Baseline run id",
+          description:
+            "The baseline run's page id (its test execution); null until the run has one.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        baseline_run_test_id: {
+          title: "Baseline run test id",
+          description: "The baseline run's test, for its page's path.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        fix_run_id: {
+          title: "Fix run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        ending: {
+          $ref: "#/definitions/AgentFixFailure",
+        },
+      },
+      "x-nullable": true,
+    },
+    EvidenceProgress: {
+      required: [
+        "total",
+        "pending",
+        "queued",
+        "drafting",
+        "drafted",
+        "blocked",
+        "rejected",
+        "merged",
+        "added",
+        "batch_size",
+        "batches_done",
+        "batches_total",
+        "stopped",
+        "stopped_reason",
+        "stopped_message",
+      ],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+          minimum: 0,
+        },
+        pending: {
+          title: "Pending",
+          type: "integer",
+          minimum: 0,
+        },
+        queued: {
+          title: "Queued",
+          description: "Waiting for their batch.",
+          type: "integer",
+          minimum: 0,
+        },
+        drafting: {
+          title: "Drafting",
+          description: "In the batch the builder drafts now.",
+          type: "integer",
+          minimum: 0,
+        },
+        drafted: {
+          title: "Drafted",
+          type: "integer",
+          minimum: 0,
+        },
+        blocked: {
+          title: "Blocked",
+          type: "integer",
+          minimum: 0,
+        },
+        rejected: {
+          title: "Rejected",
+          type: "integer",
+          minimum: 0,
+        },
+        merged: {
+          title: "Merged",
+          type: "integer",
+          minimum: 0,
+        },
+        added: {
+          title: "Added",
+          type: "integer",
+          minimum: 0,
+        },
+        batch_size: {
+          title: "Batch size",
+          type: "integer",
+          minimum: 1,
+        },
+        batches_done: {
+          title: "Batches done",
+          description: "Batches settled since drafting last started.",
+          type: "integer",
+          minimum: 0,
+        },
+        batches_total: {
+          title: "Batches total",
+          description:
+            "batches_done plus the batches the queued and drafting cases still need.",
+          type: "integer",
+          minimum: 0,
+        },
+        stopped: {
+          title: "Stopped",
+          description: "Stop was asked: no further batch starts.",
+          type: "boolean",
+        },
+        stopped_reason: {
+          title: "Stopped reason",
+          description:
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          type: "string",
+          enum: ["user", "usage_limit"],
+          "x-nullable": true,
+        },
+        stopped_message: {
+          title: "Stopped message",
+          description:
+            "What the drafting view says about the stop, in plain words; blank while not stopped.",
+          type: "string",
+        },
+      },
+    },
+    EvidenceReviewCase: {
+      required: [
+        "id",
+        "source_id",
+        "source_ref",
+        "name",
+        "status",
+        "reason_code",
+        "reason",
+        "scenario_name",
+        "shows",
+        "variant",
+        "variant_of",
+        "merged_into",
+        "sources",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        source_ref: {
+          title: "Source ref",
+          description:
+            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          description:
+            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: [
+            "pending",
+            "queued",
+            "rejected",
+            "merged",
+            "unavailable",
+            "drafted",
+            "blocked",
+            "added",
+            "discarded",
+            "duplicate",
+          ],
+        },
+        reason_code: {
+          title: "Reason code",
+          description:
+            "Why a case is blocked, as a code; the builder's own text is never sent.",
+          type: "string",
+          enum: [
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ],
+        },
+        reason: {
+          title: "Reason",
+          description: "A rejected case's reason, as the person gave it.",
+          type: "string",
+        },
+        scenario_name: {
+          title: "Scenario name",
+          type: "string",
+        },
+        shows: {
+          title: "Shows",
+          type: "string",
+          enum: ["", "failure", "success", "partial"],
+        },
+        variant: {
+          title: "Variant",
+          description: "0 for the source; 1 and 2 for generated variants.",
+          type: "integer",
+          minimum: 0,
+        },
+        variant_of: {
+          title: "Variant of",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        merged_into: {
+          title: "Merged into",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        sources: {
+          description: "Its own source, then the sources merged into it.",
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceSourceRef",
+          },
+        },
+      },
+    },
+    EvidencePeekToolCall: {
+      required: ["name", "failed"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+      },
+    },
+    EvidencePeekTurn: {
+      description: "The first turns.",
+      required: ["role", "text"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "agent"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
         },
       },
     },
@@ -133658,6 +135225,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "phone",
             "auto",
             "hosted_agent",
+            "mcp_client",
           ],
         },
         mode: {
@@ -135877,6 +137445,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "max_turns",
         "status",
         "call_execution_id",
+        "suite",
+        "tags",
       ],
       type: "object",
       properties: {
@@ -135989,6 +137559,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
           "x-nullable": true,
+        },
+        suite: {
+          title: "Suite",
+          description:
+            "The named suite a person put it in when adding it; blank for none.",
+          type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
         group: {
           title: "Group",
@@ -145028,13 +146611,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         outcome_failed: {
           title: "Outcome failed",
-          description: "Failed plus errored receipts.",
+          description:
+            "Failed verdicts, including errors attributed to the agent.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,
         },
         outcome_errored: {
           title: "Outcome errored",
+          description:
+            "Non-agent errors, excluded from failed verdicts and scoring.",
           type: "integer",
           readOnly: true,
           "x-nullable": true,
@@ -145068,7 +146654,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         pass_rate: {
           title: "Pass rate",
           description:
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none.",
+            "Passed as a whole percent of scored calls; null if none are scored.",
           type: "integer",
           readOnly: true,
           maximum: 100,
@@ -145077,7 +146663,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         scored: {
           title: "Scored",
-          description: "The pass rate's base.",
+          description:
+            "Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
           type: "integer",
           readOnly: true,
         },
@@ -161658,6 +163245,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "derived_datasets",
         "created_at",
         "dataset_type",
+        "source",
+        "updated_at",
       ],
       type: "object",
       properties: {
@@ -161696,6 +163285,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Dataset type",
           type: "string",
           minLength: 1,
+        },
+        source: {
+          title: "Source",
+          description:
+            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
+          type: "string",
+          minLength: 1,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -163834,148 +165435,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       additionalProperties: true,
     },
-    EvidenceDuplicateOf: {
-      description:
-        "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
-      required: ["import_id", "case_id", "scenario_name"],
-      type: "object",
-      properties: {
-        import_id: {
-          title: "Import id",
-          description: "The import holding the case.",
-          type: "string",
-          format: "uuid",
-        },
-        case_id: {
-          title: "Case id",
-          type: "string",
-          format: "uuid",
-        },
-        scenario_name: {
-          title: "Scenario name",
-          description: "Its drafted scenario's title; blank until drafted.",
-          type: "string",
-        },
-      },
-      "x-nullable": true,
-    },
-    EvidenceExpectedOutcome: {
-      description:
-        "What a dataset row's expected outcome column says should happen.",
-      required: ["status", "reason", "text"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        text: {
-          title: "Text",
-          type: "string",
-        },
-      },
-    },
-    EvidenceLabels: {
-      required: ["status", "reason", "labels"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        labels: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceLabel",
-          },
-        },
-      },
-    },
-    EvidenceNewCheck: {
-      description:
-        "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
-      required: ["name", "what"],
-      type: "object",
-      properties: {
-        name: {
-          title: "Name",
-          type: "string",
-          minLength: 1,
-        },
-        what: {
-          title: "What",
-          type: "string",
-        },
-      },
-    },
-    EvidencePart: {
-      description: "Whether the tool calls recorded their inputs.",
-      required: ["status", "reason"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-      },
-    },
-    EvidenceToolCalls: {
-      required: ["status", "reason", "calls"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        calls: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceToolCall",
-          },
-        },
-      },
-    },
-    EvidenceTranscript: {
-      required: ["status", "reason", "turns"],
-      type: "object",
-      properties: {
-        status: {
-          title: "Status",
-          type: "string",
-          enum: ["present", "partial", "truncated", "missing", "unreadable"],
-        },
-        reason: {
-          title: "Reason",
-          type: "string",
-        },
-        turns: {
-          type: "array",
-          items: {
-            $ref: "#/definitions/EvidenceTurn",
-          },
-        },
-      },
-    },
     EvidenceRedactionFinding: {
       required: [
         "case_id",
@@ -164051,6 +165510,207 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Revision",
           type: "integer",
           minimum: 0,
+        },
+      },
+    },
+    EvidenceDraftActor: {
+      description: "The scenario's actors, as a run reads them.",
+      required: ["id"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        instruction: {
+          title: "Instruction",
+          type: "string",
+        },
+        knowledge: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: true,
+          },
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+        actions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EvidenceDraftActorAction",
+          },
+        },
+      },
+    },
+    EvidenceDraftCheck: {
+      required: ["name", "what", "critical", "new"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        what: {
+          title: "What",
+          type: "string",
+        },
+        critical: {
+          title: "Critical",
+          type: "boolean",
+        },
+        new: {
+          title: "New",
+          description:
+            "Added to the environment's checks when the draft is added.",
+          type: "boolean",
+        },
+      },
+    },
+    EvidenceLabel: {
+      required: ["name", "kind", "value", "notes", "target"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        value: {
+          title: "Value",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        notes: {
+          title: "Notes",
+          type: "string",
+        },
+        target: {
+          title: "Target",
+          description: "row: a dataset row's label column.",
+          type: "string",
+          enum: ["session", "trace", "span", "row"],
+        },
+      },
+    },
+    EvidenceToolCall: {
+      required: [
+        "span_id",
+        "trace_id",
+        "name",
+        "at",
+        "failed",
+        "error",
+        "input",
+        "output",
+        "input_truncated",
+        "output_truncated",
+      ],
+      type: "object",
+      properties: {
+        span_id: {
+          title: "Span id",
+          type: "string",
+          minLength: 1,
+        },
+        trace_id: {
+          title: "Trace id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+        },
+        failed: {
+          title: "Failed",
+          type: "boolean",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        input: {
+          title: "Input",
+          type: "string",
+        },
+        output: {
+          title: "Output",
+          type: "string",
+        },
+        input_truncated: {
+          title: "Input truncated",
+          type: "boolean",
+        },
+        output_truncated: {
+          title: "Output truncated",
+          type: "boolean",
+        },
+      },
+    },
+    EvidenceTurn: {
+      required: ["role", "text", "truncated", "trace_id", "at"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          enum: ["user", "agent"],
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        truncated: {
+          title: "Truncated",
+          type: "boolean",
+        },
+        trace_id: {
+          title: "Trace id",
+          description: "Blank for a turn no trace recorded.",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    EvidenceSourceRef: {
+      description: "Its own source, then the sources merged into it.",
+      required: ["case_id", "source_id", "source_ref"],
+      type: "object",
+      properties: {
+        case_id: {
+          title: "Case id",
+          type: "string",
+          format: "uuid",
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        source_ref: {
+          title: "Source ref",
+          type: "string",
         },
       },
     },
@@ -183463,128 +185123,78 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    EvidenceLabel: {
-      required: ["name", "kind", "value", "notes", "target"],
+    EvidenceDraftActorAction: {
+      required: ["action"],
       type: "object",
       properties: {
-        name: {
-          title: "Name",
+        action: {
+          title: "Action",
           type: "string",
           minLength: 1,
         },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+        },
+        trigger: {
+          $ref: "#/definitions/HarnessEnvironmentCallActorTrigger",
+        },
+      },
+    },
+    HarnessEnvironmentCallActorTrigger: {
+      type: "object",
+      properties: {
         kind: {
           title: "Kind",
           type: "string",
-          minLength: 1,
+          enum: [
+            "always",
+            "after_seconds",
+            "on_tool",
+            "contacted",
+            "probability",
+            "mid_journey",
+            "on_keyword",
+            "conditional",
+          ],
         },
-        value: {
-          title: "Value",
+        seconds: {
+          title: "Seconds",
+          type: "number",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+        },
+        tool: {
+          title: "Tool",
+          type: "string",
+        },
+        on_call: {
+          title: "On call",
+          type: "integer",
+        },
+        words: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        p: {
+          title: "P",
+          type: "number",
+        },
+        collection: {
+          title: "Collection",
+          type: "string",
+        },
+        where: {
+          title: "Where",
           type: "object",
-          "x-nullable": true,
-          "x-json-value": true,
-          description: "Any valid JSON value.",
-        },
-        notes: {
-          title: "Notes",
-          type: "string",
-        },
-        target: {
-          title: "Target",
-          description: "row: a dataset row's label column.",
-          type: "string",
-          enum: ["session", "trace", "span", "row"],
         },
       },
-    },
-    EvidenceToolCall: {
-      required: [
-        "span_id",
-        "trace_id",
-        "name",
-        "at",
-        "failed",
-        "error",
-        "input",
-        "output",
-        "input_truncated",
-        "output_truncated",
-      ],
-      type: "object",
-      properties: {
-        span_id: {
-          title: "Span id",
-          type: "string",
-          minLength: 1,
-        },
-        trace_id: {
-          title: "Trace id",
-          type: "string",
-          minLength: 1,
-        },
-        name: {
-          title: "Name",
-          type: "string",
-        },
-        at: {
-          title: "At",
-          type: "string",
-          format: "date-time",
-        },
-        failed: {
-          title: "Failed",
-          type: "boolean",
-        },
-        error: {
-          title: "Error",
-          type: "string",
-        },
-        input: {
-          title: "Input",
-          type: "string",
-        },
-        output: {
-          title: "Output",
-          type: "string",
-        },
-        input_truncated: {
-          title: "Input truncated",
-          type: "boolean",
-        },
-        output_truncated: {
-          title: "Output truncated",
-          type: "boolean",
-        },
-      },
-    },
-    EvidenceTurn: {
-      required: ["role", "text", "truncated", "trace_id", "at"],
-      type: "object",
-      properties: {
-        role: {
-          title: "Role",
-          type: "string",
-          enum: ["user", "agent"],
-        },
-        text: {
-          title: "Text",
-          type: "string",
-        },
-        truncated: {
-          title: "Truncated",
-          type: "boolean",
-        },
-        trace_id: {
-          title: "Trace id",
-          description: "Blank for a turn no trace recorded.",
-          type: "string",
-        },
-        at: {
-          title: "At",
-          type: "string",
-          format: "date-time",
-          "x-nullable": true,
-        },
-      },
+      "x-nullable": true,
     },
     ExperimentComparisonMetrics: {
       required: ["raw", "normalized"],
@@ -184298,61 +185908,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
-    },
-    HarnessEnvironmentCallActorTrigger: {
-      type: "object",
-      properties: {
-        kind: {
-          title: "Kind",
-          type: "string",
-          enum: [
-            "always",
-            "after_seconds",
-            "on_tool",
-            "contacted",
-            "probability",
-            "mid_journey",
-            "on_keyword",
-            "conditional",
-          ],
-        },
-        seconds: {
-          title: "Seconds",
-          type: "number",
-        },
-        turn: {
-          title: "Turn",
-          type: "integer",
-        },
-        tool: {
-          title: "Tool",
-          type: "string",
-        },
-        on_call: {
-          title: "On call",
-          type: "integer",
-        },
-        words: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
-        p: {
-          title: "P",
-          type: "number",
-        },
-        collection: {
-          title: "Collection",
-          type: "string",
-        },
-        where: {
-          title: "Where",
-          type: "object",
-        },
-      },
-      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],

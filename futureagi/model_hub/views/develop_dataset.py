@@ -1993,6 +1993,8 @@ class GetDatasetsView(APIView):
                         "derived_datasets": dataset.derived_datasets_count,
                         "created_at": dataset.created_at.strftime("%Y-%m-%d %H:%M"),
                         "dataset_type": dataset.model_type,
+                        "source": dataset.source,
+                        "updated_at": dataset.updated_at,
                     }
                 )
 
@@ -16237,7 +16239,7 @@ class CreateKnowledgeBaseView(APIView):
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user,
-                    knowledge_base=kb.id,
+                    knowledge_base=kb,
                     file_ids=created_files["files"],
                 )
                 track_mixpanel_event(MixpanelEvents.SDK_KB_CREATE.value, properties)
