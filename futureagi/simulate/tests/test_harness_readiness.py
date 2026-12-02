@@ -24,6 +24,7 @@ from simulate.services.agent_setup import store_agent
 from simulate.services.harness_readiness import catalogue as catalogue_module
 from simulate.services.harness_readiness import evidence as evidence_module
 from simulate.services.harness_readiness import report as report_module
+from simulate.services.harness_readiness import rules as rules_module
 from simulate.services.harness_readiness import selection as selection_module
 from simulate.services.harness_tool_reach import production_only_reason
 from simulate.services.harness_versioning import archives, assembly
@@ -1478,6 +1479,9 @@ class TestReviewFollowUps:
         shown = {"code": code}
         if state == "failed":
             shown["reason"] = "the agent did not pass this environment's checks"
+            shown["fix"] = rules_module.pair_failed_fix(
+                _pairing(environment), recheckable=True
+            )
         assert report["validation"]["error"] == shown
         assert report["answer"]["kind"] == answer
 

@@ -133,6 +133,17 @@ class TestTrialPassed:
         # Graded failed beside an open check, with every other check held: it failed beyond its checks.
         assert run_compare.trial_passed(held, "failed") is False
 
+    def test_a_worker_check_never_decides_the_trial(self):
+        worker_failed = {"name": "w", "held": False, "subject": "worker:refunds"}
+        worker_held = {"name": "w", "held": True, "subject": "worker:refunds"}
+        task_held = {"name": "a", "held": True}
+
+        # Only worker checks: the task was never measured, as on the run page.
+        assert run_compare.trial_passed([worker_failed], "passed") is None
+        assert run_compare.trial_passed([worker_held], "passed") is None
+        # A task check decides the trial whatever the worker did.
+        assert run_compare.trial_passed([task_held, worker_failed], "passed") is True
+
     @pytest.mark.parametrize("status", ["passed", "failed"])
     def test_a_failed_check_fails_the_trial_beside_an_undecided_one(self, status):
         held = [{"name": "a", "held": False}, {"name": "b", "held": None}]
