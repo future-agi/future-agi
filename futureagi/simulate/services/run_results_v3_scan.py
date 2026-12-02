@@ -691,7 +691,7 @@ _SCORING_SQL = ", ".join(
     ("ce.created_at", "ce.completed_at", "ce.ended_at", "ce.overall_score")
     + scoring_sql("ce")
 )
-_SCORING_COLUMNS = 7
+_SCORING_COLUMNS = 4 + len(scoring_sql("ce"))
 _NO_SCORING_SQL = ", ".join(["NULL"] * _SCORING_COLUMNS)
 _CALLS_TABLE = CallExecution._meta.db_table
 
