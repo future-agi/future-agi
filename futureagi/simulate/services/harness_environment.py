@@ -295,10 +295,11 @@ def _sources_reading() -> QuerySet[HarnessSourceReview]:
     )
 
 
-def _reads_sources(job: HostedHarnessJob) -> bool:
+def _reads_sources(job: HostedHarnessJob, reading: bool | None = None) -> bool:
     if job.state != HostedHarnessJob.State.RECEIVED:
         return False
-    reading = getattr(job, "sources_reading", None)
+    if reading is None:
+        reading = getattr(job, "sources_reading", None)
     if reading is None:
         reading = HarnessSourceReview.objects.filter(
             owner_id=job.pk,
@@ -417,6 +418,7 @@ def environment_row(
     *,
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
+    sources_reading: bool | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
@@ -436,7 +438,7 @@ def environment_row(
         "domain": _domain(job),
         "source_kind": _source_kind(job),
         "agent_type": agent_type(job, contract),
-        "status": status_for(job),
+        "status": status_for(job, sources_reading=sources_reading),
         "stage": job.current_stage,
         "scenario_count": scenario_count(job, registered_scenarios),
         "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
@@ -472,6 +474,23 @@ def environment_rows(
     run_counts = environment_run_counts(
         [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
     )
+    reading_ids = [
+        job.id
+        for job in jobs
+        if not hasattr(job, "sources_reading")
+        and job.state == HostedHarnessJob.State.RECEIVED
+    ]
+    reading = (
+        set(
+            HarnessSourceReview.objects.filter(
+                owner_id__in=reading_ids,
+                owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+                state=HarnessSourceReview.State.READING,
+            ).values_list("owner_id", flat=True)
+        )
+        if reading_ids
+        else set()
+    )
     return [
         {
             **environment_row(
@@ -482,6 +501,7 @@ def environment_rows(
                 runs_count=getattr(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
+                sources_reading=getattr(job, "sources_reading", job.id in reading),
             ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
@@ -669,7 +689,7 @@ def environment_name(job: HostedHarnessJob) -> str:
     return f"simulation-{str(job.id)[:8]}"
 
 
-def status_for(job: HostedHarnessJob) -> str:
+def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) -> str:
     """Collapse the lifecycle into the four states the list draws.
 
     Everything before the calls start is "building", because from the outside
@@ -705,7 +725,9 @@ def status_for(job: HostedHarnessJob) -> str:
         stored_review,
     )
 
-    if (stored_review(job) or {}).get("status") == READING or _reads_sources(job):
+    if (stored_review(job) or {}).get("status") == READING or _reads_sources(
+        job, sources_reading
+    ):
         return STATUS_READING
     if job.current_stage == AWAITING_STAGE:
         return STATUS_AWAITING_APPROVAL
