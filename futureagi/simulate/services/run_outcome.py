@@ -229,7 +229,7 @@ def receipt_outcome_counts(
     for job in HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
         "id", "current_attempt_number", "payload"
     ):
-        current |= current_receipt_filter(job)
+        current |= Q(job_id=job.pk) & current_receipt_filter(job)
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )

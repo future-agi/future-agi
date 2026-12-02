@@ -2176,7 +2176,7 @@ def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
     """Exclude calls represented only by historical receipts; unlinked calls still grade."""
     current = Q(pk__in=[])
     for run in runs:
-        current |= current_receipt_filter(run)
+        current |= Q(job_id=run.pk) & current_receipt_filter(run)
     receipts = HostedHarnessReceipt.no_workspace_objects.filter(
         job_id__in=[run.pk for run in runs]
     )
