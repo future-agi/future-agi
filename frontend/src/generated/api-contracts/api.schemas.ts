@@ -25023,6 +25023,7 @@ export type AgentBuildPreflightCheckApiStatus =
 
 export const AgentBuildPreflightCheckApiStatus = {
   ok: "ok",
+  warning: "warning",
   blocked: "blocked",
 } as const;
 
@@ -25310,6 +25311,8 @@ export interface AgentVersionChangeRequestApi {
   prompt?: string;
   settings?: HarnessAgentConfigChangeApi;
   secret_values?: AgentVersionChangeRequestApiSecretValues;
+  /** @maxItems 200 */
+  remove_names?: string[];
 }
 
 /**
@@ -25378,6 +25381,8 @@ export interface AgentVersionChangeResponseApi {
   version?: AgentVersionResponseApi;
   readonly created?: boolean;
   readonly up_to_date?: boolean;
+  readonly missing_required_names?: readonly string[];
+  readonly followers_to_rebuild?: number;
 }
 
 export type AgentVersionCreateRequestApiAgentType =
@@ -26162,6 +26167,20 @@ export interface AgentVersionRestoreResponseApi {
   readonly message?: string;
   readonly agent?: AgentVersionRestoreResponseApiAgent;
   version?: AgentVersionResponseApi;
+}
+
+export interface AgentValueNameApi {
+  /** @minLength 1 */
+  readonly name?: string;
+  readonly required?: boolean;
+  readonly made_by_environment?: boolean;
+  readonly provider_key?: boolean;
+}
+
+export interface AgentVersionValuesResponseApi {
+  readonly names?: readonly AgentValueNameApi[];
+  readonly missing_required_names?: readonly string[];
+  readonly made_by_environment?: readonly string[];
 }
 
 export type AgentConnectRequestApiKind =
@@ -28696,6 +28715,7 @@ export const HarnessAgentApiConnector = {
   phone: "phone",
   auto: "auto",
   hosted_agent: "hosted_agent",
+  mcp_client: "mcp_client",
 } as const;
 
 export type HarnessAgentApiMode =
@@ -34594,6 +34614,8 @@ export interface HarnessNudgeApi {
   target: HarnessNudgeApiTarget;
   state: HarnessNudgeApiState;
   facts: HarnessNudgeFactsApi;
+  /** Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered. */
+  missing_values?: string[];
   trigger_agent_version: RunVersionLabelApi | null;
   base_agent_version: RunVersionLabelApi | null;
   base_environment_version: RunVersionLabelApi | null;
@@ -46843,6 +46865,16 @@ export type EvalTaskApiEvalsDetails = { [key: string]: unknown };
 
 export type EvalTaskApiFailedSpans = { [key: string]: unknown };
 
+/**
+ * Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.
+ */
+export type SamplingPolicyApiAttributeSemantics =
+  (typeof SamplingPolicyApiAttributeSemantics)[keyof typeof SamplingPolicyApiAttributeSemantics];
+
+export const SamplingPolicyApiAttributeSemantics = {
+  "overflow-v1": "overflow-v1",
+} as const;
+
 export type SamplingPolicyApiSamplingUnit =
   (typeof SamplingPolicyApiSamplingUnit)[keyof typeof SamplingPolicyApiSamplingUnit];
 
@@ -46993,6 +47025,8 @@ export const SamplingPolicyApiCoordination = {
 export type SamplingPolicyApiCellQuotas = { [key: string]: number };
 
 export interface SamplingPolicyApi {
+  /** Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release. */
+  attribute_semantics?: SamplingPolicyApiAttributeSemantics;
   /**
    * @minimum 1
    * @maximum 1
@@ -47136,6 +47170,16 @@ export interface EvalTaskDetailsEvalApi {
   outputType: string | null;
 }
 
+/**
+ * Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.
+ */
+export type EvalTaskDetailsSamplingPolicyApiAttributeSemantics =
+  (typeof EvalTaskDetailsSamplingPolicyApiAttributeSemantics)[keyof typeof EvalTaskDetailsSamplingPolicyApiAttributeSemantics];
+
+export const EvalTaskDetailsSamplingPolicyApiAttributeSemantics = {
+  "overflow-v1": "overflow-v1",
+} as const;
+
 export type EvalTaskDetailsSamplingPolicyApiSamplingUnit =
   (typeof EvalTaskDetailsSamplingPolicyApiSamplingUnit)[keyof typeof EvalTaskDetailsSamplingPolicyApiSamplingUnit];
 
@@ -47182,6 +47226,8 @@ export type EvalTaskDetailsSamplingPolicyApiCellQuotas = {
 };
 
 export interface EvalTaskDetailsSamplingPolicyApi {
+  /** Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release. */
+  attribute_semantics?: EvalTaskDetailsSamplingPolicyApiAttributeSemantics;
   /**
    * @minimum 1
    * @maximum 1
@@ -47698,7 +47744,7 @@ export interface SamplingAuditSummaryApi {
 }
 
 export interface SamplingBalanceCategoryApi {
-  /** The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty. */
+  /** The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true). */
   value: string;
   present: boolean;
   population_size: number;
@@ -47887,6 +47933,8 @@ export type SamplingPreviewRequestApiFilters = {
 };
 
 export interface SamplingPreviewRequestApi {
+  /** Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them. */
+  task?: string;
   project: string;
   row_type?: SamplingPreviewRequestApiRowType;
   filters?: SamplingPreviewRequestApiFilters;
@@ -47894,6 +47942,14 @@ export interface SamplingPreviewRequestApi {
   /** @maxItems 50 */
   evals?: string[];
 }
+
+export type SamplingPreviewResultApiAttributeSemantics =
+  (typeof SamplingPreviewResultApiAttributeSemantics)[keyof typeof SamplingPreviewResultApiAttributeSemantics];
+
+export const SamplingPreviewResultApiAttributeSemantics = {
+  legacy: "legacy",
+  "overflow-v1": "overflow-v1",
+} as const;
 
 export interface SamplingPreviewCellApi {
   /** @minLength 1 */
@@ -47919,6 +47975,7 @@ export interface SamplingPrecisionApi {
 }
 
 export interface SamplingPreviewResultApi {
+  attribute_semantics: SamplingPreviewResultApiAttributeSemantics;
   /** @minLength 1 */
   policy_version: string;
   /** @minLength 1 */
