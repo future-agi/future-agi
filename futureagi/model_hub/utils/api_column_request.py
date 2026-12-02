@@ -10,6 +10,7 @@ missing one.
 
 import ipaddress
 import json
+import re
 import socket
 import time
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -40,6 +41,8 @@ URL_CREDENTIALS_MESSAGE = (
 SECRET_NOT_FOUND_MESSAGE = "The selected secret was not found."
 INVALID_CONFIG_MESSAGE = "Invalid API call configuration."
 INVALID_URL_MESSAGE = "The API URL must be an http or https address with a host."
+INVALID_HEADER_MESSAGE = "A header name or value contains a line break."
+_BREAKS = re.compile(r"[\r\n\x00]")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 # Vector-DB kinds whose client connects to a URL the user sets.
 VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
@@ -321,10 +324,15 @@ def send_api_request(*, method, url, params=None, headers=None, body=None):
     if parts.username is not None or parts.password is not None:
         raise ApiColumnError(URL_CREDENTIALS_MESSAGE)
     request_headers = {
-        str(name): value if isinstance(value, str) else str(value)
+        # A value pasted with a trailing newline (a copied secret) still works.
+        str(name).strip(): (value if isinstance(value, str) else str(value)).strip()
         for name, value in (headers or {}).items()
-        if value is not None and str(name).lower() not in _TRANSPORT_HEADERS
+        if value is not None and str(name).strip().lower() not in _TRANSPORT_HEADERS
     }
+    # A line break left inside a header would make the HTTP client raise an
+    # error that quotes the value, which may be a secret.
+    if any(_BREAKS.search(text) for item in request_headers.items() for text in item):
+        raise ApiColumnError(INVALID_HEADER_MESSAGE)
     payload = None
     if isinstance(body, (dict, list)):
         payload = json.dumps(body).encode("utf-8")

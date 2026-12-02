@@ -43,9 +43,11 @@ from model_hub.models.choices import (
     StatusType,
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.utils.api_column_errors import ApiColumnCellError, api_column_error_cell
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
+    INVALID_HEADER_MESSAGE,
     INVALID_METHOD_MESSAGE,
     INVALID_URL_MESSAGE,
     SECRET_NOT_FOUND_MESSAGE,
@@ -53,6 +55,7 @@ from model_hub.utils.api_column_request import (
     ApiColumnError,
     check_client_address,
     redirect_message,
+    send_api_request,
     vector_db_config_error,
 )
 from model_hub.views import develop_dataset as develop_dataset_views
@@ -3368,3 +3371,29 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                         vendor.connect_to_wcs.assert_called_once()
                         call = vendor.connect_to_wcs.call_args
                         assert call.kwargs["cluster_url"] == target
+
+
+@patch("model_hub.utils.api_column_request.safe_fetch")
+def test_header_values_are_sent_without_surrounding_whitespace(fetch):
+    send_api_request(
+        method="GET",
+        url="https://api.example.com/x",
+        headers={"Authorization": "Bearer abc\n"},
+    )
+    assert fetch.call_args.kwargs["headers"]["Authorization"] == "Bearer abc"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"X-Key": "abc\r\nInjected: 1"}, {"X\nKey": "abc"}, {"X-Key": "a\x00b"}],
+)
+@patch("model_hub.utils.api_column_request.safe_fetch")
+def test_a_line_break_inside_a_header_is_refused(fetch, headers):
+    with pytest.raises(ApiColumnError) as refused:
+        send_api_request(method="GET", url="https://api.example.com/x", headers=headers)
+
+    assert str(refused.value) == INVALID_HEADER_MESSAGE
+    fetch.assert_not_called()
+    assert api_column_error_cell(refused.value) == ApiColumnCellError(
+        "request_invalid", INVALID_HEADER_MESSAGE
+    )

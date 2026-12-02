@@ -19,6 +19,7 @@ import urllib3
 from model_hub.utils.api_column_request import (
     ADDRESS_REFUSED_MESSAGE,
     HOST_NOT_RESOLVED_MESSAGE,
+    INVALID_HEADER_MESSAGE,
     INVALID_URL_MESSAGE,
     SECRET_NOT_FOUND_MESSAGE,
     URL_CREDENTIALS_MESSAGE,
@@ -72,6 +73,7 @@ _API_COLUMN_ERROR_CODES = {
     ADDRESS_REFUSED_MESSAGE: "address_refused",
     HOST_NOT_RESOLVED_MESSAGE: "host_not_resolved",
     URL_CREDENTIALS_MESSAGE: "url_credentials",
+    INVALID_HEADER_MESSAGE: "request_invalid",
 }
 # ``SsrfResponse.raise_for_status`` raises a plain urllib3 ``HTTPError`` with
 # this fixed text.
