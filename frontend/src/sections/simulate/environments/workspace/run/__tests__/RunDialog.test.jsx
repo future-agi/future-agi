@@ -24,6 +24,7 @@ const PLAN_OK = {
 };
 const planCalls = [];
 const refetchPlan = vi.fn();
+const refetchMembers = vi.fn();
 const refetchVersions = vi.fn();
 vi.mock("src/api/simulate-environments/versions", async () => {
   const actual = await vi.importActual(
@@ -70,11 +71,16 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       reset,
       isPending: false,
     })),
-    useSuiteMembers: vi.fn((envId, id) => ({
-      data: state.members[id],
-      isLoading: !state.members[id],
-      isError: false,
-    })),
+    // `state.members[id] === "error"` fails that version's read.
+    useSuiteMembers: vi.fn((envId, id) =>
+      state.members[id] === "error"
+        ? { isLoading: false, isError: true, refetch: refetchMembers }
+        : {
+            data: state.members[id],
+            isLoading: !state.members[id],
+            isError: false,
+          },
+    ),
   };
 });
 
@@ -1493,6 +1499,29 @@ describe("RunDialog split of a locked version", () => {
       null,
       "test",
     );
+  });
+
+  it("offers a retry when the scenarios or the split's scenarios can't be read", async () => {
+    const user = userEvent.setup();
+    state.plans = { ...SPLIT_PLANS, "split:test": { error: new Error("500") } };
+    renderDialog({ scenarioIds: undefined });
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+    expect(screen.queryByTestId("run-scenarios")).toBeNull();
+    const failed = screen.getByTestId("run-split-failed");
+    expect(failed).toHaveTextContent(
+      "Couldn't load the scenarios in the test split.",
+    );
+    await user.click(within(failed).getByRole("button", { name: "Try again" }));
+    expect(refetchPlan).toHaveBeenCalled();
+
+    state.members = { s3: "error" };
+    await pickOption(user, "Split", "All scenarios");
+    await user.click(
+      within(screen.getByTestId("run-members-failed")).getByRole("button", {
+        name: "Try again",
+      }),
+    );
+    expect(refetchMembers).toHaveBeenCalled();
   });
 
   it("pre-selects a re-run's split", async () => {

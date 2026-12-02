@@ -616,6 +616,7 @@ export const RUN_DIALOG_COPY = {
     line: (split, n, lockedVersion) =>
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
+    loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
     noneIn: (split) =>
       `None of the picked scenarios are in the ${split} split.`,
     outside: (n, split) =>

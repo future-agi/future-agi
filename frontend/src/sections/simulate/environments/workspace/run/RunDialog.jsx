@@ -244,7 +244,10 @@ export default function RunDialog({
     ? undefined
     : picked.filter((key) => !missing.includes(key) && !outside.includes(key));
   // The list to tick shows once the suite's scenarios are read; it says what runs, so the one-line count steps aside.
-  const checklist = versioned && Boolean(selected.suite) && !members.isError;
+  // A split whose scenarios couldn't be read lists none: its failure says why instead.
+  const splitFailed = Boolean(runSplit) && splitPlan.isError;
+  const checklist =
+    versioned && Boolean(selected.suite) && !members.isError && !splitFailed;
   const isPicked = (key) => (runAll ? true : runIds.includes(key));
   const choose = (next) => {
     setChosen(next);
@@ -267,8 +270,8 @@ export default function RunDialog({
     return settledSig ? settledSig.split("\n") : [];
   }, [settledSig]);
   const keysPending = settledSig !== keysSig;
-  // A split is asked about once its own scenarios are known, or its plan's refusal can say why not.
-  const splitSettled = !runSplit || Boolean(splitKeys) || splitPlan.isError;
+  // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
+  const splitSettled = !runSplit || Boolean(splitKeys);
   // Keys that settled before the split changed can hold another split's: the server would refuse them.
   const askKeys = useMemo(
     () =>
@@ -337,11 +340,16 @@ export default function RunDialog({
   const fixActive = fixIsActive(fixRun);
   // From a Re-check click until the server says it is checking, Run waits too.
   const [sendingCheck, setSendingCheck] = useState(false);
-  const refusedPlan = planRefusal(plan.error);
+  // A refused split is refused whatever scenarios are picked.
+  const refusedPlan =
+    planRefusal(plan.error) ||
+    (splitFailed ? planRefusal(splitPlan.error) : null);
+  // A whole split's plan is the split's own read: its failure already has a note.
   const planFailed =
     plan.isError &&
     !plan.data &&
     !refusedPlan &&
+    !splitFailed &&
     !isVersioningDisabled(plan.error);
 
   useEffect(() => {
@@ -452,6 +460,7 @@ export default function RunDialog({
     // A failed plan leaves blocking to the run's own refusal.
     (Boolean(plan.data) || planFailed) &&
     !refusedPlan &&
+    !splitFailed &&
     !blocked &&
     !seedError &&
     // The server refuses a run while the pair is checked or after its check failed; the section says which.
@@ -472,7 +481,8 @@ export default function RunDialog({
     rerun === "checking" ||
     (!plan.data && !planFailed) ||
     (!runAll && members.isLoading);
-  if (waiting && !blocked) runLabel = RUN_PLAN_COPY.waiting;
+  // A failed split read waits on the user's retry, not on the server.
+  if (waiting && !blocked && !splitFailed) runLabel = RUN_PLAN_COPY.waiting;
   if (submitting) runLabel = COPY.starting;
 
   const pick = (piece, id) => {
@@ -896,7 +906,39 @@ export default function RunDialog({
           </Typography>
         )}
         {members.isError && !members.data && (
-          <Typography sx={STOP_SX}>{COPY.membersError}</Typography>
+          <RunPlanNote
+            severity="warning"
+            data-testid="run-members-failed"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => members.refetch()}
+              >
+                {COPY.retryPlan}
+              </Button>
+            }
+          >
+            {COPY.membersError}
+          </RunPlanNote>
+        )}
+        {/* A refusal of the split shows as the plan's own error. */}
+        {splitFailed && !planRefusal(splitPlan.error) && (
+          <RunPlanNote
+            severity="warning"
+            data-testid="run-split-failed"
+            action={
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => splitPlan.refetch()}
+              >
+                {COPY.retryPlan}
+              </Button>
+            }
+          >
+            {COPY.split.loadError(runSplit)}
+          </RunPlanNote>
         )}
         {missing.length > 0 && !blocked && (
           <RunPlanNote severity="warning">
