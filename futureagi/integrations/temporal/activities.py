@@ -15,6 +15,13 @@ logger = structlog.get_logger(__name__)
 # Contrast with pull-based platforms that import data INTO Agentcc.
 EXPORT_PLATFORMS = {"datadog", "posthog", "mixpanel", "cloud_storage", "message_queue"}
 
+# A SYNCING or BACKFILLING row that has not been saved for this long is offered
+# to Temporal again by the poller. If its workflow is still queued or running
+# the start is refused and nothing changes; if the dispatch was lost (the
+# process stopped between the claim and the start, or the workflow timed out
+# in the queue), the start runs the sync and the worker clears the row.
+STALE_SYNC_CLAIM_SECONDS = 10 * 60
+
 
 @temporal_activity(time_limit=120, queue="tasks_s")
 def poll_active_integrations():
@@ -24,40 +31,63 @@ def poll_active_integrations():
         IntegrationConnection,
         IntegrationPlatform,
     )
+    from tfc.temporal.drop_in.runner import is_workflow_already_started
 
     now = datetime.now(UTC)
+    action_only = [IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB]
 
     connections = (
         IntegrationConnection.no_workspace_objects.filter(
             status=ConnectionStatus.ACTIVE,
             deleted=False,
         )
-        .exclude(platform__in=[IntegrationPlatform.SLACK, IntegrationPlatform.GITHUB])
+        .exclude(platform__in=action_only)
         .filter(
             Q(last_synced_at__isnull=True)
             | Q(last_synced_at__lte=now - timedelta(seconds=60))
         )
     )
 
-    dispatched = 0
+    due_ids = []
     for conn in connections:
         # Check if enough time has passed since last sync
         if conn.last_synced_at:
             elapsed = (now - conn.last_synced_at).total_seconds()
             if elapsed < conn.sync_interval_seconds:
                 continue
+        due_ids.append(str(conn.id))
 
+    stale_claim_ids = [
+        str(pk)
+        for pk in IntegrationConnection.no_workspace_objects.filter(
+            status__in=[ConnectionStatus.SYNCING, ConnectionStatus.BACKFILLING],
+            deleted=False,
+            updated_at__lte=now - timedelta(seconds=STALE_SYNC_CLAIM_SECONDS),
+        )
+        .exclude(platform__in=action_only)
+        .values_list("id", flat=True)
+    ]
+
+    dispatched = 0
+    for connection_id in due_ids + stale_claim_ids:
         try:
-            sync_integration_connection.delay(str(conn.id))
+            dispatch_connection_sync(connection_id)
             dispatched += 1
         except Exception as e:
+            if is_workflow_already_started(e):
+                # A manual or previous scheduled sync is still queued or running.
+                continue
             logger.warning(
                 "Failed to dispatch sync for connection",
-                connection_id=str(conn.id),
+                connection_id=connection_id,
                 error=str(e),
             )
 
-    logger.info("poll_active_integrations_complete", dispatched=dispatched)
+    logger.info(
+        "poll_active_integrations_complete",
+        dispatched=dispatched,
+        stale_claims=len(stale_claim_ids),
+    )
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l", max_retries=2, retry_delay=60)
@@ -78,7 +108,10 @@ def sync_integration_connection(connection_id: str):
     from integrations.transformers.base import get_transformer
 
     try:
-        connection = IntegrationConnection.no_workspace_objects.get(
+        # Read on primary: Sync Now writes its SYNCING claim there just before
+        # starting this workflow, and a lagging replica could still show the
+        # ERROR row, which the check below would skip while the claim stays.
+        connection = IntegrationConnection.no_workspace_objects.using("default").get(
             id=connection_id,
             deleted=False,
         )
@@ -86,6 +119,10 @@ def sync_integration_connection(connection_id: str):
         logger.warning("Connection not found or deleted", connection_id=connection_id)
         return
 
+    # SYNCING is accepted because sync_now claims the row before dispatching
+    # and Temporal retries re-enter here. It cannot be a second concurrent
+    # run: every dispatch shares one workflow id per connection (see
+    # dispatch_connection_sync).
     if connection.status not in (
         ConnectionStatus.ACTIVE,
         ConnectionStatus.SYNCING,
@@ -1062,8 +1099,26 @@ def _send_error_notification(connection, recipient_emails=None):
     )
 
 
+def dispatch_connection_sync(connection_id: str):
+    """Start the sync workflow for a connection, at most one at a time.
+
+    Manual sync, the scheduled poller and the initial backfill all use the
+    fixed ``integration-sync-{connection_id}`` workflow id. Temporal's default
+    reuse policy lets a new run start once the previous one has closed, and
+    the FAIL conflict policy makes a start raise ``WorkflowAlreadyStartedError``
+    while one is still running, so overlapping dispatches cannot run twice.
+    """
+    from temporalio.common import WorkflowIDConflictPolicy
+
+    return sync_integration_connection.apply_async(
+        args=(connection_id,),
+        task_id=f"integration-sync-{connection_id}",
+        id_conflict_policy=WorkflowIDConflictPolicy.FAIL,
+    )
+
+
 def start_backfill_workflow(connection_id: str):
     """Start a backfill by dispatching the sync activity for the full time range."""
     # For v1, we reuse the sync activity for backfill.
     # A proper Temporal workflow with chunked processing can be added later.
-    sync_integration_connection.delay(connection_id)
+    dispatch_connection_sync(connection_id)

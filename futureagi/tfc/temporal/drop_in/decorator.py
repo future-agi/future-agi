@@ -195,9 +195,18 @@ def temporal_activity(
                 # Wrap in AsyncResult for Celery compatibility (task.id works)
                 return AsyncResult(workflow_id)
             except Exception as e:
-                log.exception(
-                    "apply_async_failed", activity_name=activity_name, error=str(e)
-                )
+                from tfc.temporal.drop_in.runner import is_workflow_already_started
+
+                if is_workflow_already_started(e):
+                    log.info(
+                        "apply_async_already_started",
+                        activity_name=activity_name,
+                        task_id=options.get("task_id"),
+                    )
+                else:
+                    log.exception(
+                        "apply_async_failed", activity_name=activity_name, error=str(e)
+                    )
                 raise
 
         def delay(*args, **kwargs):

@@ -22,6 +22,21 @@ from tfc.logging.temporal import get_logger
 logger = get_logger(__name__)
 
 
+def is_workflow_already_started(exc: BaseException) -> bool:
+    """True when a start was refused because the workflow id is still running.
+
+    Callers that pass a fixed ``task_id`` with the FAIL conflict policy use
+    this refusal as their "already in progress" signal, so it is logged at
+    info level rather than as a failure. temporalio is imported lazily, as in
+    the rest of this module.
+    """
+    try:
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+    except ImportError:  # pragma: no cover - temporalio is a hard dependency
+        return False
+    return isinstance(exc, WorkflowAlreadyStartedError)
+
+
 def start_activity(
     activity_name: str,
     args: tuple = (),
@@ -108,9 +123,16 @@ def start_activity(
         )
         return result
     except Exception as e:
-        logger.exception(
-            "start_activity_failed", activity_name=activity_name, error=str(e)
-        )
+        if is_workflow_already_started(e):
+            logger.info(
+                "start_activity_already_started",
+                activity_name=activity_name,
+                task_id=task_id,
+            )
+        else:
+            logger.exception(
+                "start_activity_failed", activity_name=activity_name, error=str(e)
+            )
         raise
 
 
@@ -220,11 +242,18 @@ async def _start_activity_async(
         return workflow_id
 
     except Exception as e:
-        logger.exception(
-            "start_activity_async_failed",
-            activity_name=activity_name,
-            error=str(e),
-        )
+        if is_workflow_already_started(e):
+            logger.info(
+                "start_activity_async_already_started",
+                activity_name=activity_name,
+                task_id=task_id,
+            )
+        else:
+            logger.exception(
+                "start_activity_async_failed",
+                activity_name=activity_name,
+                error=str(e),
+            )
         raise
 
 
