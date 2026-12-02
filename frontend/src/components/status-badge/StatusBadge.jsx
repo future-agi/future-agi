@@ -5,12 +5,10 @@ import { keyframes, useTheme } from "@mui/material/styles";
 
 import { runStatusOf, statusColors, STATUS_ROLES } from "src/utils/runStatus";
 
-// ----------------------------------------------------------------------
 // Future AGI Design System · Badge and status. Two ways to show state:
 // a tinted badge where status is the point of the cell, or a dot + label
 // where the row has lots going on and for every neutral state. Never
 // outlined in colour, never colour alone. Colours come from theme.palette.status via the one status map.
-// ----------------------------------------------------------------------
 
 const pulse = keyframes`
   0%, 100% { opacity: 1; }
@@ -42,6 +40,21 @@ Dot.propTypes = {
   size: PropTypes.number,
 };
 
+/**
+ * @typedef {object} StatusBadgeOwnProps
+ * @property {string | boolean | number} [status]
+ * @property {import("react").ReactNode} [label]
+ * @property {"success" | "warning" | "danger" | "info" | "neutral" | "discovery"} [role] One of STATUS_ROLES.
+ * @property {"badge" | "dot"} [variant]
+ * @property {"md" | "sm"} [size]
+ * @property {import("react").ReactNode} [icon]
+ * @property {boolean} [dot]
+ * @property {import("@mui/system").SystemStyleObject<import("@mui/material/styles").Theme>} [sx]
+ */
+/**
+ * The rest goes to the root span.
+ * @param {StatusBadgeOwnProps & Omit<import("@mui/material").BoxProps<"span">, keyof StatusBadgeOwnProps | "component">} props
+ */
 export default function StatusBadge({
   status,
   label,
@@ -70,11 +83,26 @@ export default function StatusBadge({
           alignItems: "center",
           gap: 0.75,
           minWidth: 0,
+          // A column-flex parent stretches inline-flex children; a status
+          // stays the width of its label in stacks and rows alike.
+          width: "fit-content",
+          maxWidth: "100%",
           ...sx,
         }}
         {...other}
       >
-        <Dot colors={colors} shape={meta.shape} size={8} />
+        {/* A caller's icon stands in for the dot, so a column of mixed
+            states shows icons throughout. */}
+        {icon ? (
+          <Box
+            component="span"
+            sx={{ display: "inline-flex", flexShrink: 0, color: colors.solid }}
+          >
+            {icon}
+          </Box>
+        ) : (
+          <Dot colors={colors} shape={meta.shape} size={8} />
+        )}
         <Typography
           component="span"
           noWrap
@@ -101,6 +129,7 @@ export default function StatusBadge({
         bgcolor: colors.bg,
         color: colors.fg,
         flexShrink: 0,
+        width: "fit-content",
         maxWidth: "100%",
         ...sx,
       }}

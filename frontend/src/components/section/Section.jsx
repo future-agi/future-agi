@@ -2,15 +2,28 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 
-// ----------------------------------------------------------------------
 // Future AGI Design System · Section. A titled block of a page: 14px/600
 // title, optional one-line description and actions, then the content.
 // `variant="plain"` (default) sits on the page with no box; `"panel"` adds
 // the one panel style (1px border.default, radius 8, no shadow). Never nest
 // a panel inside a panel — use plain inside. Pass `onClick` for a whole-panel
 // click target (hover tint, keyboard activation).
-// ----------------------------------------------------------------------
 
+/**
+ * The props as propTypes gives them, for a TypeScript caller; any other prop goes to
+ * the Box.
+ * @typedef {object} SectionProps
+ * @property {import("react").ReactNode} [title]
+ * @property {import("react").ReactNode} [description]
+ * @property {import("react").ReactNode} [actions]
+ * @property {"plain" | "panel"} [variant]
+ * @property {(event: import("react").SyntheticEvent) => void} [onClick]
+ * @property {boolean} [disabled]
+ * @property {import("react").ReactNode} [children]
+ * @property {object} [sx]
+ */
+
+/** @param {SectionProps & Record<string, unknown>} props */
 export default function Section({
   title,
   description,
@@ -20,11 +33,13 @@ export default function Section({
   disabled,
   children,
   sx,
+  ...other
 }) {
   const panel = variant === "panel";
   const clickable = Boolean(onClick) && !disabled;
   return (
     <Box
+      {...other}
       {...(onClick && {
         role: "button",
         tabIndex: disabled ? -1 : 0,

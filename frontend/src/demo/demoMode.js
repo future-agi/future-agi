@@ -7,6 +7,8 @@
 import { OBSERVE_PROJECTS } from "src/sections/simulate-v2/_mock/connectAgent";
 import { DEMO_PERSONAS, personasPage, savePersona, deletePersona } from "./personas";
 import { evalsPage, evalDetail } from "./evals";
+import * as SQL from "./sqlWorkbench";
+import { insights, instantEval } from "./observeAi";
 import { traceList, sessionList, graph, projectDetail, traceDetail } from "./tracing";
 
 export const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === "true";
@@ -68,7 +70,7 @@ const page = (rows, params = {}) => {
   };
 };
 /* The features the prototype's flows use; the rest stay behind their upgrade screen. */
-const features = () => Object.fromEntries(["error_feed", "voice_sim", "optimization"].map((id) => [id, { allowed: true }]));
+const features = () => Object.fromEntries(["error_feed", "voice_sim", "optimization", "instant_eval", "insights", "jev_models", "fix_my_agent"].map((id) => [id, { allowed: true }]));
 
 /* Teammates, API keys and an observability connection for Settings and the Error Feed. */
 const TEAM = [
@@ -95,6 +97,40 @@ const ROUTES = [
     if (m === "put" || m === "patch") return { status: true, result: savePersona({ ...body, id }) };
     return { status: true, result: DEMO_PERSONAS.find((p) => p.id === id) || DEMO_PERSONAS[0] };
   }],
+  /* Insights and Instant eval */
+  [/\/tracer\/insights\/configs\/$/, (q) => insights.configs(q)],
+  [/\/tracer\/insights\/configs\/[^/]+\/$/, (q, p, m) => (m === "get" ? insights.config(q) : insights.empty())],
+  [/\/tracer\/insights\/(draft|preview)\/$/, () => insights.empty()],
+  [/\/tracer\/insights\/estimate\/$/, (q, p, m, b) => insights.estimate(q, b)],
+  [/\/tracer\/insights\/runs\/$/, (q, p, m, b) => insights.start(q, b)],
+  [/\/tracer\/insights\/runs\/[^/]+\/units\/$/, (q) => insights.units(q)],
+  [/\/tracer\/insights\/runs\/[^/]+\/ask\/$/, () => insights.ask()],
+  [/\/tracer\/insights\/runs\/[^/]+\/(stop|media)\/$/, () => insights.empty()],
+  [/\/tracer\/insights\/runs\/[^/]+\/$/, (q) => insights.run(q)],
+  [/\/tracer\/instant-eval\/runs\/$/, () => instantEval.runs()],
+  [/\/tracer\/instant-eval\/summary\/$/, (q) => instantEval.summary(q)],
+  [/\/tracer\/instant-eval\/rows\/$/, (q) => instantEval.rows(q)],
+  [/\/tracer\/instant-eval\/estimate\/$/, () => instantEval.estimate()],
+  [/\/tracer\/instant-eval\/start\/$/, () => instantEval.start()],
+  [/\/tracer\/instant-eval\/control\/$/, () => instantEval.control()],
+  [/\/tracer\/instant-eval\/export\/$/, (q) => instantEval.exportCsv(q)],
+  /* SQL workbench */
+  [/\/tracer\/sql-query\/catalog\/$/, () => SQL.sqlCatalog()],
+  [/\/tracer\/sql-query\/estimate\/$/, (q, p, m, b) => SQL.sqlEstimate(b)],
+  [/\/tracer\/sql-query\/run-saved\/$/, (q, p, m, b) => SQL.sqlRunSaved(b)],
+  [/\/tracer\/sql-query\/run\/$/, (q, p, m, b) => SQL.sqlRun(b)],
+  [/\/tracer\/sql-query\/[^/]+\/cancel\/$/, (q, p) => SQL.sqlCancel(p.split("/").filter(Boolean).slice(-2)[0])],
+  [/\/tracer\/sql-query\/[^/]+\/download\/$/, (q, p) => SQL.sqlDownload(p.split("/").filter(Boolean).slice(-2)[0], q.file_format)],
+  [/\/tracer\/sql-query\/[^/]+\/$/, (q, p) => SQL.sqlJob(p.split("/").filter(Boolean).pop())],
+  [/\/tracer\/sql-query\/$/, (q) => SQL.sqlHistory(q.project_id)],
+  [/\/tracer\/saved-sql-query\/[^/]+\/add-widget\/$/, () => ({})],
+  [/\/tracer\/saved-sql-query\/[^/]+\/$/, (q, p, m, b) => {
+    const id = p.split("/").filter(Boolean).pop();
+    if (m === "delete") return SQL.sqlSavedDelete(id);
+    if (m === "patch") return SQL.sqlSavedWrite(b, id);
+    return SQL.sqlSavedGet(id, q.project_id);
+  }],
+  [/\/tracer\/saved-sql-query\/$/, (q, p, m, b) => (m === "post" ? SQL.sqlSavedWrite(b) : SQL.sqlSavedList(q.project_id))],
   [/\/api\/capabilities\/$/, () => ({ features: features() })],
   [/\/accounts\/user-info\/$/, () => USER],
   [/\/accounts\/organizations\/$/, () => ({ status: true, result: { organizations: [{ ...ORG, role: "Owner", level: 15, is_selected: true }] } })],

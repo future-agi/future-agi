@@ -18,7 +18,7 @@ const FAILED = "Sorry, I can't help with that.";
 const short = (pid) => String(pid || "proj");
 const traceId = (pid, i) => `${short(pid)}-tr-${1000 + i}`;
 
-const tracesOf = (pid) =>
+export const tracesOf = (pid) =>
   Array.from({ length: 24 }, (_, i) => {
     const start = T0 - i * 47 * 6e4;
     const latency = 900 + ((i * 137) % 2400);

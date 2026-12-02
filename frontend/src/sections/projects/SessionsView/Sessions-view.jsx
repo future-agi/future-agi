@@ -26,6 +26,9 @@ import { useUrlState } from "src/routes/hooks/use-url-state";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
+import { toBackendFilters } from "../LLMTracing/common";
+import { askLink, insightsReportLink } from "../observeHandoff";
+import { viewSeed } from "../observeScope";
 import FilterChips from "../LLMTracing/FilterChips";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
@@ -311,6 +314,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (!extraFilters.length) return base;
     return [...base, ...extraFilters];
   }, [userScopeFilter, validatedFilters, extraFilters]);
+
+  // --- Instant eval / Insights ---
+  // Both ask about exactly the sessions the grid shows, and open with the
+  // view's date preset and filters, editable there.
+  const sessionViewSeed = useMemo(
+    () =>
+      viewSeed({
+        unit: "sessions",
+        filters: toBackendFilters(finalFilters),
+        dateFilter,
+      }),
+    [finalFilters, dateFilter],
+  );
+  const openAsk = useCallback(() => {
+    navigate(askLink(observeId, sessionViewSeed));
+  }, [observeId, sessionViewSeed, navigate]);
+  const openInsights = useCallback(() => {
+    navigate(insightsReportLink(observeId, sessionViewSeed));
+  }, [observeId, sessionViewSeed, navigate]);
 
   // --- Column visibility ---
   const [updateObj, setUpdateObj] = useState(initialVisibility);
@@ -1142,6 +1164,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             : SESSION_BULK_ACTIONS
         }
         onAddEvals={handleAddEvals}
+        onInstantEval={observeId ? openAsk : undefined}
+        onInsights={observeId ? openInsights : undefined}
         onAddCustomColumn={() => setOpenCustomColumn(true)}
       />
 

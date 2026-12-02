@@ -26,6 +26,8 @@ const USERS_TAB_TYPE = "users";
 
 // Shared observe components
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
+import { askLink, insightsReportLink } from "../observeHandoff";
+import { viewSeed } from "../observeScope";
 import FilterChips from "../LLMTracing/FilterChips";
 import CustomColumnDialog from "../LLMTracing/CustomColumnDialog";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
@@ -43,7 +45,7 @@ const PrimaryGraph = lazy(
 
 // User-specific
 import useUsersStore from "./Store/usersStore";
-import { getUsersColumnConfig } from "./common";
+import { buildUsersRequestFilters, getUsersColumnConfig } from "./common";
 import UsersGrid from "./UsersGrid";
 import { sanitizeUserColumnState } from "./userSortContract";
 import UsersEmptyScreen from "./UsersEmptyScreen";
@@ -268,6 +270,26 @@ const UsersView = ({
     if (!extraFilters.length) return validatedFilters;
     return [...validatedFilters, ...extraFilters];
   }, [validatedFilters, extraFilters]);
+
+  // --- Instant eval / Insights ---
+  // Both ask about exactly the users the grid lists, and open with the
+  // view's date preset and filters, editable there.
+  const userViewSeed = useMemo(
+    () =>
+      viewSeed({
+        unit: "users",
+        filters: buildUsersRequestFilters(finalFilters),
+        dateFilter,
+        search: searchQuery,
+      }),
+    [finalFilters, dateFilter, searchQuery],
+  );
+  const openAsk = useCallback(() => {
+    navigate(askLink(observeId, userViewSeed));
+  }, [observeId, userViewSeed, navigate]);
+  const openInsights = useCallback(() => {
+    navigate(insightsReportLink(observeId, userViewSeed));
+  }, [observeId, userViewSeed, navigate]);
 
   // --- Row height ---
   const [cellHeight, setCellHeight] = useUrlState("userCellHeight", "Short");
@@ -801,6 +823,8 @@ const UsersView = ({
         mode="users"
         projectId={observeId}
         allowWorkspaceScope={!observeId}
+        onInstantEval={observeId ? openAsk : undefined}
+        onInsights={observeId ? openInsights : undefined}
         // Date
         dateLabel={getDateLabel(dateFilter)}
         dateFilter={dateFilter}

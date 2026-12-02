@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, readQuery } from "src/utils/axios";
 import {
@@ -8,6 +8,7 @@ import {
 } from "src/sections/projects/requestErrors";
 import { collectPopulation } from "src/sections/projects/observePopulation";
 import { isRunActive } from "./insightsLenses";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 // Reads and writes of the Insights endpoints. Every response is
 // {status, result}; the hooks hand back `result`.
@@ -72,6 +73,13 @@ export const fetchUnits = async (runId, params = {}, signal) =>
 export const startRun = async (body, signal) =>
   result(await axios.post(endpoints.project.insightsRuns(), body, { signal }));
 
+export const stopRun = async (runId, signal) =>
+  result(
+    await axios.post(endpoints.project.insightsRunStop(runId), undefined, {
+      signal,
+    }),
+  );
+
 export const patchConfig = async (configId, body) =>
   result(await axios.patch(endpoints.project.insightsConfig(configId), body));
 
@@ -131,6 +139,20 @@ const USER_FACING_CODES = new Set([
   "users_still_counting",
 ]);
 
+// Refusals the capability service words for people: the feature by name and
+// what unlocks it here (a license self-hosted, a plan on Cloud), and the
+// Turing denial (Insights is allowed, the Turing models it runs on aren't).
+const DENIAL_CODES = new Set([
+  "CAPABILITY_DENIED",
+  "LICENSE_MISSING",
+  "LICENSE_INVALID",
+  "LICENSE_EXPIRED",
+  "LICENSE_TRIAL_EXPIRED",
+  "LICENSE_FEATURE_MISSING",
+  "FEATURE_NOT_IN_GRACE",
+  "PLAN_FEATURE_MISSING",
+]);
+
 const messageOf = (error) =>
   [error?.message, error?.detail, error?.result, error?.error].find(
     (value) => typeof value === "string" && value.trim(),
@@ -177,15 +199,81 @@ export function insightsErrorMessage(
   const code = error?.code;
   const message = messageOf(error).trim();
   const shown = message && message.length <= 240 && !/[\r\n]/.test(message);
-  // Only the Turing denial (code CAPABILITY_DENIED: Insights is on the plan,
-  // the Turing models it runs on aren't) says why. Licence refusals
-  // (LICENSE_MISSING and the like) name a feature key, so they read the same.
+  // Any other refusal (an older entitlement check) names no deployment.
   if (status === 402 || code === "CAPABILITY_DENIED")
-    return code === "CAPABILITY_DENIED" && shown
+    return DENIAL_CODES.has(code) && shown
       ? message
-      : "Insights isn't available on this plan.";
+      : "Insights isn't available to this organization.";
   if (shown && (status === 429 || USER_FACING_CODES.has(code))) return message;
+  // Refused for this person's role (a Viewer starting a run): the server
+  // says so.
+  if (shown && status === 403 && code === "permission_denied") return message;
   return actionErrorMessage(error, { fallback, retry });
+}
+
+/** A read refused because the project is gone (deleted, or not this
+ * organization's): no retry brings it back. */
+export const projectMissing = (error) => errorStatus(error) === 404;
+
+export const runFailureReason = (run) =>
+  getSafeActionErrorMessage(
+    { statusCode: 400, result: run.error },
+    "The report could not be completed. Try again in a moment.",
+  );
+
+/**
+ * What a failed run offers next, by its `error_code`: someone stopped it
+ * ("stopped": run it again), only an administrator can fix it ("license":
+ * the License settings, which only a self-hosted install has; on Cloud the
+ * reason names the plan. "model_setup": nothing to click, its reason says
+ * what to change), or another try may work ("": Retry).
+ */
+export function failedRunNext(run, { cloud = false } = {}) {
+  const code = run?.error_code || "";
+  const stopped = code === "stopped";
+  const needsAdmin = code === "license" || code === "model_setup";
+  return {
+    stopped,
+    license: code === "license" && !cloud,
+    rerun: stopped ? "Run again" : needsAdmin ? null : "Retry",
+  };
+}
+
+const creditsFrom = (data) =>
+  data?.credits_estimate != null
+    ? {
+        estimate: data.credits_estimate,
+        limited: Boolean(data.credit_limited),
+        unavailable: Boolean(data.credit_check_unavailable),
+        left: data.credits_left ?? null,
+        maxSample: data.credit_max_sample ?? null,
+        message: data.credit_message || null,
+      }
+    : null;
+
+export const actionCreditsBlocked = (query) =>
+  !query.isSuccess ||
+  query.isFetching ||
+  Boolean(query.data?.limited || query.data?.unavailable);
+
+export function useActionCredits(projectId, action) {
+  return useQuery({
+    queryKey: ["insights", "action-credits", projectId, action],
+    queryFn: async ({ signal }) =>
+      creditsFrom(
+        result(
+          await axios.post(
+            endpoints.project.insightsEstimate(),
+            { project_id: projectId, action },
+            { signal },
+          ),
+        ),
+      ),
+    enabled: Boolean(projectId),
+    staleTime: 0,
+    retry: false,
+    meta: { errorHandled: true },
+  });
 }
 
 export function useInsightsConfigs(projectId) {
@@ -219,8 +307,9 @@ export function useInsightsConfig(configId) {
 }
 
 /**
- * A run, polled every two seconds while it works. When it finishes, the
- * report's run list (pager, trend) and the reports home refresh.
+ * A run, polled every two seconds while it works. When it ends (a stopped
+ * run's counts are final at once), the report's run list (pager, trend) and
+ * the reports home refresh.
  */
 export function useInsightsRun(runId) {
   const queryClient = useQueryClient();
@@ -295,6 +384,41 @@ export function useRunUnit(
 }
 
 /**
+ * An image a unit's evidence cites (its `media` alias), as an object URL for
+ * an <img>: the endpoint needs the session's credentials, so it is fetched,
+ * never linked. The URL is revoked once the image is no longer shown.
+ */
+export function useCitedImage(runId, unitId, media) {
+  const query = useQuery({
+    queryKey: ["insights", "media", runId, unitId, media],
+    queryFn: async ({ signal }) =>
+      (
+        await readQuery(endpoints.project.insightsRunMedia(runId), {
+          params: { unit_id: unitId, media },
+          responseType: "blob",
+          signal,
+        })
+      ).data,
+    enabled: Boolean(runId && unitId && media),
+    staleTime: Infinity,
+    // A busy server (503) is worth one more try; a refusal is final.
+    retry: (count, error) => errorStatus(error) === 503 && count < 1,
+    meta: { errorHandled: true },
+  });
+  const [url, setUrl] = useState(null);
+  useEffect(() => {
+    if (!(query.data instanceof Blob)) return undefined;
+    const next = URL.createObjectURL(query.data);
+    setUrl(next);
+    return () => {
+      URL.revokeObjectURL(next);
+      setUrl(null);
+    };
+  }, [query.data]);
+  return { url, isError: query.isError };
+}
+
+/**
  * Ask a question about a run: {question, history: [{role, content}]}.
  * Resolves to the response's result ({answer, follow_ups}).
  */
@@ -334,16 +458,7 @@ export const fetchScopeCount = async (
       ? data.sample_ids.map(String)
       : null,
     // What the run costs, and whether the credits left pay for it.
-    credits:
-      data?.credits_estimate != null
-        ? {
-            estimate: data.credits_estimate,
-            limited: Boolean(data.credit_limited),
-            left: data.credits_left ?? null,
-            maxSample: data.credit_max_sample ?? null,
-            message: data.credit_message || null,
-          }
-        : null,
+    credits: creditsFrom(data),
   };
 };
 

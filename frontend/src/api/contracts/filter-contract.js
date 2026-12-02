@@ -122,6 +122,9 @@ export const normalizeColumnType = (rawColType) => {
   return COLUMN_TYPE_ALIASES[String(rawColType).toLowerCase()] || rawColType;
 };
 
+export const isNativeColumnType = (rawColType) =>
+  [undefined, "NORMAL", "SYSTEM_METRIC"].includes(normalizeColumnType(rawColType));
+
 const isMultiValueCandidate = (filterType, value) =>
   Array.isArray(value) && value.length > 1 && MULTI_VALUE_TYPES.has(filterType);
 

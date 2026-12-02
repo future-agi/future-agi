@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Collapse, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { creditCount } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
 import {
   formatCost,
   formatCount,
@@ -11,6 +12,7 @@ import {
 } from "./insightsFormat";
 import { lensFor } from "./insightsLenses";
 import { engineLabel, samplingText } from "./insightsReport";
+import { shownScopeLabel } from "./insightsScope";
 
 const STATUS_LABEL = {
   completed: "Completed",
@@ -18,6 +20,27 @@ const STATUS_LABEL = {
   running: "Running",
   pending: "Queued",
 };
+
+// What the report itself cost, as the run recorded it when it was charged:
+// its credits on Cloud, else its model cost. A ceiling price (a model with no
+// listed price) is never shown as what something cost.
+function costRow(cost) {
+  if (cost?.credits > 0)
+    return [
+      "Charged",
+      cost.unpriced
+        ? `${creditCount(cost.credits)}, including calls to a model with no listed price, charged at the highest rate`
+        : creditCount(cost.credits),
+    ];
+  if (cost?.usd > 0)
+    return [
+      "Model cost",
+      cost.unpriced
+        ? "Not known: a model it used has no listed price"
+        : `${formatCost(cost.usd)} at list prices`,
+    ];
+  return ["Cost", null];
+}
 
 function rowsFor(run, config) {
   const settings = run.settings || {};
@@ -41,7 +64,7 @@ function rowsFor(run, config) {
         .filter(Boolean)
         .join(" "),
     ],
-    ["Scope", run.scope?.label],
+    ["Scope", shownScopeLabel(run.scope)],
     ["Sampled", samplingText(run)],
     ["Analysed", Number.isFinite(analysed) ? formatCount(analysed) : null],
     [
@@ -90,7 +113,7 @@ function rowsFor(run, config) {
         .filter(Boolean)
         .join(", "),
     ],
-    ["Cost", run.cost_usd > 0 ? formatCost(run.cost_usd) : null],
+    costRow(result.cost),
   ].filter(([, value]) => value);
 }
 
@@ -109,11 +132,15 @@ export default function MethodNote({ run, config, open, onToggle }) {
         aria-expanded={open}
         startIcon={
           <Iconify
-            icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
             width={18}
           />
         }
-        sx={{ px: 0.75, ml: -0.75, fontSize: 14, fontWeight: 600 }}
+        sx={{ px: 0.75, ml: -0.75 }}
       >
         How this report was made
       </Button>
@@ -136,14 +163,14 @@ export default function MethodNote({ run, config, open, onToggle }) {
                 component="dt"
                 variant="body2"
                 color="text.secondary"
-                sx={{ fontSize: 13 }}
+                sx={{ typography: "m3" }}
               >
                 {label}
               </Typography>
               <Typography
                 component="dd"
                 variant="body2"
-                sx={{ m: 0, fontSize: 13, overflowWrap: "anywhere" }}
+                sx={{ m: 0, typography: "s1_2", overflowWrap: "anywhere" }}
               >
                 {value}
               </Typography>

@@ -1,36 +1,29 @@
-// Category colours and the stacked distributions built from them.
-//
-// Colour follows the category, never its rank: ids are given slots in the
-// order they first appear across the report's runs (oldest run first), so a
-// category keeps its colour on every run of the pager and in the trend. The
-// eight slots are a CVD-validated categorical palette (adjacent ΔE ≥ 8 in both
-// modes); anything past eight, and the "didn't fit" bucket, folds into a grey
-// "Other" rather than a generated ninth hue.
+import { dsPalette } from "src/theme/ds-tokens";
+import { CATEGORY_SLOTS } from "src/sections/projects/LLMTracing/InstantEval/results/answerColors";
 
+// Category identities keep their slot across sorting, filters and run paging.
+// The four slots are Instant eval's category hues (blue, teal, pink and lime
+// from the data set, each mode with its own step), never a status hue: red
+// would read as the high-severity mark beside it. Hue
+// and identity bounds are independent: the original eight named series remain
+// selectable; slots five through eight use neutral marks. Only the original
+// identity overflow and unmatched items fold into labelled Other.
+const categorySteps = (mode) =>
+  CATEGORY_SLOTS.map((i) => dsPalette(mode).data[i]);
 export const CATEGORY_PALETTE = {
-  light: [
-    "#2a78d6",
-    "#eb6834",
-    "#1baf7a",
-    "#eda100",
-    "#e87ba4",
-    "#008300",
-    "#6250d6",
-    "#e34948",
-  ],
-  dark: [
-    "#3987e5",
-    "#d95926",
-    "#199e70",
-    "#c98500",
-    "#d55181",
-    "#008300",
-    "#9085e9",
-    "#e66767",
-  ],
+  light: categorySteps("light"),
+  dark: categorySteps("dark"),
 };
-export const OTHER_COLOR = { light: "#a3a29c", dark: "#6b6a65" };
+export const OTHER_COLOR = {
+  light: dsPalette("light").text.disabled,
+  dark: dsPalette("dark").text.disabled,
+};
 export const OTHER_ID = "__other__";
+const IDENTITY_SLOT_LIMIT = 8;
+const hasIdentitySlot = (id, order) => {
+  const slot = order.indexOf(id);
+  return slot >= 0 && slot < IDENTITY_SLOT_LIMIT;
+};
 
 export const categoryRowId = (id) => `insights-category-${id}`;
 
@@ -103,8 +96,14 @@ export function buildSegments(
   const colored = [];
   const other = { id: OTHER_ID, name: "Other", count: 0, members: [] };
   [...items].sort(byCountDesc).forEach((item) => {
-    const color = isMutedCategory(item) ? null : colorFor(item.id, order, mode);
-    if (color && (!max || colored.length < max - 1 || items.length <= max)) {
+    const identified =
+      !isMutedCategory(item) && hasIdentitySlot(item.id, order);
+    const color =
+      colorFor(item.id, order, mode) || OTHER_COLOR[mode] || OTHER_COLOR.light;
+    if (
+      identified &&
+      (!max || colored.length < max - 1 || items.length <= max)
+    ) {
       colored.push({ ...item, color });
     } else {
       other.count += item.count || 0;
@@ -268,9 +267,12 @@ export function sortCategoryTree(tree, key = "count", direction = "desc") {
 /**
  * Series for the trend chart: the share of each top-level category in every
  * completed run, oldest first. A category keeps its slot colour on every
- * run; one past the palette, or a muted one, folds into a grey "Other".
- *   {series: [{id, name, color}], rows: [{runId, time, n, shares, counts}]}
+ * run; one past the eight identity slots, or an unmatched one, folds into Other.
+ *   {series: [{id, name, color}],
+ *    rows: [{runId, time, n, shares, counts, fresh}]}
  * `shares` and `counts` are keyed by series id; shares of a run sum to 1.
+ * `fresh`: the run found its categories afresh, so its shares don't compare
+ * with the runs before it.
  */
 export function buildAreaSeries(
   runs = [],
@@ -288,10 +290,10 @@ export function buildAreaSeries(
     const shares = {};
     const counts = {};
     tops.forEach((item) => {
-      const colored =
-        !isMutedCategory(item) && colorFor(item.id, order, mode) !== null;
-      const key = colored ? item.id : OTHER_ID;
-      if (colored) {
+      const identified =
+        !isMutedCategory(item) && hasIdentitySlot(item.id, order);
+      const key = identified ? item.id : OTHER_ID;
+      if (identified) {
         names.set(item.id, item.name);
         used.add(item.id);
       } else otherUsed = true;
@@ -306,6 +308,7 @@ export function buildAreaSeries(
       n: run.analysed_count || total,
       shares,
       counts,
+      fresh: run.taxonomy_mode === "discover",
     };
   });
   const series = order
@@ -313,7 +316,8 @@ export function buildAreaSeries(
     .map((id) => ({
       id,
       name: names.get(id),
-      color: colorFor(id, order, mode),
+      color:
+        colorFor(id, order, mode) || OTHER_COLOR[mode] || OTHER_COLOR.light,
     }));
   if (otherUsed)
     series.push({

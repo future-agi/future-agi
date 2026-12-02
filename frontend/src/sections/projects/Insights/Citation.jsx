@@ -1,15 +1,7 @@
+import Section from "src/components/section";
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Paper,
-  Popper,
-  Skeleton,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { Box, Popper, Skeleton, Stack, Typography } from "@mui/material";
 import { useRunUnit } from "./insightsApi";
 import { parseCitations } from "./insightsCitations";
 import { highlightTitle } from "./insightsFindings";
@@ -19,9 +11,17 @@ import { Swatch } from "./parts";
 const OPEN_DELAY = 220;
 const CLOSE_DELAY = 160;
 
+// A fragment of JSON or code (`"status": "failed"`, `{"sent": true}`) is
+// shown as written, in monospace; a quote that carries its own quote marks
+// is not wrapped in more.
+const CODE_LIKE = /^\s*[[{]|"[^"\n]*"\s*:/;
+const OWN_QUOTES = /^\s*["'“‘][\s\S]*["'”’]\s*$/;
+
 /** A quote set off as evidence: a tinted block with an accent rule. */
 export function EvidenceQuote({ quote, dense, sx }) {
   if (!quote) return null;
+  const code = CODE_LIKE.test(quote);
+  const bare = code || OWN_QUOTES.test(quote);
   return (
     <Box
       component="blockquote"
@@ -30,18 +30,22 @@ export function EvidenceQuote({ quote, dense, sx }) {
         py: dense ? 0.5 : 0.75,
         px: dense ? 1 : 1.25,
         borderLeft: "2px solid",
-        borderColor: "warning.main",
+        borderColor: "text.disabled",
         borderRadius: "0 4px 4px 0",
-        bgcolor: (theme) => alpha(theme.palette.warning.main, 0.1),
+        bgcolor: "action.hover",
         color: "text.primary",
-        fontSize: dense ? 12 : 13,
+        fontSize: (dense ? 12 : 13) - (code ? 1 : 0),
         lineHeight: 1.55,
-        fontStyle: "italic",
+        fontStyle: code ? "normal" : "italic",
+        ...(code && {
+          fontFamily: "ui-monospace, SFMono-Regular, monospace",
+          whiteSpace: "pre-wrap",
+        }),
         overflowWrap: "anywhere",
         ...sx,
       }}
     >
-      “{quote}”
+      {bare ? quote : `“${quote}”`}
     </Box>
   );
 }
@@ -113,7 +117,7 @@ function CitationCard({ n, unitId }) {
               variant="body2"
               color="text.secondary"
               sx={{
-                fontSize: 13,
+                typography: "m3",
                 display: "-webkit-box",
                 WebkitLineClamp: 4,
                 WebkitBoxOrient: "vertical",
@@ -202,22 +206,22 @@ export function CitationChip({ n, unitId }) {
           px: 0.5,
           mx: 0.25,
           border: "1px solid",
-          borderColor: anchor ? "primary.main" : "divider",
-          borderRadius: 0.75,
+          borderColor: anchor ? "border.selected" : "divider",
+          borderRadius: "4px",
           bgcolor: anchor ? "action.selected" : "background.neutral",
-          color: anchor ? "primary.main" : "text.secondary",
+          color: anchor ? "text.primary" : "text.secondary",
           font: "inherit",
-          fontSize: 11,
+          typography: "s2",
           fontWeight: 600,
           fontStyle: "normal",
           lineHeight: 1,
           verticalAlign: "1px",
           cursor: "pointer",
           fontVariantNumeric: "tabular-nums",
-          "&:hover": { color: "primary.main", borderColor: "primary.main" },
+          "&:hover": { color: "text.primary", borderColor: "border.hover" },
           "&:focus-visible": {
             outline: "2px solid",
-            outlineColor: "primary.main",
+            outlineColor: "border.focus",
             outlineOffset: 1,
           },
         }}
@@ -231,23 +235,24 @@ export function CitationChip({ n, unitId }) {
         sx={{ zIndex: (theme) => theme.zIndex.modal + 1 }}
         modifiers={[{ name: "offset", options: { offset: [0, 6] } }]}
       >
-        <Paper
+        <Section
+          variant="panel"
           id={cardId}
           role="tooltip"
-          elevation={0}
           onMouseEnter={keep}
           onMouseLeave={scheduleClose}
           sx={{
+            bgcolor: "background.paper",
             width: 340,
             p: 1.75,
-            border: "1px solid",
+
             borderColor: "divider",
-            borderRadius: 1,
+
             boxShadow: (theme) => theme.customShadows?.dropdown,
           }}
         >
           {anchor && target && <CitationCard n={n} unitId={target} />}
-        </Paper>
+        </Section>
       </Popper>
     </>
   );
@@ -258,67 +263,69 @@ CitationChip.propTypes = {
   unitId: PropTypes.string,
 };
 
-/** "+N": citations folded away; hovering lists them as chips. */
+/**
+ * "+N": citations folded away. Clicking it sets them out in its place, in
+ * the line, so they wrap with the text instead of floating over it.
+ */
 export function MoreRefs({ refs }) {
+  const [open, setOpen] = useState(false);
+  const shown = useRef(null);
+  const byKeyboard = useRef(false);
+
+  // Opened from the keyboard, focus moves to the first ref set out, not to
+  // the page, now that the "+N" it was on is gone.
+  useEffect(() => {
+    if (open && byKeyboard.current)
+      shown.current?.querySelector("button")?.focus();
+  }, [open]);
+
   if (!refs?.length) return null;
-  return (
-    <Tooltip
-      arrow
-      placement="top"
-      componentsProps={{
-        tooltip: {
-          sx: {
-            p: 1,
-            bgcolor: "background.paper",
-            color: "text.primary",
-            border: "1px solid",
-            borderColor: "divider",
-            boxShadow: (theme) => theme.customShadows?.dropdown,
-          },
-        },
-        arrow: { sx: { color: "background.paper" } },
-      }}
-      title={
-        <Box
-          sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, maxWidth: 240 }}
-        >
-          {refs.map((n) => (
-            <CitationChip key={n} n={n} />
-          ))}
-        </Box>
-      }
-    >
-      <Box
-        component="button"
-        type="button"
-        aria-label={`${refs.length} more ${refs.length === 1 ? "example" : "examples"}`}
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          height: 18,
-          px: 0.5,
-          mx: 0.25,
-          border: "1px dashed",
-          borderColor: "divider",
-          borderRadius: 0.75,
-          bgcolor: "transparent",
-          color: "text.secondary",
-          font: "inherit",
-          fontSize: 11,
-          fontWeight: 600,
-          lineHeight: 1,
-          verticalAlign: "1px",
-          cursor: "default",
-          "&:focus-visible": {
-            outline: "2px solid",
-            outlineColor: "primary.main",
-            outlineOffset: 1,
-          },
-        }}
-      >
-        +{refs.length}
+  if (open)
+    return (
+      <Box component="span" ref={shown} sx={{ whiteSpace: "normal" }}>
+        {refs.map((n) => (
+          <CitationChip key={n} n={n} />
+        ))}
       </Box>
-    </Tooltip>
+    );
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        byKeyboard.current = event.detail === 0;
+        setOpen(true);
+      }}
+      aria-label={`Show ${refs.length} more ${refs.length === 1 ? "example" : "examples"}`}
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        height: 18,
+        px: 0.5,
+        mx: 0.25,
+        border: "1px dashed",
+        borderColor: "divider",
+        borderRadius: "4px",
+        bgcolor: "transparent",
+        color: "text.secondary",
+        font: "inherit",
+        typography: "s2",
+        fontWeight: 600,
+        fontStyle: "normal",
+        lineHeight: 1,
+        verticalAlign: "1px",
+        cursor: "pointer",
+        "&:hover": { color: "text.primary", borderColor: "border.hover" },
+        "&:focus-visible": {
+          outline: "2px solid",
+          outlineColor: "border.focus",
+          outlineOffset: 1,
+        },
+      }}
+    >
+      +{refs.length}
+    </Box>
   );
 }
 
@@ -351,31 +358,33 @@ export function CitedText({
     morePlaced = true;
     return <MoreRefs refs={moreRefs} />;
   };
-  const allHidden = (segment) =>
-    segment?.type !== "text" &&
-    segment?.refs?.length > 0 &&
-    segment.refs.every((n) => hide(n));
-  const parts = segments.map((segment, i) => {
-    if (segment.type === "text") {
-      // ", " or " and " between two folded refs has nothing left to separate.
-      if (
-        SEPARATOR.test(segment.text) &&
-        allHidden(segments[i - 1]) &&
-        allHidden(segments[i + 1])
-      )
-        return null;
-      return <React.Fragment key={i}>{segment.text}</React.Fragment>;
-    }
+  // Resolve folding first: a grouped segment may place +N while the next
+  // individual reference renders nothing at all.
+  const rendered = segments.map((segment, i) => {
+    if (segment.type === "text") return null;
     const visible = segment.refs.filter((n) => !hide(n));
     const folded = visible.length < segment.refs.length;
+    const overflow = folded ? more() : null;
+    if (!visible.length && !overflow) return null;
     return (
       <Box component="span" key={i} sx={{ whiteSpace: "nowrap" }}>
         {visible.map((n) => (
           <CitationChip key={n} n={n} />
         ))}
-        {folded && more()}
+        {overflow}
       </Box>
     );
+  });
+  const parts = segments.map((segment, i) => {
+    if (segment.type !== "text") return rendered[i];
+    if (
+      SEPARATOR.test(segment.text) &&
+      segments[i - 1]?.type === "refs" &&
+      segments[i + 1]?.type === "refs" &&
+      (!rendered[i - 1] || !rendered[i + 1])
+    )
+      return null;
+    return <React.Fragment key={i}>{segment.text}</React.Fragment>;
   });
   const extra = (extraRefs || []).filter((n) => !hide(n));
   const folded = (extraRefs || []).length > extra.length;

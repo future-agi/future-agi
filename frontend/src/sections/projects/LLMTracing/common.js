@@ -981,3 +981,9 @@ export const FILTER_FOR_NON_ANNOTATED = {
     filter_value: false,
   },
 };
+
+// Filter rows carried by a link into the observe list. They seed extraFilters
+// rather than the primaryTraceFilter URL state because extraFilters is what the
+// filter panel renders — a scope arriving through this channel is visible and
+// removable, not silently applied.
+export const OBSERVE_LINK_FILTER_PARAM = "observeLinkFilter";

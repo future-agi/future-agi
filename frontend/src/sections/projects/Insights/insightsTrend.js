@@ -3,11 +3,18 @@
 
 const round = (value) => Math.round(value * 10) / 10;
 
+// Width of a run drawn alone (a rediscovered run whose categories no other
+// run shares): a column, as there is no span to fill.
+const COLUMN_PX = 16;
+
 /**
- * {inner, xs, bands, yOf} for rows drawn in a width x height box:
- *   inner  the plot area {left, right, top, bottom}
- *   xs     the x of each row (by time; evenly spaced when all times match)
- *   bands  [{id, color, d}] one closed path per series, bottom of the stack first
+ * {inner, xs, bands, breaks, yOf} for rows drawn in a width x height box:
+ *   inner   the plot area {left, right, top, bottom}
+ *   xs      the x of each row (by time; evenly spaced when all times match)
+ *   bands   [{id, color, d}] one path per series, bottom of the stack first
+ *   breaks  [{index, x}] where a row found its categories afresh (`fresh`):
+ *           nothing is drawn across, so no change between the runs either
+ *           side is implied; a run alone between breaks is a column
  */
 export function trendGeometry({
   rows = [],
@@ -35,6 +42,29 @@ export function trendGeometry({
   );
   const yOf = (share) =>
     round(inner.bottom - share * (inner.bottom - inner.top));
+
+  // Runs between breaks: [first, last] row indexes.
+  const segments = [];
+  rows.forEach((row, i) => {
+    if (i === 0 || row.fresh) segments.push([i, i]);
+    else segments[segments.length - 1][1] = i;
+  });
+  // A segment's left and right edges: its runs' x, or a column's sides,
+  // never reaching a neighbour's.
+  const edges = segments.map(([a, b]) => {
+    if (a !== b) return [xs[a], xs[b]];
+    const gaps = [xs[a] - xs[a - 1], xs[a + 1] - xs[a]].filter(Number.isFinite);
+    const half = Math.max(
+      1.5,
+      Math.min(COLUMN_PX / 2, ...gaps.map((g) => g / 2)),
+    );
+    const x0 = Math.max(
+      inner.left,
+      Math.min(xs[a] - half, inner.right - 2 * half),
+    );
+    return [round(x0), round(x0 + 2 * half)];
+  });
+
   const base = rows.map(() => 0);
   const bands = series.map((s) => {
     const lower = [...base];
@@ -42,15 +72,26 @@ export function trendGeometry({
       base[i] += row.shares?.[s.id] || 0;
       return base[i];
     });
-    const top = xs.map((x, i) => `${x},${yOf(upper[i])}`);
-    const bottom = xs.map((x, i) => `${x},${yOf(lower[i])}`).reverse();
-    return {
-      id: s.id,
-      color: s.color,
-      d: `M${top.join("L")}L${bottom.join("L")}Z`,
-    };
+    const parts = segments.map(([a, b], k) => {
+      const at = [];
+      for (let i = a; i <= b; i += 1) at.push(i);
+      // A series none of the segment's runs has draws nothing there.
+      if (at.every((i) => upper[i] === lower[i])) return "";
+      const pointsX = a === b ? edges[k] : at.map((i) => xs[i]);
+      const rowsAt = a === b ? [a, a] : at;
+      const top = pointsX.map((x, j) => `${x},${yOf(upper[rowsAt[j]])}`);
+      const bottom = pointsX
+        .map((x, j) => `${x},${yOf(lower[rowsAt[j]])}`)
+        .reverse();
+      return `M${top.join("L")}L${bottom.join("L")}Z`;
+    });
+    return { id: s.id, color: s.color, d: parts.join("") };
   });
-  return { inner, xs, bands, yOf };
+  const breaks = segments.slice(1).map(([a], k) => ({
+    index: a,
+    x: round((edges[k][1] + edges[k + 1][0]) / 2),
+  }));
+  return { inner, xs, bands, breaks, yOf };
 }
 
 /** Index of the x closest to `x`, or -1 when there are none. */
@@ -68,13 +109,43 @@ export function nearestIndex(xs, x) {
 }
 
 /**
- * Indexes of the rows that get an x-axis label: every row when there are
- * few, else an even spread that always keeps the first and last.
+ * The x-axis labels that fit: [{index, anchor}] in row order. The run on
+ * screen, the latest and the first are placed first, then the rest in turn,
+ * each only where its text (about `charPx` a character) clears every label
+ * already placed by `gap` and isn't the same text again; a label near an edge
+ * is anchored to stay inside [left, right]. However close runs are, labels
+ * never overlap: the tooltip names every run.
  */
-export function tickIndexes(count, max = 8) {
-  if (count <= max) return Array.from({ length: count }, (_, i) => i);
-  const step = (count - 1) / (max - 1);
-  return [
-    ...new Set(Array.from({ length: max }, (_, i) => Math.round(i * step))),
-  ];
+export function tickLabels({
+  xs,
+  texts,
+  current = -1,
+  left,
+  right,
+  charPx = 6.5,
+  gap = 12,
+}) {
+  const order = [current, xs.length - 1, 0, ...xs.keys()].filter(
+    (index, at, all) =>
+      index >= 0 && index < xs.length && all.indexOf(index) === at,
+  );
+  const placed = [];
+  order.forEach((index) => {
+    const x = xs[index];
+    const text = texts[index];
+    const w = String(text).length * charPx;
+    const [anchor, from, to] =
+      x - w / 2 < left
+        ? ["start", x, x + w]
+        : x + w / 2 > right
+          ? ["end", x - w, x]
+          : ["middle", x - w / 2, x + w / 2];
+    const clash = placed.some(
+      (p) => p.text === text || (from < p.to + gap && to > p.from - gap),
+    );
+    if (!clash) placed.push({ index, anchor, text, from, to });
+  });
+  return placed
+    .sort((a, b) => a.index - b.index)
+    .map(({ index, anchor }) => ({ index, anchor }));
 }
