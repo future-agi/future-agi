@@ -56,9 +56,9 @@ async def launch_hosted_harness_job(
 
 
 def _refusal_domain(code: str) -> str:
-    """Whose to fix: the agent's source, or the platform's setup."""
+    """Whose to fix: the user's source setup, or the platform's."""
     if code.startswith(("github_", "archive_", "source_")):
-        return "agent"
+        return "environment"
     return "infrastructure"
 
 

@@ -167,7 +167,7 @@ def test_the_launch_activity_ends_a_refused_source_at_once(organization, workspa
         {
             "code": "github_ref_not_found",
             "message": "main is not a branch, tag or commit of acme/agent",
-            "domain": "agent",
+            "domain": "environment",
             "retryable": False,
         },
     )
@@ -244,7 +244,7 @@ async def test_a_refused_source_fails_on_its_first_launch_with_its_cause(
     cause = {
         "code": "github_repository_not_found",
         "message": "repository acme/agent was not found",
-        "domain": "agent",
+        "domain": "environment",
         "retryable": False,
     }
     refused = RefusedSourceActivities(
@@ -312,7 +312,7 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
                 job_id=str(job.id),
                 code="github_ref_not_found",
                 message="release-2 is not a branch, tag or commit of acme/agent",
-                domain="agent",
+                domain="environment",
                 retryable=False,
             )
         )
@@ -321,7 +321,7 @@ def test_the_recorded_failure_is_the_launchs_own_cause(organization, workspace):
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.FAILED
     assert job.failure == {
-        "domain": "agent",
+        "domain": "environment",
         "stage": "acquiring_source",
         "code": "github_ref_not_found",
         "message": "The hosted run could not launch: release-2 is not a branch, "
