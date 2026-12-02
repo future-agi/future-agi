@@ -700,7 +700,7 @@ def test_vapi_keypad_entry_messages_are_masked(monkeypatch):
     _engines(monkeypatch)
     call = _vapi_call()
     # Typed in two groups, so Vapi adds two keypad entry messages.
-    for i, keys in enumerate(("975319", "864208 7")):
+    for i, keys in enumerate(("975319", "864208 113355")):
         call["messages"].append(
             {
                 "role": "user",
@@ -716,6 +716,7 @@ def test_vapi_keypad_entry_messages_are_masked(monkeypatch):
     exported = json.dumps(span, default=str)
     assert "975319" not in exported
     assert "864208" not in exported
+    assert "113355" not in exported  # the keys after a space are masked too
     assert "Keypad Entry: <DTMF>" in exported
 
 
