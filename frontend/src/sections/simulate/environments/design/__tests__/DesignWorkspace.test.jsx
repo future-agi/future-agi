@@ -2,11 +2,7 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignWorkspace from "../DesignWorkspace";
-import {
-  designApproved,
-  designQuestion,
-  typeQuestion,
-} from "../designQuestion";
+import { designApproved, designQuestion } from "../designQuestion";
 
 vi.mock("../../components/ChatSplitPane", () => ({
   default: ({ children }) => children,
@@ -269,36 +265,28 @@ describe("Source review", () => {
 });
 
 describe("Agent type", () => {
-  const options = [
-    { id: "chat", label: "Chat" },
-    { id: "voice", label: "Voice call" },
-    {
-      id: "browser",
-      label: "Browser agent",
-      available: false,
-      unavailable_reason: "Not available yet",
-    },
+  const typeOptions = [
+    { id: "voice", label: "Voice call", description: "People call the agent" },
+    { id: "chat", label: "Chat", description: "People message the agent" },
   ];
 
-  it("answers the builder's type question from the design card", () => {
+  it("asks for the type on the design card when the builder can't tell", () => {
     const send = vi.fn();
-    const conversation = {
-      blocking_input: {
-        message_id: "type-1",
-        topic: "agent_type",
-        prompt: "How do people reach this agent?",
-        options,
-      },
-      messages: [],
-    };
     render(
       <DesignWorkspace
         canEdit
         chat={{ send }}
-        drafting
-        typeQuestion={typeQuestion(conversation)}
+        question={{
+          ...question,
+          options: typeOptions,
+          design_proposal: { ...question.design_proposal, modality: null },
+        }}
       />,
     );
+    expect(screen.getByRole("combobox")).toHaveTextContent("Pick one");
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeDisabled();
     fireEvent.mouseDown(screen.getByRole("combobox"));
     expect(
       screen.getByRole("option", { name: /Browser agent/ }),
@@ -311,12 +299,6 @@ describe("Agent type", () => {
       "aria-disabled",
       "true",
     );
-    expect(
-      typeQuestion({
-        ...conversation,
-        messages: [{ role: "user", reply_to: "type-1", content: "Voice call" }],
-      }).answer,
-    ).toBe("Voice call");
   });
 
   it("shows the proposed type with its reason, and no scenarios before the build", () => {
@@ -327,23 +309,20 @@ describe("Agent type", () => {
         chat={{ send }}
         question={{
           ...question,
+          options: ["Build this: Approve", "Change something: Say what"],
           design_proposal: {
             ...question.design_proposal,
-            agent_type: {
-              value: "Voice call",
-              reason: "Customers call in.",
-              options: ["Chat", "Voice call"],
-            },
-            use_cases: [
-              { text: "Refund over $200", kind: "edge_case" },
-              "Approve an eligible return",
-            ],
+            modality: "voice",
+            modality_reason: "Customers call in.",
           },
         }}
       />,
     );
     expect(screen.getByText("Customers call in.")).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toHaveTextContent("Voice call");
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
     expect(screen.queryByText("Approve an eligible return")).toBeNull();
     fireEvent.mouseDown(screen.getByRole("combobox"));
     fireEvent.click(screen.getByRole("option", { name: "Chat" }));

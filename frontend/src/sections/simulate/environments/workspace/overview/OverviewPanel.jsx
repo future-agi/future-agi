@@ -238,13 +238,7 @@ export default function OverviewPanel({
       >
         <Fact
           label={OVERVIEW_COPY.facts.channel}
-          value={
-            !surface && waits.contract && !waits.contract.stopped ? (
-              <FactSkeleton />
-            ) : (
-              surface?.label ?? "-"
-            )
-          }
+          value={surface?.label ?? (fromDesign ? "Not decided yet" : "-")}
         />
         {connectorLabel && !isCodeSource(env.source) && (
           <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />

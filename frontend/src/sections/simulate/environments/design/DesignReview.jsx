@@ -288,6 +288,7 @@ export default function DesignReview({
             ? summary.readingLine ||
               `Reading ${readingNames}. The design fills in as it's read.`
             : BUILD_LINE[build?.status] ||
+              summary.approveNote ||
               "Nothing is built until you approve. Then you review the build and save it as v1."
         }
         actions={

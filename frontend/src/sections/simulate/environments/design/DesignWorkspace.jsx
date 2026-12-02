@@ -54,24 +54,17 @@ function withApproveRoutedTo(turns, question, approve) {
 
 const CHANNELS = { chat: "Chat", voice: "Voice" };
 
-// The builder's answer choices as {id, label}; it sends them as words or cards.
-const typeOptions = (options) =>
-  (options || [])
-    .map((o) =>
-      typeof o === "string"
-        ? { id: o, label: o, available: true }
-        : {
-            id: o.id ?? o.label,
-            label: o.label ?? o.id,
-            available: o.available !== false,
-            note: o.unavailable_reason,
-          },
-    )
-    .filter((o) => o.id);
+// The agent types; the builder takes chat and voice only for now.
+const AGENT_TYPES = [
+  { id: "chat", label: "Chat", available: true },
+  { id: "voice", label: "Voice call", available: true },
+  { id: "cli", label: "Coding agent", available: false, note: "Not yet" },
+  { id: "browser", label: "Browser agent", available: false, note: "Not yet" },
+];
+const TYPE_IDS = ["chat", "voice"];
 
 function ProposedPlan({
   question,
-  typeQuestion,
   canEdit,
   send,
   busy,
@@ -82,11 +75,14 @@ function ProposedPlan({
 }) {
   // No question yet: the builder is still drafting, so every part is read.
   const proposal = question?.design_proposal;
-  const kept = (section) => (item) => !edits.isRemoved(section, item.index);
-  const names = (items = [], section) =>
-    items.map((name, index) => ({ name, index })).filter(kept(section));
-  const texts = (items = [], section) =>
-    items.map((text, index) => ({ text, index })).filter(kept(section));
+  // The builder couldn't tell the type, so its question offers the types
+  // instead of "Build this".
+  const askingType =
+    Boolean(proposal) &&
+    !proposal.modality &&
+    (question.options || []).some((o) => TYPE_IDS.includes(o?.id));
+  const names = (items = []) => items.map((name) => ({ name }));
+  const texts = (items = []) => items.map((text) => ({ text }));
   const review = useEnvironmentSourceReview(sourceReviewId);
   const sources = (
     review.data?.state === "accepted" ? review.data.preview?.sources || [] : []
@@ -139,24 +135,22 @@ function ProposedPlan({
         ? [proposal.one_liner, proposal.summary].filter(Boolean).join("\n\n")
         : question?.prompt || requirements,
       channel: CHANNELS[modality] || modality,
-      agentType: proposal?.agent_type
-        ? {
-            askId: question.message_id,
-            value: proposal.agent_type.value,
-            reason: proposal.agent_type.reason,
-            options: typeOptions(proposal.agent_type.options),
-            fixed: proposal.agent_type.from === "agent",
-            onPick: (option) =>
-              send(`Revise the design. Agent type: ${option.label}`),
-          }
-        : typeQuestion
+      // Proposed with its reason, or asked. A design started with a type
+      // (from an agent or a template) keeps it.
+      agentType:
+        proposal?.modality || askingType
           ? {
-              askId: typeQuestion.message_id,
-              value: typeQuestion.answer ?? null,
-              reason: typeQuestion.answer ? null : typeQuestion.prompt,
-              options: typeOptions(typeQuestion.options),
-              fixed: typeQuestion.answer != null,
-              onPick: (option) => send(option.label),
+              askId: question.message_id,
+              value: proposal.modality || null,
+              reason: proposal.modality_reason || null,
+              options: AGENT_TYPES,
+              fixed: Boolean(modality),
+              onPick: (option) =>
+                send(
+                  askingType
+                    ? option.label
+                    : `Revise the design. Agent type: ${option.label}`,
+                ),
             }
           : null,
       sourcesLine: sourceReviewId
@@ -179,9 +173,10 @@ function ProposedPlan({
         : "The builder is drafting the design. Nothing is built until you approve it.",
     sources,
     unusable: [],
-    approveBlocked:
-      Boolean(proposal?.dependencies?.length) ||
-      (Boolean(question) && !edits.canApprove),
+    approveBlocked: Boolean(proposal?.dependencies?.length) || askingType,
+    approveNote: askingType
+      ? "Pick the agent type. The builder finishes the design with it, then you approve."
+      : null,
   };
   const keptUseCases = summary.scenarios.length;
   const rowActions = (section, item) => {
@@ -268,7 +263,6 @@ function ProposedPlan({
 }
 ProposedPlan.propTypes = {
   question: PropTypes.object,
-  typeQuestion: PropTypes.object,
   canEdit: PropTypes.bool,
   send: PropTypes.func.isRequired,
   busy: PropTypes.bool,
@@ -283,7 +277,6 @@ export default function DesignWorkspace({
   chat,
   canEdit,
   question,
-  typeQuestion = null,
   drafting,
   review,
   progress,
@@ -354,7 +347,6 @@ export default function DesignWorkspace({
             // One page from drafting to the proposal, so the parts fade in as they arrive.
             <ProposedPlan
               question={question}
-              typeQuestion={typeQuestion}
               requirements={requirements}
               modality={modality}
               sourceReviewId={sourceReviewId}
@@ -385,7 +377,6 @@ DesignWorkspace.propTypes = {
   canEdit: PropTypes.bool,
   question: PropTypes.object,
   // The builder asking which kind of agent the environment tests.
-  typeQuestion: PropTypes.object,
   drafting: PropTypes.bool,
   review: PropTypes.node,
   progress: PropTypes.node,

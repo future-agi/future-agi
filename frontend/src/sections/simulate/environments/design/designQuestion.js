@@ -66,15 +66,3 @@ export function designApproved(conversation) {
     );
   });
 }
-
-// The builder's question about which kind of agent the environment tests. It
-// arrives before the proposal, and the design card answers it too; once
-// answered it carries the answer, so the card keeps it until the proposal.
-export function typeQuestion(conversation) {
-  const input = conversation?.blocking_input;
-  if (input?.topic !== "agent_type") return null;
-  const reply = conversation.messages?.find(
-    (m) => m.reply_to === input.message_id,
-  );
-  return reply ? { ...input, answer: String(reply.content ?? "") } : input;
-}
