@@ -132,14 +132,14 @@ def oss_reset_link_in_response() -> bool:
 
 class AccountActivationTokenGenerator(PasswordResetTokenGenerator):
     def _make_hash_value(self, user, timestamp):
-        # ``activated_at`` is set on the first activation and never cleared, so
-        # a link stops working for good once the account has been active, even
-        # after it is deactivated again.
+        # ``ever_activated`` turns true on the first activation and stays true,
+        # so a link stops working for good once the account has been active,
+        # even after it is deactivated again.
         return (
             str(user.pk)
             + str(timestamp)
             + str(user.is_active)
-            + str(user.activated_at is not None)
+            + str(user.ever_activated)
         )
 
 
@@ -688,7 +688,7 @@ def activate_account(request, uidb64, token):
                 # deactivated account stays inactive and gets the same answer
                 # as an invalid link. Nothing has been written yet.
                 user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-                if user.is_active or user.activated_at is not None:
+                if user.is_active or user.ever_activated:
                     return _gm.bad_request("Activation link is invalid or has expired.")
 
                 # Activate the user and save the new status

@@ -67,6 +67,17 @@ logger = structlog.get_logger(__name__)
 # =====================================================================
 
 
+def _cancel_pending_invites(pending_invites, user_id):
+    """Cancel invites a deactivated account can no longer accept."""
+    cancelled = pending_invites.update(status=InviteStatus.CANCELLED)
+    if cancelled:
+        logger.info(
+            "reactivate_cancelled_pending_invite",
+            user_id=str(user_id),
+            count=cancelled,
+        )
+
+
 def _actor_manages_invite_workspaces(actor, invite):
     """Check if the actor has WS Admin access to at least one workspace in the invite."""
     ws_access = invite.workspace_access or []
@@ -530,7 +541,7 @@ class InviteCancelAPIView(APIView):
         # memberships, so Reactivate can still restore them.
         try:
             user = User.objects.get(email__iexact=invite.target_email)
-            if not user.is_active and user.activated_at is None:
+            if not user.is_active and not user.ever_activated:
                 now = timezone.now()
                 # Use _base_manager to bypass soft-delete and workspace filtering
                 OrganizationMembership._base_manager.filter(
@@ -1102,6 +1113,11 @@ class MemberReactivateAPIView(APIView):
     Re-activates a deactivated org membership and restores workspace
     memberships that were soft-deactivated during removal.  If no prior
     workspace memberships exist, the user is added to the default workspace.
+
+    An account that is off as a whole is turned back on only when this
+    organization turned it off (``User.deactivation_source``); any other such
+    account gets the no-deactivated-membership answer, and the only change is
+    that an invite still pending for it here is cancelled.
     """
 
     permission_classes = [
@@ -1153,35 +1169,41 @@ class MemberReactivateAPIView(APIView):
                 get_error_message("REACTIVATE_LEVEL_FORBIDDEN")
             )
 
-        # A membership still waiting on an invite becomes active only when the
-        # user accepts it. A deactivated account cannot accept one, so an
-        # invite still pending for it is cancelled here instead.
-        stale_invites = None
-        target_user = User.objects.filter(id=user_id).first()
-        if target_user:
-            pending_invites = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            )
-            if target_user.is_deactivated:
-                stale_invites = pending_invites
-            elif pending_invites.exists():
-                return gm.bad_request(
-                    "This user has not accepted their invite yet. "
-                    "They join when they accept it."
-                )
-
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
-            if stale_invites is not None:
-                cancelled = stale_invites.update(status=InviteStatus.CANCELLED)
-                if cancelled:
-                    logger.info(
-                        "reactivate_cancelled_pending_invite",
-                        user_id=str(user_id),
-                        count=cancelled,
+            # Decide on the account under a lock, so a deactivation or
+            # reactivation running alongside is seen.
+            locked_users = User.objects.select_for_update(no_key=True)
+            target_user = locked_users.filter(id=user_id).first()
+            restores_account = False
+            if target_user:
+                pending_invites = OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=target_user.email,
+                    status=InviteStatus.PENDING,
+                )
+                # A membership still waiting on an invite becomes active only
+                # when the user accepts it.
+                may_still_accept = (
+                    target_user.is_active or not target_user.ever_activated
+                )
+                if may_still_accept and pending_invites.exists():
+                    return gm.bad_request(
+                        "This user has not accepted their invite yet. "
+                        "They join when they accept it."
                     )
+                if not target_user.is_active:
+                    # A deactivated account cannot accept an invite, so one
+                    # still pending for it is cancelled either way.
+                    _cancel_pending_invites(pending_invites, user_id)
+                    # Only the organization that turned the account off may
+                    # turn it back on. Otherwise (another organization, staff,
+                    # or no recorded source) the membership stays as it is.
+                    if target_user.deactivation_source != str(organization.id):
+                        return gm.bad_request(
+                            get_error_message("NO_DEACTIVATED_MEMBERSHIP")
+                        )
+                    restores_account = True
 
             # Re-activate org membership
             target_membership.is_active = True
@@ -1215,11 +1237,12 @@ class MemberReactivateAPIView(APIView):
                         },
                     )
 
-            # Reactivate user if they were globally deactivated
+            # Turn the account back on if this organization turned it off.
             if target_user:
-                if not target_user.is_active:
+                if restores_account:
                     target_user.is_active = True
-                    target_user.save(update_fields=["is_active"])
+                    target_user.deactivation_source = None
+                    target_user.save(update_fields=["is_active", "deactivation_source"])
 
                 # Invalidate session cache
                 from accounts.views.workspace_management import clear_user_redis_cache

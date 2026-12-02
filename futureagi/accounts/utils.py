@@ -542,11 +542,11 @@ def build_invite_links(emails):
     return {
         user.email.lower(): build_invite_accept_link(user)
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
-            email_lower__in=lowered,
-            is_active=False,
             # A deactivated account gets no link; it comes back only through
             # Reactivate.
-            activated_at__isnull=True,
+            ~User.ever_activated_q(),
+            email_lower__in=lowered,
+            is_active=False,
         )
     }
 

@@ -12,4 +12,11 @@ class Migration(migrations.Migration):
             name="activated_at",
             field=models.DateTimeField(blank=True, editable=False, null=True),
         ),
+        migrations.AddField(
+            model_name="user",
+            name="deactivation_source",
+            field=models.CharField(
+                blank=True, editable=False, max_length=64, null=True
+            ),
+        ),
     ]

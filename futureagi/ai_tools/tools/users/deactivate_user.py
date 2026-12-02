@@ -67,8 +67,9 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        target_user.is_active = False
-        target_user.save()
+        # Recorded as this organization's, so only it can turn the account
+        # back on.
+        target_user.deactivate_account(org.id)
 
         info = key_value_block(
             [

@@ -1637,8 +1637,9 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
             else:
                 # Clear Redis cache for immediate logout
                 clear_user_redis_cache(target_user_id)
@@ -1659,8 +1660,9 @@ class DeactivateUserAPIView(APIView):
                         user=target_user, is_active=True
                     ).exists()
                     if not has_other_orgs:
-                        target_user.is_active = False
-                        target_user.save(update_fields=["is_active"])
+                        # Recorded as this organization's, so only it can
+                        # turn the account back on.
+                        target_user.deactivate_account(organization.id)
 
             # The membership bulk updates above send no model signal.
             from sockets.membership import close_sockets_for_membership

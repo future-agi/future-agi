@@ -1350,6 +1350,69 @@ class TestActivateAccountReplay:
         assert user.organization_id is None
         assert Organization.objects.count() == organizations
 
+    @pytest.mark.parametrize(
+        "history", ["accepted_invite", "refresh_token", "own_organization"]
+    )
+    def test_link_to_an_account_turned_off_before_the_stamp_is_refused(
+        self, api_client, db, history
+    ):
+        """An account created and last active before ``activated_at`` existed
+        has no stamp; its history marks it as once active, so its link does not
+        activate it."""
+        from datetime import timedelta
+
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from accounts.models import Organization, User
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+        from accounts.models.user import ACTIVATED_AT_INTRODUCED
+        from tfc.constants.levels import Level
+
+        cache.clear()
+        user = self._inactive_user(db)
+        User.objects.filter(pk=user.pk).update(
+            created_at=ACTIVATED_AT_INTRODUCED - timedelta(days=30)
+        )
+        user.refresh_from_db()
+        assert user.ever_activated is False
+        if history == "accepted_invite":
+            OrganizationInvite.objects.create(
+                organization=Organization.objects.create(name="Replay Invite Org"),
+                target_email=user.email.upper(),
+                level=Level.MEMBER,
+                status=InviteStatus.ACCEPTED,
+            )
+        elif history == "refresh_token":
+            AuthToken.objects.create(
+                user=user,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        else:
+            # A signup that was activated has an organization of its own.
+            User.objects.filter(pk=user.pk).update(
+                organization=Organization.objects.create(name="Replay Own Org")
+            )
+        user.refresh_from_db()
+        assert user.activated_at is None
+        assert user.is_deactivated is True
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.activated_at is None
+        assert Organization.objects.count() == organizations
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -1632,12 +1695,21 @@ class TestAcceptInvitationEdgeCases:
     def _create_inactive_user(self, db, email, organization):
         from accounts.models import User
 
+        # An invitee has an inviter. Without one, an inactive account with an
+        # organization reads as a signup that was active and then turned off.
+        inviter = User.objects.create_user(
+            email=f"inviter-{email}",
+            password="testpassword123",
+            name=f"Inviter {email}",
+            organization=organization,
+        )
         return User.objects.create_user(
             email=email,
             password="testpassword123",
             name=f"Invite User {email}",
             is_active=False,
             organization=organization,
+            invited_by=inviter,
         )
 
     def _make_invite_token(self, user):
@@ -2656,6 +2728,7 @@ def pending_invite(db, user):
         password="unusable-until-accepted",
         name="Invitee",
         organization=user.organization,
+        invited_by=user,
         is_active=False,
     )
     OrganizationInvite.objects.create(

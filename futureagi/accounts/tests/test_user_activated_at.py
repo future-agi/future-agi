@@ -1,13 +1,23 @@
 """``User.activated_at`` records the first activation and is never cleared.
 
-Invite and activation links use it to tell a deactivated account (inactive,
-stamped) from an invitee or signup awaiting its first activation (inactive,
-not stamped).
+Invite and activation links use ``ever_activated`` to tell a deactivated
+account from an invitee or signup awaiting its first activation: the stamp
+or its history; an accepted invite for its address counts only for an
+account created before the stamp existed.
+``deactivation_source`` records which organization turned an account off.
 """
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from accounts.models import User
+from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.organization import Organization
+from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.user import ACTIVATED_AT_INTRODUCED, DEACTIVATION_SOURCE_STAFF
+from tfc.constants.levels import Level
 
 PASSWORD = "testpassword123"
 
@@ -16,6 +26,10 @@ def _create(email, **fields):
     return User.objects.create_user(
         email=email, password=PASSWORD, name="Stamp Member", **fields
     )
+
+
+def _matches_filter(account):
+    return User.objects.filter(User.ever_activated_q(), pk=account.pk).exists()
 
 
 @pytest.mark.django_db
@@ -95,3 +109,232 @@ class TestActivatedAt:
 
         account.refresh_from_db()
         assert account.activated_at == first
+
+
+@pytest.fixture
+def stamp_org(db):
+    return Organization.objects.create(name="Stamp Org")
+
+
+@pytest.fixture
+def inviter(stamp_org):
+    return _create("stamp-inviter@futureagi.com", organization=stamp_org)
+
+
+def _created_before_the_stamp(account):
+    """Move the account's creation to before ``activated_at`` existed."""
+    User.objects.filter(pk=account.pk).update(
+        created_at=ACTIVATED_AT_INTRODUCED - timedelta(days=30)
+    )
+    account.refresh_from_db()
+    return account
+
+
+def _unstamped(email, inviter, organization):
+    """An inactive invited account without a stamp, created before the stamp
+    existed: as an account last active then looks, or an invitee who never
+    accepted."""
+    account = _create(
+        email, is_active=False, invited_by=inviter, organization=organization
+    )
+    _created_before_the_stamp(account)
+    assert account.activated_at is None
+    return account
+
+
+@pytest.mark.django_db
+class TestEverActivatedWithoutAStamp:
+    """An account with no stamp counts as once active when its history shows
+    it; since the stamp, an accepted invite for its address no longer counts.
+    The property and the filter agree."""
+
+    @pytest.mark.parametrize("history", ["refresh_token", "accepted_invite"])
+    def test_history_marks_an_unstamped_account_as_once_active(
+        self, history, inviter, stamp_org
+    ):
+        account = _unstamped("stamp-history@futureagi.com", inviter, stamp_org)
+        assert account.ever_activated is False
+        if history == "refresh_token":
+            # Revoked long ago still counts: it shows the account signed in.
+            AuthToken.objects.create(
+                user=account,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        else:
+            # Any organization, any letter case of the address.
+            OrganizationInvite.objects.create(
+                organization=Organization.objects.create(name="Stamp Other Org"),
+                target_email=account.email.upper(),
+                level=Level.MEMBER,
+                invited_by=inviter,
+                status=InviteStatus.ACCEPTED,
+            )
+
+        account.refresh_from_db()
+        assert account.activated_at is None
+        assert account.ever_activated is True
+        assert account.is_deactivated is True
+        assert _matches_filter(account)
+
+    def test_signup_with_an_organization_and_no_inviter_was_once_active(
+        self, stamp_org
+    ):
+        account = _create(
+            "stamp-signup@futureagi.com", is_active=False, organization=stamp_org
+        )
+        _created_before_the_stamp(account)
+
+        assert account.activated_at is None
+        assert account.ever_activated is True
+        assert account.is_deactivated is True
+        assert _matches_filter(account)
+
+    def test_signup_still_waiting_for_its_activation_was_never_active(self):
+        # Activation creates the organization, so a waiting signup has none.
+        account = _create("stamp-waiting-signup@futureagi.com", is_active=False)
+        _created_before_the_stamp(account)
+
+        assert account.ever_activated is False
+        assert account.is_deactivated is False
+        assert not _matches_filter(account)
+
+    def test_other_history_does_not_count(self, inviter, stamp_org):
+        account = _unstamped("stamp-invitee-only@futureagi.com", inviter, stamp_org)
+        # An invite still pending or cancelled, and an access token, show no
+        # finished activation.
+        for status in (InviteStatus.PENDING, InviteStatus.CANCELLED):
+            OrganizationInvite.objects.create(
+                organization=Organization.objects.create(name=f"Stamp {status}"),
+                target_email=account.email,
+                level=Level.MEMBER,
+                invited_by=inviter,
+                status=status,
+            )
+        AuthToken.objects.create(
+            user=account,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+
+        assert account.ever_activated is False
+        assert account.is_deactivated is False
+        assert not _matches_filter(account)
+
+    def test_the_filter_reads_another_accounts_history_as_its_own_only(
+        self, inviter, stamp_org
+    ):
+        with_history = _unstamped("stamp-with@futureagi.com", inviter, stamp_org)
+        without = _unstamped("stamp-without@futureagi.com", inviter, stamp_org)
+        AuthToken.objects.create(
+            user=with_history,
+            auth_type=AuthTokenType.REFRESH.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+
+        assert _matches_filter(with_history)
+        assert not _matches_filter(without)
+        assert without.ever_activated is False
+
+    @pytest.mark.parametrize(
+        "history, counts",
+        [
+            ("refresh_token", True),
+            ("own_organization", True),
+            ("accepted_invite", False),
+        ],
+    )
+    def test_only_an_accepted_invite_stops_counting_since_the_stamp(
+        self, history, counts, inviter, stamp_org
+    ):
+        # A refresh token and the account's own organization belong to this
+        # row. An accepted invite is matched by address and may be left from a
+        # deleted account with that address, so it counts only before the stamp.
+        account = _create(
+            "stamp-since@futureagi.com",
+            is_active=False,
+            invited_by=None if history == "own_organization" else inviter,
+            organization=stamp_org,
+        )
+        # The first instant that counts as since the stamp.
+        User.objects.filter(pk=account.pk).update(created_at=ACTIVATED_AT_INTRODUCED)
+        if history == "refresh_token":
+            AuthToken.objects.create(
+                user=account,
+                auth_type=AuthTokenType.REFRESH.value,
+                is_active=False,
+                last_used_at=timezone.now(),
+            )
+        elif history == "accepted_invite":
+            OrganizationInvite.objects.create(
+                organization=stamp_org,
+                target_email=account.email,
+                level=Level.MEMBER,
+                invited_by=inviter,
+                status=InviteStatus.ACCEPTED,
+            )
+
+        account.refresh_from_db()
+        assert account.activated_at is None
+        assert account.ever_activated is counts
+        assert account.is_deactivated is counts
+        assert _matches_filter(account) is counts
+
+
+@pytest.mark.django_db
+class TestDeactivationSource:
+    def test_deactivate_account_records_the_source(self, stamp_org):
+        account = _create("source-record@futureagi.com")
+
+        assert account.deactivate_account(stamp_org.id) is True
+
+        account.refresh_from_db()
+        assert account.is_active is False
+        assert account.deactivation_source == str(stamp_org.id)
+        assert account.is_deactivated is True
+
+    @pytest.mark.parametrize("existing", [None, DEACTIVATION_SOURCE_STAFF])
+    def test_an_account_already_off_keeps_its_source(self, existing, stamp_org):
+        account = _create("source-keep@futureagi.com")
+        User.objects.filter(pk=account.pk).update(
+            is_active=False, deactivation_source=existing
+        )
+
+        assert account.deactivate_account(stamp_org.id) is False
+
+        account.refresh_from_db()
+        assert account.is_active is False
+        assert account.deactivation_source == existing
+
+    def test_activating_again_clears_the_source(self, stamp_org):
+        through_save = _create("source-clear-save@futureagi.com")
+        through_partial = _create("source-clear-partial@futureagi.com")
+        for account in (through_save, through_partial):
+            account.deactivate_account(stamp_org.id)
+
+        through_save.is_active = True
+        through_save.save()
+        through_partial.is_active = True
+        through_partial.save(update_fields=["is_active"])
+
+        for account in (through_save, through_partial):
+            account.refresh_from_db()
+            assert account.is_active is True
+            assert account.deactivation_source is None
+
+    def test_a_partial_save_without_is_active_keeps_the_source(self, stamp_org):
+        account = _create("source-other-field@futureagi.com")
+        account.deactivate_account(stamp_org.id)
+
+        # Active in memory only: the save below does not write ``is_active``.
+        account.is_active = True
+        account.name = "Renamed Member"
+        account.save(update_fields=["name"])
+
+        account.refresh_from_db()
+        assert account.name == "Renamed Member"
+        assert account.is_active is False
+        assert account.deactivation_source == str(stamp_org.id)

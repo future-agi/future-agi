@@ -73,9 +73,9 @@ class RemoveUserTool(BaseTool):
         ws_count = ws_memberships.count()
         ws_memberships.update(is_active=False, deleted=True)
 
-        # Deactivate the user
-        target_user.is_active = False
-        target_user.save()
+        # Deactivate the user, recorded as this organization's, so only it can
+        # turn the account back on. One that is already off keeps its source.
+        target_user.deactivate_account(org.id)
 
         info = key_value_block(
             [
