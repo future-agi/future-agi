@@ -261,10 +261,12 @@ class TestStandardSpeechBoundary:
         assert result.failure is None
         assert result.response == AUDIO_URL
         speech.assert_called_once()
+        # A saved key is sent with the provider it was saved for.
         assert speech.call_args.kwargs == {
             "model": model,
             "input": SCRIPT,
             "api_key": "test-key",
+            "custom_llm_provider": "openai",
             "voice": "alloy",
             "format": "mp3",
             "drop_params": True,
