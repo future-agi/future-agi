@@ -1,5 +1,6 @@
 """A failing issue judge must not be scored as a neutral 0.5."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -194,6 +195,138 @@ def test_failed_runner_eval_without_direct_class_leaves_input_unscored():
     assert "quality: unscored" in result.reason
 
 
+def _pass_fail_template():
+    """A template rebuilt from execution data: no normalized output type."""
+    from model_hub.models.evals_metric import EvalTemplate
+
+    return EvalTemplate(
+        id="00000000-0000-0000-0000-0000000000a1",
+        name="verdict",
+        config={"output": "Pass/Fail", "eval_type_id": "SyntheticVerdictEval"},
+    )
+
+
+def _verdict_config(template):
+    return SimpleNamespace(
+        name="verdict",
+        id="cfg-verdict",
+        eval_template=template,
+        mapping={"output": "transcript"},
+        config={},
+        model=None,
+        error_localizer=False,
+        kb_id=None,
+    )
+
+
+def _verdict_template(shape):
+    template = _pass_fail_template()
+    if shape == "template":
+        return template
+    from tfc.temporal.agent_prompt_optimiser.eval_activities import (
+        EvalConfigProxy,
+        serialize_eval_config,
+    )
+
+    # The same round trip a Temporal scenario task receives.
+    wire = json.loads(json.dumps(serialize_eval_config(_verdict_config(template))))
+    return EvalConfigProxy(wire).eval_template
+
+
+def _run_verdict_eval(evaluator, template):
+    return evaluator._run_eval_with_config(
+        eval_config=_verdict_config(template),
+        transcript=TRANSCRIPT,
+        agent_prompt="prompt",
+        scenario={},
+    )
+
+
+def _runner_score(shape, runner_output):
+    from ee.agenthub.fix_your_agent import fix_your_agent as module
+
+    template = _verdict_template(shape)
+    evaluator = _simulation_evaluator([_verdict_config(template)])
+    evaluator.organization = SimpleNamespace(id="org-1")
+    # The runner resolves a proxy from the database; skip that lookup.
+    evaluator._eval_template_cache[str(template.id)] = _pass_fail_template()
+    runner = MagicMock(return_value=runner_output)
+    with patch.object(module, "run_eval_func", runner):
+        score, reason = _run_verdict_eval(evaluator, template)
+    runner.assert_called_once()
+    return score, reason
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+@pytest.mark.parametrize("verdict, expected", [("Passed", 1.0), ("Failed", 0.0)])
+def test_returned_pass_fail_verdict_is_scored(shape, verdict, expected):
+    runner_output = {"output": verdict, "reason": "verdict given"}
+    score, reason = _runner_score(shape, runner_output)
+
+    assert score == expected
+    assert reason == "verdict given"
+
+
+def _verdict_eval(eval_results):
+    class _VerdictEval:
+        def __init__(self, **config):
+            pass
+
+        def run(self, **kwargs):
+            return SimpleNamespace(eval_results=eval_results)
+
+    return _VerdictEval
+
+
+def _direct_score(shape, eval_results):
+    template = _verdict_template(shape)
+    # No organization: the eval class runs directly.
+    evaluator = _simulation_evaluator([_verdict_config(template)])
+    with patch(
+        "agentic_eval.core_evals.fi_evals.SyntheticVerdictEval",
+        _verdict_eval(eval_results),
+        create=True,
+    ):
+        return _run_verdict_eval(evaluator, template)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+@pytest.mark.parametrize("failure, expected", [(False, 1.0), (True, 0.0)])
+def test_direct_pass_fail_verdict_is_scored(shape, failure, expected):
+    entry = {"data": "verdict", "failure": failure, "reason": "verdict given"}
+    score, reason = _direct_score(shape, [entry])
+
+    assert score == expected
+    assert reason == "verdict given"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+@pytest.mark.parametrize("eval_results", [[], [None], [[]]])
+def test_direct_eval_with_no_result_entry_is_unscored(shape, eval_results):
+    # Without an entry there is no failure flag, so it must not read as Passed.
+    score, _ = _direct_score(shape, eval_results)
+
+    assert score is None
+
+
+@pytest.mark.unit
+def test_returned_output_with_no_score_reading_stays_neutral():
+    score, _ = _runner_score("proxy", {"output": "free text", "reason": "text"})
+
+    assert score == 0.5
+
+
+@pytest.mark.unit
+def test_runner_error_result_is_unscored():
+    score, reason = _runner_score("proxy", "provider error")
+
+    assert score is None
+    assert reason == "provider error"
+
+
 @pytest.mark.unit
 def test_failed_eval_is_left_out_of_the_input_score():
     from ee.agent_opt.types import SCORING_FAILED
@@ -276,3 +409,58 @@ def test_trial_with_no_scored_result_takes_the_failure_path():
     )
 
     assert _metaprompt_trial([unscored, unscored]) is None
+
+
+def _candidate_trial(optimizer_name, results):
+    """Score one candidate prompt; ``None`` when the optimizer skipped it."""
+    dataset = [{"call_execution_id": f"call-{n}"} for n in range(len(results))]
+    evaluator, mapper = _FixedResults(results), _PassThroughMapper()
+    if optimizer_name == "bayesian":
+        from ee.agent_opt.optimizers.bayesian_search import BayesianSearchOptimizer
+
+        return BayesianSearchOptimizer()._score_prompt(
+            "prompt", evaluator, mapper, dataset
+        )
+    if optimizer_name == "protegi":
+        from ee.agent_opt.optimizers.protegi import ProTeGi
+
+        optimizer = ProTeGi(teacher_generator=MagicMock())
+    else:
+        from ee.agent_opt.optimizers.promptwizard import PromptWizardOptimizer
+
+        optimizer = PromptWizardOptimizer(teacher_generator=MagicMock())
+    histories = optimizer._score_candidates(["prompt"], evaluator, mapper, dataset)
+    return histories[0] if histories else None
+
+
+CANDIDATE_OPTIMIZERS = ["bayesian", "promptwizard", "protegi"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("optimizer_name", CANDIDATE_OPTIMIZERS)
+def test_candidate_average_leaves_out_unscored_results(optimizer_name):
+    from ee.agent_opt.types import SCORING_FAILED, EvaluationResult
+
+    history = _candidate_trial(
+        optimizer_name,
+        [
+            EvaluationResult(score=0.6, reason="scored"),
+            EvaluationResult(
+                score=0.0, reason="unscored", metadata={SCORING_FAILED: True}
+            ),
+        ],
+    )
+
+    assert history.average_score == pytest.approx(0.6)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("optimizer_name", CANDIDATE_OPTIMIZERS)
+def test_candidate_with_no_scored_result_is_skipped(optimizer_name):
+    from ee.agent_opt.types import SCORING_FAILED, EvaluationResult
+
+    unscored = EvaluationResult(
+        score=0.0, reason="unscored", metadata={SCORING_FAILED: True}
+    )
+
+    assert _candidate_trial(optimizer_name, [unscored, unscored]) is None

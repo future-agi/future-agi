@@ -44,6 +44,29 @@ from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
 
 
+class _ScoringTemplate:
+    """Read-only view of an eval template for ``score_eval_output``.
+
+    Serialized templates (the Temporal proxy, templates rebuilt from
+    execution data) may not carry ``output_type_normalized``,
+    ``choice_scores`` or ``multi_choice``. A Pass/Fail template is then read
+    from ``config["output"]`` so its verdict scores 1.0 / 0.0.
+    """
+
+    def __init__(self, template: Any):
+        self._template = template
+        config = getattr(template, "config", None) or {}
+        output_type = getattr(template, "output_type_normalized", None)
+        if not output_type and config.get("output") == "Pass/Fail":
+            output_type = "pass_fail"
+        self.output_type_normalized = output_type
+        self.choice_scores = getattr(template, "choice_scores", None)
+        self.multi_choice = getattr(template, "multi_choice", False)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._template, name)
+
+
 class SimulationEvaluator(Evaluator):
     """
     Custom evaluator that runs simulations and evaluates them.
@@ -156,13 +179,20 @@ class SimulationEvaluator(Evaluator):
     def _extract_score_from_eval_result(
         self, result: Any, eval_template: Any
     ) -> tuple[float | None, str]:
-        """Return ``(score, reason)``; ``score`` is ``None`` if uninterpretable."""
+        """Return ``(score, reason)``.
+
+        ``score`` is ``None`` when the eval returned no result entry, and 0.5
+        when the returned output has no score reading.
+        """
         reason = "No explanation provided"
 
-        if hasattr(result, "eval_results") and result.eval_results:
-            first_res = result.eval_results[0]
-            if isinstance(first_res, list) and first_res:
-                first_res = first_res[0]
+        if hasattr(result, "eval_results"):
+            first_res = result.eval_results[0] if result.eval_results else None
+            if isinstance(first_res, list):
+                first_res = first_res[0] if first_res else None
+            if not first_res:
+                # No result entry is a failed eval call, not a verdict.
+                return None, "Eval returned no result"
             if isinstance(first_res, dict):
                 data = first_res.get("data")
                 if isinstance(data, dict):
@@ -180,7 +210,10 @@ class SimulationEvaluator(Evaluator):
                         or reason
                     )
 
-        return score_eval_output(result, eval_template, default_score=None), reason
+        score = score_eval_output(
+            result, _ScoringTemplate(eval_template), default_score=0.5
+        )
+        return score, reason
 
     def evaluate(self, inputs: List[Dict[str, Any]]) -> List[EvaluationResult]:
         """
@@ -689,10 +722,12 @@ class SimulationEvaluator(Evaluator):
                     )
 
                     if isinstance(eval_result, dict):
+                        # A returned output with no score reading stays
+                        # neutral; None is kept for failed eval calls.
                         score = score_eval_output(
                             eval_result.get("output"),
-                            eval_template,
-                            default_score=None,
+                            _ScoringTemplate(eval_template),
+                            default_score=0.5,
                         )
                         reason = eval_result.get("reason") or ""
 
