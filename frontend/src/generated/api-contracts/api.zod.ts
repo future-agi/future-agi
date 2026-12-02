@@ -55222,6 +55222,7 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -55250,10 +55251,16 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -55270,12 +55277,15 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           .number()
           .min(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMin)
           .max(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMax)
+          .nullable()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -63510,6 +63520,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -63538,10 +63549,16 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -63562,12 +63579,15 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           .max(
             simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax,
           )
+          .nullable()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -72107,7 +72127,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           no_score: zod.number(),
         }),
         measured: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         duration: zod.object({
           average: zod.number(),
           p50: zod.number(),
@@ -94407,6 +94427,7 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -94440,8 +94461,15 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
         outcome_failed: zod
           .number()
           .optional()
-          .describe("Failed plus errored receipts."),
-        outcome_errored: zod.number().optional(),
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
+        outcome_errored: zod
+          .number()
+          .optional()
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number().optional(),
         outcome_cancelled: zod.number().optional(),
         outcome_no_score: zod.number().optional(),
@@ -94455,11 +94483,16 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .number()
           .min(simulateRunTestsExecutionsListResponseResultsItemPassRateMin)
           .max(simulateRunTestsExecutionsListResponseResultsItemPassRateMax)
+          .nullish()
+          .describe(
+            "Passed as a whole percent of scored calls; null if none are scored.",
+          ),
+        scored: zod
+          .number()
           .optional()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none.",
+            "Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
           ),
-        scored: zod.number().optional().describe("The pass rate's base."),
         environment_version: zod
           .object({
             id: zod.string().uuid().optional(),
@@ -96341,7 +96374,7 @@ export const SimulateTestExecutionsKpisListResponse = zod.object({
     .number()
     .optional()
     .describe(
-      "Calls whose outcome is failed or error, as Debug failures counts them. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
+      "Calls whose outcome is failed or error, excluding hosted harness errors not attributed to the agent. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
     ),
   has_debug_failures_analysis: zod
     .boolean()
@@ -98948,7 +98981,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -99009,6 +99042,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       ),
     trial_pass_rate: zod
       .number()
+      .nullable()
       .describe(
         "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
       ),
@@ -99033,7 +99067,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -99123,7 +99157,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         scenario_key: zod.string().min(1),
         runs: zod.number(),
         evaluated: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
         call_ids: zod.array(zod.string().min(1)),
       }),
@@ -99151,7 +99185,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       measured: zod.number(),
       errored: zod.number(),
       missing: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       average_score: zod.number(),
     }),
   ),
@@ -99247,7 +99281,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -99307,7 +99341,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -99367,7 +99401,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -100260,7 +100294,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -100726,7 +100760,7 @@ export const SimulateV3TestExecutionReliabilityResponse = zod.object({
       scenario_key: zod.string().min(1),
       runs: zod.number(),
       evaluated: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
       call_ids: zod.array(zod.string().min(1)),
     }),

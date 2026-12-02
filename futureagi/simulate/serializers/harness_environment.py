@@ -189,10 +189,12 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True, help_text="Passed receipts; null for a run without receipts."
     )
     outcome_failed = serializers.IntegerField(
-        allow_null=True, help_text="Failed plus errored receipts."
+        allow_null=True,
+        help_text="Failed verdicts, including errors attributed to the agent.",
     )
     outcome_errored = serializers.IntegerField(
-        allow_null=True, help_text="Errored receipts, also counted in outcome_failed."
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
     )
     outcome_skipped = serializers.IntegerField(allow_null=True)
     outcome_cancelled = serializers.IntegerField(
@@ -210,12 +212,11 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True,
         min_value=0,
         max_value=100,
-        help_text="Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a "
-        "whole percent; null when there is none or the run has no receipts.",
+        help_text="Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
     )
     scored = serializers.IntegerField(
         allow_null=True,
-        help_text="The pass rate's base; null for a run without receipts.",
+        help_text="Passed, failed, and skipped receipts; null for a run without receipts.",
     )
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
