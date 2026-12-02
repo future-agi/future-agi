@@ -5,9 +5,10 @@ trainer's organization may play, holds the durable session, boots the session's 
 and relays each episode call to it with the sandbox's own bearer token.
 
 * **What may be played.** An environment of the caller's organization with an active lock
-  that is published as sealed releases. The sandbox serves exactly those releases, never the
-  environment's current default, and the environment release's name is the ORS env_name.
-  With several active locks of that name, the latest one serves.
+  that is either published as sealed releases or built from the user's agent with a sealed
+  bundle (``rl_built``). The sandbox serves exactly the locked pair, never the environment's
+  current default, and ``served_name`` is the ORS env_name. With several playable active locks
+  of that name, the latest one serves; a release's name wins over an authored environment's.
 * **The test split is held out.** A trainer may list and open train tasks only; a request
   that names or resolves to a test task is refused, so it can never be trained on while
   scores on it still look credible.
@@ -48,7 +49,7 @@ from simulate.models import (
     RlSession,
 )
 from simulate.models.harness_versioning import HashKind, TaskSplit
-from simulate.services import hosted_sandbox
+from simulate.services import hosted_sandbox, rl_built
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_usage import require_harness_call_usage
@@ -77,6 +78,10 @@ SANDBOX_PORT = 8788
 SANDBOX_ROOT = "/work/rl-sandbox"
 # The sandbox loads only from inside its root: the environment release and suite release.
 BUNDLE_ROOT = f"{SANDBOX_ROOT}/bundle"
+# A built environment's lanes: how many episodes its sandbox plays at once. A session plays one.
+BUILT_LANES = 1
+# How long ALK may take to start a built environment's runtime, inside the boot's own limit.
+BUILT_SERVE_SECONDS = 480
 STARTING_RETRY_SECONDS = 5
 # The boot activity's own time_limit (simulate.tasks.rl_sessions): a session still starting
 # after it has lost its boot.
@@ -154,10 +159,25 @@ class Playable:
     roster: Mapping[str, str]
     environment_release: Any
     suite_release: Any
+    # The authoring archive a built lock serves from (``rl_built``); None for a lock of releases.
+    pair: Mapping[str, Any] | None = None
 
     @classmethod
     def of(cls, lock: HarnessLockedVersion) -> Playable:
-        return cls(lock, locked_version_splits(lock.id).splits, *served_releases(lock))
+        releases = served_releases(lock)
+        return cls(
+            lock,
+            locked_version_splits(lock.id).splits,
+            *releases,
+            pair=None if releases[0] is not None else rl_built.built_pair(lock),
+        )
+
+    @property
+    def servable(self) -> bool:
+        return self.pair is not None or None not in (
+            self.environment_release,
+            self.suite_release,
+        )
 
     @property
     def name(self) -> str:
@@ -202,36 +222,72 @@ def _named_releases(request):
     return _usable(HarnessEnvironmentRelease, request_organization(request))
 
 
+def _built_locks(request):
+    """Active locks of environments built from an agent, latest first: those whose versions
+    hash their trees. Their names are derived, so callers match them here, over the
+    organization's locks."""
+    # shortcut: index a stored name if an organization ever holds thousands of locks.
+    return (
+        active_locks(request)
+        .filter(
+            environment_version__hash_kind=HashKind.TREE_V1,
+            suite_version__hash_kind=HashKind.TREE_V1,
+        )
+        .select_related("environment", "environment_version", "suite_version")
+    )
+
+
 def list_environments(request) -> list[str]:
     """The ORS names of every environment the caller may train on."""
     return sorted(
-        set(
-            _named_releases(request)
+        {
+            *_named_releases(request)
             .filter(
                 digest__in=_published_locks(request).values("environment_version__hash")
             )
-            .values_list("name", flat=True)
-        )
+            .values_list("name", flat=True),
+            *(
+                served_name(lock)
+                for lock in _built_locks(request)
+                if rl_built.refusal(lock) is None
+            ),
+        }
     )
+
+
+def _built_playable(request, env_name: str) -> Playable | None:
+    """The latest playable lock of the built environment named ``env_name``. None when no
+    lock bears the name; when some do and none can be played, the refusal of the latest."""
+    named = [lock for lock in _built_locks(request) if served_name(lock) == env_name]
+    refused = None
+    for lock in named:
+        why = rl_built.refusal(lock)
+        if why is None:
+            return Playable.of(lock)
+        refused = refused or why
+    if refused is not None:
+        raise refused
+    return None
 
 
 def resolve_playable(request, env_name: str | None) -> Playable:
-    lock = (
-        _published_locks(request)
-        .filter(
-            environment_version__hash__in=_named_releases(request)
-            .filter(name=env_name)
-            .values("digest")
+    playable = None
+    if env_name:
+        lock = (
+            _published_locks(request)
+            .filter(
+                environment_version__hash__in=_named_releases(request)
+                .filter(name=env_name)
+                .values("digest")
+            )
+            .first()
         )
-        .first()
-        if env_name
-        else None
-    )
-    playable = Playable.of(lock) if lock is not None else None
-    if playable is None or None in (
-        playable.environment_release,
-        playable.suite_release,
-    ):
+        playable = (
+            Playable.of(lock)
+            if lock is not None
+            else _built_playable(request, env_name)
+        )
+    if playable is None or not playable.servable:
         raise _refuse(
             "environment_not_found",
             f"No locked environment named {env_name!r} is published for training.",
@@ -269,12 +325,23 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
             raise _refuse("unknown_task", "Unknown task.", 400)
     if task_spec is None or body.get("split") is not None:
         require_train_split(body.get("split"))
-    # `index` picks within the train split checked above; the sandbox validates its type.
-    return {
+    vetted = {
         field: body[field]
         for field in ("env_name", "task_spec", "split", "index")
         if field in body
     }
+    if playable.pair is not None and task_spec is None and "index" in vetted:
+        # A built sandbox leaves out scenarios it cannot run, so its index counts fewer tasks
+        # than the lock's train list a trainer indexes. Pass the handle, which means one task.
+        train, index = playable.train_tasks(), vetted.pop("index")
+        if type(index) is not int or not 0 <= index < len(train):
+            raise _refuse("invalid_index", "Invalid index", 400)
+        vetted = {
+            **{field: vetted[field] for field in vetted if field != "split"},
+            "task_spec": train[index],
+        }
+    # `index` picks within the train split checked above; the sandbox validates its type.
+    return vetted
 
 
 # --- sessions ----------------------------------------------------------------------------
@@ -543,6 +610,17 @@ def _release_archives(lock: HarnessLockedVersion) -> list[tuple[str, bytes]]:
     ]
 
 
+def _staged_archives(playable: Playable) -> list[tuple[str, str, bytes]]:
+    """What the sandbox unpacks to serve a lock, each as (part, directory under BUNDLE_ROOT,
+    tar.gz). A built lock's authoring tree is BUNDLE_ROOT itself, and its source archive is
+    rooted at `source/`."""
+    if playable.pair is not None:
+        return [
+            (part, "", body) for part, body in rl_built.staged_archives(playable.lock)
+        ]
+    return [(part, part, body) for part, body in _release_archives(playable.lock)]
+
+
 def _wait_until_up(preview) -> None:
     deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
     while True:
@@ -622,8 +700,9 @@ def _boot(session_id) -> None:
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
     lock = session.locked_version
-    name = served_name(lock)
-    releases = _release_archives(lock)
+    playable = Playable.of(lock)
+    name = playable.name
+    staged = _staged_archives(playable)
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()
     simulator_env = _platform_simulator_material()
@@ -652,7 +731,7 @@ def _boot(session_id) -> None:
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)
     )
-    for part, body in releases:
+    for part, _directory, body in staged:
         sandbox.fs.upload_file(body, f"/work/rl-{part}.tar.gz")
     sandbox.fs.upload_file(
         json.dumps(simulator_env, sort_keys=True, separators=(",", ":")).encode(),
@@ -663,10 +742,10 @@ def _boot(session_id) -> None:
         sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
     prepared = sandbox.process.exec(
         "".join(
-            f"mkdir -p {BUNDLE_ROOT}/{part} && "
-            f"tar -xzf /work/rl-{part}.tar.gz -C {BUNDLE_ROOT}/{part} && "
+            f"mkdir -p {BUNDLE_ROOT}/{directory} && "
+            f"tar -xzf /work/rl-{part}.tar.gz -C {BUNDLE_ROOT}/{directory} && "
             f"rm /work/rl-{part}.tar.gz && "
-            for part, _body in releases
+            for part, directory, _body in staged
         )
         + (
             "mkdir -p /work/alk-src && tar -xzf /work/alk-src.tar.gz -C /work/alk-src && "
@@ -716,24 +795,32 @@ def _boot(session_id) -> None:
     )
     _wait_until_up(preview)
     headers = {**preview.headers, "Authorization": f"Bearer {token}"}
+    built = playable.pair is not None
     served = requests.post(
         target_url(preview.url, "rl/serve", ""),
         json={
             "environment": name,
             "bundle_root": BUNDLE_ROOT,
-            "roster": dict(Playable.of(lock).roster),
+            "roster": dict(playable.roster),
+            **({"lanes": BUILT_LANES} if built else {}),
         },
         headers=headers,
-        timeout=(10.0, 120.0),
+        # A built environment starts its world first: its database, and the agent's own build.
+        timeout=(10.0, BUILT_SERVE_SECONDS if built else 120.0),
     )
     # A fresh sandbox serves once, so its 409 "already serving" is never ours to accept.
     if served.status_code != 200 or served.json().get("environment") != name:
         logger.warning(
-            "rl serve refused session=%s status=%s", session.id, served.status_code
+            "rl serve refused session=%s status=%s detail=%s",
+            session.id,
+            served.status_code,
+            served.text[:300],
         )
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503
         )
+    if built and (unserved := served.json().get("unserved")):
+        logger.info("rl built scenarios not served session=%s %s", session.id, unserved)
     opened = requests.post(
         target_url(preview.url, "create_session", ""),
         headers=headers,

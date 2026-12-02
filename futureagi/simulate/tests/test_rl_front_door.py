@@ -90,10 +90,12 @@ class FakeSandbox:
         self.created = None
         self.sessions = {}
         self.seen_headers = []
+        self.paths = []
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
         path = url.removeprefix(self.URL + "/")
+        self.paths.append(path)
         # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
             return _Response(200, {"status": "ok"})
@@ -102,7 +104,15 @@ class FakeSandbox:
         if path == "rl/serve":
             request = json.loads(body)
             self.served = request
-            return _Response(200, {"environment": request["environment"], "tasks": 20})
+            return _Response(
+                200,
+                {
+                    "environment": request["environment"],
+                    "tasks": 20,
+                    "lanes": request.get("lanes", 1),
+                    "unserved": {},
+                },
+            )
         if path == "create_session":
             sid = uuid.uuid4().hex
             self.sessions[sid] = {"finished": False}
@@ -167,12 +177,14 @@ class FakeProvider:
         self.fail_delete = False
         self.launch_env = None
         self.uploads = {}
+        self.commands = []
 
     def create(self, spec, *, timeout):
         sandbox = SimpleNamespace(id=f"sbx-{len(self.sandboxes)}")
         provider = self
 
         def exec_(command, timeout=None):
+            provider.commands.append(command)
             return SimpleNamespace(exit_code=0, result="")
 
         def execute_session_command(name, request):
@@ -895,6 +907,192 @@ class TestBootLimits:
         session = RlSession.no_workspace_objects.get(id=sid)
         assert session.state == RlSession.State.FAILED
         assert session.failure["code"] == "sandbox_start_timed_out"
+
+
+class TestBuiltEnvironments:
+    """Path A over an environment built from the user's agent: the lock's authoring archive and
+    its agent's source go to the sandbox, which serves them as a built bundle."""
+
+    AUTHORING, SOURCE = b"authoring archive", b"source archive"
+
+    @pytest.fixture
+    def built(self, lock, monkeypatch):
+        from django.core.cache import cache
+
+        from simulate.services import hosted_harness_gateway, rl_built
+
+        cache.clear()
+        monkeypatch.setattr(
+            rl_built.archives,
+            "get_archive",
+            {"pairs/built": self.AUTHORING}.__getitem__,
+        )
+        self.manifest = {"runtime": {"kind": "process"}}
+        monkeypatch.setattr(
+            rl_built.archives,
+            "stream_members",
+            lambda key, paths, max_size: {
+                rl_built.SEALED_MANIFEST: json.dumps(self.manifest).encode()
+            },
+        )
+        monkeypatch.setattr(
+            hosted_harness_gateway,
+            "acquire_source_archive",
+            lambda *args, **kwargs: (self.SOURCE, ""),
+        )
+        return self.keep(authored(lock, ENV))
+
+    @staticmethod
+    def keep(built, **entry):
+        """Record the lock's pair the way a build keeps its default pair."""
+        pair = f"{built.environment_version_id}:{built.suite_version_id}"
+        job = built.environment
+        payload = dict(job.payload)
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "default_pairs": {
+                pair: {"key": "pairs/built", "sealed": True, "revision": "r", **entry}
+            },
+        }
+        job.payload = payload
+        job.save(update_fields=["payload", "updated_at"])
+        return HarnessLockedVersion.no_workspace_objects.get(id=built.id)
+
+    def test_a_built_environment_is_listed_and_its_train_tasks_offered(
+        self, trainer, built, provider
+    ):
+        built = authored(built, "packaged chat")
+        assert trainer.get(f"{BASE}/list_environments").json() == ["packaged chat"]
+        sid = trainer.post(
+            f"{BASE}/create_session", HTTP_X_DEPLOYMENT="packaged chat", **STREAM
+        )
+        sid = dict(_events(_content(sid)))["task_id"]
+        headers = {"HTTP_X_SESSION_ID": sid, "HTTP_X_DEPLOYMENT": "packaged chat"}
+        splits = trainer.get(f"{BASE}/splits", **headers)
+        tasks = trainer.post(
+            f"{BASE}/tasks", {"split": "train"}, format="json", **headers
+        )
+        refused = trainer.post(
+            f"{BASE}/tasks", {"split": "test"}, format="json", **headers
+        )
+        assert splits.json() == [{"name": "train", "type": "train"}]
+        assert tasks.json() == {
+            "tasks": rl_sessions.Playable.of(built).train_tasks(),
+            "env_name": "packaged chat",
+        }
+        assert refused.status_code == 403
+        assert provider.server is None  # Discovery starts no sandbox.
+
+    def test_the_sandbox_gets_the_authoring_tree_and_the_agents_source(
+        self, trainer, built, provider
+    ):
+        sid = _open(trainer)
+        response = _create(trainer, sid, {"split": "train", "index": 0})
+        assert response.status_code == 200, response.content
+        roster = rl_sessions.Playable.of(built).roster
+        assert provider.server.served == {
+            "environment": ENV,
+            "bundle_root": rl_sessions.BUNDLE_ROOT,
+            "roster": dict(roster),
+            "lanes": 1,
+        }
+        assert provider.uploads["/work/rl-authoring.tar.gz"] == self.AUTHORING
+        assert provider.uploads["/work/rl-source.tar.gz"] == self.SOURCE
+        [staging] = [c for c in provider.commands if "rl-authoring" in c]
+        # Both unpack at the bundle root, which holds environment-bundle/, scenarios/ and
+        # (from the source archive's own root) source/.
+        for part in ("authoring", "source"):
+            assert (
+                f"tar -xzf /work/rl-{part}.tar.gz -C {rl_sessions.BUNDLE_ROOT}/ "
+                in staging
+            )
+        assert "/work/rl-environment.tar.gz" not in provider.uploads
+
+    def test_an_index_names_the_task_the_trainer_was_offered(
+        self, trainer, built, provider
+    ):
+        train = rl_sessions.Playable.of(built).train_tasks()
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 2}).status_code == 200
+        # The built sandbox serves fewer tasks than the lock lists, so it is told the handle.
+        assert provider.server.created == {"task_spec": train[2]}
+
+    @pytest.mark.parametrize("index", [-1, 14, "0", 1.5, True, None])
+    def test_an_index_outside_the_train_list_is_refused(
+        self, trainer, built, provider, index
+    ):
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": index}
+        )
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_index"
+        assert provider.server is None
+
+    def test_the_test_split_stays_held_out(self, trainer, built, provider):
+        test = next(
+            k for k, v in rl_sessions.Playable.of(built).roster.items() if v == "test"
+        )
+        sid = _open(trainer)
+        for body in ({"split": "test", "index": 0}, {"task_spec": test}):
+            response = _call(trainer, "post", "/create", sid, body)
+            assert response.status_code == 403
+        assert provider.server is None
+
+    def test_closing_and_expiry_free_the_sandbox_and_its_lanes(
+        self, trainer, built, provider
+    ):
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        assert _call(trainer, "post", "/delete", sid).status_code == 200
+        assert "delete" in provider.server.paths  # ALK gives the lane back
+        RlSession.no_workspace_objects.filter(id=sid).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        # The sandbox, with every lane in it, goes with the expired session.
+        assert rl_sessions.sweep_sessions()["sandboxes_deleted"] == 1
+        assert provider.deleted == [
+            RlSession.no_workspace_objects.get(id=sid).provider_ref
+        ]
+
+    @pytest.mark.parametrize(
+        "case",
+        ["unsealed", "no_kept_pair", "archive_unreadable"],
+    )
+    def test_a_lock_without_a_sealed_bundle_is_refused(
+        self, trainer, built, provider, monkeypatch, case
+    ):
+        from simulate.services import rl_built
+
+        if case == "unsealed":
+            self.keep(built, sealed=False)
+        elif case == "no_kept_pair":
+            job = built.environment
+            job.payload = {**job.payload, "metadata": {}}
+            job.save(update_fields=["payload", "updated_at"])
+        else:
+            monkeypatch.setattr(
+                rl_built.archives,
+                "stream_members",
+                lambda *args: (_ for _ in ()).throw(RuntimeError("gone")),
+            )
+        assert trainer.get(f"{BASE}/list_environments").json() == []
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 409
+        assert response.json()["error"] == "environment_not_built"
+
+    def test_a_compose_bundle_is_refused(self, trainer, built, provider):
+        self.manifest["runtime"]["kind"] = "compose"
+        assert trainer.get(f"{BASE}/list_environments").json() == []
+        response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 422
+        assert response.json()["error"] == "environment_compose_unsupported"
+
+    def test_another_organization_cannot_play_it(self, built):
+        other = _tenant()
+        assert other.get(f"{BASE}/list_environments").json() == []
+        response = other.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert response.status_code == 404
 
 
 class TestRelayBounds:
