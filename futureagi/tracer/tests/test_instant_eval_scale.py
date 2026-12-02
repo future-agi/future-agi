@@ -991,9 +991,9 @@ def test_an_excerpt_whose_input_could_not_be_read_is_stored_empty_and_flagged(
         return out
 
     monkeypatch.setattr(rows_service, "read_facets", facets)
-    result = _start(
-        auth_client, observe_project, [yes_no], sample_size=12
-    ).json()["result"]
+    result = _start(auth_client, observe_project, [yes_no], sample_size=12).json()[
+        "result"
+    ]
     task = EvalTask.objects.get(id=result["task_id"])
     resolve_desired_rows(task)
     stored = {

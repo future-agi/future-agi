@@ -1994,6 +1994,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "the caller supplies the where clause"
             ),
         ),
+        "_export_select_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of export_fields_by_ids, which reads the span ids it is "
+                "given; the caller supplies the where clause, and a project or "
+                "organization only narrows it"
+            ),
+        ),
     },
     "tracer.services.clickhouse.v2.trace_detail_reads": {
         "TraceDetailReadBuilder.build_annotation_query": filed(
@@ -2952,6 +2960,9 @@ SCOPE_IDS = {
 BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
+        "reads only the span ids that export_fields_by_ids names in the where clause"
     ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "

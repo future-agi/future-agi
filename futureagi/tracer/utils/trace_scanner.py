@@ -101,7 +101,7 @@ def scan_and_write(
         return []
 
     # Fetch
-    refused: List[str] = []
+    refused: list[str] = []
     traces_data = fetch_trace_data(trace_ids, project_id, refused=refused)
 
     if mark_unresolved:

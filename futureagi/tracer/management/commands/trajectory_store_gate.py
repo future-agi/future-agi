@@ -95,8 +95,7 @@ class Command(BaseCommand):
             present = bool(client.exists(GATE_KEY))
             if options["status"]:
                 self.stdout.write(
-                    f"gate_key={'present' if present else 'absent'} "
-                    f"read_state={shown}"
+                    f"gate_key={'present' if present else 'absent'} read_state={shown}"
                 )
                 return
             if state != trajectory_hydration.TrajectoryReadState.READY.value:

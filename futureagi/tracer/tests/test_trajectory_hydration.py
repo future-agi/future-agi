@@ -2038,6 +2038,179 @@ def test_lagging_replica_with_items_refuses(settings):
     assert exc.value.code == "trajectory_schema_partial_with_items"
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("flag", [None, True, False])
+@pytest.mark.parametrize("total_rows", [5, None, 0])
+def test_zero_pointer_columns_with_items_table_is_not_ready(
+    settings, monkeypatch, flag, total_rows
+):
+    """trajectory_items exists (040 creates it first) while spans has none of
+    the six pointer columns: no span row can carry pointers, so NOT_READY is
+    exact, whatever the row count or the flag. Not a partial schema."""
+    log = MagicMock()
+    monkeypatch.setattr(trajectory_hydration, "logger", log)
+    facts = trajectory_hydration.SchemaFacts(
+        exact=frozenset(),
+        different=frozenset(),
+        table_present=True,
+        total_rows=total_rows,
+    )
+    assert not facts.complete and not facts.absent
+    assert trajectory_hydration._state_from_facts(facts, flag, "zero-facts") is (
+        NOT_READY
+    )
+
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
+    probe = SchemaProbe(columns=(), total_rows=total_rows, endpoint="zero-probe")
+    assert trajectory_read_state(probe.probe) is NOT_READY
+    # NOT_READY with an items table is re-probed within a second, and is not
+    # a state a later probe error may reuse.
+    kept = [
+        known
+        for key, known in trajectory_hydration._last_known.items()
+        if key[0] == "zero-probe"
+    ]
+    assert len(kept) == 1 and kept[0][0] is NOT_READY and not kept[0][2]
+
+    errors = [c.args[0] for c in log.error.call_args_list]
+    assert not any(m.startswith("trajectory_schema_partial") for m in errors)
+    without = [
+        m for m in errors if m.startswith("trajectory_items_without_pointer_columns")
+    ]
+    # Once per endpoint, and only while the table is not known to be empty.
+    assert len(without) == (0 if total_rows == 0 else 2)
+
+
+@pytest.mark.unit
+def test_rows_answered_with_no_schema_columns_read_as_zero_columns(settings):
+    """A client that answers the probe with rows lacking the probed names
+    (each read as None) reports no pointer column and an items table of
+    unknown size: NOT_READY, not a partial-schema refusal."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+
+    def run(sql, params, names):
+        return [tuple(None for _ in names)]
+
+    facts = trajectory_hydration.probe_trajectory_schema(
+        ReadStateProbe("no-names", run)
+    )
+    assert facts.exact == frozenset() and facts.different == frozenset()
+    assert facts.table_present and facts.total_rows is None
+    assert trajectory_read_state(ReadStateProbe("no-names", run)) is NOT_READY
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("total_rows", [5, None])
+def test_some_but_not_all_pointer_columns_with_items_refuse(count, total_rows):
+    facts = trajectory_hydration.SchemaFacts(
+        exact=frozenset(trajectory_hydration.TRAJECTORY_SPAN_COLUMNS[:count]),
+        different=frozenset(),
+        table_present=True,
+        total_rows=total_rows,
+    )
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_hydration._state_from_facts(facts, None, f"some-{count}")
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("total_rows", [5, None])
+def test_differently_declared_or_lagging_columns_with_items_refuse(total_rows):
+    """Only a schema with no pointer column anywhere is NOT_READY: one
+    column declared otherwise, or a replica that has columns this host
+    lacks, still refuses while items may exist."""
+    different = trajectory_hydration.SchemaFacts(
+        exact=frozenset(),
+        different=frozenset({"payload_encoding"}),
+        table_present=True,
+        total_rows=total_rows,
+    )
+    lagging = trajectory_hydration.SchemaFacts(
+        exact=frozenset(),
+        different=frozenset(),
+        table_present=True,
+        total_rows=total_rows,
+        lagging_replicas=("replica-2",),
+    )
+    for facts in (different, lagging):
+        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+            trajectory_hydration._state_from_facts(facts, None, "drift-or-lag")
+        assert exc.value.code == "trajectory_schema_partial_with_items"
+
+
+@pytest.mark.unit
+def test_cluster_with_no_pointer_column_on_any_replica_is_not_ready(settings):
+    """Before 040's ALTER reaches any replica, every host lacks every
+    pointer column: none lags another and no pointer row exists anywhere, so
+    NOT_READY. Once one replica has columns this host lacks, it refuses."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    settings.FI_TRAJECTORY_READ_PROBE_CLUSTER = "cluster"
+    from tracer.tests.trajectory_read_state_support import _column_row
+
+    columns = trajectory_hydration.TRAJECTORY_SPAN_COLUMNS
+
+    def probe_for(remote_columns, endpoint):
+        def run(sql, params, names):
+            if "clusterAllReplicas" in sql and "system.one" in sql:
+                return [("r1",), ("r2",)]
+            if "clusterAllReplicas" in sql:
+                return [("r2", *_column_row(c)) for c in remote_columns]
+            if "currentDatabase() AS database" in sql:
+                return [("db",)]
+            if "system.columns" in sql:
+                return []
+            return [(12,)]
+
+        return ReadStateProbe(endpoint, run)
+
+    facts = trajectory_hydration.probe_trajectory_schema(
+        probe_for((), "cluster-zero"), cluster="cluster"
+    )
+    assert facts.lagging_replicas == ()
+    assert trajectory_read_state(probe_for((), "cluster-zero")) is NOT_READY
+
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(probe_for(columns[:2], "cluster-one-ahead"))
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+
+    # All six columns here but none reported by any replica (a wrong cluster
+    # or database): every host stays lagging, never a complete schema.
+    def local_only(sql, params, names):
+        if "clusterAllReplicas" in sql and "system.one" in sql:
+            return [("r1",), ("r2",)]
+        if "clusterAllReplicas" in sql:
+            return []
+        if "currentDatabase() AS database" in sql:
+            return [("db",)]
+        if "system.columns" in sql:
+            return [_column_row(c) for c in columns]
+        return [(12,)]
+
+    facts = trajectory_hydration.probe_trajectory_schema(
+        ReadStateProbe("cluster-local-only", local_only), cluster="cluster"
+    )
+    assert facts.lagging_replicas == ("r1", "r2") and not facts.complete
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(ReadStateProbe("cluster-local-only", local_only))
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+
+
+@pytest.mark.unit
+def test_has_column_fallback_with_zero_pointer_columns_is_not_ready(settings):
+    """The hasColumnInTable second chance sees no pointer column: absent,
+    NOT_READY (no span row can carry pointers), never a refusal."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    denied = PermissionError("no grant on system tables")
+    zero = SchemaProbe(
+        columns=(), total_rows=5, system_error=denied, endpoint="fb-zero"
+    )
+    facts = trajectory_hydration.probe_trajectory_schema_fallback(zero.probe)
+    assert facts.absent and facts.total_rows is None
+    assert trajectory_read_state(zero.probe) is NOT_READY
+    assert any("hasColumnInTable" in s for s in zero.statements)
+
+
 def _keys_for(endpoint: str, cache: dict) -> list:
     return [key for key in cache if key[0] == endpoint]
 

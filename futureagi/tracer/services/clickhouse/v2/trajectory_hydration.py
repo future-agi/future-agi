@@ -40,7 +40,10 @@ Mirrors the Go write-side contract in ``fi-collector/pkg/trajectory/``:
   - Read state (``trajectory_read_state``): NOT_READY, READY or KILLED, from
     a schema probe, so the pointer columns are never named before 040 is
     applied and a preview is never served as content once items exist (a
-    partial schema with items refuses instead of reading as NOT_READY).
+    partial schema, some but not all pointer columns exact or a lagging
+    replica, with items refuses instead of reading as NOT_READY; with none of
+    the pointer columns on ``spans`` no span row can carry pointers, so that
+    is NOT_READY).
 
   - Failure vocabulary: ``TrajectoryHydrationUnavailable`` (retryable: a
     probe or items query failed, or a fresh span's items are not yet
@@ -437,10 +440,20 @@ def probe_trajectory_schema(probe: ReadStateProbe, *, cluster: str = "") -> Sche
             _PROBE_CLUSTER_COLUMNS_SQL, cluster_params, ("host", *_COLUMN_NAMES)
         ):
             by_host.setdefault(str(row[0]), []).append(tuple(row[1:]))
+        any_host_has_pointer_columns = False
         for host, rows in sorted(by_host.items()):
             host_exact, host_different = _exact_040_columns(rows)
+            if host_exact or host_different:
+                any_host_has_pointer_columns = True
             if host_exact != set(TRAJECTORY_SPAN_COLUMNS) or host_different:
                 lagging.append(host)
+        if not any_host_has_pointer_columns and not exact and not different:
+            # Neither this host nor any replica has a pointer column (040's
+            # ALTER has reached none of them): no span row anywhere can carry
+            # pointers, so no replica is behind another. Columns seen locally
+            # but on no replica keep every host lagging (a wrong cluster or
+            # database must not read as complete).
+            lagging = []
         if not hosts:
             raise RuntimeError(f"cluster {cluster!r} reported no replicas")
     return SchemaFacts(
@@ -459,7 +472,9 @@ def probe_trajectory_schema_fallback(probe: ReadStateProbe) -> SchemaFacts:
     (``total_rows`` is None, so a false flag is not honoured). The table is
     taken as present when any of the six columns is: 040 creates it before it
     adds them. A partial column set is therefore a partial schema with items
-    that may exist, and refuses (never NOT_READY over pointer rows). Raises
+    that may exist, and refuses (never NOT_READY over pointer rows). With none
+    of the six columns the facts are ``absent`` (NOT_READY): no span row can
+    carry pointers without them, whether or not the table exists. Raises
     whatever the executor raises."""
     database_rows = probe.run(_PROBE_DATABASE_SQL, {}, ("database",))
     database = str(database_rows[0][0]) if database_rows else ""
@@ -538,11 +553,24 @@ def _state_from_facts(
 ) -> TrajectoryReadState:
     """The state the probed facts allow. Raises
     ``TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")``
-    when the pointer columns are not all exact (missing, declared otherwise,
-    or lagging on a replica) while ``trajectory_items`` exists and is not
-    known to be empty: pointer rows may exist, and NOT_READY would read their
-    previews as content with no marker."""
-    if not facts.complete and facts.table_present and facts.total_rows != 0:
+    when the schema is partial (some but not all pointer columns exact, any
+    declared otherwise, or lagging on a replica) while ``trajectory_items``
+    exists and is not known to be empty: pointer rows may exist, and
+    NOT_READY would read their previews as content with no marker.
+
+    With none of the six pointer columns on ``spans`` (and no replica that
+    has any) no span row can carry pointers, so the state is NOT_READY even
+    when ``trajectory_items`` exists: 040 creates the table before it adds
+    the columns. A ``trajectory_items`` not known to be empty with no pointer
+    column at all is logged as an error once per endpoint (with a positive
+    row count the columns went away after items were written)."""
+    has_pointer_columns = bool(facts.exact or facts.different)
+    if (
+        not facts.complete
+        and facts.table_present
+        and facts.total_rows != 0
+        and (has_pointer_columns or facts.lagging_replicas)
+    ):
         _log_error_once(
             f"trajectory_schema_partial_with_items:{endpoint}",
             "trajectory_schema_partial_with_items endpoint=%s exact=%s "
@@ -567,7 +595,8 @@ def _state_from_facts(
                 facts.total_rows,
             )
         return TrajectoryReadState.READY
-    if not facts.absent:
+    partial = has_pointer_columns or bool(facts.lagging_replicas)
+    if partial:
         logger.error(
             "trajectory_schema_partial endpoint=%s exact=%s different=%s "
             "table_present=%s lagging_replicas=%s",
@@ -577,11 +606,20 @@ def _state_from_facts(
             facts.table_present,
             list(facts.lagging_replicas),
         )
+    elif facts.table_present and facts.total_rows != 0:
+        # trajectory_items exists (and may hold rows) while spans has none of
+        # the pointer columns: no span row carries pointers, so NOT_READY.
+        _log_error_once(
+            f"trajectory_items_without_pointer_columns:{endpoint}",
+            "trajectory_items_without_pointer_columns endpoint=%s total_rows=%s",
+            endpoint,
+            facts.total_rows,
+        )
     if flag is True:
         logger.error(
             "trajectory_read_flag_refused endpoint=%s reason=%s",
             endpoint,
-            "schema_absent" if facts.absent else "schema_partial",
+            "schema_partial" if partial else "schema_absent",
         )
     return TrajectoryReadState.NOT_READY
 
@@ -725,11 +763,12 @@ def trajectory_read_state(source: Any = None) -> TrajectoryReadState:
     endpoint the span readers use. READY latches for the process (logged once
     per endpoint as ``trajectory_read_state_ready``); a NOT_READY is cached
     for 15 s when ``trajectory_items`` does not exist and for 1 s when it
-    does (its first rows can land at any time). A schema that is not exactly
-    040 (missing, differently declared or lagging pointer columns) while
-    ``trajectory_items`` exists and is not known to be empty raises
+    does (its first rows can land at any time). A partial 040 schema (some
+    but not all pointer columns, or differently declared or lagging ones)
+    while ``trajectory_items`` exists and is not known to be empty raises
     ``TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")``
-    instead of NOT_READY; that refusal is raised again for 1 s with no probe
+    instead of NOT_READY (none of the pointer columns is NOT_READY: no span
+    row can carry pointers); that refusal is raised again for 1 s with no probe
     (never kept as a last-known state), and the kill switch does not lift it.
     When the system-table probe fails, a READY, or a
     NOT_READY seen with no ``trajectory_items`` table, that a probe returned
