@@ -9,6 +9,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 import structlog
+from django.core.exceptions import EmptyResultSet
 from django.db import connection, models
 from django.db.models import F
 from django.db.models.functions import Cast
@@ -1138,7 +1139,7 @@ class TestExecutionUtils:
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = {escaped_scenario_id})
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
                                 AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
@@ -1149,7 +1150,7 @@ class TestExecutionUtils:
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = {escaped_scenario_id})
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
                                 AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
@@ -1166,7 +1167,12 @@ class TestExecutionUtils:
 
         # Group only the executions passed in: the caller's queryset holds
         # this test execution's calls, already filtered and searched.
-        ids_sql, ids_params = call_executions.values("id").query.sql_with_params()
+        try:
+            ids_sql, ids_params = call_executions.values("id").query.sql_with_params()
+        except EmptyResultSet:
+            # A filter that can match nothing (an empty "in" list) leaves no
+            # calls to group.
+            return []
         with connection.cursor() as cursor:
             own_ids = cursor.mogrify(ids_sql, ids_params)
         if isinstance(own_ids, bytes):

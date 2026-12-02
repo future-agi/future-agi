@@ -1,10 +1,11 @@
 import json
-import uuid
 
 import pytest
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from model_hub.models.choices import DatasetSourceChoices, SourceChoices
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import CallExecution, RunTest, Scenarios
 from simulate.models.test_execution import TestExecution as SimulationTestExecution
 
@@ -98,7 +99,7 @@ def test_execution_detail_without_grouping_keeps_call_rows(
     }
 
 
-def _calls(execution, scenario, count):
+def _calls(execution, scenario, count, row_id=None):
     for _ in range(count):
         CallExecution.objects.create(
             test_execution=execution,
@@ -107,17 +108,16 @@ def _calls(execution, scenario, count):
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
             overall_score=1.0,
             response_time_ms=10,
+            row_id=row_id,
         )
 
 
-def test_dataset_column_grouping_counts_only_this_executions_calls(
-    auth_client, user, organization, workspace, execution_with_chat_metrics
-):
-    execution, _ = execution_with_chat_metrics
-
-    # Another run in the same workspace.
+@pytest.fixture
+def other_runs(user, organization, workspace):
+    """Another run in the same workspace, and one in another organization
+    whose scenario dataset holds a cell no other organization may see."""
     same_org_scenario = Scenarios.objects.create(
-        name="Same org other scenario",
+        name="a-other-run",
         source="test",
         scenario_type=Scenarios.ScenarioTypes.DATASET,
         organization=organization,
@@ -132,20 +132,35 @@ def test_dataset_column_grouping_counts_only_this_executions_calls(
             status=SimulationTestExecution.ExecutionStatus.COMPLETED,
         ),
         same_org_scenario,
-        1,
+        3,
     )
 
-    # A run in another organization.
     other_org = Organization.objects.create(name="Grouping other org")
     other_workspace = Workspace.objects.create(
         name="Grouping other", organization=other_org, is_active=True, created_by=user
     )
+    dataset = Dataset.no_workspace_objects.create(
+        name="Other org dataset",
+        organization=other_org,
+        workspace=other_workspace,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+    )
+    column = Column.objects.create(
+        dataset=dataset,
+        name="private",
+        data_type="text",
+        source=SourceChoices.OTHERS.value,
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    Cell.objects.create(dataset=dataset, column=column, row=row, value="b-cell")
     other_scenario = Scenarios.objects.create(
-        name="Other org scenario",
+        name="b-scenario",
         source="test",
         scenario_type=Scenarios.ScenarioTypes.DATASET,
         organization=other_org,
         workspace=other_workspace,
+        dataset=dataset,
     )
     other_run = RunTest.objects.create(
         name="Other org run", organization=other_org, workspace=other_workspace
@@ -156,18 +171,85 @@ def test_dataset_column_grouping_counts_only_this_executions_calls(
             status=SimulationTestExecution.ExecutionStatus.COMPLETED,
         ),
         other_scenario,
-        3,
+        5,
+        row_id=row.id,
     )
+    return other_scenario, column
 
-    group = f"scenario_{uuid.uuid4()}_dataset_{uuid.uuid4()}"
+
+def _grouped(auth_client, execution, group, **params):
     response = auth_client.get(
         f"/simulate/test-executions/{execution.id}/",
-        {"row_groups": json.dumps([group])},
+        {"row_groups": json.dumps([group]), **params},
     )
-
     assert response.status_code == 200, response.data
-    results = response.data["results"]
+    return response.data["results"]
+
+
+def test_dataset_grouping_counts_only_this_runs_calls(
+    auth_client, execution_with_chat_metrics, other_runs
+):
+    execution, _ = execution_with_chat_metrics
+    results = _grouped(auth_client, execution, "scenario_dataset")
     assert sum(row["count"] for row in results) == 2
-    rendered = json.dumps(results, default=str)
-    assert "Other org scenario" not in rendered
-    assert "Same org other scenario" not in rendered
+
+
+def test_dataset_grouping_shows_only_this_runs_scenario_names(
+    auth_client, execution_with_chat_metrics, other_runs
+):
+    execution, _ = execution_with_chat_metrics
+    response = auth_client.put(
+        f"/simulate/test-executions/{execution.id}/column-order/",
+        {
+            "column_order": [
+                {"id": "scenario", "column_name": "Scenario", "visible": True}
+            ]
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+
+    results = _grouped(auth_client, execution, "scenario_dataset")
+    names = {row.get("scenario__name") for row in results}
+    assert names == {"Grouped chat scenario"}
+
+
+def test_dataset_grouping_reads_no_cell_of_another_organizations_dataset(
+    auth_client, execution_with_chat_metrics, other_runs
+):
+    execution, _ = execution_with_chat_metrics
+    other_scenario, column = other_runs
+    results = _grouped(
+        auth_client, execution, f"scenario_{other_scenario.id}_dataset_{column.id}"
+    )
+    assert sum(row["count"] for row in results) == 2
+    assert "b-cell" not in json.dumps(results, default=str)
+
+
+def test_dataset_grouping_follows_the_search(
+    auth_client, execution_with_chat_metrics, other_runs
+):
+    execution, calls = execution_with_chat_metrics
+    CallExecution.objects.filter(id=calls[0].id).update(phone_number="+15550100")
+    results = _grouped(auth_client, execution, "scenario_dataset", search="5550100")
+    assert sum(row["count"] for row in results) == 1
+
+
+def test_dataset_grouping_with_a_filter_that_matches_nothing_is_empty(
+    auth_client, execution_with_chat_metrics, other_runs
+):
+    execution, _ = execution_with_chat_metrics
+    nothing = [
+        {
+            "column_id": "call_execution_id",
+            "filter_config": {
+                "filter_type": "categorical",
+                "filter_op": "in",
+                "filter_value": [],
+            },
+        }
+    ]
+    results = _grouped(
+        auth_client, execution, "scenario_dataset", filters=json.dumps(nothing)
+    )
+    assert results == []
