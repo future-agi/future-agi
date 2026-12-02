@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import (
+    RequestDataTooBig,
+    TooManyFieldsSent,
+    TooManyFilesSent,
+    ValidationError,
+)
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -150,6 +155,36 @@ def _oversized_upload(request) -> Response | None:
     ):
         return Response(
             {"detail": "source may not exceed 200 MiB"},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    return None
+
+
+# The code the frontend matches to name the file-count limit.
+_SOURCE_FILE_LIMIT_CODE = "source_file_limit_exceeded"
+
+
+def _unparsable_upload(request) -> Response | None:
+    """Parse the multipart body here, so a request over Django's part limits gets
+    the API's JSON error instead of Django's HTML 400."""
+    try:
+        _ = request.FILES  # parses the whole body, its fields included
+    except (TooManyFilesSent, TooManyFieldsSent):
+        return Response(
+            build_error_envelope(
+                f"uploads support at most {settings.DATA_UPLOAD_MAX_NUMBER_FILES} "
+                "files; trim the folder to the agent's own source",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=_SOURCE_FILE_LIMIT_CODE,
+            ),
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    except RequestDataTooBig:
+        return Response(
+            build_error_envelope(
+                "source may not exceed 200 MiB",
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -4363,6 +4398,8 @@ class HostedHarnessProvider:
 
         if (oversized := _oversized_upload(request)) is not None:
             return oversized
+        if (unparsable := _unparsable_upload(request)) is not None:
+            return unparsable
         organization = request_organization(request)
         if organization is None:
             return Response(
@@ -4388,7 +4425,7 @@ class HostedHarnessProvider:
         rejected = _rejected_archive_upload(files)
         if rejected is not None:
             return rejected
-        # Django refuses more than DATA_UPLOAD_MAX_NUMBER_FILES files before this view runs.
+        # _unparsable_upload refused more than DATA_UPLOAD_MAX_NUMBER_FILES files.
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
             return Response(
@@ -4816,6 +4853,8 @@ class SandboxHarnessProvider:
 
         if (oversized := _oversized_upload(request)) is not None:
             return oversized
+        if (unparsable := _unparsable_upload(request)) is not None:
+            return unparsable
         if "archive" in request.FILES:
             try:
                 return _receive_source_zip(request, self._client().upload_source)
