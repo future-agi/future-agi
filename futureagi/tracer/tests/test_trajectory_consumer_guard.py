@@ -220,15 +220,72 @@ def test_eval_playground_span_id_unavailable_side_is_a_503(playground, missing):
 def test_eval_playground_supplied_span_context_marked_unavailable_is_a_503(
     playground,
 ):
+    # A mapped value posted without its path cannot be tied to a side: any
+    # marked side is refused (fail closed).
     response = playground.post(
+        mapping={"q": PREVIEW},
         span_context={
             "id": "span-1",
             "input": PREVIEW,
             CONTENT_UNAVAILABLE_KEY: ["input"],
-        }
+        },
     )
     assert response.status_code == 503, response.data
     playground.run_eval.assert_not_called()
+
+
+# A Span row's span_context whose input is only the stored preview and whose
+# output is full, with the path the browser read each mapped value from.
+_MARKED_SPAN_ROW = {
+    "id": "span-1",
+    "input": PREVIEW,
+    "output": OUTPUT,
+    CONTENT_UNAVAILABLE_KEY: ["input"],
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("output", 200),
+        ("input.mime_type", 200),
+        ("input", 503),
+        ("input.messages.0.content", 503),
+        ("span_attributes.input.value", 503),
+    ],
+)
+def test_eval_playground_span_row_refuses_only_the_sides_its_mapping_reads(
+    playground, path, status
+):
+    response = playground.post(
+        mapping={"q": "mapped value"},
+        mapping_paths={"q": path},
+        span_context=_MARKED_SPAN_ROW,
+    )
+    assert response.status_code == status, response.data
+    if status == 503:
+        assert response.data["code"] == "trace_content_unsupported"
+        playground.run_eval.assert_not_called()
+        return
+    # The marked input reaches the evaluator as the fixed marker, never as
+    # the preview; the full output is unchanged.
+    context = playground.run_eval.call_args.kwargs["span_context"]
+    assert context["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert context["output"] == OUTPUT
+
+
+@pytest.mark.django_db
+def test_eval_playground_span_row_without_a_mapping_masks_a_marked_side(
+    playground,
+):
+    # No mapped value reads a side: nothing is refused, and the evaluator
+    # never sees the preview.
+    response = playground.post(span_context=_MARKED_SPAN_ROW)
+    assert response.status_code == 200, response.data
+    context = playground.run_eval.call_args.kwargs["span_context"]
+    assert context["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert context["output"] == OUTPUT
 
 
 # --------------------------------------------------------------------------- #

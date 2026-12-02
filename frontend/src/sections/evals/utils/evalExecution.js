@@ -247,24 +247,23 @@ export const executeEvalForRow = async ({
     }
 
     // Single-eval: sessions send `mapping_paths` (BE resolves against the
-    // real DB); other row types send the locally-resolved `mapping`. Trace
-    // and VoiceCall rows also send the paths the values came from, so the
-    // server re-checks only the span sides they read.
+    // real DB); other row types send the locally-resolved `mapping`, with
+    // the paths the values came from so the server re-checks only the span
+    // sides they read.
     const autoCtx = buildAutoCtx({ rowType: t, currentRow, spanDetail });
     const singleConfig = { ...singleEvalConfigExtras };
     if (!isSession) singleConfig.mapping = resolvedMapping;
     if (codeParams && Object.keys(codeParams).length > 0) {
       singleConfig.params = { ...(singleConfig.params || {}), ...codeParams };
     }
-    const tracePaths =
-      t === "Trace" || t === "VoiceCall" ? mappedPaths(mapping) : {};
+    const rowPaths = isSession ? {} : mappedPaths(mapping);
     const payload = {
       template_id: templateId,
       model,
       error_localizer: errorLocalizerEnabled,
       config: singleConfig,
       ...(isSession ? { mapping_paths: mapping || {} } : {}),
-      ...(Object.keys(tracePaths).length ? { mapping_paths: tracePaths } : {}),
+      ...(Object.keys(rowPaths).length ? { mapping_paths: rowPaths } : {}),
       ...autoCtx,
     };
     const { data } = await axios.post(

@@ -415,6 +415,19 @@ def test_composite_execute_refuses_only_the_sides_its_mapping_reads(
         )
         assert response.status_code == status, response.data
 
+    # A whole span or collection holds every side of the span(s) it names,
+    # and which span an index names is not known from the posted row: any
+    # marked side of the row is refused, a full row is evaluated.
+    full_row = {"id": TRACE_ID, "input": INLINE_INPUT, "output": OUTPUT}
+    for path in ("spans.0", "spans", "observation_span.1", "observation_span"):
+        for row, status in ((trace_row, 503), (full_row, 200)):
+            response = composite.post(
+                adhoc=adhoc,
+                config={"mapping_paths": {"input": path}},
+                trace_context=row,
+            )
+            assert response.status_code == status, response.data
+
 
 # --------------------------------------------------------------------------- #
 # B4: eval playground, Trace / VoiceCall rows (trace_id + resolved mapping)
@@ -571,6 +584,52 @@ def test_eval_playground_trace_row_refuses_a_mapped_preview(
     assert response.status_code == 503, response.data
     assert response.data["code"] == "trace_content_unsupported"
     trace_playground.run_eval.assert_not_called()
+
+
+# A whole span (or every span) mapped as one value is stringified with its
+# input and output, so it reads every side of the span(s) it addresses.
+_WHOLE_SPAN_PATHS = ["spans.0", "spans", "observation_span.1", "observation_span"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("path", _WHOLE_SPAN_PATHS)
+def test_eval_playground_trace_row_whole_span_mapping_reads_every_side(
+    trace_playground, full, missing, path
+):
+    paths = {"q": path}
+    # Root and child inputs only their stored previews: refused.
+    child = replace(missing, id="span-2", parent_span_id=missing.id)
+    response = trace_playground.post(
+        [missing, child], mapping={"q": PREVIEW}, mapping_paths=paths
+    )
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "trace_content_unsupported"
+    trace_playground.run_eval.assert_not_called()
+    assert trace_playground.reads == [True]
+
+    # Every span full: evaluated.
+    child = replace(full, id="span-2", parent_span_id=full.id)
+    response = trace_playground.post(
+        [full, child], mapping={"q": "mapped value"}, mapping_paths=paths
+    )
+    assert response.status_code == 200, response.data
+    trace_playground.run_eval.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_eval_playground_trace_row_whole_span_reads_only_the_span_it_names(
+    trace_playground, full, missing
+):
+    # spans.0 is the full root; only the child (spans.1) is a preview.
+    child = replace(missing, id="span-2", parent_span_id=full.id)
+    response = trace_playground.post(
+        [full, child], mapping={"q": "mapped value"}, mapping_paths={"q": "spans.0"}
+    )
+    assert response.status_code == 200, response.data
+    response = trace_playground.post(
+        [full, child], mapping={"q": PREVIEW}, mapping_paths={"q": "spans.1"}
+    )
+    assert response.status_code == 503, response.data
 
 
 @pytest.mark.django_db

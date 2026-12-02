@@ -5184,7 +5184,9 @@ COMPOSITE_EVAL_CONSUMER = "composite_eval"
 # key is ``input`` or ``output`` or lies under one, except
 # ``<side>.mime_type``. An explicit ``span_attributes`` prefix reads the same
 # span's sides; ``spans.N`` (trace detail) and ``observation_span.N`` (voice
-# call detail) address one span of the trace by index.
+# call detail) address one span of the trace by index. A path to a whole span
+# (``spans.N``) or a whole collection (``spans``) is stringified with every
+# side of the span(s) it addresses, so it reads them all.
 _MAPPED_SIDES = ("input", "output")
 _ATTRIBUTE_BAG_KEYS = ("span_attributes", "spanAttributes")
 _SPAN_COLLECTION_KEYS = ("spans", "observation_span")
@@ -5222,21 +5224,29 @@ def _mapped_paths(mapping, mapping_paths) -> dict[str, str] | None:
 def _path_reads_a_side(path: str) -> bool:
     segments = path.split(".")
     if segments[0] in _SPAN_COLLECTION_KEYS:
+        if len(segments) <= 2:
+            # A whole span or a whole collection: every side it holds.
+            return True
         segments = segments[2:]
     return _mapped_side(segments) is not None
 
 
 def _context_sides_read(paths: dict[str, str] | None) -> set[str]:
     """The sides of a posted span_context / trace_context (the row itself)
-    that the mapped values were read from. A ``spans.N`` /
-    ``observation_span.N`` path reads one span of the trace, not the posted
-    row."""
+    that the mapped values were read from. A ``spans.N.<key>`` /
+    ``observation_span.N.<key>`` path reads one span of the trace, not the
+    posted row. A whole span or collection (``spans``, ``spans.N``) may be
+    or hold the root, whose sides the posted row carries, and which span an
+    index names is not known here: it counts as reading every side of the
+    posted row (fail closed)."""
     if paths is None:
         return set(_MAPPED_SIDES)
     sides = set()
     for path in paths.values():
         segments = path.split(".")
         if segments[0] in _SPAN_COLLECTION_KEYS:
+            if len(segments) <= 2:
+                sides.update(_MAPPED_SIDES)
             continue
         side = _mapped_side(segments)
         if side is not None:
@@ -5250,9 +5260,10 @@ def _require_full_mapped_context(context, paths, *, consumer: str):
     handler). A marked side no mapped value reads is not refused: the context
     handed to the evaluator holds the fixed marker there instead of the
     preview, so ``{{span}}`` / ``{{span.input}}`` never render a preview as
-    content. Returns that context."""
+    content. Returns that context. Any other shape is checked whole (any
+    marked side is refused)."""
     if not isinstance(context, dict):
-        return context
+        return require_full_content(context, consumer=consumer)
     require_full_content(context, consumer=consumer, sides=_context_sides_read(paths))
     sides = unavailable_sides(context)
     if not sides:
@@ -7219,6 +7230,9 @@ def _mapped_trace_sides(spans, paths: dict[str, str]) -> list[tuple[Any, str]]:
     the conversation root first, then every child span. Any other path reads
     the detail's top level, which copies the root span's input and output
     (the first parentless span, and for a voice call its conversation root).
+    A whole span (``spans.N``) reads every side of that span, and a whole
+    collection (``spans``, ``observation_span``) every side of every span in
+    it.
     """
     parentless = [s for s in spans if not s.parent_span_id]
     conversation = next(
@@ -7233,16 +7247,20 @@ def _mapped_trace_sides(spans, paths: dict[str, str]) -> list[tuple[Any, str]]:
     for path in paths.values():
         segments = path.split(".")
         targets = roots
+        whole = False
         if segments[0] in _SPAN_COLLECTION_KEYS:
             ordered = spans if segments[0] == "spans" else voice
-            index = segments[1] if len(segments) > 1 else ""
-            if not index.isdigit() or int(index) >= len(ordered):
+            if len(segments) == 1:
+                targets = ordered
+            elif segments[1].isdecimal() and int(segments[1]) < len(ordered):
+                targets = [ordered[int(segments[1])]]
+            else:
                 continue
-            targets = [ordered[int(index)]]
             segments = segments[2:]
+            whole = not segments
         side = _mapped_side(segments)
-        if side is not None:
-            read.extend((s, side) for s in targets if s is not None)
+        sides = _MAPPED_SIDES if whole else (side,) if side is not None else ()
+        read.extend((s, sd) for s in targets if s is not None for sd in sides)
     return read
 
 
@@ -7371,9 +7389,17 @@ class EvalPlayGroundAPIView(APIView):
             _run_test_id = validated_data.get("run_test_id")
             if span_context is not None:
                 # A span_context the client built from a span detail whose
-                # content was not all read carries the marker: its preview
-                # is never evaluated as the span's content (503).
-                require_full_content(span_context, consumer=EVAL_PLAYGROUND_CONSUMER)
+                # content was not all read carries the marker. As for a
+                # composite, only the sides the mapped values were read from
+                # (their paths in ``mapping_paths``) are refused (503), and
+                # without a path for every mapped value any marked side is.
+                # Any other marked side reaches the evaluator as the fixed
+                # marker, never as the preview.
+                span_context = _require_full_mapped_context(
+                    span_context,
+                    _mapped_paths(mapping, mapping_paths),
+                    consumer=EVAL_PLAYGROUND_CONSUMER,
+                )
             if span_context is None and _span_id:
                 try:
                     # Codex consolidated review P1 (2026-05-26): the legacy ORM

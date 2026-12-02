@@ -172,13 +172,30 @@ export function resolvePath(root, path) {
   return { status: result.unknown ? "unknown" : "missing" };
 }
 
+// The first `content_unavailable` side listed on `value` or on any object
+// inside it. A whole span (`spans.0`) or collection (`spans`) mapped as one
+// value is stringified with every side it holds, so it reads them all.
+function markedSideWithin(value) {
+  if (!isObjectLike(value)) return null;
+  if (!Array.isArray(value)) {
+    const [side] = knownUnavailableSides(value.content_unavailable);
+    if (side) return side;
+  }
+  for (const child of Object.values(value)) {
+    const side = markedSideWithin(child);
+    if (side) return side;
+  }
+  return null;
+}
+
 // The `content_unavailable` side that `resolvePath(root, path)` reads its
 // value from, or null. That side holds only the stored preview, never the
 // full content. `rootSides` are extra sides that describe `root` itself.
 export function unavailableSideForPath(root, path, rootSides = []) {
   if (!isObjectLike(root) || !isMappingPath(path)) return null;
   const result = descendSegments(root, path.split("."), rootSides);
-  return result.found ? (result.side ?? null) : null;
+  if (!result.found) return null;
+  return result.side ?? markedSideWithin(result.value);
 }
 
 // BE parity: _resolve_trace_path orders spans.<n> by (start_time, id) with

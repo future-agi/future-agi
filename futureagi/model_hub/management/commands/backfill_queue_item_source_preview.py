@@ -69,7 +69,7 @@ def backfill_queue_item_source_previews(
         TrajectoryHydrationUnavailable,
     )
 
-    emit =write or (lambda _msg: None)
+    emit = write or (lambda _msg: None)
     chunk_size = max(1, chunk_size)
     sleep = max(0.0, sleep)
     stamped = skipped = failed = 0

@@ -213,6 +213,7 @@ describe("executeEvalForRow — single eval", () => {
       model: "turing_large",
       error_localizer: false,
       config: { mapping: { question: "hi" } },
+      mapping_paths: { question: "input.value" },
       span_context: { ...VERIFIED_SPAN, input: { value: "hi" } },
     });
     expect(result).toMatchObject({
@@ -531,6 +532,66 @@ describe("content_unavailable mapped values", () => {
     ).toEqual(["q", "turnIn"]);
   });
 
+  // A whole span or collection is stringified with every side it holds.
+  const wholeSpanDetail = (sides) => {
+    const mark = sides ? { content_unavailable: sides } : {};
+    return {
+      trace_id: "t1",
+      spans: [
+        { id: "root", input: "root in", output: "root out", ...mark },
+        { id: "llm", input: "llm in", output: "llm out" },
+      ],
+      observation_span: [
+        { id: "root", parent_span_id: null, observation_type: "conversation" },
+        {
+          id: "turn-1",
+          parent_span_id: "root",
+          input: "turn in",
+          output: "turn out",
+          ...mark,
+        },
+      ],
+    };
+  };
+
+  it.each(["spans.0", "spans", "observation_span.1", "observation_span"])(
+    "unit: a whole span or collection (%s) reads every side it holds",
+    (path) => {
+      expect(
+        findUnavailableMappedVariables(
+          { whole: path },
+          wholeSpanDetail(["output"]),
+        ),
+      ).toEqual(["whole"]);
+      expect(
+        findUnavailableMappedVariables({ whole: path }, wholeSpanDetail()),
+      ).toEqual([]);
+    },
+  );
+
+  it("unit: a whole span reads only the span it addresses", () => {
+    const detail = wholeSpanDetail(["output"]);
+    // spans.1 and observation_span.0 carry no marker of their own.
+    expect(
+      findUnavailableMappedVariables(
+        { llm: "spans.1", root: "observation_span.0" },
+        detail,
+      ),
+    ).toEqual([]);
+  });
+
+  it("unit: refuses a run mapped to a whole marked span before any request", async () => {
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1" },
+      rowType: "Trace",
+      currentRow: { trace_id: "t1" },
+      spanDetail: wholeSpanDetail(["input"]),
+      mapping: { whole: "spans.0" },
+    });
+    expect(result).toMatchObject({ ok: false, contentUnavailable: true });
+    expect(POST).not.toHaveBeenCalled();
+  });
+
   it("unit: blocks a row-field fallback when the list row marks that side", () => {
     const rowFields = [{ key: "input", colId: "input", raw: "row preview" }];
     expect(
@@ -604,6 +665,33 @@ describe("content_unavailable mapped values", () => {
       config: { mapping: { answer: "root output full" } },
       mapping_paths: { answer: "output" },
       trace_id: "t1",
+    });
+  });
+
+  it("unit: sends a Span row's mapped paths with its span_context", async () => {
+    POST.mockResolvedValueOnce({ data: { status: true, result: { score: 1 } } });
+    const spanDetail = {
+      ...VERIFIED_SPAN,
+      input: "input preview",
+      output: "output full",
+      content_unavailable: ["input"],
+    };
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1", model: "turing_large" },
+      rowType: "Span",
+      currentRow: VERIFIED_SPAN,
+      spanDetail,
+      mapping: { answer: "output" },
+    });
+    expect(result.ok).toBe(true);
+    // The server refuses only the sides these paths read.
+    expect(POST).toHaveBeenCalledWith("/model-hub/eval-playground/", {
+      template_id: "tpl-1",
+      model: "turing_large",
+      error_localizer: false,
+      config: { mapping: { answer: "output full" } },
+      mapping_paths: { answer: "output" },
+      span_context: spanDetail,
     });
   });
 
