@@ -22,12 +22,12 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from conftest import sign_in
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 from saml2_auth.tests.saml_fixtures import build_idp_metadata
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 

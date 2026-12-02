@@ -18,6 +18,7 @@ from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.tests.sign_in import signed_in_client  # noqa: F401
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog

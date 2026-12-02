@@ -6,13 +6,13 @@ from rest_framework.test import APIClient, force_authenticate
 
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
-from conftest import sign_in
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
 

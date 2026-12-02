@@ -12,7 +12,6 @@ from django.db import IntegrityError
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from conftest import sign_in
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
@@ -21,6 +20,7 @@ from integrations.models import (
 from integrations.services import github_app
 from integrations.services.credentials import CredentialManager
 from integrations.services.github_app import GitHubAppError
+from tfc.tests.sign_in import sign_in
 
 WEBHOOK_URL = "/simulate/api/harness/github/webhook/"
 WEBHOOK_SECRET = "github-integration-test-secret"

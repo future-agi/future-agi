@@ -28,6 +28,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tfc.tests.sign_in import signed_in_client  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _allow_custom_role_gate_for_accounts_tests(monkeypatch):

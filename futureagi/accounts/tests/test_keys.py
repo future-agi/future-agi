@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from conftest import sign_in
+from tfc.tests.sign_in import sign_in
 
 SECRET_KEYS_URL = "/accounts/key/get_secret_keys/"
 
