@@ -40,6 +40,11 @@ vi.mock("src/components/imagine/useImagineStore", () => ({
   default: { getState: () => ({ reset: vi.fn() }) },
 }));
 
+// The drawer reads an Observe chat's trace tags for its Add tags action.
+vi.mock("src/api/project/trace-detail", () => ({
+  useGetTraceDetail: () => ({ data: undefined }),
+}));
+
 const renderWithClient = (ui) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },

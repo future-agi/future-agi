@@ -51,6 +51,11 @@ vi.mock("src/api/project/saved-views", () => ({
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
 }));
 
+// The drawer reads an Observe call's trace tags for its Add tags action.
+vi.mock("src/api/project/trace-detail", () => ({
+  useGetTraceDetail: () => ({ data: undefined }),
+}));
+
 vi.mock("src/components/imagine/useImagineStore", () => ({
   default: {
     getState: () => ({ reset: vi.fn() }),

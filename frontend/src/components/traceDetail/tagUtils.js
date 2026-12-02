@@ -42,8 +42,11 @@ export function normalizeTag(tag) {
   if (typeof tag === "string") {
     return { name: tag, color: hashColor(tag) };
   }
-  if (tag && typeof tag === "object" && tag.name) {
-    return { name: tag.name, color: tag.color || hashColor(tag.name) };
+  // A blank name stays blank (not "[object Object]"), so trace payloads can
+  // drop it rather than persist the object's string form.
+  if (tag && typeof tag === "object" && tag.name != null) {
+    const name = String(tag.name);
+    return { name, color: tag.color || hashColor(name) };
   }
   return { name: String(tag ?? ""), color: TAG_COLORS[0] };
 }
@@ -52,6 +55,41 @@ export function normalizeTag(tag) {
 export function normalizeTags(tags) {
   if (!Array.isArray(tags)) return [];
   return tags.map(normalizeTag);
+}
+
+/**
+ * Read a stored tag list. Trace-list rows can carry it as the raw JSON string
+ * stored in ClickHouse ('["prod"]'); other payloads carry an array. A null or
+ * empty value is a known empty list. Returns null when the field is absent
+ * (undefined: e.g. span-list rows are built without their tags) or present
+ * but not a list, so callers that write tags back (the PATCH replaces the
+ * whole list) can refuse instead of dropping what is stored.
+ */
+export function parseTagList(value) {
+  if (Array.isArray(value)) return value;
+  if (value === undefined) return null;
+  if (value === null || value === "") return [];
+  if (typeof value !== "string") return null;
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The tag list of a trace-detail result (`{ trace: { tags }, ... }`), or null
+ * when the response does not carry a readable list (no `trace`, no `tags`,
+ * or a value that is not a list). Callers that write tags back must refuse
+ * on null rather than merge into [].
+ */
+export function readTraceDetailTags(result) {
+  const trace = result?.trace;
+  if (!trace || typeof trace !== "object" || Array.isArray(trace)) return null;
+  const { tags } = trace;
+  if (!Array.isArray(tags) && typeof tags !== "string") return null;
+  return parseTagList(tags);
 }
 
 /** Get the display name of a tag (handles both formats). */

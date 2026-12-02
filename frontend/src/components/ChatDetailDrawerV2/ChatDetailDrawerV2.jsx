@@ -10,6 +10,7 @@ import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import { ShareDialog } from "src/components/share-dialog";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
+import { useCallTraceTags } from "src/components/traceDetail/useCallTraceTags";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
 import { LLM_TABS } from "src/sections/projects/LLMTracing/common";
@@ -58,6 +59,7 @@ const ChatDetailDrawerV2 = ({
   const { observeId } = useParams();
   const projectId = observeId || data?.project_id;
   const shareResource = shareResourceFor(data);
+  const callTraceTags = useCallTraceTags(data);
 
   const [leftPanelWidth, setLeftPanelWidth] = useState(50);
   const [isFullscreen, setIsFullscreen] = useState(initialFullscreen);
@@ -506,7 +508,11 @@ const ChatDetailDrawerV2 = ({
           open={Boolean(tagsAnchorEl)}
           onClose={() => setTagsAnchorEl(null)}
           traceId={data.trace_id}
-          currentTags={data?.tags || data?.trace?.tags || []}
+          // Observe chat payloads carry no trace tags: merge into the same
+          // project-scoped list the inline tag row reads, once it is known.
+          projectId={callTraceTags.projectId}
+          currentTags={callTraceTags.tags}
+          tagsKnown={callTraceTags.known}
           onSuccess={() =>
             queryClient.invalidateQueries({ queryKey: ["chatCallDetail"] })
           }
