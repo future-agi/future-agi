@@ -9,7 +9,12 @@ the v2 rewriter at one boundary.
 
 from __future__ import annotations
 
+from typing import Any
+
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.services.clickhouse.query_builders.base import (
+    exact_datetime_bounds_in_sql,
+)
 from tracer.services.clickhouse.query_builders.eval_metrics import (
     EvalMetricsQueryBuilder,
 )
@@ -33,6 +38,15 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
     # dashed UUIDs as String. Compare their textual forms so filtered eval
     # graphs do not fail with NO_COMMON_TYPE (Code 386).
     _EVAL_TRACE_ID_EXPR = "toString(raw_eval_logger.trace_id)"
+    # Request-window bounds this statement may carry with sub-second precision:
+    # the eval output window, a Session/Users candidate subquery, and the
+    # full-window membership snapshot.
+    _EXACT_REQUEST_BOUND_PARAMS = (
+        "start_date",
+        "end_date",
+        "snapshot_start_date",
+        "snapshot_end_date",
+    )
 
     def __init__(
         self,
@@ -61,6 +75,24 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
         self.observe_type = str(observe_type or "trace").strip().lower()
         if self.observe_type not in {"trace", "span"}:
             raise ValueError("observe_type must be trace or span")
+
+    def build(self) -> tuple[str, dict[str, Any]]:
+        """Build the exact eval graph statement at DateTime64(6) precision.
+
+        clickhouse-driver drops a bound datetime's microseconds. A sub-second
+        request bound would otherwise truncate the eval ``created_at`` window
+        and every membership window embedded in it; a one-microsecond window
+        would read as a complete zero. Whole-second windows keep the historical
+        statement text.
+        """
+
+        query, params = super().build()
+        return (
+            exact_datetime_bounds_in_sql(
+                query, params, self._EXACT_REQUEST_BOUND_PARAMS
+            ),
+            params,
+        )
 
     def _filter_fragment(self) -> str:
         """Build exact trace/span membership on direct-write latest rows."""

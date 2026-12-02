@@ -45,6 +45,8 @@ from tracer.services.clickhouse.query_builders.agent_graph import (
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
     _unix_microseconds,
+    exact_datetime_bound_sql,
+    exact_datetime_bounds_in_sql,
 )
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
@@ -2295,7 +2297,8 @@ def _eval_partition_trace_ids_sql() -> str:
     """Return exact trace candidates for the current eval output partition.
 
     The enclosing executor replaces ``start_date``/``end_date`` for every
-    output window.
+    output window. ``EvalMetricsQueryBuilderV2`` renders a sub-second bound of
+    either as exact epoch microseconds (``<name>_exact_us``).
     """
 
     eval_table, eval_live = eval_logger_source(
@@ -2480,6 +2483,14 @@ def _annotation_value(payload: Any, output_type: str, selected: Any) -> float | 
     return 1.0
 
 
+# The frozen request window of an annotation membership statement. The shared
+# membership source and every nested structured/root selector compare the
+# DateTime64(6) ``start_time`` with these, so a sub-second bound must not be
+# truncated by the driver. ``start_date``/``end_date`` only widen +/-1 day
+# pruning bands here and keep their historical text.
+_MEMBERSHIP_REQUEST_BOUND_PARAMS = ("snapshot_start_date", "snapshot_end_date")
+
+
 def _compile_membership_filter(
     *,
     project_id: str,
@@ -2529,21 +2540,27 @@ def _matching_trace_ids(
         predicate=predicate or "1",
         identity_scope="AND trace_id IN %(candidate_trace_ids)s",
     )
-    result = analytics.execute_ch_query(
+    params = {
+        **predicate_params,
+        "project_id": project_id,
+        "start_date": start_date,
+        "end_date": end_date,
+        "snapshot_start_date": start_date,
+        "snapshot_end_date": end_date,
+        "candidate_trace_ids": trace_ids,
+    }
+    query = exact_datetime_bounds_in_sql(
         f"""
         SELECT DISTINCT trace_id
         FROM ({source})
         WHERE matched
         """,
-        {
-            **predicate_params,
-            "project_id": project_id,
-            "start_date": start_date,
-            "end_date": end_date,
-            "snapshot_start_date": start_date,
-            "snapshot_end_date": end_date,
-            "candidate_trace_ids": trace_ids,
-        },
+        params,
+        _MEMBERSHIP_REQUEST_BOUND_PARAMS,
+    )
+    result = analytics.execute_ch_query(
+        query,
+        params,
         timeout_ms=timeout_ms,
         settings=settings,
     )
@@ -2571,7 +2588,16 @@ def _matching_span_ids(
         predicate=predicate or "1",
         identity_scope="AND id IN %(candidate_span_ids)s",
     )
-    result = analytics.execute_ch_query(
+    params = {
+        **predicate_params,
+        "project_id": project_id,
+        "start_date": start_date,
+        "end_date": end_date,
+        "snapshot_start_date": start_date,
+        "snapshot_end_date": end_date,
+        "candidate_span_ids": span_ids,
+    }
+    query = exact_datetime_bounds_in_sql(
         f"""
         SELECT
             id,
@@ -2580,15 +2606,12 @@ def _matching_span_ids(
         FROM ({source}) AS membership
         GROUP BY id
         """,
-        {
-            **predicate_params,
-            "project_id": project_id,
-            "start_date": start_date,
-            "end_date": end_date,
-            "snapshot_start_date": start_date,
-            "snapshot_end_date": end_date,
-            "candidate_span_ids": span_ids,
-        },
+        params,
+        _MEMBERSHIP_REQUEST_BOUND_PARAMS,
+    )
+    result = analytics.execute_ch_query(
+        query,
+        params,
         timeout_ms=timeout_ms,
         settings=settings,
     )
@@ -4679,6 +4702,9 @@ def _user_trace_membership_sql(
         "candidate_member.end_user_id",
         "candidate_member_remap",
     )
+    # A sub-second request bound must not be truncated by the driver.
+    member_start_bound = exact_datetime_bound_sql(params, "snapshot_start_date")
+    member_end_bound = exact_datetime_bound_sql(params, "snapshot_end_date")
     member_map_ctes = _finite_survivor_map_ctes(
         remap_table="end_user_id_remap",
         candidate_relation="candidate_member_end_user_ids",
@@ -4704,8 +4730,8 @@ def _user_trace_membership_sql(
                 ),
             )
         }) AS candidate_member
-            WHERE candidate_member.start_time >= %(snapshot_start_date)s
-              AND candidate_member.start_time < %(snapshot_end_date)s
+            WHERE candidate_member.start_time >= {member_start_bound}
+              AND candidate_member.start_time < {member_end_bound}
               AND candidate_member.is_deleted = 0
               AND isNotNull(candidate_member.end_user_id)
               AND {candidate_clause}

@@ -1,0 +1,480 @@
+"""Empty-text attribute filters keep sub-second graph windows exact.
+
+Accepting an empty-string text operand admits requests to exact graph
+statements that bind their request window through clickhouse-driver, which
+renders a ``datetime`` as ``'YYYY-MM-DD HH:MM:SS'`` and drops its
+microseconds. A fractional window then truncates to whole seconds, and a
+one-microsecond window reads as a complete zero. The eval graph statement
+(trace, Session and Users contexts), the annotation graph membership reads
+and the Users candidate-member window render a sub-second bound as exact
+epoch microseconds; whole-second windows keep their historical text.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from tracer.services.clickhouse import exact_graph_reads
+from tracer.services.clickhouse.query_builders.base import (
+    _unix_microseconds,
+    exact_datetime_bounds_in_sql,
+)
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    compile_span_attribute_row_predicate,
+)
+from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
+    EvalMetricsQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.filters import rewrite_v1_sql_to_v2
+from tracer.tests import test_graph_native_cost_coverage as graph_fixtures
+from tracer.tests.test_graph_native_cost_coverage import (
+    ORG,
+    PROJECT,
+    USER,
+    NativeAnalytics,
+)
+
+native_graph_db = graph_fixtures.native_graph_db
+
+EVAL_CONFIG_ID = "33333333-3333-4333-8333-333333333333"
+SESSION = "44444444-4444-4444-8444-444444444444"
+OTHER_SESSION = "55555555-5555-4555-8555-555555555555"
+OTHER_USER = "66666666-6666-4666-8666-666666666666"
+
+T = datetime(2026, 10, 20, 12, 56, 54, tzinfo=UTC)
+E = T + timedelta(milliseconds=500)
+US = timedelta(microseconds=1)
+MS = timedelta(milliseconds=1)
+
+WHOLE_START = datetime(2026, 10, 20, 12)
+WHOLE_END = datetime(2026, 10, 20, 13)
+FRACTIONAL_START = datetime(2026, 10, 20, 12, 56, 54, 500000)
+FRACTIONAL_END = FRACTIONAL_START + US
+
+EXACT_START = "fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')"
+EXACT_END = "fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC')"
+EXACT_SNAPSHOT_START = (
+    "fromUnixTimestamp64Micro(%(snapshot_start_date_exact_us)s, 'UTC')"
+)
+EXACT_SNAPSHOT_END = "fromUnixTimestamp64Micro(%(snapshot_end_date_exact_us)s, 'UTC')"
+
+
+def _window_filter(start: datetime, end: datetime) -> dict:
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [start, end],
+        },
+    }
+
+
+def _empty_text_filter(filter_type: str = "text") -> dict:
+    return {
+        "column_id": "stage",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": filter_type,
+            "filter_op": "equals",
+            "filter_value": "",
+        },
+    }
+
+
+def _exact_params(params: dict) -> list[str]:
+    return sorted(name for name in params if name.endswith("_exact_us"))
+
+
+# ---------------------------------------------------------------------------
+# The rendering helper
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_bounds_in_sql_keep_whole_second_text_and_params():
+    params = {"start_date": WHOLE_START, "end_date": WHOLE_END}
+    query = "x >= %(start_date)s AND x < %(end_date)s AND y >= %(start_date)s"
+
+    rendered = exact_datetime_bounds_in_sql(query, params, ("start_date", "end_date"))
+
+    assert rendered == query
+    assert params == {"start_date": WHOLE_START, "end_date": WHOLE_END}
+
+
+@pytest.mark.unit
+def test_bounds_in_sql_render_every_fractional_occurrence_exactly():
+    params = {
+        "start_date": FRACTIONAL_START,
+        "end_date": FRACTIONAL_END,
+        "snapshot_start_date": FRACTIONAL_START,
+    }
+    query = "x >= %(start_date)s AND x < %(end_date)s AND y >= %(start_date)s"
+
+    rendered = exact_datetime_bounds_in_sql(
+        query, params, ("start_date", "end_date", "snapshot_start_date")
+    )
+
+    assert "%(start_date)s" not in rendered
+    assert "%(end_date)s" not in rendered
+    assert rendered.count(EXACT_START) == 2
+    assert rendered.count(EXACT_END) == 1
+    assert params["start_date_exact_us"] == _unix_microseconds(FRACTIONAL_START)
+    assert params["end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+    # A bound the statement never references binds nothing new.
+    assert "snapshot_start_date_exact_us" not in params
+
+
+# ---------------------------------------------------------------------------
+# Eval graph statement
+# ---------------------------------------------------------------------------
+
+
+def _eval_builder(start, end, **kwargs) -> EvalMetricsQueryBuilderV2:
+    return EvalMetricsQueryBuilderV2(
+        custom_eval_config_id=EVAL_CONFIG_ID,
+        project_id=PROJECT,
+        start_date=start,
+        end_date=end,
+        interval="hour",
+        eval_output_type="SCORE",
+        eval_name="quality",
+        **kwargs,
+    )
+
+
+def _session_candidate_membership() -> tuple[str, dict]:
+    # The Session/Users readers embed this candidate subquery verbatim; its
+    # window binds the eval builder's own ``start_date``/``end_date``.
+    return (
+        "SELECT trace_id FROM candidates WHERE trace_id IN ("
+        f"{exact_graph_reads._eval_partition_trace_ids_sql()})",
+        {},
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("context", ["trace", "session"])
+def test_whole_second_eval_graph_keeps_dev_statement(context):
+    if context == "trace":
+        kwargs = {"filters": [_empty_text_filter()], "observe_type": "trace"}
+    else:
+        sql, params = _session_candidate_membership()
+        kwargs = {
+            "filters": [],
+            "session_trace_membership_sql": sql,
+            "session_trace_membership_params": params,
+        }
+
+    query, params = _eval_builder(WHOLE_START, WHOLE_END, **kwargs).build()
+
+    assert "created_at >= %(start_date)s" in query
+    assert "created_at < %(end_date)s" in query
+    if context == "trace":
+        assert "start_time >= %(snapshot_start_date)s" in query
+        assert "start_time < %(snapshot_end_date)s" in query
+    else:
+        assert "candidate_eval.created_at >= %(start_date)s" in query
+    assert "_exact_us" not in query
+    assert _exact_params(params) == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("observe_type", ["trace", "span"])
+def test_fractional_eval_graph_window_and_membership_are_exact(observe_type):
+    query, params = _eval_builder(
+        FRACTIONAL_START,
+        FRACTIONAL_END,
+        filters=[_empty_text_filter()],
+        observe_type=observe_type,
+    ).build()
+
+    assert f"created_at >= {EXACT_START}" in query
+    assert f"created_at < {EXACT_END}" in query
+    assert f"start_time >= {EXACT_SNAPSHOT_START}" in query
+    assert f"start_time < {EXACT_SNAPSHOT_END}" in query
+    for name in ("start_date", "end_date", "snapshot_start_date", "snapshot_end_date"):
+        assert f"%({name})s" not in query
+    assert params["start_date_exact_us"] == _unix_microseconds(FRACTIONAL_START)
+    assert params["end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+    assert params["snapshot_start_date_exact_us"] == _unix_microseconds(
+        FRACTIONAL_START
+    )
+    assert params["snapshot_end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+
+
+@pytest.mark.unit
+def test_fractional_eval_graph_candidate_subquery_is_exact():
+    sql, membership_params = _session_candidate_membership()
+
+    query, params = _eval_builder(
+        FRACTIONAL_START,
+        FRACTIONAL_END,
+        filters=[],
+        session_trace_membership_sql=sql,
+        session_trace_membership_params=membership_params,
+    ).build()
+
+    assert f"candidate_eval.created_at >= {EXACT_START}" in query
+    assert f"candidate_eval.created_at < {EXACT_END}" in query
+    assert "%(start_date)s" not in query
+    assert "%(end_date)s" not in query
+    assert _exact_params(params) == ["end_date_exact_us", "start_date_exact_us"]
+
+
+# ---------------------------------------------------------------------------
+# Users candidate-member window
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("filter_type", ["text", "json"])
+def test_user_trace_membership_window_is_exact_only_when_fractional(filter_type):
+    def membership(start, end):
+        return exact_graph_reads._user_trace_membership_sql(
+            project_id=PROJECT,
+            filters=[_window_filter(start, end), _empty_text_filter(filter_type)],
+            start_date=start,
+            end_date=end,
+            candidate_trace_ids_param="candidate_trace_ids",
+        )
+
+    query, params, _ = membership(WHOLE_START, WHOLE_END)
+    assert "candidate_member.start_time >= %(snapshot_start_date)s" in query
+    assert "candidate_member.start_time < %(snapshot_end_date)s" in query
+    assert "snapshot_start_date_exact_us" not in params
+
+    query, params, _ = membership(FRACTIONAL_START, FRACTIONAL_END)
+    assert f"candidate_member.start_time >= {EXACT_SNAPSHOT_START}" in query
+    assert f"candidate_member.start_time < {EXACT_SNAPSHOT_END}" in query
+    assert params["snapshot_start_date_exact_us"] == _unix_microseconds(
+        FRACTIONAL_START
+    )
+    assert params["snapshot_end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+
+
+# ---------------------------------------------------------------------------
+# Annotation graph membership reads
+# ---------------------------------------------------------------------------
+
+
+def _empty_text_row_predicate() -> tuple[str, dict]:
+    predicate, params = compile_span_attribute_row_predicate(_empty_text_filter())
+    return rewrite_v1_sql_to_v2(predicate), params
+
+
+class _CapturingAnalytics:
+    def __init__(self):
+        self.calls = []
+
+    def execute_ch_query(self, query, params, **_kwargs):
+        self.calls.append((query, dict(params)))
+        return SimpleNamespace(data=[], columns=[])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reader", ["trace", "span"])
+def test_annotation_membership_window_is_exact_only_when_fractional(reader):
+    predicate, predicate_params = _empty_text_row_predicate()
+
+    def read(start, end):
+        analytics = _CapturingAnalytics()
+        common = {
+            "analytics": analytics,
+            "project_id": PROJECT,
+            "start_date": start,
+            "end_date": end,
+            "predicate": predicate,
+            "predicate_params": predicate_params,
+            "timeout_ms": 1000,
+            "settings": {},
+        }
+        if reader == "trace":
+            exact_graph_reads._matching_trace_ids(trace_ids=("t",), **common)
+        else:
+            exact_graph_reads._matching_span_ids(span_ids=("s",), **common)
+        ((query, params),) = analytics.calls
+        return query, params
+
+    query, params = read(WHOLE_START, WHOLE_END)
+    assert "winner.3 >= %(snapshot_start_date)s" in query
+    assert "winner.3 < %(snapshot_end_date)s" in query
+    assert _exact_params(params) == []
+
+    query, params = read(FRACTIONAL_START, FRACTIONAL_END)
+    assert f"winner.3 >= {EXACT_SNAPSHOT_START}" in query
+    assert f"winner.3 < {EXACT_SNAPSHOT_END}" in query
+    assert f"toStartOfHour(toDateTime64({EXACT_SNAPSHOT_START}, 6, 'UTC'))" in query
+    assert "%(snapshot_start_date)s" not in query
+    assert "%(snapshot_end_date)s" not in query
+    assert params["snapshot_start_date_exact_us"] == _unix_microseconds(
+        FRACTIONAL_START
+    )
+    assert params["snapshot_end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+
+
+# ---------------------------------------------------------------------------
+# Executed on the CH25 sidecar
+# ---------------------------------------------------------------------------
+
+
+def _trace(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"empty-text-subsecond/{name}"))
+
+
+# (span id, span start, eval created_at, stage, session, user). Every span is
+# the root of its own trace. Eval ``created_at`` is DateTime64(3), so the row
+# just after the window is one millisecond late.
+ROWS = [
+    ("a", E - MS, E - MS, "", SESSION, USER),
+    ("b", E, E, "", SESSION, USER),
+    ("c", E + US, E + MS, "", SESSION, USER),
+    ("x", E, E, "prod", OTHER_SESSION, OTHER_USER),
+]
+
+# window -> (bounds, matching traces). Only the empty-text rows match; the
+# whole-second window is the control that dev already counted.
+WINDOWS = {
+    "one-microsecond": ((E, E + US), {"b"}),
+    "fractional-both-edges": ((E, E + 2 * MS), {"b", "c"}),
+    "whole-second": ((T, T + timedelta(seconds=1)), {"a", "b", "c"}),
+}
+
+_EVAL_LOGGER_DDL = """
+CREATE TABLE tracer_eval_logger_v2
+(
+    id UUID,
+    trace_id Nullable(UUID),
+    observation_span_id Nullable(String),
+    trace_session_id Nullable(UUID),
+    target_type LowCardinality(String) DEFAULT 'span',
+    custom_eval_config_id UUID,
+    output_bool Nullable(UInt8),
+    output_float Nullable(Float64),
+    output_str Nullable(String),
+    output_str_list String DEFAULT '[]',
+    error UInt8 DEFAULT 0,
+    created_at DateTime64(3, 'UTC'),
+    updated_at DateTime64(3, 'UTC'),
+    is_deleted UInt8 DEFAULT 0,
+    _version UInt64 DEFAULT 1
+)
+ENGINE = ReplacingMergeTree(_version, is_deleted)
+ORDER BY (custom_eval_config_id, created_at, id)
+"""
+
+
+def _seed(client) -> None:
+    client.execute(
+        "INSERT INTO end_users (project_id, end_user_id, organization_id, version, is_deleted) VALUES",
+        [(PROJECT, OTHER_USER, ORG, 1, 0)],
+    )
+    for span_id, start, _, stage, session, user in ROWS:
+        row = {
+            "project_id": PROJECT,
+            "end_user_id": user,
+            "trace_session_id": session,
+            "trace_id": _trace(span_id),
+            "id": span_id,
+            "parent_span_id": "",
+            "name": "chat",
+            "observation_type": "llm",
+            "service_name": "",
+            "start_time": start,
+            "attrs_string": {"stage": stage},
+            "_version": 1,
+            "is_deleted": 0,
+        }
+        client.execute(
+            f"INSERT INTO spans ({', '.join(row)}) VALUES", [tuple(row.values())]
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("reader", ["trace", "span"])
+@pytest.mark.parametrize("window", sorted(WINDOWS))
+def test_annotation_membership_counts_empty_text_in_the_exact_window(
+    native_graph_db, reader, window
+):
+    client = native_graph_db
+    _seed(client)
+    (start, end), expected = WINDOWS[window]
+    predicate, predicate_params = _empty_text_row_predicate()
+    common = {
+        "analytics": NativeAnalytics(client),
+        "project_id": PROJECT,
+        "start_date": start,
+        "end_date": end,
+        "predicate": predicate,
+        "predicate_params": predicate_params,
+        "timeout_ms": 10_000,
+        "settings": {},
+    }
+
+    if reader == "trace":
+        actual = exact_graph_reads._matching_trace_ids(
+            trace_ids=tuple(_trace(span_id) for span_id, *_ in ROWS), **common
+        )
+        assert actual == {_trace(span_id) for span_id in expected}
+    else:
+        actual = exact_graph_reads._matching_span_ids(
+            span_ids=tuple(span_id for span_id, *_ in ROWS), **common
+        )
+        assert actual == expected
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("aggregation_context", ["trace", "session", "user"])
+@pytest.mark.parametrize("window", sorted(WINDOWS))
+def test_eval_graph_counts_empty_text_in_the_exact_window(
+    native_graph_db, monkeypatch, settings, aggregation_context, window
+):
+    client = native_graph_db
+    client.execute(_EVAL_LOGGER_DDL)
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    _seed(client)
+    client.execute(
+        "INSERT INTO tracer_eval_logger_v2 (id, trace_id, observation_span_id, "
+        "trace_session_id, custom_eval_config_id, output_float, created_at, "
+        "updated_at) VALUES",
+        [
+            (
+                str(uuid.uuid4()),
+                _trace(span_id),
+                span_id,
+                session,
+                EVAL_CONFIG_ID,
+                1.0,
+                created_at,
+                created_at,
+            )
+            for span_id, _, created_at, _, session, _ in ROWS
+        ],
+    )
+    config = SimpleNamespace(
+        name="quality",
+        eval_template=SimpleNamespace(config={"output": "SCORE"}, choices=[]),
+    )
+    monkeypatch.setattr(
+        exact_graph_reads.CustomEvalConfig.objects,
+        "select_related",
+        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
+    )
+    (start, end), expected = WINDOWS[window]
+
+    graph = exact_graph_reads.read_exact_eval_graph(
+        analytics=NativeAnalytics(client),
+        project_id=PROJECT,
+        filters=[_window_filter(start, end), _empty_text_filter()],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "SCORE"},
+        observe_type="trace",
+        aggregation_context=aggregation_context,
+    )
+
+    assert graph["query_status"] == "complete"
+    assert sum(point["primary_traffic"] for point in graph["data"]) == len(expected)
