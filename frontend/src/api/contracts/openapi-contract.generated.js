@@ -85230,7 +85230,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },
@@ -138471,13 +138471,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessRunReportComparability: {
-      required: ["baseline_run_id", "comparable", "differing"],
+      required: [
+        "baseline_run_id",
+        "baseline_trials",
+        "comparable",
+        "differing",
+      ],
       type: "object",
       properties: {
         baseline_run_id: {
           title: "Baseline run id",
           type: "string",
           minLength: 1,
+        },
+        baseline_trials: {
+          title: "Baseline trials",
+          type: "integer",
         },
         comparable: {
           title: "Comparable",
@@ -176760,7 +176769,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         blockers: {
           title: "Blockers",
           description:
-            "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+            "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
           type: "integer",
           minimum: 0,
         },
