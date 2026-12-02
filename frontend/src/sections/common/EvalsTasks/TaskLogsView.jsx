@@ -684,6 +684,12 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
     skippedCount === 0 &&
     errorsCount === 0;
   const isHighErrorRate = errorRate > 50;
+  // Name skipped runs in the caption so a 0% bar never reads as N errors.
+  const skippedSuffix = skippedCount > 0 ? ` · ${skippedCount} skipped` : "";
+  const progressCaption =
+    totalCount > 0
+      ? `${successCount} / ${totalCount} evaluation runs completed without errors${skippedSuffix}`
+      : "—";
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
@@ -721,9 +727,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
                     : "No data"}
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            {totalCount > 0
-              ? `${successCount} / ${totalCount} evaluation runs completed without errors`
-              : "—"}
+            {progressCaption}
           </Typography>
         </Box>
         <LinearProgress
@@ -1079,7 +1083,7 @@ const TaskLogsView = ({ evalTaskId, taskStatus }) => {
             sx={{ fontSize: "12px" }}
           >
             {allSucceeded
-              ? "All evaluations completed successfully"
+              ? "All evaluation runs completed without errors"
               : "Evaluation processing completed"}
           </Typography>
         </Box>
