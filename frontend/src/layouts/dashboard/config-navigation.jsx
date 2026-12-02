@@ -19,6 +19,7 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
+import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import {
   ROLES,
   showRoleSpecific,
@@ -112,6 +113,8 @@ export function useNavData() {
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const agentsPath = agentsSidebarPath(usePathname());
   const { enabled: metricsEnabled } = useMetricsEnabled();
+  // Fails closed: hidden while capabilities load, as Metrics is.
+  const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -271,6 +274,17 @@ export function useNavData() {
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
           },
+          // Epochs run in environments, so an org restricted to Environments
+          // sees them too; an org without Epoch does not.
+          ...(epochsAllowed
+            ? [
+                {
+                  title: "Epochs",
+                  path: paths.dashboard.simulate.epochs,
+                  icon: <Iconify icon="solar:magic-stick-3-linear" />,
+                },
+              ]
+            : []),
           ...(restrictSimulateToEnvironments
             ? []
             : [
@@ -330,6 +344,7 @@ export function useNavData() {
     agentsPath,
     restrictSimulateToEnvironments,
     metricsEnabled,
+    epochsAllowed,
   ]);
   return data;
 }

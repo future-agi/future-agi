@@ -1,8 +1,12 @@
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
+from simulate.constants.harness_environment import ADAPTATION_APPROVAL_PREFIX
 from simulate.models import (
     HarnessAgentVersionRuntime,
+    HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessStageOutput,
 )
@@ -13,6 +17,8 @@ from simulate.tests.test_agent_overview_api import (
     _environment,
     _environment_version,
     _job,
+    _register,
+    _run_of,
     _run_test,
 )
 
@@ -45,6 +51,43 @@ def _contract(job, data):
     HostedHarnessStageOutput.no_workspace_objects.create(
         job=job, title="Contract", summary="", kind="contract", data=data
     )
+
+
+@pytest.mark.django_db
+def test_list_query_count_does_not_grow_with_page_size(
+    auth_client, organization, workspace, django_assert_num_queries
+):
+    agent = _agent(organization, workspace, "Northwind")
+    expected = {}
+    for minute in range(12):
+        job = _payload(
+            _environment(agent, minute), metadata={"adaptation": {"mode": "review"}}
+        )
+        prompt = ADAPTATION_APPROVAL_PREFIX if minute % 2 else "Other question"
+        HostedHarnessConversation.no_workspace_objects.create(
+            job=job,
+            organization=organization,
+            workspace=workspace,
+            blocking_input={"prompt": prompt},
+        )
+        _register(job, "s1", "s2", "s3", minutes=minute)
+        _run_of(job, minute + 20, ["s1"])
+        _run_of(job, minute + 40, ["s2"])
+        expected[str(job.id)] = "awaiting_approval" if minute % 2 else "building"
+
+    # Warm authentication and middleware caches before comparing like requests.
+    _get(auth_client, workspace, limit=1)
+    with CaptureQueriesContext(connection) as one:
+        small = _get(auth_client, workspace, limit=1)
+    with django_assert_num_queries(len(one)):
+        page = _get(auth_client, workspace, limit=len(expected))
+    assert len(small["results"]) == 1
+    assert {row["id"]: row["status"] for row in page["results"]} == expected
+    assert page["status_counts"] == small["status_counts"]
+    for row in page["results"]:
+        assert row["last_run"] is not None
+        assert row["scenario_count"] == 3
+        assert row["runs_count"] == 2
 
 
 @pytest.mark.django_db
@@ -226,3 +269,29 @@ def test_an_upload_agent_without_a_stored_setup_reports_its_source(
     assert rows["Folder Test"]["agent_kind"] is None
     assert rows["Folder Test"]["source"] == "archive"
     assert rows[hosted.agent_name]["source"] == "vapi"
+
+
+@pytest.mark.django_db
+def test_a_design_is_listed_where_every_environment_list_reads(
+    auth_client, organization, workspace, user
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import listed_environments
+
+    agent = _agent(organization, workspace, "Northwind")
+    environment = _environment(agent, 1)
+    design = _payload(
+        _environment(agent, 2), metadata={"design": {"name": "returns desk"}}
+    )
+
+    # A design is listed like an environment, on the Environments list and in the one
+    # definition the Epochs list reads; only environment actions leave it out.
+    assert _ids(_get(auth_client, workspace)) >= {str(environment.id), str(design.id)}
+    request = SimpleNamespace(
+        user=user, organization=organization, workspace=workspace, headers={}
+    )
+    assert set(listed_environments(request).values_list("id", flat=True)) >= {
+        environment.id,
+        design.id,
+    }

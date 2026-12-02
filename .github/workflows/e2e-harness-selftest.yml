@@ -19,8 +19,11 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
+      - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
   push:
     branches: [dev, main]
@@ -39,8 +42,11 @@ on:
       - ".github/PULL_REQUEST_TEMPLATE.md"
       - "api_contracts/host-update/**"
       - ".github/workflows/backend-ci.yml"
+      - ".github/workflows/api-contracts.yml"
+      - ".github/workflows/frontend-develop.yml"
       - ".github/workflows/python-lint.yml"
       - ".github/workflows/retarget-proof.yml"
+      - ".github/workflows/admission.yml"
       - ".github/scripts/ci_base_gate.py"
   workflow_dispatch:
 

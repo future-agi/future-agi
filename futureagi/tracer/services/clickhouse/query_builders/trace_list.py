@@ -751,13 +751,22 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             return None
         return min(candidates, key=lambda candidate: candidate[:2])[2]
 
-    def _positive_relational_seed(self) -> tuple[str, dict[str, Any]]:
+    def _positive_relational_seed(
+        self,
+        *,
+        root_window: tuple[datetime, datetime] | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         """Compile the exact project-scoped relation used by root discovery.
 
         The same filter compiler remains in the finite classifier below.  The
         seed therefore only reduces candidate acquisition; it never publishes
-        a relation match by itself.  Relation time scoping is deliberately off:
-        evals and annotations may be written long after their visible root.
+        a relation match by itself.  Evals and annotations may be written long
+        after their visible root, so no relation is given an upper time bound.
+        ``root_window`` is the root-start slice of the calling seed statement:
+        a ``has_eval`` relation uses it to read only spans of that slice and
+        only evals of traces rooted in it (``filters.py``,
+        ``_has_eval_root_window_clauses``), so the seed's cost follows the
+        project and the slice rather than the project's whole history.
         ``strict_trace_project_correlation`` binds eval membership to configs
         owned by this project, matching the exact graph contract and preventing
         a colliding trace id in another project from entering the seed.
@@ -780,6 +789,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             ),
             annotation_label_set_known=self._annotation_label_set_known,
             eval_filter_metadata=self.eval_filter_metadata,
+            eval_relation_root_window=root_window,
         )
         predicate, params = filter_builder.translate([filter_item])
         return predicate or "", params
@@ -1659,7 +1669,10 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             # The root seed is constrained by an exact project-scoped
             # relational membership subquery. Read the requested window once
             # instead of serially proving empty two-day slices for a sparse
-            # relation.
+            # relation. The has_eval relation is root-id scoped within this
+            # window, so widening it into repeated slices would reread the
+            # same project spans and eval partitions without reducing the
+            # relation itself.
             return request_width
         if (
             not self._bounded_identity_only
@@ -3552,7 +3565,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         relation_seed_predicate = ""
         if _positive_relation_candidate_first:
             relation_seed_predicate, relation_seed_params = (
-                self._positive_relational_seed()
+                self._positive_relational_seed(root_window=(slice_start, slice_end))
             )
             if not relation_seed_predicate:
                 raise ValueError("trace relation candidate predicate is unavailable")
@@ -3729,7 +3742,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             """
         query = f"""
         {candidate_cte}
-        SELECT {identity_select}, id AS root_span_id, start_time
+        SELECT {identity_select}, start_time
         FROM {self.TABLE}
         PREWHERE {self.project_filter_sql()}
           AND is_deleted = 0

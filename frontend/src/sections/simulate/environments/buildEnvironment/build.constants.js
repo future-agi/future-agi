@@ -1,3 +1,5 @@
+import { BUILD_FILES_ACCEPT } from "../buildDrawer/forms/shared/buildFiles";
+import { formatFileSize } from "src/utils/utils";
 import { WORKSPACE_TABS } from "../workspace/workspace.constants";
 
 // Build-stage copy for the deriving hero, the building tab rail and the builder
@@ -51,7 +53,8 @@ export const CONSOLE_COPY = {
     "Answer the questions below to kick things off. You can also just start typing.",
   placeholder: "Reply to the builder…",
   attach: "Attach a dataset, CSV or file",
-  attachAccept: ".csv,.tsv,.json,.jsonl,.xlsx,.txt,.md,.pdf",
+  attachAccept: BUILD_FILES_ACCEPT,
+  fileSize: (bytes) => formatFileSize(bytes, { wholeKb: true }),
   stopping: "Stopping…",
   jumpToLatest: "Jump to latest",
   newMessage: "New message",
@@ -60,6 +63,7 @@ export const CONSOLE_COPY = {
   frozen: "Environment is still being built",
   stop: "Stop the current turn",
   collapse: "Collapse chat",
+  queued: "Queued",
   older: {
     events: {
       load: "Load earlier steps",
@@ -139,6 +143,9 @@ export const NUDGE_COPY = {
   },
   rebuild: "Rebuild",
   rebuildAgain: "Rebuild again",
+  rebuildAnyway: "Rebuild anyway",
+  missingValues: (names) =>
+    `This version has no value for ${names.join(", ")}. You can ignore this if the agent's Compose file or the test environment supplies ${names.length === 1 ? "it" : "them"}.`,
   rebuildFor: (action, subject) => `${action}: ${subject}`,
   rebuilding: "Starting…",
   rebuildOff: "Rebuilding is turned off for this environment.",
@@ -218,6 +225,8 @@ export const NUDGE_COPY = {
       `Agent ${label} isn't prepared to run here yet. Make it the default from the Agents panel.`,
     default_moved_by_hand: (label) =>
       `The default agent was changed meanwhile, so agent ${label} didn't become the default.`,
+    values_changed: (label) =>
+      `The agent's values changed while this rebuild ran, so agent ${label} didn't become the default.`,
     not_pickable: (label) =>
       `Agent ${label} can't be made the default right now.`,
     other: (label) =>
@@ -227,4 +236,6 @@ export const NUDGE_COPY = {
   replacedByEnvironment: (label) => `Replaced by environment ${label}`,
   replacedSameTrigger: "Updated for a newer environment version",
   replaced: "Replaced by a newer update",
+  valuesChanged:
+    "Closed because a value was changed after this version was made.",
 };
