@@ -86,7 +86,7 @@ CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 CACHE_TIMEOUT = 5 * 60
 # Compare's facts derive from a run's whole-run rows and hold the stamp those
 # rows were cached with; rows cached again under a new stamp drop them.
-COMPARE_FACTS_SHAPE = "compare-facts:v7"
+COMPARE_FACTS_SHAPE = "compare-facts:v8"
 
 
 def _score_expressions(
@@ -141,7 +141,7 @@ def _cache_key(
     *,
     configs: list[tuple[Any, ...]] | None = None,
     calls: int | None = None,
-    shape: str = "calls:v5",
+    shape: str = "calls:v6",
 ) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
@@ -304,7 +304,7 @@ def cached_execution_rows(
             )
             for execution in missed
         },
-        shape="calls:v5",
+        shape="calls:v6",
         columns_by_run=columns_by_run,
         key_inputs=key_inputs,
         stamps={} if stamps is None else stamps,
@@ -421,7 +421,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v2",
+                shape="run-summary:v3",
             )
             for execution in completed
         }
