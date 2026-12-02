@@ -801,6 +801,10 @@ ACTIVATION_RUNTIME_STATE_REQUIRED = os.environ.get(
 FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
     "FUTUREAGI_CLOUD_GATEWAY_URL", "https://gateway.futureagi.com"
 )
+# Seconds one Protect check may take at the gateway, every attempt and backoff
+# included. Read by the evaluator, which falls back to 20 on a value it
+# cannot use (missing, non-numeric or not positive).
+PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")

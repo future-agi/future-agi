@@ -83,6 +83,15 @@ Messages = List[Message]
 Payload = Dict[str, Any]
 
 
+class GatewayDeadlineExceeded(TimeoutError):
+    """A caller's wall-clock deadline passed before the gateway answered.
+
+    Subclasses TimeoutError so existing ``except TimeoutError`` handlers keep
+    working. Raised instead of retrying: a bounded caller fails fast rather
+    than waiting out further attempts it has no time left for.
+    """
+
+
 def log_to_clickhouse(log_data: LogData) -> None:
     """
     Log LLM usage data to ClickHouse database.
@@ -497,25 +506,31 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        last_error: Optional[Exception] = None
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
+            gateway_client = self._gateway_client
+            if deadline_monotonic is not None:
+                remaining = deadline_monotonic - time.monotonic()
+                if remaining <= 0:
+                    # Chain the previous attempt's error, if any, so the
+                    # cause survives a backoff that used up the budget.
+                    raise GatewayDeadlineExceeded(
+                        "tool completion deadline exceeded"
+                    ) from last_error
+                # The shared deadline is more important than the gateway
+                # client's default retry policy. Keep retries in this loop,
+                # where every attempt is charged against the same wall.
+                if callable(getattr(gateway_client, "with_options", None)):
+                    gateway_client = gateway_client.with_options(
+                        timeout=remaining,
+                        max_retries=0,
+                    )
+                else:
+                    kwargs["timeout"] = remaining
             try:
-                gateway_client = self._gateway_client
-                if deadline_monotonic is not None:
-                    remaining = deadline_monotonic - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError("tool completion deadline exceeded")
-                    # The shared deadline is more important than the gateway
-                    # client's default retry policy. Keep retries in this loop,
-                    # where every attempt is charged against the same wall.
-                    if callable(getattr(gateway_client, "with_options", None)):
-                        gateway_client = gateway_client.with_options(
-                            timeout=remaining,
-                            max_retries=0,
-                        )
-                    else:
-                        kwargs["timeout"] = remaining
                 return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                last_error = gw_err
                 logger.warning(
                     "gateway_attempt_failed",
                     error=str(gw_err),
@@ -523,14 +538,18 @@ class LLM:
                     attempt=attempt + 1,
                     max_attempts=self.GATEWAY_MAX_ATTEMPTS,
                 )
+                if deadline_monotonic is not None:
+                    # Checked on every attempt, the last included: a bounded
+                    # caller whose wall has passed gets a typed timeout, not
+                    # the "gateway unavailable" None that invites a fallback.
+                    remaining = deadline_monotonic - time.monotonic()
+                    if remaining <= 0:
+                        raise GatewayDeadlineExceeded(
+                            "tool completion deadline exceeded"
+                        ) from gw_err
                 if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
                     delay = self.GATEWAY_RETRY_BACKOFF[attempt]
                     if deadline_monotonic is not None:
-                        remaining = deadline_monotonic - time.monotonic()
-                        if remaining <= 0:
-                            raise TimeoutError(
-                                "tool completion deadline exceeded"
-                            ) from gw_err
                         delay = min(delay, remaining)
                     time.sleep(delay)
         return None
