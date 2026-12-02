@@ -106,7 +106,16 @@ describe("ObserveHandoff", () => {
     const selection = observeSelection(
       "trace",
       PROJECT,
-      [{ column_id: "x" }],
+      [
+        {
+          column_id: "x",
+          filter_config: {
+            filter_type: "text",
+            filter_op: "contains",
+            filter_value: "y",
+          },
+        },
+      ],
       ["t9"],
     );
     handOff(

@@ -25,6 +25,7 @@ import type {
   EvidencePeekApi,
   EvidenceProgressApi,
   EvidenceReviewCaseApi,
+  EvidenceSelectionApiFilterItem,
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import { evidenceImportKey, evidenceImportsKey } from "./evidenceImports";
@@ -284,7 +285,7 @@ export interface ObserveSelection extends PanelSelection {
   mode: "filter";
   source_type: "trace_session" | "trace";
   project_id: string;
-  filter: unknown[];
+  filter: EvidenceSelectionApiFilterItem[];
   exclude_ids: string[];
   is_voice_call: boolean;
   remove_simulation_calls: boolean;
@@ -292,7 +293,7 @@ export interface ObserveSelection extends PanelSelection {
 export const observeSelection = (
   kind: ObserveKind,
   projectId: string,
-  filter: unknown[],
+  filter: EvidenceSelectionApiFilterItem[],
   excludeIds: string[] = [],
   removeSimulationCalls = false,
 ): ObserveSelection => ({
