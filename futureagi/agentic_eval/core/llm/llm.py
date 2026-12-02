@@ -35,7 +35,6 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
-    MODEL_PROVIDER_MISMATCH,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     api_key_kwargs,
@@ -44,8 +43,9 @@ from model_hub.utils.custom_model_credentials import (
     has_aws_credentials,
     has_bedrock_api_key,
     is_filled_secret,
+    literal_azure_ad_token,
     log_dropped_credential_fields,
-    model_name_provider_mismatch,
+    model_name_provider,
     service_account_info,
     vertex_location,
 )
@@ -2349,7 +2349,7 @@ class LLM:
                         "api_base": saved.get("api_base") or normalized["api_base"],
                         "api_version": saved.get("api_version")
                         or saved.get("apiVersion"),
-                        "azure_ad_token": saved.get("azure_ad_token"),
+                        "azure_ad_token": literal_azure_ad_token(saved),
                     }
                     payload.update(
                         {field: value for field, value in azure_fields.items() if value}
@@ -2386,18 +2386,24 @@ class LLM:
                     drop_params=True,
                 )
             else:
-                # A plain string or no key: the same check, on the provider
-                # the evaluator resolved for this model.
-                check_litellm_payload_credentials(
-                    {**payload, "api_key": self.api_key}, provider
-                )
-                # LiteLLM routes a "<provider>/<model>" name to that provider,
-                # so a saved key is never sent under another provider's name.
-                # Calls without a saved key (the platform's own) are left as is.
-                if is_filled_secret(self.api_key) and model_name_provider_mismatch(
-                    payload.get("model"), provider
-                ):
-                    raise CustomModelCredentialError(MODEL_PROVIDER_MISMATCH)
+                if is_filled_secret(self.api_key):
+                    # A saved key goes where LiteLLM routes the model name: a
+                    # "<provider>/<model>" name is pinned to that provider, and
+                    # the key must be a usable credential of that provider.
+                    # Calls without a saved key (the platform's own) are left
+                    # as they were.
+                    prefix_provider = model_name_provider(payload.get("model"))
+                    if prefix_provider:
+                        payload["custom_llm_provider"] = prefix_provider
+                    check_litellm_payload_credentials(
+                        {**payload, "api_key": self.api_key},
+                        prefix_provider or provider,
+                        org_credential=True,
+                    )
+                else:
+                    check_litellm_payload_credentials(
+                        {**payload, "api_key": self.api_key}, provider
+                    )
                 response = litellm.completion(
                     **payload,
                     api_key=self.api_key,

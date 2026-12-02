@@ -295,11 +295,14 @@ class TestStandardSpeechBoundary:
     def test_vertex_voice_dict_and_audio_config_are_unchanged(self, upload):
         voice = {"languageCode": "en-US", "name": "en-US-Studio-O"}
         audio_config = {"audioEncoding": "LINEAR16", "speakingRate": 1.1}
+        # Vertex AI speech takes no saved credential, so this is a call with
+        # no key of its own.
         context = tts_context(
             "vertex_ai/chirp",
             control_and_user(),
             provider="vertex_ai",
             run_prompt_config={"voice": voice, "audioConfig": audio_config},
+            api_key=None,
         )
 
         with patch("litellm.speech", return_value=speech_response()) as speech:

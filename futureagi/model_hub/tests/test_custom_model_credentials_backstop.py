@@ -33,6 +33,7 @@ from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     CUSTOM_ENDPOINT_NOT_SUPPORTED,
     DISALLOWED_CREDENTIAL_FIELDS,
+    VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     audio_api_key,
@@ -729,10 +730,17 @@ def test_audio_key_without_its_own_key_is_refused(api_key):
         ("openai", "Vertex_AI/chirp"),
     ],
 )
-def test_audio_key_passes_vertex_credentials_through_unchanged(provider, model):
-    credentials = dict(SERVICE_ACCOUNT)
+def test_audio_key_refuses_saved_vertex_credentials(provider, model):
+    # Vertex AI speech and transcription never pass saved credentials on, so
+    # the call would use the environment's credentials: a saved service
+    # account or key is refused, and only a call with no credential goes on.
+    for credentials in (dict(SERVICE_ACCOUNT), USER_KEY):
+        with pytest.raises(
+            CustomModelCredentialError, match=_matches(VERTEX_AUDIO_NOT_SUPPORTED)
+        ):
+            audio_api_key(credentials, provider, model)
 
-    assert audio_api_key(credentials, provider, model) is credentials
+    assert audio_api_key(None, provider, model) is None
 
 
 def test_speech_params_carry_the_saved_string_key():
@@ -857,14 +865,14 @@ def test_run_prompt_payload_for_vertex_service_account_builds_credentials():
 
 
 def test_run_prompt_payload_accepts_an_openai_key():
-    # A string key keeps the model name as given; a saved dict key routes it
-    # as openai/<model>.
+    # A string key keeps the model name as given and is pinned to its own
+    # provider; a saved dict key routes it as openai/<model>.
     from_string = _run_prompt()._create_payload("openai", USER_KEY)
     from_dict = _run_prompt()._create_payload("openai", {"key": USER_KEY})
 
     assert from_string["api_key"] == USER_KEY
     assert from_string["model"] == "gpt-4o"
-    assert "custom_llm_provider" not in from_string
+    assert from_string["custom_llm_provider"] == "openai"
     assert from_dict["api_key"] == USER_KEY
     assert from_dict["model"] == "openai/gpt-4o"
     assert "key" not in from_dict

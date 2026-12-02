@@ -31,6 +31,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
+from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
@@ -1048,13 +1049,29 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
 
         response = self.client.post(
             f"{BASE_URL}/custom-models/{model.id}/",
-            {"model_name": "null-key-config-model-updated"},
+            {"input_token_cost": 0.05},
             format="json",
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         model.refresh_from_db()
-        self.assertEqual(model.user_model_id, "null-key-config-model-updated")
+        self.assertEqual(model.input_token_cost, 0.05)
+        self.assertEqual(model.user_model_id, "null-key-config-model")
+        self.assertIsNone(model.key_config)
+
+        # A rename keeps the saved credentials, which are checked again; with
+        # none saved the model could only run on the environment's
+        # credentials, so the rename is refused and nothing changes.
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "null-key-config-model-updated"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(API_KEY_REQUIRED, str(response.data))
+        model.refresh_from_db()
+        self.assertEqual(model.user_model_id, "null-key-config-model")
         self.assertIsNone(model.key_config)
 
     def test_update_model_details_duplicate_name(self):

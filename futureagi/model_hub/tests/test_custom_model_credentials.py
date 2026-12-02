@@ -27,6 +27,7 @@ from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
     AZURE_CREDENTIALS_REQUIRED,
+    BEDROCK_API_KEY_REQUIRED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     check_litellm_payload_credentials,
@@ -124,18 +125,28 @@ def _saved_model(organization, workspace, user, provider, key_config, name):
             {**AWS_CONFIG, "aws_secret_access_key": "  "},
             AWS_CREDENTIALS_REQUIRED,
         ),
-        ("bedrock", {}, AWS_CREDENTIALS_REQUIRED),
+        # A config with none of the AWS fields is read as a Bedrock API key.
+        ("bedrock", {}, BEDROCK_API_KEY_REQUIRED),
         ("sagemaker", {"aws_access_key_id": "AKIAEXAMPLE"}, AWS_CREDENTIALS_REQUIRED),
         # SageMaker takes no API key, so a lone "key" is not enough.
         ("sagemaker", {"key": USER_KEY}, AWS_CREDENTIALS_REQUIRED),
-        # Bedrock takes a saved key only when it is the sole field.
+        # A Bedrock API key needs its region; without one LiteLLM uses the
+        # environment's region.
+        ("bedrock", {"key": USER_KEY}, BEDROCK_API_KEY_REQUIRED),
+        ("bedrock", {"api_key": USER_KEY}, BEDROCK_API_KEY_REQUIRED),
         (
             "bedrock",
-            {"key": USER_KEY, "aws_region_name": "us-east-1"},
-            AWS_CREDENTIALS_REQUIRED,
+            {"key": USER_KEY, "aws_region_name": "   "},
+            BEDROCK_API_KEY_REQUIRED,
         ),
+        (
+            "bedrock",
+            {"key": "   ", "aws_region_name": "us-east-1"},
+            BEDROCK_API_KEY_REQUIRED,
+        ),
+        ("bedrock", {"key": "   "}, BEDROCK_API_KEY_REQUIRED),
+        # Next to any other field the row must hold full AWS access keys.
         ("bedrock", {"key": USER_KEY, "api_base": API_BASE}, AWS_CREDENTIALS_REQUIRED),
-        ("bedrock", {"key": "   "}, API_KEY_REQUIRED),
         ("vertex_ai", {}, VERTEX_CREDENTIALS_REQUIRED),
         ("vertex_ai", {"location": "us-central1"}, VERTEX_CREDENTIALS_REQUIRED),
         ("vertex_ai", {"config_json": {}}, VERTEX_CREDENTIALS_REQUIRED),
@@ -192,7 +203,9 @@ def test_incomplete_credentials_are_named(provider, config, expected):
         ("azure", {"key": USER_KEY}),
         ("azure", {"api_base": AZURE_BASE, "api_key": USER_KEY}),
         ("bedrock", AWS_CONFIG),
-        ("bedrock", {"key": USER_KEY}),
+        # A Bedrock API key with its own region.
+        ("bedrock", {"key": USER_KEY, "aws_region_name": "us-east-1"}),
+        ("bedrock", {"api_key": USER_KEY, "aws_region_name": "us-east-1"}),
         # A key next to full AWS credentials still signs with those keys.
         ("bedrock", {"key": USER_KEY, **AWS_CONFIG}),
         ("sagemaker", AWS_CONFIG),
@@ -334,9 +347,11 @@ def test_create_azure_with_key_sends_exactly_that_key(auth_client, completion):
     [
         ({**AWS_CONFIG, "aws_secret_access_key": ""}, None),
         ({**AWS_CONFIG, "aws_access_key_id": "   "}, None),
-        # The top-level key is fine, but the saved config_json key is blank.
+        # A top-level key without a region is not a usable Bedrock API key,
+        # and the saved config_json key is blank as well.
         ({"key": "   "}, USER_KEY),
-        # A key alone stores no AWS credentials, so later runs could not use it.
+        # A key alone has no region and stores no AWS credentials, so later
+        # runs could not use it.
         ({}, USER_KEY),
     ],
     ids=["empty-secret", "whitespace-key-id", "blank-saved-key", "key-without-aws"],
@@ -498,6 +513,8 @@ def test_edit_bedrock_without_usable_credentials_is_refused(
         ("bedrock", {"aws_region_name": "us-east-1"}),
         # Rows saved from a create that sent only "key" hold no credentials.
         ("bedrock", None),
+        # A Bedrock API key saved without its region.
+        ("bedrock", {"key": USER_KEY}),
         ("vertex_ai", {"location": "us-central1"}),
         ("vertex_ai", {"project_id": "synthetic", "location": "us-central1"}),
         ("vertex_ai", {**SERVICE_ACCOUNT, "key": USER_KEY}),
@@ -829,7 +846,11 @@ def test_custom_model_key_error_keeps_its_own_message():
     "provider,api_key,expected",
     [
         ("bedrock", dict(AWS_CONFIG), {**AWS_CONFIG}),
-        ("bedrock", {"key": USER_KEY}, {"api_key": USER_KEY}),
+        (
+            "bedrock",
+            {"key": USER_KEY, "aws_region_name": "us-east-1"},
+            {"api_key": USER_KEY, "aws_region_name": "us-east-1"},
+        ),
         ("sagemaker", dict(AWS_CONFIG), {**AWS_CONFIG}),
     ],
 )
@@ -856,6 +877,8 @@ def test_evaluator_aws_call_sends_the_saved_credentials(
     [
         ("bedrock", {"aws_region_name": "us-east-1"}),
         ("bedrock", {"key": "   "}),
+        # A Bedrock API key without its region.
+        ("bedrock", {"key": USER_KEY}),
         ("sagemaker", {"key": USER_KEY}),
         ("sagemaker", {**AWS_CONFIG, "aws_secret_access_key": ""}),
     ],

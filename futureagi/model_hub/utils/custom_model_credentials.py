@@ -171,6 +171,14 @@ def _known_litellm_providers():
         return {"openai", "azure", "azure_ai", "vertex_ai", "bedrock", "sagemaker"}
 
 
+def model_name_provider(model):
+    """The LiteLLM provider a ``<provider>/<model>`` name routes to, else None."""
+    if not isinstance(model, str) or "/" not in model:
+        return None
+    prefix = model.split("/", 1)[0].strip().lower()
+    return prefix if prefix in _known_litellm_providers() else None
+
+
 def model_name_provider_mismatch(model, provider):
     """True when ``model`` names a LiteLLM provider other than ``provider``.
 
@@ -274,6 +282,18 @@ def aws_credential_kwargs(config, provider):
         if is_filled_secret(api_key):
             kwargs["api_key"] = api_key
     return kwargs
+
+
+def literal_azure_ad_token(config):
+    """A saved Azure AD token, unless it is a reference LiteLLM resolves.
+
+    LiteLLM resolves ``oidc/...`` and ``os.environ/...`` values from the
+    platform's own identity and environment, so only a literal token is used.
+    """
+    token = config.get("azure_ad_token")
+    if not is_filled_secret(token) or token.startswith(("oidc/", "os.environ/")):
+        return None
+    return token
 
 
 def api_key_kwargs(config):
