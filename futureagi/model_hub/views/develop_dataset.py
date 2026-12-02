@@ -9539,14 +9539,23 @@ class GetProviderStatusView(APIView):
             providers = LiteLlmModelProvider.get_choices()
 
             # Get existing API keys for the organization
+            # Org-level rows (no workspace) first so a workspace-scoped row
+            # for the same provider overwrites it below, matching the row
+            # that prompt runs use.
             existing_keys = ApiKey.objects.filter(
                 organization=getattr(request, "organization", None)
                 or request.user.organization
-            )
+            ).order_by(F("workspace").asc(nulls_first=True))
 
             # Create a dictionary for quick lookup of actual keys
             existing_keys_dict = {
-                key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
+                key.provider: {
+                    "id": str(key.id),
+                    "masked_key": key.masked_actual_key,
+                    # When the provider last rejected the saved key; None once
+                    # it is accepted again or replaced. No key material.
+                    "auth_failed_at": key.auth_failed_at,
+                }
                 for key in existing_keys
             }
 
@@ -9574,6 +9583,11 @@ class GetProviderStatusView(APIView):
                     ),
                     "id": (
                         existing_keys_dict.get(provider[0]).get("id")
+                        if existing_keys_dict.get(provider[0])
+                        else None
+                    ),
+                    "auth_failed_at": (
+                        existing_keys_dict.get(provider[0]).get("auth_failed_at")
                         if existing_keys_dict.get(provider[0])
                         else None
                     ),

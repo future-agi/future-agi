@@ -14,6 +14,7 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useDebounce } from "src/hooks/use-debounce";
 import CustomModalKeyCard from "src/components/custom-model-dropdown/CustomModalKeyCard";
 import CloudProviderCard from "src/components/custom-model-dropdown/CloudProviderCard";
+import ProviderKeyAuthBanner from "src/sections/settings/ai-providers/ProviderKeyAuthBanner";
 import AddCustomModal from "./AddCustomModal";
 import SvgColor from "src/components/svg-color";
 import {
@@ -265,6 +266,9 @@ const ConfigureProviders = () => {
     <Box sx={containerStyles}>
       <ShowComponent condition={!isLoading}>
         <Box sx={outerBoxStyles}>
+          {/* Every provider, not the searched list, so a search or a
+              provider link cannot hide a rejected key. */}
+          <ProviderKeyAuthBanner providers={data} />
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>
               {filterOptions.map((button, index) => {

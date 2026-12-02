@@ -155,6 +155,43 @@ describe("AI Providers opened from a provider link", () => {
   });
 });
 
+describe("AI Providers rejected key banner", () => {
+  it("names a rejected saved key even when a provider link searches past it", async () => {
+    mocks.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url === "/api-keys/status/"
+          ? {
+              data: {
+                result: {
+                  providers: PROVIDERS.map((row) =>
+                    row.provider === "openai"
+                      ? {
+                          ...row,
+                          has_key: true,
+                          auth_failed_at: "2026-12-01T08:30:00Z",
+                        }
+                      : row,
+                  ),
+                },
+              },
+            }
+          : { data: { results: [] } },
+      ),
+    );
+    renderAt("/providers?provider=typesafe");
+    await waitFor(() => expect(listed()).toEqual(["TypeSafe"]));
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("OpenAI rejected the saved API key");
+  });
+
+  it("shows no banner when no saved key was rejected", async () => {
+    renderAt("/providers");
+    await waitFor(() => expect(listed()).toHaveLength(PROVIDERS.length));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
 describe("AI Providers empty and filter states", () => {
   it("says a search matched nothing and clears it, not that no models are added", async () => {
     renderAt("/providers");
