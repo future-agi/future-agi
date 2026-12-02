@@ -52,6 +52,44 @@ func TestSyncKeysFromControlPlane_RestoresKeysAfterRestart(t *testing.T) {
 	}
 }
 
+// A key minted while the bulk read is in flight is not in its response: the
+// control plane stores the key only after the gateway returns it. That sync
+// keeps the key, so a request with it straight after creation authenticates
+// instead of failing until the next sync.
+func TestSyncKeysFromControlPlane_KeepsKeyMintedDuringTheFetch(t *testing.T) {
+	ks := NewKeyStore(authCfg())
+	type mintedKey struct {
+		key *APIKey
+		raw string
+	}
+	mintedCh := make(chan mintedKey, 1)
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The key is minted after the gateway sent the bulk request, and the
+		// response, read before the control plane stored it, does not list it.
+		key, raw := ks.Create("new", "", nil, nil, nil)
+		mintedCh <- mintedKey{key, raw}
+		json.NewEncoder(w).Encode(map[string]any{
+			"status": true,
+			"result": []map[string]any{
+				{"id": "key_old", "name": "old", "key_hash": HashKey("sk-agentcc-old")},
+			},
+		})
+	}))
+	defer controlPlane.Close()
+
+	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err != nil {
+		t.Fatalf("SyncKeysFromControlPlane: %v", err)
+	}
+
+	minted := <-mintedCh
+	if k := ks.Authenticate(minted.raw); k == nil || k.ID != minted.key.ID {
+		t.Fatalf("key minted during the fetch = %+v, want it kept as %s", k, minted.key.ID)
+	}
+	if ks.Authenticate("sk-agentcc-old") == nil {
+		t.Fatal("the listed key was not loaded")
+	}
+}
+
 // A pulled key goes through the checks a pushed one does: one without an ID, a
 // hex SHA-256 key_hash or a readable expires_at is left out, and the rest of
 // the set still loads. A field the gateway does not know is ignored, so a newer

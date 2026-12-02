@@ -50,6 +50,12 @@ type APIKey struct {
 	UpdatedAt        time.Time         `json:"updated_at"`
 	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
 
+	// mintedAt is when this gateway minted the key through Create; zero for
+	// keys loaded from config or a sync. A sync whose fetch began before, or
+	// shortly after, it may not contain the key yet, so it keeps the key (see
+	// SyncFromHashesFetchedAt).
+	mintedAt time.Time
+
 	// Requests using different configuration snapshots still account to the same key.
 	*keyUsage `json:"-"`
 }
@@ -282,6 +288,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		id = newKeyID()
 	}
 
+	now := time.Now()
 	key := &APIKey{
 		keyUsage:         &keyUsage{},
 		ID:               id,
@@ -294,8 +301,9 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		mintedAt:         now,
 	}
 
 	ks.byHash[hash] = key
@@ -521,6 +529,17 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 // ensuring revoked keys in Django don't persist in the Go gateway forever.
 // Returns the number of keys loaded from the incoming set.
 func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
+	return ks.SyncFromHashesFetchedAt(keys, time.Time{})
+}
+
+// SyncFromHashesFetchedAt is SyncFromHashes for a set whose fetch from the
+// control plane began at fetchStarted. A key this gateway minted at or after
+// fetchStarted, or within mintGrace before it, and that is not in the set, is
+// kept: the control plane stores a minted key only after the gateway returns
+// it, so such a fetch may not contain it, and dropping it would reject the
+// new key until the next sync. A later sync loads it, or drops it once it is
+// older than the grace. A zero fetchStarted keeps nothing.
+func (ks *KeyStore) SyncFromHashesFetchedAt(keys []SyncedKey, fetchStarted time.Time) int {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout.
@@ -528,7 +547,10 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		ks.mu.RLock()
 		hasSynced := false
 		for _, key := range ks.byHash {
-			if key.Source == "sync" {
+			// A key this gateway minted and the control plane never listed
+			// is not evidence of an earlier sync: counting it would keep an
+			// orphan alive for as long as the set stays empty.
+			if key.Source == "sync" && key.mintedAt.IsZero() {
 				hasSynced = true
 				break
 			}
@@ -543,12 +565,22 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
-	// Remove all previously synced keys (not from config).
+	incoming := make(map[string]struct{}, len(keys))
+	for _, sk := range keys {
+		incoming[sk.KeyHash] = struct{}{}
+	}
+
+	// Remove all previously synced keys (not from config), except keys minted
+	// after the fetch began that the set could not contain yet.
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
-			delete(ks.byHash, hash)
-			delete(ks.byID, key.ID)
+		if key.Source != "sync" {
+			continue
 		}
+		if _, listed := incoming[hash]; !listed && mintedSince(key, fetchStarted) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		delete(ks.byID, key.ID)
 	}
 
 	// Load the new set from the control plane.
@@ -578,6 +610,20 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 	}
 
 	return loaded
+}
+
+// mintGrace covers the control plane's write after a mint: it stores the key
+// only once Create's response is back, so a fetch that begins shortly after
+// the mint can still read the table before the key is in it. Longer than the
+// control plane's gateway call timeout plus its write.
+const mintGrace = 30 * time.Second
+
+// mintedSince reports whether this gateway minted key recently enough that a
+// fetch begun at fetchStarted may not list it: at or after fetchStarted, or
+// within mintGrace before it. A zero fetchStarted matches no key.
+func mintedSince(key *APIKey, fetchStarted time.Time) bool {
+	return !fetchStarted.IsZero() && !key.mintedAt.IsZero() &&
+		!key.mintedAt.Before(fetchStarted.Add(-mintGrace))
 }
 
 // idTaken reports whether id already belongs to a different key, and logs it.

@@ -698,6 +698,106 @@ func TestSyncFromHashes_RestoresIDsAndCreateAvoidsThem(t *testing.T) {
 	}
 }
 
+// A key minted at or after a sync's fetch began is kept by that sync even
+// though the set does not list it; the next sync, whose fetch began later,
+// drops it if the control plane never stored it.
+func TestSyncFromHashesFetchedAt_KeepsKeyMintedAfterFetchStarted(t *testing.T) {
+	old := SyncedKey{ID: "key_old", Name: "old", KeyHash: HashKey("sk-agentcc-old")}
+	ks := syncKeyStore()
+	ks.SyncFromHashes([]SyncedKey{old})
+
+	fetchStarted := time.Now()
+	created, raw := ks.Create("new", "", nil, nil, nil)
+	ks.SyncFromHashesFetchedAt([]SyncedKey{old}, fetchStarted)
+
+	if k := ks.Authenticate(raw); k == nil || k.ID != created.ID {
+		t.Fatal("a key minted after the fetch began was dropped by that sync")
+	}
+	if ks.Authenticate("sk-agentcc-old") == nil {
+		t.Fatal("the listed key was dropped")
+	}
+
+	// A fetch begun just after the mint may still read the table before the
+	// control plane stored the key: kept, up to the grace inclusive.
+	ks.SyncFromHashesFetchedAt([]SyncedKey{old}, created.mintedAt)
+	ks.SyncFromHashesFetchedAt([]SyncedKey{old}, created.mintedAt.Add(mintGrace))
+	if k := ks.Authenticate(raw); k == nil || k.ID != created.ID {
+		t.Fatal("a key minted within the grace before the fetch was dropped")
+	}
+
+	ks.SyncFromHashesFetchedAt([]SyncedKey{old}, created.mintedAt.Add(mintGrace+time.Nanosecond))
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("a minted key the control plane never stored survived past the grace")
+	}
+}
+
+// An empty set does not let a minted key the control plane never listed hold
+// the store open: past the grace, it is removed like any unlisted key.
+func TestSyncFromHashesFetchedAt_EmptySetRemovesStaleMintedOrphan(t *testing.T) {
+	ks := syncKeyStore()
+	created, raw := ks.Create("orphan", "", nil, nil, nil)
+
+	ks.SyncFromHashesFetchedAt(nil, created.mintedAt.Add(mintGrace+time.Second))
+
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("an empty sync kept a minted key the control plane never stored")
+	}
+}
+
+// A key minted before the fetch began is managed as before: absent from the
+// set, it is removed.
+func TestSyncFromHashesFetchedAt_DropsKeyMintedBeforeFetchStarted(t *testing.T) {
+	ks := syncKeyStore()
+	created, raw := ks.Create("gone", "", nil, nil, nil)
+
+	ks.SyncFromHashesFetchedAt(
+		[]SyncedKey{{ID: "key_old", Name: "old", KeyHash: HashKey("sk-agentcc-old")}},
+		created.mintedAt.Add(mintGrace+time.Second),
+	)
+
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("a key minted before the fetch began survived without being listed")
+	}
+}
+
+// A key minted after the fetch began that the set does list is replaced by the
+// listed copy, with no second entry left behind, even when the set lists it
+// under another ID.
+func TestSyncFromHashesFetchedAt_ListedMintedKeyTakesTheSyncedCopy(t *testing.T) {
+	ks := syncKeyStore()
+	fetchStarted := time.Now()
+	created, raw := ks.Create("new", "", nil, nil, nil)
+
+	ks.SyncFromHashesFetchedAt(
+		[]SyncedKey{{ID: "key_cp", Name: "renamed", KeyHash: created.KeyHash}},
+		fetchStarted,
+	)
+
+	k := ks.Authenticate(raw)
+	if k == nil || k.ID != "key_cp" || k.Name != "renamed" {
+		t.Fatalf("listed minted key = %+v, want the synced copy under key_cp", k)
+	}
+	if ks.Get(created.ID) != nil {
+		t.Errorf("the minted entry %s was left behind", created.ID)
+	}
+	if ks.Count() != 1 {
+		t.Errorf("Count() = %d, want 1", ks.Count())
+	}
+}
+
+// Without a fetch time, SyncFromHashes keeps no minted key: every synced key
+// absent from the set goes, as before.
+func TestSyncFromHashes_WithoutFetchTimeKeepsNoMintedKey(t *testing.T) {
+	ks := syncKeyStore()
+	_, raw := ks.Create("new", "", nil, nil, nil)
+
+	ks.SyncFromHashes([]SyncedKey{{ID: "key_old", Name: "old", KeyHash: HashKey("sk-agentcc-old")}})
+
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("SyncFromHashes without a fetch time kept an unlisted minted key")
+	}
+}
+
 // A synced key whose ID belongs to a different key is skipped, not loaded over
 // it: the displaced key would vanish from the admin API, and revoking the
 // synced ID would revoke the wrong key.

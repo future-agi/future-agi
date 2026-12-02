@@ -27,6 +27,10 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 
 	endpoint := baseURL + "/agentcc/api-keys/bulk/"
 
+	// Taken before the request: a key minted from here on, or just before,
+	// may be missing from the response and must survive this sync.
+	fetchStarted := time.Now()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("building key sync request: %w", err)
@@ -81,7 +85,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		)
 	}
 
-	loaded := ks.SyncFromHashes(keys)
+	loaded := ks.SyncFromHashesFetchedAt(keys, fetchStarted)
 	slog.Info("key sync from control plane completed",
 		"keys_received", len(envelope.Result),
 		"keys_synced", loaded,
