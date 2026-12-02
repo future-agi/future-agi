@@ -1578,6 +1578,7 @@ def compile_exact_graph_filter_predicates(
     # Lazy imports avoid the base-filter <-> v2-filter module cycle.
     from tracer.services.clickhouse.v2.query_builders.filters import (
         ClickHouseFilterBuilderV2,
+        ExactGraphTraceFilterBuilderV2,
         rewrite_v1_sql_to_v2,
     )
 
@@ -1619,15 +1620,15 @@ def compile_exact_graph_filter_predicates(
                 continue
         ordinary_filters.append(item)
 
-    query_mode = (
-        ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
-        if normalized_observe_type == "span"
-        else ClickHouseFilterBuilderV2.QUERY_MODE_TRACE
+    builder_cls = (
+        ExactGraphTraceFilterBuilderV2
+        if normalized_observe_type == "trace"
+        else ClickHouseFilterBuilderV2
     )
-    builder = ClickHouseFilterBuilderV2(
+    builder = builder_cls(
         table="spans",
         project_id=project_id,
-        query_mode=query_mode,
+        query_mode=normalized_observe_type,
         span_date_scope=True,
         annotation_label_ids=list(annotation_label_ids or ()),
         annotation_label_set_known=annotation_label_ids is not None,
@@ -1703,7 +1704,7 @@ def compile_exact_graph_filter_predicates(
 
 
 def latest_span_membership_source_sql(
-    *, predicate: str = "1", identity_scope: str = ""
+    *, predicate: str = "1", identity_scope: str = "", adjacent_days: bool = False
 ) -> str:
     """Stream live, in-window physical winners for internal graph membership.
 
@@ -1713,6 +1714,15 @@ def latest_span_membership_source_sql(
     a plain FINAL/WHERE or optimizer setting alone can revive an older part.
     This buffers one tuple per row, not the complete window in groupArray.
     """
+    start = "%(snapshot_start_date)s"
+    end = "%(snapshot_end_date)s"
+    replay_start = f"toDateTime64({start}, 6, 'UTC')"
+    replay_end = f"toDateTime64({end}, 6, 'UTC')"
+    if adjacent_days:
+        # Ordinary scalar trace filters historically allow a sibling witness
+        # one day on either side. Widen the replay and the winner check alike.
+        start = replay_start = f"{replay_start} - INTERVAL 1 DAY"
+        end = replay_end = f"{replay_end} + INTERVAL 1 DAY"
     return f"""
         SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
         FROM (
@@ -1720,15 +1730,13 @@ def latest_span_membership_source_sql(
                          toUInt8({predicate})) AS membership_state
             FROM spans FINAL
             PREWHERE project_id = toUUID(%(project_id)s)
-              AND toStartOfHour(start_time) >=
-                  toStartOfHour(toDateTime64(%(snapshot_start_date)s, 6, 'UTC'))
-              AND toStartOfHour(start_time) <
-                  toDateTime64(%(snapshot_end_date)s, 6, 'UTC')
+              AND toStartOfHour(start_time) >= toStartOfHour({replay_start})
+              AND toStartOfHour(start_time) < {replay_end}
               {identity_scope}
         )
         ARRAY JOIN [membership_state] AS winner
-        WHERE winner.3 >= %(snapshot_start_date)s
-          AND winner.3 < %(snapshot_end_date)s AND winner.4 = 0
+        WHERE winner.3 >= {start}
+          AND winner.3 < {end} AND winner.4 = 0
     """
 
 

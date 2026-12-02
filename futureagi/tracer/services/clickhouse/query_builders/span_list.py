@@ -32,7 +32,7 @@ from tracer.services.clickhouse.eval_logger_table import (
 )
 from tracer.services.clickhouse.query_builders.base import (
     BaseQueryBuilder,
-    attribute_filter_window_statement,
+    filtered_window_statement,
 )
 from tracer.services.clickhouse.query_builders.eval_status import (
     non_terminal_eval_marker,
@@ -2038,7 +2038,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             LIMIT %(limit)s
             {self._FILTER_READ_SETTINGS}
             """
-            return attribute_filter_window_statement(
+            return filtered_window_statement(
                 query,
                 self.params,
                 self.filters,
@@ -2087,7 +2087,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         {self._FILTER_READ_SETTINGS}
         """
-        return attribute_filter_window_statement(
+        return filtered_window_statement(
             query, self.params, self.filters, ("start_date", "end_date", "slice_start")
         )
 
@@ -2180,7 +2180,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         LIMIT 1 BY {id_columns}
         {limit_fragment}
         """
-        return attribute_filter_window_statement(
+        return filtered_window_statement(
             query,
             self.params,
             self.filters,
@@ -2339,7 +2339,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             )
             WHERE resolved_end_user_id = %(end_user_id)s
             """
-            return attribute_filter_window_statement(query, params, self.filters)
+            return filtered_window_statement(query, params, self.filters)
 
         query = f"""
         SELECT count() AS total
@@ -2350,7 +2350,7 @@ class SpanListQueryBuilder(BaseQueryBuilder):
           {pv_fragment}
           {filter_fragment}
         """
-        return attribute_filter_window_statement(query, params, self.filters)
+        return filtered_window_statement(query, params, self.filters)
 
     # ------------------------------------------------------------------
     # Phase 2: Eval scores for a set of span IDs

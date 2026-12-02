@@ -45,9 +45,21 @@ METRICS = {
 }
 
 
-def _build(family, start, end, *, latest=True, filtered=True):
+def _build(family, start, end, *, latest=True, filtered=True, indexed=False):
     # Exercise both placements accepted by the widget API.
     leaves = [LEAF] if filtered else []
+    if indexed:
+        leaves.append(
+            {
+                "column_id": "rating",
+                "filter_config": {
+                    "col_type": "SPAN_ATTRIBUTE",
+                    "filter_type": "number",
+                    "filter_op": "equals",
+                    "filter_value": 1,
+                },
+            }
+        )
     per_metric = family in {"custom", "annotation"}
     config = _normalize_dashboard_query_filters(
         {
@@ -169,3 +181,12 @@ def test_dashboard_counts_empty_text_in_one_microsecond(
     assert "%(start_date)s" not in query and "%(end_date)s" not in query
     result = dashboard_rows.execute(query, params)
     assert [value for bucket, value in result] == [2]
+
+
+@pytest.mark.integration
+def test_dashboard_candidate_replay_counts_empty_text_in_one_microsecond(
+    dashboard_rows,
+):
+    query, params = _build("system", START, START + US, indexed=True)
+    assert "dashboard_filter_candidate_identities AS (" in query
+    assert [value for _, value in dashboard_rows.execute(query, params)] == [2]

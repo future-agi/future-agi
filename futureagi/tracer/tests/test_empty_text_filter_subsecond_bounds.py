@@ -23,13 +23,9 @@ from tracer.services.clickhouse.query_builders.base import (
     _unix_microseconds,
     exact_datetime_bounds_in_sql,
 )
-from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    compile_span_attribute_row_predicate,
-)
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.query_builders.filters import rewrite_v1_sql_to_v2
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -48,6 +44,7 @@ from tracer.tests.test_graph_native_cost_coverage import (
     PROJECT,
     USER,
     NativeAnalytics,
+    insert_span,
 )
 
 native_graph_db = graph_fixtures.native_graph_db
@@ -57,7 +54,7 @@ SESSION = "44444444-4444-4444-8444-444444444444"
 OTHER_SESSION = "55555555-5555-4555-8555-555555555555"
 OTHER_USER = "66666666-6666-4666-8666-666666666666"
 
-T = datetime(2026, 10, 20, 12, 56, 54, tzinfo=UTC)
+T = datetime(2026, 10, 20, 12, tzinfo=UTC)
 E = T + timedelta(milliseconds=500)
 US = timedelta(microseconds=1)
 MS = timedelta(milliseconds=1)
@@ -86,11 +83,13 @@ def _window_filter(start: datetime, end: datetime) -> dict:
     }
 
 
-def _empty_text_filter(filter_type: str = "text") -> dict:
+def _empty_text_filter(
+    filter_type: str = "text", *, family: str = "SPAN_ATTRIBUTE"
+) -> dict:
     return {
         "column_id": "stage",
         "filter_config": {
-            "col_type": "SPAN_ATTRIBUTE",
+            "col_type": family,
             "filter_type": filter_type,
             "filter_op": "equals",
             "filter_value": "",
@@ -274,9 +273,12 @@ def test_user_trace_membership_window_is_exact_only_when_fractional(filter_type)
 # ---------------------------------------------------------------------------
 
 
-def _empty_text_row_predicate() -> tuple[str, dict]:
-    predicate, params = compile_span_attribute_row_predicate(_empty_text_filter())
-    return rewrite_v1_sql_to_v2(predicate), params
+def _annotation_predicate(reader) -> tuple[str, dict]:
+    return exact_graph_reads._compile_membership_filter(
+        project_id=PROJECT,
+        filters=[_empty_text_filter()],
+        observe_type=reader,
+    )
 
 
 class _CapturingAnalytics:
@@ -291,7 +293,7 @@ class _CapturingAnalytics:
 @pytest.mark.unit
 @pytest.mark.parametrize("reader", ["trace", "span"])
 def test_annotation_membership_window_is_exact_only_when_fractional(reader):
-    predicate, predicate_params = _empty_text_row_predicate()
+    predicate, predicate_params = _annotation_predicate(reader)
 
     def read(start, end):
         analytics = _CapturingAnalytics()
@@ -398,7 +400,7 @@ def _seed(client) -> None:
             "service_name": "",
             "start_time": start,
             "attrs_string": {"stage": stage},
-            "_version": 1,
+            "_version": 2,
             "is_deleted": 0,
         }
         client.execute(
@@ -406,16 +408,38 @@ def _seed(client) -> None:
         )
 
 
+@pytest.fixture
+def unmerged_stage_rows(native_graph_db):
+    client = native_graph_db
+    client.execute("SYSTEM STOP MERGES spans")
+    try:
+        # Insert the obsolete empty version separately so both parts exist
+        # when the production membership subquery runs.
+        insert_span(
+            client,
+            trace=_trace("x"),
+            span_id="x",
+            start=E,
+            attrs={"stage": ""},
+            user=OTHER_USER,
+            version=1,
+        )
+        _seed(client)
+        assert client.execute("SELECT count() FROM spans WHERE id = 'x'") == [(2,)]
+        yield client
+    finally:
+        client.execute("SYSTEM START MERGES spans")
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("reader", ["trace", "span"])
 @pytest.mark.parametrize("window", sorted(WINDOWS))
 def test_annotation_membership_counts_empty_text_in_the_exact_window(
-    native_graph_db, reader, window
+    unmerged_stage_rows, reader, window
 ):
-    client = native_graph_db
-    _seed(client)
+    client = unmerged_stage_rows
     (start, end), expected = WINDOWS[window]
-    predicate, predicate_params = _empty_text_row_predicate()
+    predicate, predicate_params = _annotation_predicate(reader)
     common = {
         "analytics": NativeAnalytics(client),
         "project_id": PROJECT,
@@ -440,15 +464,68 @@ def test_annotation_membership_counts_empty_text_in_the_exact_window(
 
 
 @pytest.mark.integration
+def test_trace_annotation_counts_only_the_empty_winner(
+    unmerged_stage_rows, monkeypatch
+):
+    from tracer.tests.test_exact_aggregation_contract import _ScoreListManager
+
+    # Stub PostgreSQL metadata and the two trace-attached Scores, not the CH
+    # membership predicate or query. Different ratings identify the winner.
+    scores = [
+        {
+            "trace_id": _trace(span),
+            "observation_span_id": None,
+            "created_at": E.replace(tzinfo=None),
+            "value": {"rating": rating},
+        }
+        for span, rating in [("b", 4), ("x", 1)]
+    ]
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "Score",
+        SimpleNamespace(no_workspace_objects=_ScoreListManager(scores)),
+    )
+    monkeypatch.setattr(
+        exact_graph_reads,
+        "get_annotation_labels_for_project",
+        lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
+    )
+    graph = exact_graph_reads.read_exact_annotation_graph(
+        analytics=NativeAnalytics(unmerged_stage_rows),
+        project_id=PROJECT,
+        filters=[_window_filter(E, E + US), _empty_text_filter()],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+    )
+    assert graph["query_status"] == "complete"
+    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [(1, 4)]
+
+
+def _setup_eval_logger(client, settings, monkeypatch, output_type):
+    client.execute(_EVAL_LOGGER_DDL)
+    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
+    config = SimpleNamespace(
+        name="quality",
+        eval_template=SimpleNamespace(
+            config={"output": output_type}, choices=["accepted"]
+        ),
+    )
+    monkeypatch.setattr(
+        exact_graph_reads.CustomEvalConfig.objects,
+        "select_related",
+        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
+    )
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("aggregation_context", ["trace", "session", "user"])
 @pytest.mark.parametrize("window", sorted(WINDOWS))
 def test_eval_graph_counts_empty_text_in_the_exact_window(
-    native_graph_db, monkeypatch, settings, aggregation_context, window
+    unmerged_stage_rows, monkeypatch, settings, aggregation_context, window
 ):
-    client = native_graph_db
-    client.execute(_EVAL_LOGGER_DDL)
-    settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger_v2"
-    _seed(client)
+    client = unmerged_stage_rows
+    _setup_eval_logger(client, settings, monkeypatch, "SCORE")
     client.execute(
         "INSERT INTO tracer_eval_logger_v2 (id, trace_id, observation_span_id, "
         "trace_session_id, custom_eval_config_id, output_float, created_at, "
@@ -460,21 +537,12 @@ def test_eval_graph_counts_empty_text_in_the_exact_window(
                 span_id,
                 session,
                 EVAL_CONFIG_ID,
-                1.0,
+                0.0 if span_id == "x" else 1.0,
                 created_at,
                 created_at,
             )
             for span_id, _, created_at, _, session, _ in ROWS
         ],
-    )
-    config = SimpleNamespace(
-        name="quality",
-        eval_template=SimpleNamespace(config={"output": "SCORE"}, choices=[]),
-    )
-    monkeypatch.setattr(
-        exact_graph_reads.CustomEvalConfig.objects,
-        "select_related",
-        lambda *_args: SimpleNamespace(get=lambda **_kwargs: config),
     )
     (start, end), expected = WINDOWS[window]
 
@@ -489,7 +557,61 @@ def test_eval_graph_counts_empty_text_in_the_exact_window(
     )
 
     assert graph["query_status"] == "complete"
-    assert sum(point["primary_traffic"] for point in graph["data"]) == len(expected)
+    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [
+        (len(expected), 100)
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("output_type", ["SCORE", "PASS_FAIL", "CHOICES"])
+@pytest.mark.parametrize("observe_type", ["span", "trace"])
+def test_eval_graph_distinguishes_scored_siblings_in_one_microsecond(
+    native_graph_db, settings, monkeypatch, output_type, observe_type
+):
+    client = native_graph_db
+    _setup_eval_logger(client, settings, monkeypatch, output_type)
+    trace = _trace("siblings")
+    insert_span(client, trace=trace, span_id="root", start=E)
+    for name, stage in [("hit", ""), ("miss", "prod")]:
+        insert_span(
+            client,
+            trace=trace,
+            span_id=name,
+            start=E,
+            parent="root",
+            attrs={"stage": stage},
+        )
+        client.execute(
+            "INSERT INTO tracer_eval_logger_v2 (id, trace_id, observation_span_id, "
+            "custom_eval_config_id, output_float, output_bool, output_str_list, created_at, updated_at) VALUES",
+            [
+                (
+                    str(uuid.uuid4()),
+                    trace,
+                    name,
+                    EVAL_CONFIG_ID,
+                    0.25,
+                    int(name == "hit"),
+                    '["accepted"]' if name == "hit" else "[]",
+                    E,
+                    E,
+                )
+            ],
+        )
+    graph = exact_graph_reads.read_exact_eval_graph(
+        analytics=NativeAnalytics(client),
+        project_id=PROJECT,
+        filters=[_window_filter(E, E + US), _empty_text_filter()],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": output_type},
+        observe_type=observe_type,
+    )
+    assert graph["query_status"] == "complete"
+    count = 1 if observe_type == "span" else 2
+    value = 25 if output_type == "SCORE" else 100 / count
+    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [
+        (count, value)
+    ]
 
 
 @pytest.mark.integration
@@ -512,6 +634,11 @@ def test_graph_counts_stored_empty_text_in_one_microsecond(native_graph_db, rout
         assert graph["query_complete"] is True
         assert sum(point["primary_traffic"] for point in graph["data"]) == 1
     else:
+        # Same user and exact same start as the empty match. A lost attribute
+        # predicate counts both; a truncated replay end excludes this hour.
+        insert_span(
+            native_graph_db, span_id="nonempty", start=E, attrs={"stage": "prod"}
+        )
         query, params = UserDetailTimeSeriesQueryBuilderV2(
             project_id=PROJECT,
             organization_id=ORG,
@@ -564,6 +691,8 @@ def test_filtered_list_page_count_and_id_windows(native_graph_db, reader):
             "INSERT INTO spans (project_id, observation_type, trace_id, id, start_time, created_at, attrs_string, _version) VALUES",
             [(PROJECT, "conversation", span, span, event, arrival, attrs, 1)],
         )
+    if reader == "trace":
+        assert client.execute(*builder.build_count_query()) == [(1,)]
     rows = NativeAnalytics(client).execute_ch_query(*builder.build()).data
     assert [row["trace_id"] for row in rows] == ["event"]
     assert client.execute(*builder.build_count_query()) == [(1,)]
@@ -578,3 +707,26 @@ def test_filtered_list_page_count_and_id_windows(native_graph_db, reader):
         )
         page = NativeAnalytics(client).execute_ch_query(*wider.build(since=E)).data
         assert [row["id"] for row in page] == ["event"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("family", ["SPAN_ATTRIBUTE", "SYSTEM_METRIC"])
+def test_legacy_attribute_fallback_uses_the_same_exact_window(native_graph_db, family):
+    client = native_graph_db
+    _seed(client)
+    insert_span(client, span_id="nonempty", start=E, attrs={"stage": "prod"})
+    filters = [_window_filter(E, E + US), _empty_text_filter(family=family)]
+    trace = TraceListQueryBuilderV2(project_id=PROJECT, filters=filters)
+    assert client.execute(*trace.build_count_query()) == [(1,)]
+    assert client.execute(*trace.build_id_query()) == [(_trace("b"),)]
+    user = UserDetailTimeSeriesQueryBuilderV2(
+        project_id=PROJECT,
+        organization_id=ORG,
+        end_user_id=USER,
+        filters=filters,
+        interval="hour",
+    )
+    assert [
+        r["trace_count"]
+        for r in NativeAnalytics(client).execute_ch_query(*user.build()).data
+    ] == [1]

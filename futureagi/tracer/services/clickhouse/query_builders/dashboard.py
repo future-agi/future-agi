@@ -43,7 +43,7 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_version_column,
 )
 from tracer.services.clickhouse.query_builders.base import (
-    attribute_filter_window_statement,
+    filtered_window_statement,
 )
 from tracer.services.clickhouse.query_builders.expressions import (
     annotation_numeric_value_expr,
@@ -922,7 +922,7 @@ class DashboardQueryBuilder:
         # The same request window scopes both the result and any nested
         # candidate/replay scans. Render it after composing those sources so
         # an empty-text attribute match cannot disappear in an inner query.
-        return attribute_filter_window_statement(
+        return filtered_window_statement(
             sql,
             params,
             (

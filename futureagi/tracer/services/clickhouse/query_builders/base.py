@@ -78,17 +78,19 @@ def exact_datetime_bounds_in_sql(
     return query
 
 
-def attribute_filter_window_statement(
+def filtered_window_statement(
     query: str,
     params: dict[str, Any],
     filters: Iterable[dict[str, Any]],
     bounds: tuple[str, ...] = ("start_date", "end_date"),
 ) -> tuple[str, dict[str, Any]]:
-    """Keep an attribute-filtered result and its embedded candidate windows exact."""
-    for item in filters:
-        config = item.get("filter_config") or item.get("filterConfig") or {}
-        if (config.get("col_type") or config.get("colType")) == "SPAN_ATTRIBUTE":
-            return exact_datetime_bounds_in_sql(query, params, bounds), params
+    """Keep filtered results and embedded candidate windows on the same bounds.
+
+    A declared system metric can resolve to an attribute comparison. Don't
+    duplicate the compiler's family dispatch to decide timestamp precision.
+    """
+    if any(not BaseQueryBuilder.is_datetime_filter(item) for item in filters):
+        query = exact_datetime_bounds_in_sql(query, params, bounds)
     return query, params
 
 
