@@ -178,6 +178,19 @@ describe('runtime paging boundaries', () => {
     expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ ...first, cursor: 'page-two' });
   });
 
+  it('sends a latest-move cursor page with the first page query, not the event id it returned', async () => {
+    // The server binds the cursor to the query it came from; adding event_id would reject it.
+    axios.get.mockResolvedValue({ data: { result: { ...wire, event_id: 'event-a' } } });
+    const { result, rerender } = renderHook(({ cursor }) => useSkillComparison('skill-a', { cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper() });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.eventId).toBe('event-a');
+    const first = axios.get.mock.calls.at(-1)[1].params;
+    rerender({ cursor: result.current.data.nextCursor });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(axios.get.mock.calls.at(-1)[1].params).toEqual({ ...first, cursor: 'cursor-2' });
+    expect(axios.get.mock.calls.at(-1)[1].params).not.toHaveProperty('event_id');
+  });
+
   it('reads the latest move again after a label move, on the server clock, without as_of on any page', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     const { result, rerender } = renderHook(({ cursor }) => useSkillComparison('skill-a', { label: 'production', cursor }), { initialProps: { cursor: undefined }, wrapper: wrapper(client) });

@@ -135,6 +135,13 @@ export function useSkillComparison(skillId, { label = 'production', eventId, pro
   // a cursor to every query field except the cursor, so cursor pages must omit
   // `as_of` too. Those pages are therefore read at the server's time of each
   // page, not pinned to the first page's instant.
+  // The same binding stops a cursor page from adding the `event_id` the first
+  // page returned: the cursor would no longer match its query and is rejected.
+  // So without `eventId`, a label move between pages makes the next page answer
+  // for the newer move. Pass `eventId` when paging (ProductionMoveCard does).
+  // Even then the after window ends at the server's "now" until the window is
+  // complete, so its rows can grow between pages, and an agent first seen
+  // between page fetches can be skipped if it sorts before the cursor.
   return useSkillV11Query({
     parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
