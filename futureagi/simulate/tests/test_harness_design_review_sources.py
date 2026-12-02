@@ -987,7 +987,12 @@ class TestAcceptRefused:
             {"key": f"document:{documents[0].id}"},
         )
         assert removed.status_code == 200, removed.content
-        assert _row(job).state == HarnessSourceReview.State.READY
+        refused.refresh_from_db()
+        assert refused.state == HarnessSourceReview.State.CANCELLED
+        job.refresh_from_db()
+        fresh = _row(job)
+        assert fresh.id != refused.id
+        assert fresh.state == HarnessSourceReview.State.READY
 
 
 @pytest.mark.django_db

@@ -79,6 +79,8 @@ def _read_sources_again(request: Any, job: HostedHarnessJob) -> None:
 
     from simulate.services.harness_design_review_sources import read_sources_again
 
+    if not sourced(job):
+        return
     if request is None:
         raise _sources_unreadable("no_request")
     try:
