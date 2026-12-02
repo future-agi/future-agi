@@ -439,6 +439,42 @@ def test_each_episode_maps_its_verdict_to_a_reward_and_null_is_never_zero(
     ]
 
 
+def test_a_chat_episode_returns_its_conversation_as_harness_ingestion_stores_it(trainer, finished):
+    """A hosted chat run keeps its turns as chat messages, not transcript lines."""
+    from simulate.models.chat_message import ChatMessageModel
+
+    run, executions = finished
+    call = executions[1].call_execution
+    ChatMessageModel.objects.create(
+        call_execution=call,
+        role="user",
+        messages=["Refund my order."],
+        content=[{"role": "user", "content": "Refund my order."}],
+        session_id=f"alk-chat-{call.id}",
+        organization=run.organization,
+        workspace=run.workspace,
+    )
+    ChatMessageModel.objects.create(
+        call_execution=call,
+        role="assistant",
+        messages=["", "Done: refunded."],
+        content=[
+            {"role": "assistant", "content": "", "kind": "tool_calls", "tool_calls": [{"name": "refund"}]},
+            {"role": "assistant", "content": "Done: refunded."},
+        ],
+        session_id=f"alk-chat-{call.id}",
+        organization=run.organization,
+        workspace=run.workspace,
+    )
+
+    episodes = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"]
+
+    assert episodes[1]["transcript"] == [
+        {"role": "user", "content": "Refund my order."},
+        {"role": "assistant", "content": "Done: refunded."},
+    ]
+
+
 def test_each_grading_names_its_reward_definition_and_provenance(
     trainer,
     finished,
@@ -607,8 +643,9 @@ def test_reading_episodes_costs_the_same_queries_however_many_there_are(
         "locked_version__environment_version",
         "locked_version__suite_version",
     ).get(id=run.id)
-    # The run's executions with their receipts and calls, then every transcript at once.
-    with django_assert_max_num_queries(2):
+    # The run's executions with their receipts and calls, then every transcript line and every
+    # chat message at once.
+    with django_assert_max_num_queries(3):
         episodes = rl_runs.episodes(run)
     assert len(episodes) == 6
 

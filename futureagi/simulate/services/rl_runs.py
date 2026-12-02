@@ -30,6 +30,7 @@ from django.db.models import Prefetch
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
@@ -384,12 +385,26 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
         },
-        transcript=[
-            {"role": line.speaker_role, "content": line.content}
-            for line in execution.call_execution.transcripts.all()
-        ],
+        transcript=_transcript(execution.call_execution),
     )
     return episode
+
+
+def _transcript(call) -> list[dict[str, Any]]:
+    """The episode's conversation. A hosted chat run stores it as chat messages, one row per
+    exchange with each turn in ``content``; a spoken one as transcript lines."""
+    lines = [
+        {"role": line.speaker_role, "content": line.content}
+        for line in call.transcripts.all()
+    ]
+    if lines:
+        return lines
+    return [
+        {"role": item.get("role") or row.role, "content": item.get("content") or ""}
+        for row in call.chat_messages.all()
+        for item in (row.content or [])
+        if isinstance(item, dict) and item.get("kind") not in ("tool_calls", "tool_call_result")
+    ]
 
 
 def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
@@ -403,7 +418,13 @@ def episodes(run: HostedHarnessJob) -> list[dict[str, Any]]:
                 queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
                     "call_execution_id", "speaker_role", "content"
                 ),
-            )
+            ),
+            Prefetch(
+                "call_execution__chat_messages",
+                queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
+                    "call_execution_id", "role", "content", "created_at"
+                ),
+            ),
         )
         .order_by("source_scenario__scenario_key", "trial_index")
     )
