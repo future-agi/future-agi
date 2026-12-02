@@ -48,10 +48,16 @@ MAX_QUESTIONS = 5
 # it (``ask_engine.RUN_TIME_LIMIT_SECONDS``). Raising it needs measured grading
 # times from real asks.
 MAX_GRADINGS = 1000
-LIMITS_MESSAGE = (
-    f"An ask takes at most {MAX_CALLS} calls and grades at most {MAX_GRADINGS:,} "
-    "answers (calls times questions)"
-)
+
+
+def _limits() -> str:
+    """Both limits, said together in each refusal over either."""
+    return (
+        f"An ask takes at most {MAX_CALLS} calls and grades at most "
+        f"{MAX_GRADINGS:,} answers (calls times questions)"
+    )
+
+
 # A call may be selected once it has finished, whatever its outcome.
 FINISHED_CALL_STATUSES = frozenset(
     {
@@ -200,7 +206,7 @@ def _refuse_too_many(count: int) -> None:
     if count > MAX_CALLS:
         raise SelectionRefused(
             "too_many_calls",
-            f"{LIMITS_MESSAGE}; this selection has {count} calls.",
+            f"{_limits()}; this selection has {count} calls.",
             count=count,
         )
 
@@ -211,7 +217,7 @@ def _refuse_too_many_gradings(calls: int, questions: int) -> None:
     if calls * questions > MAX_GRADINGS:
         raise LaunchRefused(
             "too_many_gradings",
-            f"{LIMITS_MESSAGE}; this one is {calls} calls times {questions} "
+            f"{_limits()}; this one is {calls} calls times {questions} "
             f"questions, {calls * questions:,} answers.",
             calls=calls,
             questions=questions,
