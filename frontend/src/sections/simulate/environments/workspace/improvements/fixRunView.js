@@ -30,13 +30,13 @@ export const STATE_LABEL = {
 };
 
 // Where an epoch's page was opened from, as the opener's link states it
-// (`state={{ back: { path, search } }}`): the workspace Epochs page, with the
-// filters its URL holds. An epoch opened from an environment's tab, or from a
-// typed URL, carries none, and goes back to the environment's tab.
+// (`state={{ backTo }}`, the key run pages read too): the workspace Epochs page,
+// with the filters its URL holds. An epoch opened from an environment's tab, or
+// from a typed URL, carries none, and goes back to the environment's tab.
 export function epochsBackHref(state) {
-  const back = state?.back;
-  if (typeof back?.path !== "string" || !back.path.startsWith("/")) return null;
-  return `${back.path}${typeof back.search === "string" ? back.search : ""}`;
+  const backTo = state?.backTo;
+  if (typeof backTo !== "string") return null;
+  return backTo.startsWith("/") && !backTo.startsWith("//") ? backTo : null;
 }
 
 export const ALL_STATUSES = "all";
