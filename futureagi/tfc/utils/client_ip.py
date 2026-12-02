@@ -45,6 +45,15 @@ _IPV4_MAPPED_NETWORK = ipaddress.IPv6Network("::ffff:0:0/96")
 # Addresses are counted in memory only and never logged.
 _SUMMARY_WINDOW = 300.0
 _SUMMARY_MAX_DISTINCT = 4096
+# Resolver calls a window needs before its summary can be a warning. One
+# request calls the resolver about four to five times, so 1000 calls is roughly
+# 200 requests: low-traffic installs reached from a few addresses stay at info.
+_CONCENTRATED_MIN_CALLS = 1000
+# A window at the floor warns when any of these holds: at most this many
+# distinct results, one result with at least _CONCENTRATED_SHARE of the calls,
+# or proxy results (see _record_resolution) with at least that share.
+_CONCENTRATED_MAX_DISTINCT = 3
+_CONCENTRATED_SHARE = 0.8
 _summary_lock = threading.Lock()
 _monotonic = time.monotonic
 
@@ -211,7 +220,12 @@ def _forwarded_address(value):
 def _record_resolution(address, is_proxy):
     """Count one resolution; log the summary of a window that has ended.
 
-    ``is_proxy`` marks a private or listed result: the list likely misses a proxy.
+    ``is_proxy`` marks a result that is likely a proxy missing from the list:
+    the connection's own address when that peer is unlisted yet sent
+    X-Forwarded-For, or a loopback or listed address. Private client addresses
+    read through a listed proxy do not count. The summary is a warning only
+    from _CONCENTRATED_MIN_CALLS calls and when the results collapse onto a few
+    addresses, onto one address, or onto proxy addresses (a pool of any size).
     """
     global _window
     now = _monotonic()
@@ -238,8 +252,13 @@ def _record_resolution(address, is_proxy):
         "top_share": round(max(counts.values(), default=0) / calls, 2),
         "proxy_share": round(ended["proxy"] / calls, 2),
     }
+    concentrated = (
+        fields["distinct"] <= _CONCENTRATED_MAX_DISTINCT
+        or fields["top_share"] >= _CONCENTRATED_SHARE
+        or fields["proxy_share"] >= _CONCENTRATED_SHARE
+    )
     log, event = logger.info, "client_ip_resolution_summary"
-    if calls >= 200 and (fields["distinct"] <= 3 or fields["top_share"] >= 0.8):
+    if calls >= _CONCENTRATED_MIN_CALLS and concentrated:
         log, event = logger.warning, "client_ip_resolution_concentrated"
     # Run in an empty context so request-bound fields (ip, user_email, ...)
     # are not merged into a per-process summary.
@@ -274,7 +293,10 @@ def _trusted_client_address(request):
             # A malformed chain cannot replace the connection's known peer.
             peer = remote
     if forwarded.strip():
-        is_proxy = not _is_routable(peer) or peer.is_loopback or is_trusted(peer)
+        # An unlisted peer that sends X-Forwarded-For is keyed on its own
+        # address: it is likely a proxy missing from the list.
+        unlisted_peer = not is_trusted(remote)
+        is_proxy = unlisted_peer or peer.is_loopback or is_trusted(peer)
         _record_resolution(peer, is_proxy)
     return peer
 

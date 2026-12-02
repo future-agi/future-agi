@@ -292,8 +292,8 @@ def _end_window(clock, request):
 def test_resolution_collapsed_on_one_address_logs_a_warning(settings, summary_clock):
     # The list misses the load balancer, so every client resolves to it.
     settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
-    for i in range(250):
-        request = _request("10.0.0.1", f"198.51.100.{i + 1}, 203.0.113.10")
+    for i in range(1000):
+        request = _request("10.0.0.1", f"198.51.100.{i % 250 + 1}, 203.0.113.10")
         assert client_ip.get_client_ip(request)[0] == "203.0.113.10"
     trigger = _request("10.0.0.1", "198.51.100.1, 203.0.113.10")
     records = _end_window(summary_clock, trigger)
@@ -301,7 +301,7 @@ def test_resolution_collapsed_on_one_address_logs_a_warning(settings, summary_cl
         {
             "event": "client_ip_resolution_concentrated",
             "log_level": "warning",
-            "calls": 250,
+            "calls": 1000,
             "distinct": 1,
             "distinct_at_cap": False,
             "top_share": 1.0,
@@ -314,12 +314,20 @@ def test_resolution_collapsed_on_one_address_logs_a_warning(settings, summary_cl
 
 def test_resolution_across_many_clients_logs_an_info_summary(settings, summary_clock):
     settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
-    clients = [f"198.51.100.{i}" for i in range(1, 121)]
-    clients += [f"203.0.113.{i}" for i in range(1, 121)]
+    clients = [
+        address
+        for i in range(1, 241)
+        for address in (
+            f"198.51.100.{i}",
+            f"203.0.113.{i}",
+            f"192.0.2.{i}",
+            f"2001:db8::{i:x}",
+        )
+    ]
     for client in clients:
         client_ip.get_client_ip(_request("10.0.0.1", f"{client}, 10.0.0.2"))
-    # Listed, private and loopback results count toward proxy_share.
-    for _ in range(5):
+    # Listed and loopback results count toward proxy_share.
+    for _ in range(20):
         client_ip.get_client_ip(_request("10.0.0.1", "10.0.0.2"))
         client_ip.get_client_ip(_request("10.0.0.1", "127.0.0.1"))
     records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
@@ -327,11 +335,134 @@ def test_resolution_across_many_clients_logs_an_info_summary(settings, summary_c
         {
             "event": "client_ip_resolution_summary",
             "log_level": "info",
-            "calls": 250,
-            "distinct": 242,
+            "calls": 1000,
+            "distinct": 962,
             "distinct_at_cap": False,
             "top_share": 0.02,
             "proxy_share": 0.04,
+        }
+    ]
+
+
+INFO = ("client_ip_resolution_summary", "info")
+WARNING = ("client_ip_resolution_concentrated", "warning")
+
+
+def _resolve_through_listed_proxy(client):
+    return client_ip.get_client_ip(_request("10.0.0.1", f"{client}, 10.0.0.2"))[0]
+
+
+def _level(record):
+    return record["event"], record["log_level"]
+
+
+@pytest.mark.parametrize("calls,expected", [(999, INFO), (1000, WARNING)])
+def test_warning_starts_at_the_call_floor(settings, summary_clock, calls, expected):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    for _ in range(calls):
+        assert _resolve_through_listed_proxy("203.0.113.10") == "203.0.113.10"
+    records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
+    assert len(records) == 1
+    assert _level(records[0]) == expected
+    assert records[0]["calls"] == calls
+    assert records[0]["distinct"] == 1
+    assert records[0]["top_share"] == 1.0
+
+
+@pytest.mark.parametrize("addresses,expected", [(3, WARNING), (4, INFO)])
+def test_distinct_count_threshold(settings, summary_clock, addresses, expected):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    for i in range(1000):
+        _resolve_through_listed_proxy(f"203.0.113.{i % addresses + 1}")
+    records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
+    assert len(records) == 1
+    assert _level(records[0]) == expected
+    assert records[0]["distinct"] == addresses
+    # Only the distinct count decides: no address and no proxy share is high.
+    assert records[0]["top_share"] < 0.8
+    assert records[0]["proxy_share"] == 0.0
+
+
+@pytest.mark.parametrize("top,expected", [(800, WARNING), (790, INFO)])
+def test_one_dominant_address_among_many_logs_a_warning(
+    settings, summary_clock, top, expected
+):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    clients = ["203.0.113.10"] * top
+    clients += [f"198.51.100.{i}" for i in range(1, 1001 - top)]
+    for client in clients:
+        _resolve_through_listed_proxy(client)
+    records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
+    assert records == [
+        {
+            "event": expected[0],
+            "log_level": expected[1],
+            "calls": 1000,
+            "distinct": 1001 - top,
+            "distinct_at_cap": False,
+            "top_share": round(top / 1000, 2),
+            "proxy_share": 0.0,
+        }
+    ]
+
+
+POOLS = {
+    "private": "10.8.1.{:d}",
+    "public": "35.191.9.{:d}",
+    "unique_local": "fd00::8:{:x}",
+    "shared": "100.64.0.{:d}",
+}
+
+
+@pytest.mark.parametrize("pool", sorted(POOLS))
+@pytest.mark.parametrize(
+    "pooled,calls,expected",
+    [(800, 1000, WARNING), (790, 1000, INFO), (800, 999, INFO)],
+)
+def test_resolution_onto_a_pool_of_proxies_logs_a_warning(
+    settings, summary_clock, pool, pooled, calls, expected
+):
+    # Ten unlisted proxies connect directly and send X-Forwarded-For, so each
+    # of their requests resolves to the proxy itself, whatever its range.
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    for i in range(pooled):
+        proxy = POOLS[pool].format(i % 10 + 1)
+        request = _request(proxy, "198.51.100.7, 203.0.113.10")
+        assert client_ip.get_client_ip(request)[0] == proxy
+    for i in range(1, calls + 1 - pooled):
+        _resolve_through_listed_proxy(f"198.51.100.{i}")
+    records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
+    assert records == [
+        {
+            "event": expected[0],
+            "log_level": expected[1],
+            "calls": calls,
+            "distinct": 10 + calls - pooled,
+            "distinct_at_cap": False,
+            "top_share": round(pooled // 10 / calls, 2),
+            "proxy_share": round(pooled / calls, 2),
+        }
+    ]
+
+
+def test_private_clients_behind_a_listed_proxy_log_an_info_summary(
+    settings, summary_clock
+):
+    # Intranet clients with private addresses are not counted as proxies.
+    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+    for i in range(1000):
+        client = f"192.168.{i // 250}.{i % 250 + 1}"
+        assert _resolve_through_listed_proxy(client) == client
+    records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
+    assert records == [
+        {
+            "event": "client_ip_resolution_summary",
+            "log_level": "info",
+            "calls": 1000,
+            "distinct": 1000,
+            "distinct_at_cap": False,
+            "top_share": 0.0,
+            "proxy_share": 0.0,
         }
     ]
 
@@ -341,7 +472,7 @@ def test_requests_without_a_forwarded_header_are_not_counted(
     settings, summary_clock, forwarded
 ):
     settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
-    for _ in range(250):
+    for _ in range(1000):
         client_ip.get_client_ip(_request("10.0.0.1", forwarded))
     records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
     assert records == []
@@ -350,7 +481,7 @@ def test_requests_without_a_forwarded_header_are_not_counted(
 
 
 def test_unset_setting_records_nothing(unset, summary_clock):
-    for _ in range(250):
+    for _ in range(1000):
         client_ip.get_client_ip(_request("10.0.0.1", "203.0.113.10"))
     records = _end_window(summary_clock, _request("10.0.0.1", "192.0.2.1"))
     assert records == []
@@ -385,6 +516,7 @@ def test_summary_carries_no_request_bound_fields(settings, monkeypatch, summary_
     assert control[0]["user_email"] == "user@example.com"
     summaries = _summaries(cap.entries)
     assert len(summaries) == 1
+    assert _level(summaries[0]) == INFO
     assert set(summaries[0]) == SUMMARY_FIELDS | {"event", "log_level"}
 
 
