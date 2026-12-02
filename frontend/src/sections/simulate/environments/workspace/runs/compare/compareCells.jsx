@@ -55,21 +55,17 @@ export function DiffArrow({ change }) {
       <Box component="span" sx={visuallyHidden}>
         {COMPARE_COPY.diffSpoken(change)}
       </Box>
-      <Iconify
-        icon={change.up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-        width={12}
-        aria-hidden
-      />
       <Typography
         component="span"
         aria-hidden
         sx={{
-          typography: "s3",
-          fontWeight: 500,
+          typography: "s2",
+          fontWeight: "fontWeightSemiBold",
           fontVariantNumeric: "tabular-nums",
+          whiteSpace: "nowrap",
         }}
       >
-        {change.text}
+        {`${change.up ? "▲" : "▼"}${change.text}`}
       </Typography>
     </Stack>
   );

@@ -47,7 +47,16 @@ const tableSx = {
   minWidth: 960,
   [`&& .${tableCellClasses.root}`]: { borderLeft: 0 },
 };
-const leadSx = { ...bodyCellSx, minWidth: 280, maxWidth: 360 };
+// The scenario column takes the room the run and figure columns leave.
+const leadSx = { ...bodyCellSx, minWidth: 280, width: "40%" };
+// Figures read right-aligned, on one line, as the design has them.
+const FIGURE_SX = {
+  textAlign: "right",
+  whiteSpace: "nowrap",
+  "& .MuiStack-root": { justifyContent: "flex-end" },
+};
+// A trial's name lines up with its scenario's name, past the chevron.
+const TRIAL_INDENT = "38px";
 // A trial's line: one short line under its scenario.
 const trialCellSx = { ...bodyCellSx, py: 0.75 };
 const groupSx = { ...bodyCellSx, py: 1.25, cursor: "pointer" };
@@ -127,6 +136,7 @@ function CompareGrid({
             key={key}
             columnKey={key}
             task={task}
+            numSx={FIGURE_SX}
             adornment={
               diff?.measures[measure] ? (
                 <DiffArrow change={diff.measures[measure]} />
@@ -134,7 +144,7 @@ function CompareGrid({
             }
           />
         ) : (
-          <TableCell key={key} sx={emptySx} />
+          <TableCell key={key} sx={{ ...emptySx, ...FIGURE_SX }} />
         ),
       ),
       ...evals.map((e) =>
@@ -248,9 +258,8 @@ function CompareGrid({
         onClick={() => onOpenRow?.(row)}
         sx={{
           cursor: "pointer",
-          // An open scenario and its trials read as one grey block.
+          // An open scenario sits on its grey trial block with no line between.
           ...(open && {
-            bgcolor: "action.hover",
             [`& > .${tableCellClasses.root}`]: { borderBottom: 0 },
           }),
         }}
@@ -293,7 +302,11 @@ function CompareGrid({
                 <Typography
                   noWrap
                   title={name}
-                  sx={{ typography: "s1", fontWeight: "fontWeightMedium" }}
+                  sx={{
+                    typography: "s1",
+                    fontWeight: "fontWeightSemiBold",
+                    color: "text.primary",
+                  }}
                 >
                   {name}
                 </Typography>
@@ -393,11 +406,12 @@ function CompareGrid({
               [`& > .${tableCellClasses.root}`]: {
                 ...(trialPos < row.trials.length - 1 && { borderBottom: 0 }),
               },
-              // An eval cell pads its own score.
               [`& > .${tableCellClasses.root}:not(.eval-cell)`]: { py: 0.75 },
+              // An eval cell pads its own score; on a trial line, as tight.
+              "& > .eval-cell > *": { py: "6px !important" },
             }}
           >
-            <TableCell sx={{ ...trialCellSx, pl: 6 }}>
+            <TableCell sx={{ ...trialCellSx, pl: TRIAL_INDENT }}>
               <ButtonBase
                 disableRipple
                 aria-label={COMPARE_COPY.openRow(
@@ -440,12 +454,21 @@ function CompareGrid({
             </TableCell>
           ))}
           {measures.map(([key]) => (
-            <TableCell key={key} sx={headCellSx}>
+            <TableCell key={key} align="right" sx={headCellSx}>
               {label(key)}
             </TableCell>
           ))}
           {evals.map((e) => (
-            <TableCell key={e.id} sx={headCellSx}>
+            <TableCell
+              key={e.id}
+              title={e.name}
+              sx={{
+                ...headCellSx,
+                maxWidth: 140,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
               {e.name}
             </TableCell>
           ))}

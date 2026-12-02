@@ -400,8 +400,11 @@ export function TraceCell({
   onOpen,
   adornment = null,
   rowSpan,
+  numSx = null,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
+  // A figure cell can be styled by its table (compare right-aligns them).
+  const figureSx = numSx ? { ...numCellSx, ...numSx } : numCellSx;
   const span = rowSpan > 1 ? { rowSpan } : {};
   switch (columnKey) {
     case "callDetails":
@@ -501,7 +504,7 @@ export function TraceCell({
       );
     case "csat":
       return (
-        <TableCell sx={numCellSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open} {...span}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -516,7 +519,7 @@ export function TraceCell({
       const metric = METRIC_CELLS[columnKey];
       if (!metric) return null;
       return (
-        <TableCell sx={numCellSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open} {...span}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -536,6 +539,7 @@ TraceCell.propTypes = {
   onOpen: PropTypes.func,
   adornment: PropTypes.node,
   rowSpan: PropTypes.number,
+  numSx: PropTypes.object,
 };
 
 // One scored column (an evaluation or a sub-goal result) of a call row.
