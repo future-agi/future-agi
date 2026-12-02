@@ -883,6 +883,19 @@ describe("RunDialog", () => {
       null,
       null,
     );
+
+    // Every one ticked again is the whole suite: no list goes out, so its size has no cap.
+    await user.click(screen.getByRole("checkbox", { name: /k2/ }));
+    await waitForRun();
+    expect(planCalls.at(-1).scenarioKeys).toBeNull();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      null,
+    );
   });
 
   it("asks the plan once about quick ticks, not about each one", async () => {

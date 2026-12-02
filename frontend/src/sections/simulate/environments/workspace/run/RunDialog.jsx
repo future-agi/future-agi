@@ -204,14 +204,14 @@ export default function RunDialog({
   // A split runs whole: its list is locked, and picks made here or in the scenarios table wait until All scenarios.
   const ownPicks = chosen ? [...chosen] : scenarioIds;
   const picksSetAside = runSplit && ownPicks ? ownPicks.length : 0;
-  const runAll = Boolean(runSplit) || (!chosen && scenarioIds === undefined);
+  const noPicks = Boolean(runSplit) || (!chosen && scenarioIds === undefined);
   // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
   // versioning on that is a saved version, whose scenarios say how many run.
   const needsMembers =
-    runAll &&
+    noPicks &&
     !runSplit &&
     Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
-  const membersWanted = Boolean(selected.suite) && (!runAll || needsMembers);
+  const membersWanted = Boolean(selected.suite) && (!noPicks || needsMembers);
   // A versioned plan lists the suite's scenarios to tick, so it reads them whenever a suite is picked.
   const members = useSuiteMembers(env?.id, selected.suite, {
     enabled: open && (membersWanted || (versioned && Boolean(selected.suite))),
@@ -233,6 +233,12 @@ export default function RunDialog({
   const picked = chosen
     ? memberKeys?.filter((key) => chosen.has(key)) ?? [...chosen]
     : scenarioIds;
+  // Every scenario ticked is the whole suite: sent as no list, so a suite of any size runs.
+  const pickedSet = new Set(picked ?? []);
+  const runAll =
+    noPicks ||
+    (Boolean(memberKeys?.length) &&
+      memberKeys.every((key) => pickedSet.has(key)));
   const missing =
     !runAll && memberKeys
       ? picked.filter((key) => !memberKeys.includes(key))
