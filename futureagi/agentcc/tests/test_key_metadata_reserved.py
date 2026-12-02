@@ -498,6 +498,12 @@ class TestPlatformSpeechRelayMarker:
             True,
             platform_speech_marker("gw-key-other"),
             platform_speech_marker("gw-key-speech").upper(),
+            "naïve",
+            "日本語",
+            7,
+            None,
+            ["true"],
+            {"value": "true"},
         ],
     )
     def test_a_value_that_is_not_the_platforms_for_the_key_is_not_synced(
