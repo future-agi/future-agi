@@ -391,7 +391,8 @@ def worker_boundaries(
             reason = "Its calls reach the world without its name, so no limit is held for it."
             fix = _rebuild(
                 name,
-                f"Record {name} as separate in the contract, then rebuild the environment",
+                f"Give {name} its own address for its tools and record it as separate in"
+                f" the contract, {_THEN}",
             )
         elif isinstance(sealed, Mapping):
             status, code, held = "partial", "held_at_world_cooperative", True

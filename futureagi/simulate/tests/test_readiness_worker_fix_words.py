@@ -5,6 +5,7 @@ import pytest
 
 from simulate.services.harness_readiness import selection, workers
 from simulate.tests.test_harness_readiness_workers import (
+    CONTRACT,
     IN_PROCESS_DOOR,
     _evidence,
     _limits,
@@ -192,4 +193,19 @@ class TestABlockedWorkerRowNamesAFix:
         )
         assert row["fix"] == _fix(
             f"serve the agent's tools from {TOOL_SERVICE}, {THEN}"
+        )
+
+    def test_a_shared_binding_says_what_the_shared_worker_cause_says(self):
+        shared = {
+            "workers": [{**one, "binding": "shared"} for one in CONTRACT["workers"]]
+        }
+        rows = workers.worker_boundaries(_pairing(shared), _evidence(), [])
+        row = {one["worker_id"]: one for one in rows}["refund"]
+
+        fix = row["fix"]
+        assert (row["status"], row["reason_code"]) == ("blocked", "shared_binding")
+        assert fix is not None
+        assert fix["action"] == (
+            "Give Refund worker its own address for its tools and record it as separate"
+            f" in the contract, {THEN}"
         )
