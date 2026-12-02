@@ -93,10 +93,11 @@ class GetUserTool(BaseTool):
                 f"Workspace Memberships ({len(ws_rows)})", ws_table
             )
 
-        # Organization memberships (invited orgs)
+        # Organization membership, limited to the caller's organization. Other
+        # organizations the user belongs to are not shown here.
         org_memberships = OrganizationMembership.objects.filter(
-            user=user, is_active=True
-        )
+            user=user, is_active=True, organization=context.organization
+        ).select_related("organization")
         org_rows = []
         org_data = []
         for om in org_memberships:
