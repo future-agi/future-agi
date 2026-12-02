@@ -12,11 +12,14 @@ differ.
     PYTHONPATH=.ci pytest -p collected_ids --ci-collected-ids=ids.txt ...
 """
 
+import faulthandler
 import hashlib
 import json
 import os
+import sys
 
 import pytest
+from _pytest.faulthandler import fault_handler_stderr_fd_key
 from _pytest.mark import MarkMatcher
 from _pytest.mark.expression import Expression
 from _pytest.mark.structures import normalize_mark_list
@@ -49,9 +52,17 @@ def pytest_addoption(parser):
     # The overlay hashes complete IDs from private local receipts. The shared
     # shard receipts retain their bounded display text and existing format.
     parser.addoption("--ci-full-nodeids", action="store_true")
+    # Per-test hang guard, off unless a timeout is given (see HangWatchdog).
+    parser.addoption("--ci-test-timeout", type=float, default=None, metavar="SECONDS")
+    parser.addoption("--ci-hang-dump", metavar="PATH")
 
 
 def pytest_configure(config):
+    if (timeout := config.getoption("--ci-test-timeout")) is not None:
+        config.pluginmanager.register(
+            HangWatchdog(config, timeout, config.getoption("--ci-hang-dump")),
+            "ci-hang-watchdog",
+        )
     if path := config.getoption("--ci-eligible-ids"):
         config.pluginmanager.register(EligibleInventory(path, config.option.markexpr))
     if path := config.getoption("--ci-terminal-ids"):
@@ -171,6 +182,61 @@ class EligibleInventory:
         ]
         with open(self.path, "w", encoding="utf-8") as out:
             json.dump(eligible, out)
+
+
+class HangWatchdog:
+    """Ends the process, with every thread's stack, when one test runs too long.
+
+    A test that blocks in native code (chdb, a database driver) never returns
+    to the interpreter, so a Python timer or signal.alarm handler cannot run
+    until the job's own cancel, which leaves no stack and skips the receipt
+    uploads. faulthandler.dump_traceback_later arms a watchdog thread written
+    in C that does not need the interpreter or the GIL: on expiry it writes all
+    thread stacks to the file and exits the process with status 1.
+
+    There is one timer per process, so this must not be combined with the
+    pytest.ini option faulthandler_timeout (pytest's own plugin arms the same
+    timer for each test and would cancel or replace this one). Under
+    pytest-xdist every worker process registers its own watchdog.
+
+    The dump file is opened once and kept open: faulthandler writes to the raw
+    file descriptor from C, and keeps no reference of its own to a file object
+    that is closed. Without --ci-hang-dump the dump goes to the stderr the
+    process started with, not to the descriptor pytest's capture replaced.
+    That descriptor is recorded by pytest's own faulthandler plugin in its
+    pytest_configure, which may run after this plugin's, so the default file is
+    opened lazily at the first test, after every configure has run.
+    """
+
+    def __init__(self, config, timeout, path=None):
+        self.config = config
+        self.timeout = timeout
+        self.file = None
+        if path:
+            self.file = open(path, "a", encoding="utf-8", buffering=1)
+
+    def _open_default(self):
+        fd = self.config.stash.get(fault_handler_stderr_fd_key, None)
+        if fd is None:
+            fd = sys.__stderr__.fileno()
+        self.file = os.fdopen(os.dup(fd), "w", encoding="utf-8", buffering=1)
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_protocol(self, item, nextitem):
+        if self.file is None:
+            self._open_default()
+        self.file.write(f"armed {item.nodeid}\n")
+        self.file.flush()
+        faulthandler.dump_traceback_later(self.timeout, exit=True, file=self.file)
+        try:
+            return (yield)
+        finally:
+            faulthandler.cancel_dump_traceback_later()
+
+    def pytest_unconfigure(self, config):
+        faulthandler.cancel_dump_traceback_later()
+        if self.file is not None:
+            self.file.close()
 
 
 class TerminalRecorder:

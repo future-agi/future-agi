@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -1591,7 +1592,7 @@ class GhApiRetryTest(unittest.TestCase):
 
 @unittest.skipUnless(plugin, "run with the shard pytest installation")
 class PluginProtocolTest(unittest.TestCase):
-    def pytest_run(self, root, *args, env=None, check=True):
+    def pytest_run(self, root, *args, env=None, check=True, timeout=None):
         return subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "collected_ids", *args],
             cwd=root,
@@ -1605,7 +1606,58 @@ class PluginProtocolTest(unittest.TestCase):
             check=check,
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
+
+    def test_a_test_that_hangs_is_ended_with_a_stack_dump(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_hang.py").write_text(
+                "import time\n\ndef test_hang():\n    time.sleep(30)\n"
+            )
+            dump = root / "hang.txt"
+            started = time.monotonic()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=1",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - started, 25)
+            text = dump.read_text()
+            self.assertIn("armed test_hang.py::test_hang\n", text)
+            self.assertRegex(text, r"Thread 0x[0-9a-f]+ \(most recent call first\)")
+            self.assertIn("test_hang", text.split("armed", 1)[1].split("Thread", 1)[1])
+
+    def test_a_fast_test_passes_and_leaves_only_armed_lines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fast.py").write_text(
+                "def test_one(): pass\n\ndef test_two(): pass\n"
+            )
+            dump = root / "hang.txt"
+            self.pytest_run(
+                root, "--ci-test-timeout=60", f"--ci-hang-dump={dump}", timeout=60
+            )
+            self.assertEqual(
+                dump.read_text().splitlines(),
+                ["armed test_fast.py::test_one", "armed test_fast.py::test_two"],
+            )
+
+    def test_without_a_timeout_no_watchdog_is_registered(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_off.py").write_text(
+                "def test_off(request):\n"
+                "    plugins = request.config.pluginmanager.get_plugins()\n"
+                "    names = [type(p).__name__ for p in plugins]\n"
+                "    assert 'HangWatchdog' not in names\n"
+            )
+            dump = root / "hang.txt"
+            self.pytest_run(root, f"--ci-hang-dump={dump}", timeout=60)
+            self.assertFalse(dump.exists())
 
     def test_full_nodeids_are_opt_in_for_collection_and_terminal_receipts(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1774,6 +1826,13 @@ class WorkflowTest(unittest.TestCase):
             '--ci-eligible-ids="$RUNNER_TEMP/shard-receipt/eligible.json"', inventory
         )
         self.assertIn(" -p collected_ids ", shard)
+        # A hung test ends the process with its stacks in the uploaded receipt.
+        self.assertIn(
+            "--ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }}", shard
+        )
+        self.assertIn(
+            '--ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt"', shard
+        )
         self.assertIn(
             "          name: collected-ids-${{ matrix.suite }}-${{ matrix.group }}\n",
             shard,
