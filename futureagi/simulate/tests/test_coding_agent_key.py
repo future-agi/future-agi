@@ -195,6 +195,9 @@ def _path(route, run, environment):
     view_name = route[0]
     target = CODING_AGENT_ROUTES[route]
     if target is None:
+        # An outside attempt's verdict names its attempt; the view scopes it.
+        if view_name == "simulate:agent-fix-run-verdict":
+            return reverse(view_name, kwargs={"pk": uuid.uuid4()})
         return reverse(view_name)
     if target.run_lookup is None:
         ids = {"pk": environment.id}
