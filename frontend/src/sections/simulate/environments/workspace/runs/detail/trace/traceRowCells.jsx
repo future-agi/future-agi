@@ -1,5 +1,14 @@
+import { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, TableCell, Typography } from "@mui/material";
+import {
+  Box,
+  ButtonBase,
+  Collapse,
+  Stack,
+  TableCell,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -139,6 +148,63 @@ SubGoalVerdicts.propTypes = {
   sx: PropTypes.object,
 };
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// A call's sub-goals in one line (what failed, then how many were met), the
+// ones that didn't pass under it, and the ones that passed behind Show all.
+function SubGoalSummary({ goals }) {
+  const [open, setOpen] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const met = goals.filter((g) => g.passed === true).length;
+  const failed = goals.filter((g) => g.passed === false);
+  const unsure = goals.filter((g) => g.passed == null);
+  let lead = "Every sub-goal met";
+  if (failed.length) lead = `${plural(failed.length, "sub-goal")} failed`;
+  else if (unsure.length) lead = `${plural(unsure.length, "sub-goal")} unsure`;
+  const notPassed = [...failed, ...unsure];
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Stack direction="row" alignItems="center" spacing={0.75}>
+        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+          {`${lead} · ${met}/${goals.length} sub-goals met`}
+        </Typography>
+        {notPassed.length < goals.length && (
+          <ButtonBase
+            disableRipple
+            aria-expanded={open}
+            onClick={(e) => {
+              // The row opens the call; this only opens the list.
+              e.stopPropagation();
+              setOpen((v) => !v);
+            }}
+            sx={{
+              typography: "s3",
+              color: "primary.main",
+              borderRadius: 0.5,
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+              },
+            }}
+          >
+            {open ? "Hide" : "Show all"}
+          </ButtonBase>
+        )}
+      </Stack>
+      {notPassed.length > 0 && (
+        <SubGoalVerdicts goals={notPassed} sx={{ mt: 0.5 }} />
+      )}
+      <Collapse in={open} timeout={reduceMotion ? 0 : "auto"} unmountOnExit>
+        <SubGoalVerdicts
+          goals={goals.filter((g) => g.passed === true)}
+          sx={{ mt: 0.5 }}
+        />
+      </Collapse>
+    </Box>
+  );
+}
+SubGoalSummary.propTypes = { goals: PropTypes.array.isRequired };
+
 // A scenario row's result across its trials, its dots and how many passed;
 // a call row's own outcome otherwise.
 function OutcomeLine({ task: t }) {
@@ -156,6 +222,11 @@ function OutcomeLine({ task: t }) {
   return (
     <>
       <ScenarioResult result={t.scenarioResult} />
+      {t.failureDomain && t.scenarioResult !== "passed" && (
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {`· ${t.failureDomain}`}
+        </Typography>
+      )}
       <TrialDots trials={t.trials} currentId={t.id} />
       {t.trialsRun > 1 && (
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
@@ -235,7 +306,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         </Typography>
       )}
       {t.subGoalResults?.length > 0 && (
-        <SubGoalVerdicts goals={t.subGoalResults} sx={{ mt: 1 }} />
+        <SubGoalSummary goals={t.subGoalResults} />
       )}
     </Box>
   );

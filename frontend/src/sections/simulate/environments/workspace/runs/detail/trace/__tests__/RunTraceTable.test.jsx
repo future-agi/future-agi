@@ -461,6 +461,7 @@ describe("RunTraceTable", () => {
     expect(screen.getByText("US male")).toBeInTheDocument();
     expect(screen.getByText("34")).toBeInTheDocument();
     expect(screen.getByText("impatient, in a hurry")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all" }));
     for (const [name, verdict] of [
       ["Identity verified", "Passed"],
       ["Refund created", "Passed"],

@@ -259,7 +259,15 @@ describe("TraceTable — sub-goal verdicts", () => {
         ],
         activeCallId: "a1",
       });
+    // Passed sub-goals sit behind Show all; it stays open across refreshes.
+    const showAll = () => {
+      const button = within(activeRow()).queryByRole("button", {
+        name: "Show all",
+      });
+      if (button) fireEvent.click(button);
+    };
     const expectVerdicts = (verdicts) => {
+      showAll();
       const goals = within(activeRow()).getAllByText("Verify identity");
       expect(goals).toHaveLength(verdicts.length);
       goals.forEach((goal, index) => {
@@ -276,7 +284,8 @@ describe("TraceTable — sub-goal verdicts", () => {
 
     try {
       const { rerender } = render(duplicateGoals([true, false]));
-      expectVerdicts(["Passed", "Failed"]);
+      // What didn't pass leads.
+      expectVerdicts(["Failed", "Passed"]);
 
       rerender(duplicateGoals([false, null, true]));
       expectVerdicts(["Failed", "Inconclusive", "Passed"]);
@@ -330,6 +339,12 @@ describe("TraceTable — sub-goal verdicts", () => {
     const details = within(activeRow())
       .getAllByText("Scenario a1")[0]
       .closest("td");
+    // What failed leads; the one that passed waits behind Show all.
+    expect(
+      within(details).getByText("1 sub-goal failed · 1/3 sub-goals met"),
+    ).toBeInTheDocument();
+    expect(within(details).queryByText("Verify identity")).toBeNull();
+    fireEvent.click(within(details).getByRole("button", { name: "Show all" }));
     for (const [name, verdict] of [
       ["Verify identity", "Passed"],
       ["Create refund", "Failed"],
