@@ -265,8 +265,6 @@ const NULLABLE_REFS = {
   AgentDefinitionListPaginatedResponse: [],
   // An agent without linked observability has no Observe project.
   AgentDefinitionListResponse: ["observe_project"],
-  // A global sample folder has no organization, workspace, parent or creator.
-  PromptFolder: [],
 };
 
 function hasNullableFields(name) {
