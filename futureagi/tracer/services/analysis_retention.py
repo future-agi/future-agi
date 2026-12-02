@@ -459,9 +459,15 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
         expired = (
             InsightRun._base_manager.using("default")
             .filter(organization_id=organization_id, source_created_at__lt=cutoff)
-            # Units stay after a run is marked deleted, so only live runs are
-            # candidates; that is also what ends the loop.
-            .filter(deleted=False)
+            # Units stay after a run is marked deleted, so they no longer select
+            # it. A live run, or a deleted one still carrying a copied payload,
+            # is retired; retirement clears that payload, which ends the loop.
+            .filter(
+                Q(deleted=False)
+                | ~Q(result={})
+                | Q(settings__has_key="taxonomy")
+                | Q(progress__has_key="recent")
+            )
         )
         ids = list(
             expired.order_by("source_created_at", "id").values_list("id", flat=True)[
