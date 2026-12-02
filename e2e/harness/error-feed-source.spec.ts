@@ -2,7 +2,7 @@ import { test, expect } from '../lib/error-feed-fixtures';
 import { ErrorFeedHarness } from '../lib/error-feed-harness';
 import { readSettings } from '../lib/error-feed-settings';
 
-test('escalation profile preflight checks the source, schema and effective entitlement', async ({ scopeActors, scopeProbe }, info) => {
+test('SOURCE-PREFLIGHT: escalation profile preflight checks the source, schema and effective entitlement', async ({ scopeActors, scopeProbe }, info) => {
   // Construction verifies the managed backend, read-only driver mount and source digests.
   expect(() => new ErrorFeedHarness(scopeActors, scopeProbe, info)).not.toThrow();
   const [schema] = await scopeProbe.pg<{ has_pk: boolean }>(
@@ -13,7 +13,7 @@ test('escalation profile preflight checks the source, schema and effective entit
   expect(settings.can_edit).toBe(true);
 });
 
-test('private source harness qualifies collector publication and production Temporal evaluation', async ({ scopeActors, scopeProbe }, info) => {
+test('SOURCE-PUBLICATION: private source harness qualifies collector publication and production Temporal evaluation', async ({ scopeActors, scopeProbe }, info) => {
   test.setTimeout(360_000);
   const harness = new ErrorFeedHarness(scopeActors, scopeProbe, info);
   const project = await harness.project('source-qualification', 1);
@@ -33,7 +33,7 @@ test('private source harness qualifies collector publication and production Temp
   expect(rows[0].state.reason.current_count).toBe(1);
 });
 
-test('session completion and trace breadth use real collector evidence', async ({ scopeActors, scopeProbe }, info) => {
+test('SOURCE-SESSION: session completion and trace breadth use real collector evidence', async ({ scopeActors, scopeProbe }, info) => {
   test.setTimeout(360_000);
   const harness = new ErrorFeedHarness(scopeActors, scopeProbe, info);
   const externalSession = `${scopeActors.prefix}-session`;
