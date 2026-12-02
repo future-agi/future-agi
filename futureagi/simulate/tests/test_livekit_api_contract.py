@@ -320,6 +320,27 @@ def test_livekit_internal_routes_reject_non_ascii_bearer_as_invalid(configured_s
     assert "Invalid token" in str(response.data)
 
 
+@pytest.mark.parametrize("configured_secret", ["test-secret", "tést-secret"])
+def test_service_authentication_refuses_a_non_ascii_bearer(configured_secret):
+    from simulate.authentication import InternalServiceAuthentication
+
+    # UTF-8 bytes, as a server hands them on in a header (decoded as Latin-1).
+    bearer = "tést-wrong".encode("utf-8").decode("latin-1")
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {bearer}")
+    with override_settings(INTERNAL_API_SECRET=configured_secret):
+        assert InternalServiceAuthentication().authenticate(request) is None
+
+
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_service_authentication_accepts_the_configured_secret():
+    from simulate.authentication import InternalServiceAuthentication
+
+    request = RequestFactory().get("/", HTTP_AUTHORIZATION="Bearer test-secret")
+    user, auth = InternalServiceAuthentication().authenticate(request)
+    assert user.is_internal_service is True
+    assert auth is None
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("method", "path", "body"),
