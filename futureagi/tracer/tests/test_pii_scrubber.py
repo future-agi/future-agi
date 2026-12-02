@@ -974,7 +974,9 @@ class TestParsedAdapterCopyKeys:
         spans = self._parsed(source)
         # The ingestion task's order: parse, normalize, scrub, convert.
         normalize_span_attributes(spans)
-        assert spans[0]["attributes"]["gen_ai.trace.source"] == source
+        # The OTel GenAI adapter labels its spans "traceai".
+        expected = "traceai" if source == "otel_genai" else source
+        assert spans[0]["attributes"]["gen_ai.trace.source"] == expected
         assert spans[0]["attributes"]["query"] == self.INPUT
         assert spans[0]["attributes"]["response"] == self.OUTPUT
 
