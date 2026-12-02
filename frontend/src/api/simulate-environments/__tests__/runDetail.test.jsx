@@ -961,6 +961,8 @@ describe("useRunDetail", () => {
           pinned_agent_version: { id: "a4", label: "v4" },
           environment_version: { id: "e2", label: "v2" },
           suite_version: { id: "s3", label: "v3" },
+          split: "train",
+          locked_version: { id: "lv1", label: "2026.11.1", locked: true },
           agent_differs: true,
           resume: {
             resumable: true,
@@ -1009,6 +1011,12 @@ describe("useRunDetail", () => {
     expect(result.current.identity.suiteVersion).toEqual({
       id: "s3",
       label: "v3",
+    });
+    expect(result.current.identity.split).toBe("train");
+    expect(result.current.identity.lockedVersion).toEqual({
+      id: "lv1",
+      label: "2026.11.1",
+      locked: true,
     });
     expect(result.current.identity.agentDiffers).toBe(true);
     expect(result.current.identity.resume).toEqual({
@@ -2400,6 +2408,27 @@ describe("useTrialRoutes", () => {
     expect(result.current.data).toEqual(first);
     release({ status: 200, data: { ...first, tool_calls: true } });
     await waitFor(() => expect(result.current.data.tool_calls).toBe(true));
+  });
+
+  it("asks the server to put two trials side by side", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const routes = {
+      trials: [],
+      columns: [],
+      split: null,
+      same_route: true,
+      comparison: { trials: [3, 1], rows: [] },
+    };
+    axios.get.mockReset().mockResolvedValue({ status: 200, data: routes });
+    const { result } = renderHook(
+      () => useTrialRoutes("ex1", "s", true, [3, 1]),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(routes));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
+      undefined,
+    );
   });
 
   it("reads nothing without a run or a scenario", async () => {

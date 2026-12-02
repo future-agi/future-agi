@@ -2540,7 +2540,11 @@ class Workflows(unittest.TestCase):
         runs = "\n".join(
             step.get("run", "") for step in workflow["jobs"]["conventions"]["steps"]
         )
-        for module in ("test_image_standards.py", "test_image_size_budget.py"):
+        for module in (
+            "test_image_standards.py",
+            "test_image_size_budget.py",
+            "test_image_scan.py",
+        ):
             self.assertIn(f"-p '{module}'", runs)
         self.assertIn("PyYAML", runs)
         triggers = workflow[True]  # YAML 1.1 reads the `on` key as true
@@ -2555,6 +2559,9 @@ class Workflows(unittest.TestCase):
             "scripts/code-executor-base-pin.sh",
             "futureagi/requirements.txt",
             "deploy/images.toml",
+            "deploy/release-statements.lock",
+            "deploy/tests/fixtures/image-scan/release-statements.json",
+            "scripts/image_scan.py",
             "scripts/docs_site.py",
             ".github/workflows/release-images.yml",
         ):
@@ -2562,6 +2569,160 @@ class Workflows(unittest.TestCase):
                 self.assertTrue(any(fnmatch.fnmatch(path, glob) for glob in paths))
         collector = (WORKFLOWS / "fi-collector-ci.yml").read_text(encoding="utf-8")
         self.assertNotIn("test_image_", collector)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_images_report_every_built_image_without_enforcement(self):
+        import yaml
+
+        reusable_text = (WORKFLOWS / "build-image-multiarch.yml").read_text(
+            encoding="utf-8"
+        )
+        reusable = yaml.safe_load(reusable_text)
+        inputs = reusable[True]["workflow_call"]["inputs"]
+        self.assertEqual(
+            inputs["release-image-scan-enforce"],
+            {"required": False, "type": "boolean", "default": False},
+        )
+        steps = reusable["jobs"]["build"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        scan = names.index("Image scan (linux/${{ matrix.arch }})")
+        self.assertGreater(
+            scan, names.index("Verify the image on linux/${{ matrix.arch }}")
+        )
+        self.assertLess(scan, names.index("Export digest"))
+        scan_step = steps[scan]
+        self.assertIn(
+            "--statements-lock deploy/release-statements.lock", scan_step["run"]
+        )
+        self.assertNotIn("deploy/vex/", scan_step["run"])
+        self.assertEqual(
+            scan_step["env"]["MODE"],
+            "${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}",
+        )
+        # Report mode never fails the leg; enforce mode does.
+        report_only = "${{ !inputs.release-image-scan-enforce }}"
+        self.assertEqual(scan_step["continue-on-error"], report_only)
+        self.assertEqual(scan_step["env"]["IMAGE_NAME"], "${{ inputs.image }}")
+        for name in ("Check release statements pin", "Set up release statement tools"):
+            with self.subTest(step=name):
+                step = next(s for s in steps if s.get("name") == name)
+                self.assertEqual(step["continue-on-error"], report_only)
+        upload = next(s for s in steps if s.get("name") == "Upload image scan report")
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+        jobs = yaml_jobs(WORKFLOWS / "release-images.yml")
+        callers = [
+            name
+            for name, job in jobs.items()
+            if job.get("uses") == "./.github/workflows/build-image-multiarch.yml"
+        ]
+        self.assertEqual(
+            sorted(callers),
+            [
+                "backend",
+                "backend-slim",
+                "build",
+                "code-executor",
+                "serving-gpu",
+                "simulation-runner",
+                "standalone",
+            ],
+        )
+        for name in callers:
+            with self.subTest(job=name):
+                # Report mode for every image in this release.
+                self.assertIs(jobs[name]["with"]["release-image-scan-enforce"], False)
+        self.assertEqual(
+            jobs["image-scan-report"]["needs"],
+            [
+                "guard",
+                "approve",
+                "build",
+                "serving-gpu",
+                "code-executor-base",
+                "code-executor",
+                "backend",
+                "backend-slim",
+                "standalone",
+                "simulation-runner",
+            ],
+        )
+        report_ci = (WORKFLOWS / "images-ci.yml").read_text(encoding="utf-8")
+        self.assertIn("-p 'test_image_scan.py'", report_ci)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_code_executor_base_is_scanned_in_report_mode(self):
+        import yaml
+
+        base = yaml.safe_load(
+            (WORKFLOWS / "base-image-publish.yml").read_text(encoding="utf-8")
+        )
+        inputs = base[True]["workflow_call"]["inputs"]
+        self.assertEqual(
+            inputs["release-image-scan-enforce"],
+            {"required": False, "type": "boolean", "default": False},
+        )
+        # Opt-in: only the release's code-executor base job turns the scan on.
+        self.assertIs(inputs["release-image-scan"]["default"], False)
+        dispatch = base[True]["workflow_dispatch"]["inputs"]
+        self.assertNotIn("release-image-scan", dispatch)
+        steps = base["jobs"]["build"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        scan = names.index("Image scan (linux/${{ matrix.arch }})")
+        self.assertGreater(scan, names.index("Build and push by digest"))
+        self.assertLess(scan, names.index("Export digest"))
+        scan_step = steps[scan]
+        self.assertIn(
+            "--statements-lock deploy/release-statements.lock", scan_step["run"]
+        )
+        self.assertNotIn("deploy/vex/", scan_step["run"])
+        self.assertEqual(
+            scan_step["env"]["MODE"],
+            "${{ inputs.release-image-scan-enforce && 'enforce' || 'report' }}",
+        )
+        self.assertEqual(
+            scan_step["env"]["IMAGE"],
+            "docker.io/futureagi/${{ inputs.image }}@${{ steps.build.outputs.digest }}",
+        )
+        self.assertEqual(
+            scan_step["env"]["IMAGE_NAME"], "futureagi/${{ inputs.image }}"
+        )
+        report_only = "${{ !inputs.release-image-scan-enforce }}"
+        for name in (
+            "Check release statements pin",
+            "Set up release statement tools",
+            "Image scan (linux/${{ matrix.arch }})",
+        ):
+            with self.subTest(step=name):
+                step = next(s for s in steps if s.get("name") == name)
+                self.assertEqual(step["continue-on-error"], report_only)
+                self.assertTrue(step["if"].startswith("inputs.release-image-scan"))
+        upload = next(s for s in steps if s.get("name") == "Upload image scan report")
+        self.assertEqual(upload["if"], "always() && inputs.release-image-scan")
+        self.assertEqual(
+            upload["with"]["name"], "image-scan-${{ inputs.image }}-${{ matrix.arch }}"
+        )
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+        job = yaml_jobs(WORKFLOWS / "release-images.yml")["code-executor-base"]
+        self.assertEqual(job["uses"], "./.github/workflows/base-image-publish.yml")
+        self.assertIs(job["with"]["release-image-scan"], True)
+        self.assertIs(job["with"]["release-image-scan-enforce"], False)
+
+    @unittest.skipUnless(HAVE_YAML, "PyYAML unavailable")
+    def test_release_images_pass_only_declared_reusable_inputs(self):
+        # A `with:` key the called workflow does not declare fails only when a
+        # tag runs release-images.yml, which pull request CI never does.
+        import yaml
+
+        for name, job in yaml_jobs(WORKFLOWS / "release-images.yml").items():
+            uses = job.get("uses", "")
+            if not uses.startswith("./.github/workflows/"):
+                continue
+            callee = yaml.safe_load((ROOT / uses).read_text(encoding="utf-8"))
+            declared = set(callee[True]["workflow_call"].get("inputs") or {})
+            with self.subTest(job=name):
+                self.assertLessEqual(set(job.get("with") or {}), declared)
 
     def test_standalone_ci_builds_every_image_with_the_label_args(self):
         ci = (WORKFLOWS / "standalone-ci.yml").read_text(encoding="utf-8")

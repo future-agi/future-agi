@@ -7,10 +7,14 @@ from typing import Any, get_args
 from django.conf import settings
 from rest_framework import serializers
 
+from simulate.models.harness_versioning import TaskSplit
 from simulate.models.hosted_harness import (
     MAX_SCENARIOS_PER_JOB,
     MAX_SEED,
     HostedHarnessJob,
+)
+from simulate.serializers.harness_source_selection import (
+    HarnessDesignSourceSelectionSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
@@ -28,7 +32,9 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 
 # A folder inside the repository, relative to its root: no leading slash, no "." or
 # ".." segment, no empty segment, no trailing slash. Empty means the root.
-SUBFOLDER_PATTERN = r"^(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$"
+_RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
+SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
+BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
 
 RUNNER_RESERVED_ENVIRONMENT = {
     "DOCKER_HOST",
@@ -111,6 +117,15 @@ class RunVersionLabelSerializer(serializers.Serializer):
     label = serializers.CharField(read_only=True, allow_null=True)
 
 
+class RunLockedVersionLabelSerializer(serializers.Serializer):
+    """The locked version a run of a split ran under, such as "2026.11.1", and whether
+    it is locked still."""
+
+    id = serializers.UUIDField(read_only=True)
+    label = serializers.CharField(read_only=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
+    locked = serializers.BooleanField(read_only=True)
+
+
 class SecretReferenceSerializer(serializers.Serializer):
     manager = serializers.ChoiceField(choices=("platform-vault", "platform-config"))
     key = serializers.CharField(max_length=255)
@@ -129,11 +144,14 @@ class HarnessSourceSerializer(serializers.Serializer):
     commit_sha = serializers.RegexField(
         r"^[0-9a-fA-F]{40}$", required=False, allow_null=True
     )
+    # A scanned branch head is carried for reproducible checkout, but only an
+    # explicit pin opts the environment out of subsequent branch watching.
+    commit_sha_explicit = serializers.BooleanField(default=False)
     installation_id = serializers.CharField(
         max_length=255, required=False, allow_null=True
     )
     subfolder = serializers.RegexField(
-        SUBFOLDER_PATTERN,
+        BLANK_OR_SUBFOLDER_PATTERN,
         max_length=512,
         required=False,
         allow_null=True,
@@ -599,6 +617,8 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 
 
 class HarnessJobCreateSerializer(serializers.Serializer):
+    test_focus = serializers.CharField(required=False, max_length=4000)
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -665,6 +685,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
     def validate_metadata(self, value):
         reserved = {
             "agent_definition_owner",
+            "agent_source_explicit_commit",
             "agent_source_repository_id",
             "agent_source_seen",
             "attempt_cycle_start",
@@ -676,8 +697,22 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             # Written only by the release services; they name the archives a sandbox unpacks.
             "adaptation",
             "adaptation_result",
+            "design",
+            "design_result",
             "release_composition",
             "run_manifest",
+            "source_review_basis",
+            "accepted_source_review",
+            "source_review_receipt",
+            "assigned_source_cases",
+            "design_source_selection",
+            "design_source_pin",
+            "build_source_selection",
+            "build_source_pin",
+            "test_focus",
+            "source_review_documents",
+            "source_review",
+            "source_review_id",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -919,6 +954,26 @@ def missing_provider_credentials(agent, detected_connectors=()):
     ]
 
 
+class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
+    """A design job's payload (contract §7.9): no agent and no source, because the harness designs
+    the environment rather than testing an agent. `metadata.design` is written by the design
+    service only. It runs one world at a time."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["agent"], fields["source_selection"]
+        return fields
+
+    def validate(self, attrs):
+        for name in ("runtime", "security", "retry"):
+            if not attrs.get(name):
+                attrs[name] = self.fields[name].run_validation({})
+        attrs["source"] = {"kind": "provider", "visibility": "public"}
+        attrs["runtime"]["parallelism"] = 1
+        self._apply_sandbox_runtime_limits(attrs["runtime"])
+        return attrs
+
+
 class HarnessJobActionSerializer(serializers.Serializer):
     reason = serializers.ChoiceField(
         choices=("user_canceled", "ttl_exceeded"), default="user_canceled"
@@ -962,8 +1017,17 @@ class HarnessRunCreateSerializer(serializers.Serializer):
         required=False,
         help_text=(
             "The scenarios to run, at most 1000. Leave it out to run every scenario"
-            " of the chosen suite version, resolved by the server; an empty list is"
-            " refused."
+            " of the chosen suite version, or of the split when one is given,"
+            " resolved by the server; an empty list is refused."
+        ),
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Run this split of the locked version of the run's versions; absent or null runs"
+            " scenario_ids, or every scenario when they are left out."
         ),
     )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
@@ -989,6 +1053,15 @@ class HarnessRunPinnedVersionsSerializer(serializers.Serializer):
     agent = RunVersionLabelSerializer(allow_null=True)
     environment = RunVersionLabelSerializer(allow_null=True)
     suite = RunVersionLabelSerializer(allow_null=True)
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        allow_null=True,
+        help_text="The split the run runs; null for the scenarios selected.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        allow_null=True,
+        help_text="The locked version the run of a split runs under; null without a split.",
+    )
 
 
 class HarnessRunWarningSerializer(serializers.Serializer):
@@ -1248,11 +1321,20 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
 # ── Read DTO response serializers ───────────────────────────────────────
 
 
+class HarnessJobSourceReviewSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    state = serializers.CharField()
+    revision = serializers.IntegerField()
+    draft_digest = serializers.CharField(allow_blank=True)
+    schema_digest = serializers.CharField(allow_null=True)
+
+
 class HarnessJobInfoSerializer(serializers.Serializer):
     job_id = serializers.UUIDField()
     run_id = serializers.UUIDField()
     source = serializers.DictField()
     metadata = serializers.DictField(child=JsonValueField(allow_null=True))
+    source_review = HarnessJobSourceReviewSerializer(required=False)
     runtime = serializers.DictField(required=False)
     run_test_id = serializers.UUIDField(allow_null=True)
     test_execution_id = serializers.UUIDField(allow_null=True)

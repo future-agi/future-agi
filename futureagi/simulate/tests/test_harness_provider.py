@@ -679,6 +679,7 @@ def test_e2b_serializer_rejects_impossible_configured_lifetime(settings):
 
 
 def test_daytona_preflight_rejects_known_egress_overflow(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
     ]
@@ -998,6 +999,7 @@ def test_daytona_create_rejects_known_egress_overflow_before_persisting(
     user, workspace, settings
 ):
     settings.HARNESS_PROVIDER = "daytona"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
@@ -1201,7 +1203,11 @@ def test_sandbox_source_upload_is_forwarded(user):
 
 
 @pytest.mark.django_db
-@override_settings(HARNESS_PROVIDER="daytona")
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
 def test_daytona_create_starts_gateway_workflow(user, workspace):
     client = APIClient()
     client.force_authenticate(user=user)
@@ -1477,6 +1483,16 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
         "instruction": "Add 10 more scenarios covering payment failures",
         "client_request_id": "browser-1",
     }
+
+    # The job belongs to this caller: it was created through the same API.
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    ):
+        created = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+    assert created.status_code == 202
 
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.adjust",
@@ -2017,3 +2033,68 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
         )
     assert created is True
     assert run.test_execution.trials == 2
+
+
+@pytest.mark.django_db
+def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key="e2b-lifetime-environment",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "E2B lifetime suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+                {"scenario_key": "scenario-c", "name": "C", "persona": {"name": "C"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    with override_settings(
+        HOSTED_SANDBOX_PROVIDER="e2b",
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+        ALK_E2B_TEMPLATE_CPU_UNITS=4,
+        ALK_E2B_TEMPLATE_MEMORY_MB=8192,
+        ALK_E2B_TEMPLATE_DISK_GB=10,
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b", "scenario-c"],
+                trials=7,
+                idempotency_key="overlong-e2b-run",
+            )
+
+        assert not environment.simulation_runs.exists()
+        assert not environment.run_test.executions.exists()
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            idempotency_key="exact-lifetime-run",
+        )
+
+    assert created
+    assert run.payload["runtime"]["max_duration_seconds"] == 7200
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "20 executions" in refused.value.message

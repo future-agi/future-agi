@@ -1,8 +1,21 @@
 from rest_framework import serializers
 
 from agentcc.models import AgentccAPIKey
+from agentcc.services.key_metadata import (
+    RESERVED_KEY_METADATA_MESSAGE,
+    reserved_key_metadata_names,
+)
 from agentcc.validators import validate_safe_agentcc_name
 from tfc.utils.api_serializers import StrictInputSerializer
+
+
+def _validate_key_metadata(value):
+    # The gateway reads these names as the key's identity and permissions
+    # (organization, key type, access groups, RBAC team and role, guardrail
+    # override), so only the platform sets them.
+    if reserved_key_metadata_names(value):
+        raise serializers.ValidationError(RESERVED_KEY_METADATA_MESSAGE)
+    return value
 
 
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
@@ -56,6 +69,9 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
 
+    def validate_metadata(self, value):
+        return _validate_key_metadata(value)
+
 
 class AgentccAPIKeyCreateSerializer(serializers.Serializer):
     project_id = serializers.UUIDField(required=False, allow_null=True)
@@ -76,3 +92,6 @@ class AgentccAPIKeyCreateSerializer(serializers.Serializer):
             return validate_safe_agentcc_name(value)
         except ValueError as exc:
             raise serializers.ValidationError(str(exc))
+
+    def validate_metadata(self, value):
+        return _validate_key_metadata(value)

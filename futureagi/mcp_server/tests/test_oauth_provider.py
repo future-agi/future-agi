@@ -49,6 +49,17 @@ def _clear_cache():
     cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _principals_active(monkeypatch):
+    # These tests pin the provider's storage behaviour with synthetic ids and
+    # no database. The check that a token's user and membership are still
+    # active is covered against real rows in test_oauth_active_principal.py.
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+    )
+    monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
+
+
 @pytest.fixture
 def provider():
     return FutureAGIOAuthProvider(frontend_url="https://app.example.com")

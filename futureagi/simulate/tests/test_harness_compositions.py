@@ -20,6 +20,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessAttempt,
     HostedHarnessJob,
+    HostedHarnessReceipt,
     HostedHarnessScenario,
 )
 from simulate.models import (
@@ -41,7 +42,9 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _extract_adaptation,
 )
+from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
+from simulate.services.run_results_v3 import call_outcome
 from simulate.tests.test_hosted_harness_conversation import _payload
 from simulate.tests.test_hosted_harness_gateway import _Daytona
 
@@ -217,6 +220,19 @@ def _compose(organization, workspace, suite, version, connection, binding):
 
 @pytest.mark.django_db
 class TestCompose:
+    def test_hosted_agent_replay_keeps_original_suite(
+        self, organization, workspace, archives
+    ):
+        environment = _environment(organization)
+        original = _suite(archives, environment, ["returns"])
+        other = _suite(archives, environment, ["shipping"], letter="b")
+        job = _hosted(organization, workspace, original)
+        assert _hosted(organization, workspace, original).id == job.id
+        with pytest.raises(HostedHarnessError) as conflict:
+            _hosted(organization, workspace, other)
+        assert conflict.value.code == "idempotency_conflict"
+        assert conflict.value.status_code == 409
+
     def test_an_agent_that_names_no_workspace_is_composed_where_it_may_be_fitted(
         self, organization, workspace, archives
     ):
@@ -463,6 +479,67 @@ class TestRuns:
         assert "binding_proof" not in report["manifest"]
         assert report["coverage"]["unscorable"] == []
         assert report["coverage"]["suite_scenarios"] == 2
+
+    @pytest.mark.parametrize(
+        ("body", "expected", "rate"),
+        [
+            (
+                {
+                    "status": "passed",
+                    "sub_goals": [{"verdict": "not_applicable", "held": True}],
+                    "evaluations": [],
+                },
+                "no_score",
+                None,
+            ),
+            (
+                {
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "target_agent_stalled"},
+                },
+                "failed",
+                0.0,
+            ),
+        ],
+        ids=["not-applicable", "agent-stall"],
+    )
+    def test_report_matches_graded_call(
+        self, auth_client, composition, body, expected, rate
+    ):
+        run = _run(composition, "kept")
+        execution = run.scenario_executions.get()
+        attempt = register_attempt(run.id, endpoint_base_url="http://localhost").attempt
+        receipt = HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            scenario=execution.source_scenario,
+            execution=execution,
+            attempt=attempt,
+            attempt_number=attempt.attempt_number,
+            status=body["status"],
+            body=body,
+        )
+        call = execution.call_execution
+        call.status = call.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": receipt_outcome_status(body),
+            "hosted_harness_receipt": body,
+        }
+        call.save(update_fields=["status", "call_metadata"])
+        assert call_outcome(call, {}) == expected
+
+        response = auth_client.get(
+            f"{ENVIRONMENTS}{composition.id}/runs/{run.test_execution_id}/report/"
+        )
+        assert response.status_code == 200, response.content
+        report = response.json()
+        (scenario,) = report["scenarios"]
+        (summary,) = report["use_cases"]
+        assert scenario["trials"] == [expected]
+        assert scenario["pass_1"] == summary["pass_1"] == summary["pass_k"] == rate
+        assert not scenario["passed_all"]
+        assert report["environment_faults"] == 0
+        receipt.refresh_from_db()
+        assert receipt.status == body["status"] and receipt.body == body
 
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(

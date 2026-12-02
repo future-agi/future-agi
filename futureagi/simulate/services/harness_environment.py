@@ -137,20 +137,35 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    from simulate.services.harness_designs import annotate_design_phase
+
+    # Count each relation separately. Joining both multiplies scenarios by runs
+    # before pagination and forces the paginator to count grouped job rows.
+    scenarios = (
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("job_id")
+        .annotate(n=Count("id"))
+        .values("n")
+    )
+    runs = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), environment_id=OuterRef("pk"), deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
-        queryset.annotate(
-            # An annotation walks the relation directly, so the soft-delete
-            # filter the model's manager would apply has to be restated here.
-            registered_scenarios=Count(
-                "scenario_registrations",
-                filter=Q(scenario_registrations__deleted=False),
-                distinct=True,
-            ),
-            simulation_run_count=Count(
-                "simulation_runs",
-                filter=Q(simulation_runs__deleted=False)
-                & user_runs("simulation_runs__"),
-                distinct=True,
+        annotate_design_phase(queryset)
+        .annotate(
+            registered_scenarios=Coalesce(Subquery(scenarios), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0),
+            approval_requested=Exists(
+                _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
             last_execution_id=Subquery(
                 user_executions()
@@ -188,6 +203,11 @@ def filter_for_list(
 ) -> QuerySet[HostedHarnessJob]:
     term = (search or "").strip()
     if term:
+        matches = Q(list_name__icontains=term) | Q(list_repository__icontains=term)
+        try:
+            matches |= Q(pk=uuid.UUID(term))
+        except ValueError:
+            pass  # A name or repository, not an exact environment ID.
         queryset = queryset.annotate(
             list_name=Coalesce(
                 _blank_as_null("name"),
@@ -197,7 +217,7 @@ def filter_for_list(
                 output_field=TextField(),
             ),
             list_repository=KT("payload__source__repository"),
-        ).filter(Q(list_name__icontains=term) | Q(list_repository__icontains=term))
+        ).filter(matches)
     if status:
         queryset = queryset.filter(_status_q(status))
     if agent_type:
@@ -229,16 +249,18 @@ def _blank_as_null(expression: Any) -> NullIf:
 
 
 def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
-    statuses = (
-        STATUS_AWAITING_APPROVAL,
-        STATUS_BUILDING,
-        STATUS_RUNNING,
-        STATUS_COMPLETED,
-        STATUS_FAILED,
+    pending = ~Q(
+        state__in=_TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
     )
-    return queryset.order_by().aggregate(
-        **{status: Count("id", filter=_status_q(status)) for status in statuses}
+    counts = queryset.order_by().aggregate(
+        pending=Count("id", filter=pending),
+        awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
+        running=Count("id", filter=_status_q(STATUS_RUNNING)),
+        completed=Count("id", filter=_status_q(STATUS_COMPLETED)),
+        failed=Count("id", filter=_status_q(STATUS_FAILED)),
     )
+    counts[STATUS_BUILDING] = counts.pop("pending") - counts[STATUS_AWAITING_APPROVAL]
+    return counts
 
 
 def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
@@ -249,29 +271,23 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
     )
 
 
-def _awaiting_ids() -> QuerySet[HostedHarnessJob, Any]:
-    """Adaptations in review that are awaiting approval: the approval question is open and
-    nobody has answered it, whatever an earlier attempt's was answered. Until it is asked the
-    mapping is still being checked (building), as the design says, and Approve has nothing to
-    answer."""
-    return HostedHarnessJob.no_workspace_objects.filter(
-        payload__metadata__adaptation__mode="review",
-        id__in=_asked_to_approve().values("job_id"),
-    ).values("id")
-
-
 def _status_q(status: str) -> Q:
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
-    # By id: a negated JSON lookup is NULL, not true, on a job that has no adaptation.
+    parked = HostedHarnessJob.State.PARKED
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
+    awaiting = Q(
+        Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
+        payload__metadata__adaptation__mode="review",
+    )
     if status == STATUS_AWAITING_APPROVAL:
-        return ~Q(state__in=known) & Q(id__in=_awaiting_ids())
+        return Q(state=parked) | (~Q(state__in=known) & awaiting)
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
         return Q(state__in=_TERMINAL_FAILED)
     if status == STATUS_RUNNING:
         return Q(state__in=_RUN_STATES)
-    return ~Q(state__in=known) & ~Q(id__in=_awaiting_ids())
+    # CASE maps a missing JSON key to false before negation.
+    return ~Q(state__in=known) & ~Q(Case(When(awaiting, then=True), default=False))
 
 
 def _voice_q() -> Q:
@@ -320,6 +336,22 @@ def with_version_contract(
     )
 
 
+def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
+    """The contract ``with_version_contract`` read for ``job``, else the one it records."""
+    listed = getattr(job, "version_contract", None)
+    return listed if isinstance(listed, dict) and listed else contract_data(job)
+
+
+def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
+    """What a menu of environments shows of ``job``: the list row's id, name and agent
+    type, from jobs ``with_version_contract`` annotated."""
+    return {
+        "id": str(job.id),
+        "name": environment_name(job),
+        "agent_type": agent_type(job, _listed_contract(job)),
+    }
+
+
 def environment_row(
     job: HostedHarnessJob, contract: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -328,8 +360,7 @@ def environment_row(
     from simulate.services.harness_agent_versions import environment_policy
 
     if contract is None:
-        listed = getattr(job, "version_contract", None)
-        contract = listed if isinstance(listed, dict) and listed else contract_data(job)
+        contract = _listed_contract(job)
     runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
@@ -544,7 +575,8 @@ def status_for(job: HostedHarnessJob) -> str:
 
     Everything before the calls start is "building", because from the outside
     acquiring a source and seeding a world are the same activity: the
-    environment is not ready yet.
+    environment is not ready yet. An unfinished design says instead whether it is
+    still being drafted or waiting on the person (`design_phase`).
     """
     if job.state == HostedHarnessJob.State.COMPLETED:
         return STATUS_COMPLETED
@@ -552,13 +584,22 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
-    adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
-    if (
-        adaptation.get("mode") == "review"
-        # Only once the approval is asked: before it, the mapping is still being checked.
-        and _asked_to_approve().filter(job=job).exists()
-    ):
+    if job.state == HostedHarnessJob.State.PARKED:
+        # A copy paused on a question: it waits for the person, as an approval does. A copy
+        # carries `metadata.design`, so this comes before the design's own phase.
         return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_designs import design_phase
+
+    phase = design_phase(job)
+    if phase:
+        return phase
+    adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
+    if adaptation.get("mode") == "review":
+        asked = getattr(job, "approval_requested", None)
+        if asked is None:
+            asked = _asked_to_approve().filter(job=job).exists()
+        if asked:
+            return STATUS_AWAITING_APPROVAL
     return STATUS_BUILDING
 
 
@@ -596,6 +637,11 @@ def scenario_count(job: HostedHarnessJob) -> int:
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
+    # A design has no source; its row opens the design's own page.
+    from simulate.services.harness_designs import is_design
+
+    if is_design((job.payload or {}).get("metadata") or {}):
+        return "design"
     source = (job.payload or {}).get("source") or {}
     return str(source.get("kind") or "") or "unknown"
 

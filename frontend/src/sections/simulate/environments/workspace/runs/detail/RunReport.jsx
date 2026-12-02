@@ -211,12 +211,9 @@ export default function RunReport({ env, executionId, live = false }) {
   const comparability = compared.data?.comparability;
   const comparePassK = comparability?.comparable === true;
   const comparePass1 = comparePassK || onlyTrialCountDiffers(comparability);
-  // Only a baseline from this environment has a report under this environment's route.
-  const sameEnvironmentBaseline = baselineOptions.some(
-    (option) => option.id === baselineId,
-  );
+  // The report route checks environment membership; suggestions are only one page.
   const baselineReport = useHarnessRunReport(
-    comparePass1 && sameEnvironmentBaseline ? env.id : null,
+    comparePass1 ? env.id : null,
     baselineId,
   );
 
