@@ -1,0 +1,125 @@
+TH-10979 users remap bench, PR #5363 base vs head - pre-declared rule (copied to results/RULE.txt before the first walk)
+
+Purpose: measure the PR's change (C1's unseeded branch builds its survivor map from the remap groups the request
+touches instead of the whole remap table) against its base, on the same databases and the same requests.
+  base = dev 4334051f944a4944ee4d2423c1e60eae39c95fbe; head = PR #5363 5a38e61e9dce6abf89b356abc3bc96366317df79, two
+  commits on base (the second only adds max_query_size headroom) (results/states.txt). Two checkouts of one repo (/srv/c/wt-base, /srv/c/wt-head) share one .venv;
+  bootstrap proves BASE..HEAD stays inside futureagi/tracer/ (no schema file) and that pyproject.toml, uv.lock and
+  docker-compose.test.yml are the same blobs at both. Each walk imports the app from its own worktree.
+
+Clusters (separate ClickHouse databases on the one test sidecar, built with apply_schema from the same files):
+  u_empty   both fixtures; remap tables hold only the fixtures' own remap rows; OPTIMIZE FINAL (one part each).
+  u_us      the same fixture rows PLUS noise remap rows for other org/project ids: 282,582 end_user_id_remap rows and
+            685,601 trace_session_id_remap rows (the US prod counts); OPTIMIZE FINAL (exactly one active part each).
+  u_us_mp   the same rows as u_us (fixtures + the same noise), inserted in 20 batches (row i to batch i mod 20), with
+            SYSTEM STOP MERGES on both remap tables and NO OPTIMIZE: at least 20 active parts per remap table, gated
+            by the seed, by results/parts_gate.txt and by every walk (before and after, and unchanged during it).
+  All three: merges on spans stopped before any insert, spans never optimized, an identical spans part layout per day
+  (gated). The multi-part layout is a stand-in for prod's unknown layout: P2 is evidence for that stand-in only.
+  Co-location caveat: both fixtures live in each cluster db, so each day partition holds F-small's 1 part plus
+  F-large's 8 batch parts in every cluster.
+Fixtures (same ids, same insert batches in every cluster; the RNG seed of the earlier users floor bench):
+  S (F-small) 1 project, 10 users, 100 spans, 20 sessions.   L (F-large) 1 project, 2,000 users, 200,000 spans,
+  10,000 sessions, 8 insert batches.
+Request B1 (POST /tracer/users/, the Users grid's default first page inside a project): project_id, sort_params "[]",
+  page_size 25, filters = one created_at datetime between [start, end] leaf (start = seed anchor - 7 d floored to the
+  UTC hour, end = next UTC midnight; fixed in fixtures.json, sent byte-identical), requested_columns
+  ["user_id","activated_at","last_active","num_traces","num_sessions","total_tokens","total_cost","actions"],
+  attribute_keys "[]", cursor_mode true, current_page_index 0. No search.
+Instant-eval walk (mode ie, u_us S only): tracer.services.instant_eval_users._UsersView(project, B1's filters, no
+  search).statement() - the unpaginated candidate statement build_candidate_page_query() - wrapped as count_users wraps
+  it ("SELECT count() AS total FROM (...)") and sent through instant_eval_users._read(sql, params, None); no HTTP
+  request. The same code path at both refs (same entry point names, checked by the dry run at both refs).
+
+Definitions:
+  walk          one arm, one mode, one cluster, one fixture, one rep, fresh pytest process: target proof, one
+                unrecorded warm-up on an empty far-past window, the cache drop (SYSTEM DROP MARK / UNCOMPRESSED / QUERY /
+                INDEX MARK / INDEX UNCOMPRESSED CACHE + OS page cache), then one COLD and immediately one WARM request.
+  order         N=6 reps (N even). Rep i runs, for each fixture (S then L), the clusters u_empty, u_us, u_us_mp on odd i
+                and u_us_mp, u_us, u_empty on even i; within one (fixture, cluster) both refs run back to back, base then
+                head on odd i, head then base on even i; then the two ie walks in the same ref order. 14 walks per rep,
+                84 walks.
+  statements    rows in system.query_log (type != 'QueryStart') whose current_database is the cluster db and whose
+                query_start_time_microseconds falls inside the request. App statements are those with interface = 1
+                (native TCP, the app's pooled client); other rows are recorded, never counted.
+  class         from the SQL text: EXPLAIN prefix -> explain; starts with "SELECT toString(any_id) AS any_id" -> C2;
+                contains "touched_session_groups" -> C3; contains "FROM candidate_users" -> C1; else other.
+  statement ms  (event_time_microseconds - query_start_time_microseconds) / 1000; query_duration_ms recorded beside it.
+  sum C123      per request: C1 + C2 + C3 statement ms.
+  p50           median over the N=6 reps of one (mode, fixture, phase, cluster, arm).
+  H4 share      per arm, fixture, phase and cluster c: p50(sum C123 on c) - p50(sum C123 on u_empty), in ms, same arm.
+  response hash sha256 of the canonical JSON (sorted keys, floats rounded to 9 decimals) of {rows = result.table,
+                metrics = every other result key except the cursor token and its fingerprint, has_more, cursor =
+                next_cursor + fingerprint}. For ie: the count rows. Cold and warm of one walk must hash alike (else
+                INVALID). If only the cursor token differs between cold and warm (token not reproducible), every
+                comparison uses the hash with the token replaced by its presence, and the summary says so.
+  MB            10^6 bytes (P4).
+
+STOP before the seed (the step fails, the run ends FAILED via finish: nothing is seeded, no walk runs):
+  * bootstrap contract: wrong shas, BASE..HEAD != 2 commits, SCRATCH^ != HEAD, any file outside users10979b/ in the
+    scratch commit, BASE..HEAD outside futureagi/tracer/ or missing id_remap_sql.py / query_builders/user_list.py,
+    marker seeded_survivor_map_subquery missing in head or present in base, dependency blobs differing, the lane
+    pin still the placeholder or any lane file differing from it, ClickHouse != 25.3.14.14;
+  * cache-drop preflight error (step cache_preflight);
+  * SQL dry-run error (step sql_dryrun, after build_dbs, before seed): any ClickHouse error, or a non-empty result
+    where the empty databases must return none, in the seed dry run (seed reads, SYSTEM STOP MERGES on the u_us_mp
+    remap tables, OPTIMIZE on u_empty/u_us, no inserts) or in the driver's dry walks (one per cluster x arm for b1,
+    one per arm for ie): target proof, use_query_condition_cache (STOP unless absent or '0', or set non-zero by a
+    captured call), the server version and settings records, the processors_profile_log probe, the parts snapshot,
+    the app's real C1/C2/C3 texts, attribution (each class once), EXPLAIN PLAN C1 and C3, the C1 replay, EXPLAIN
+    indexes = 1, the spans probe, the cache drops, and one real request pair on the empty schema (rows 0, hashes
+    equal; the head C1 carries the CTE eu_remap_seed, the base C1 does not); a failed target proof; a missing or
+    invalid results/dry-*.json; summarize.py --selftest not printing SELFTEST_OK. Dry files are never walks.
+  * time guard: dry walks and the seed start only while run seconds <= SEED_START_LIMIT_S (printed in STATUS).
+STOP in the seed (FAILED): any ClickHouse error; a table not empty before seeding; per-project span / trace / user /
+  session counts, end_users / trace_sessions / remap FINAL row counts not as generated; a remap table not at exactly
+  one active part in u_empty/u_us, or below 20 in u_us_mp; a spans part layout per day that differs between the three
+  clusters; no quiet period within 600 s (6 consecutive samples 5 s apart, no running merge, unchanged active-part
+  snapshot of every table in all dbs); a changed snapshot after the proof reads; results/parts_gate.txt failing.
+
+INVALID (summarize exits 1, FAILED marker):
+  * any walk missing (including killed by the 600 s walk timeout, or not started because it could not finish at that
+    timeout by 12,000 s of run time), duplicated or extra - the expected set is 6 reps x 2 arms x 3 clusters x 2
+    fixtures b1 walks plus 6 x 2 ie walks (84) - or an odd N, so fewer than 6 valid reps for any (mode, arm,
+    cluster, fixture);
+  * a walk not valid, i.e. any of: a non-200 response (the warm-up included); b1 rows != expected (S 10, L 25); a b1
+    request without exactly one C1, one C2 and one C3 app statement, an ie request without exactly one app statement
+    (or with C2/C3), an app statement that raised, or fewer attributed app statements than captured app calls; target
+    proof failure (host 127.0.0.1/localhost, tcp 19000, http 18123, database = the cluster db, getMacro('replica') =
+    'test-01' through the app's client and the harness HTTP); any cache-drop error before the cold request; organization
+    id != the driver's fixed id; app modules not imported from the walk's worktree; recorded git sha not 40 lowercase hex;
+    EXPLAIN / replay / spans probe failing or finding no captured C1/C3; the server's use_query_condition_cache not
+    absent/'0' or set by a captured call; the head arm without seeded_survivor_map_subquery in id_remap_sql or the base
+    arm with it; a b1 C1 text with eu_remap_seed on base or without it on head (WRONG REF in code); remap part counts
+    before/after the walk outside the cluster's layout (u_us_mp < 20, others != 1) or changed during it;
+  * a walk's git sha != the states.txt line of its arm (wrong ref);
+  * a u_us_mp walk with < 20 remap parts (before or after);
+  * cold and warm response hashes of one walk differ;
+  * the b1 app statement count is not the same for every request of a fixture across clusters and arms;
+  * BENCH_RUN unset or empty when summarizing.
+
+FAIL-EQUALITY (summarize exits 1, FAILED marker; blocks whatever the timing; printed even when also INVALID):
+  * any head response hash differs from the base one for the same mode, cluster, fixture, phase and rep; or
+  * row_ids_match_expected is false in any b1 request (the page ids != fixtures.json expected_first_page_ids).
+  The fixtures have no consolidation, chains or new-id spans, so equality here is a sanity check; correctness rests on
+  the CI engine tests.
+
+PASS needs ALL of (otherwise FAIL; summarize exits 0, a verdict is a result):
+  P1  S cold u_us      head H4 share <= 150 ms.
+  P2  S cold u_us_mp   head H4 share <= 25% of base's H4 share on u_us_mp (base H4 must be > 0).
+  P3  S cold u_us      head request wall p50 <= 1100 ms.
+  P4  head C1 memory p50, S cold, on u_us and on u_us_mp <= 50 MB (C1 statement memory_usage).
+  P5  HARD GATE, for S and L, cold and warm (4 clauses): head u_empty request wall p50 <= 1.05 x base u_empty wall p50.
+  P6  L cold u_us      head H4 share <= 25% of base's (base H4 must be > 0).
+
+Report only (never gated; from a valid run): p50 request wall; per statement class C1/C2/C3 p50 ms, read_rows,
+  SelectedParts, SelectedMarks, CPU (OSCPUVirtualTime), memory, per fixture/phase/cluster/arm; H4 shares for both arms;
+  EXPLAIN PLAN C1 server ms (3 runs in every b1 walk, pooled, p50 per cluster x fixture x arm and over all cells);
+  FLAG when head > base + 100 ms (per cell and overall); C1 spans read_rows per arm: the spans probe (the captured C1
+  replayed once with log_processors_profiles = 1, then the ReadFromMergeTree steps of system.processors_profile_log
+  by step description; the figure is processor output rows of the steps naming spans, i.e. after PREWHERE, labelled
+  as such, beside the replay's own read_rows; recorded unavailable if the log table or its columns are missing; answers
+  whether the seed set is built once or once per inlined copy: spans rows about 1x the window versus 3-6x); EXPLAIN
+  indexes = 1 and the plain C1 replay in r1; the server's optimize_move_to_prewhere_if_final / use_skip_indexes_if_final
+  / log_processors_profiles / max_threads and version; instant-eval wall, C1 / statement ms, read_rows and spans probe
+  per arm.
