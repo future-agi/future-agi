@@ -869,3 +869,109 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(real.command_refusal(checkout, SimpleNamespace(returncode=2)), 'unclassified')
             self.assertEqual(real.command_refusal(SimpleNamespace(evidence=evidence, sequence=8),
                                                   SimpleNamespace(returncode=2)), 'unavailable')
+
+
+class FailedCommandDiagnosticsTests(unittest.TestCase):
+    """A failed harness command leaves a redacted, bounded reason in the artifact."""
+
+    def setUp(self):
+        evidence = tempfile.TemporaryDirectory(dir=real.HOME)
+        tools = tempfile.TemporaryDirectory()
+        self.addCleanup(evidence.cleanup)
+        self.addCleanup(tools.cleanup)
+        self.evidence, self.tools = Path(evidence.name), Path(tools.name)
+        self.h = self.harness()
+        self.h._secret_values.add('generated-secret-value')
+
+    def harness(self):
+        return real.ProductHarness(self.evidence, Path.cwd(), 'fagi-upd-e2e-real-unit')
+
+    def fake(self, name, stderr, code, stdout=b''):
+        # A stand-in executable that writes fixed bytes and exits with `code`.
+        (self.tools / (name + '.err')).write_bytes(stderr)
+        (self.tools / (name + '.out')).write_bytes(stdout)
+        path = self.tools / name
+        script = "#!/bin/sh\ncat '{0}.out'\ncat '{0}.err' >&2\nexit {1}\n"
+        path.write_text(script.format(path, code))
+        path.chmod(0o700)
+        return path
+
+    def diagnostics(self):
+        path = self.evidence / 'command-diagnostics.json'
+        return path.read_text(), json.loads(path.read_bytes())
+
+    def test_failed_command_is_listed_with_redacted_error_tail(self):
+        stderr = (b'x' * 6000 + b'\nAPI_KEY=sk-live-0123456789abcdef\n'
+                  b'auth generated-secret-value\nError: No such object: deadbeef\n')
+        docker = self.fake('docker', stderr, 3)
+        args = [str(docker), '--context', real.CONTEXT, 'inspect', 'private-argv']
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command(args)
+        text, data = self.diagnostics()
+        self.assertFalse(data['qualification_evidence'])
+        row = data['commands'][0]
+        observed = tuple(row[key] for key in
+                         ('name', 'executable', 'operation', 'outcome', 'exit_code'))
+        self.assertEqual(observed, ('command-0001', 'docker', 'inspect', 'failed', 3))
+        self.assertIsInstance(row['seconds'], float)
+        self.assertIn('Error: No such object: deadbeef', row['stderr_tail'])
+        self.assertIn('[REDACTED]', row['stderr_tail'])
+        message = str(raised.exception)
+        self.assertIn('command-0001 failed (docker inspect, exit 3)', message)
+        self.assertIn('Error: No such object: deadbeef', message)
+        for private in ('sk-live-0123456789abcdef', 'generated-secret-value',
+                        'private-argv'):
+            self.assertNotIn(private, text)
+            self.assertNotIn(private, message)
+        # A tolerated failure is still listed; it does not raise.
+        self.assertEqual(self.h.command(args, check=False).returncode, 3)
+        self.assertEqual([row['name'] for row in self.diagnostics()[1]['commands']],
+                         ['command-0001', 'command-0002'])
+
+    def test_passing_command_records_are_unchanged(self):
+        ok = self.fake('ok', b'', 0, stdout=b'ready\n')
+        result = self.h.command([str(ok), 'inspect'])
+        self.assertEqual((result.returncode, result.stdout), (0, b'ready\n'))
+        self.assertFalse((self.evidence / 'command-diagnostics.json').exists())
+        record = json.loads((self.evidence / 'command-0001.json').read_bytes())
+        self.assertEqual(set(record), {'args', 'seconds', 'returncode'})
+        self.assertEqual(record['returncode'], 0)
+
+    def test_stderr_tail_is_bounded_to_4_kib(self):
+        path = self.evidence / 'large.stderr'
+        path.write_bytes('é'.encode() * 50000 + b'\nfinal error line\n')
+        tail = real.failed_command_tail(path)
+        self.assertLessEqual(len(tail.encode('utf-8')), 4096)
+        self.assertTrue(tail.endswith('final error line\n'))
+        self.assertIsNone(real.failed_command_tail(self.evidence / 'missing.stderr'))
+
+    def test_timeout_is_listed_as_timed_out_without_exit_code(self):
+        def hang(argv, **kwargs):
+            kwargs['stderr'].write(b'token=abcdef123456 waiting for daemon\n')
+            raise real.subprocess.TimeoutExpired(argv, 5)
+        with patch.object(real.subprocess, 'run', side_effect=hang), \
+                self.assertRaises(real.subprocess.TimeoutExpired):
+            self.h.docker('pull', 'private-ref')
+        text, data = self.diagnostics()
+        row = data['commands'][0]
+        self.assertEqual((row['outcome'], row['operation']), ('timed_out', 'pull'))
+        self.assertNotIn('exit_code', row)
+        self.assertIn('waiting for daemon', row['stderr_tail'])
+        self.assertNotIn('abcdef123456', text)
+        self.assertNotIn('private-ref', text)
+
+    def test_operation_names_only_fixed_words(self):
+        cases = (
+            (['docker', '--context', 'c', 'image', 'inspect', 'x'], 'image inspect'),
+            (['docker', 'compose', '--env-file', '/p/.env', 'up', '-d'], 'compose up'),
+            (['docker', 'exec', 'id', 'clickhouse-client', '--password', 'pw'], 'exec'),
+            (['/x/bin/update', 'setup', '--yes'], 'setup'),
+            (['python3', '-c', 'private code'], None))
+        for args, operation in cases:
+            with self.subTest(args=args):
+                self.assertEqual(real.command_operation(args), operation)
+
+    def test_sequence_ignores_the_diagnostics_file(self):
+        (self.evidence / 'command-0007.json').write_text('{}')
+        (self.evidence / 'command-diagnostics.json').write_text('{}')
+        self.assertEqual(self.harness().sequence, 7)

@@ -392,6 +392,46 @@ def redacted_tail(value, secret_values=(), *, limit=8192):
     return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
 
 
+# Fixed subcommand words the harness runs. Failed-command diagnostics name only
+# these (for example `docker inspect`), never the argv, which can carry secrets.
+COMMAND_OPERATIONS = frozenset((
+    'build', 'buildx', 'compose', 'config', 'cp', 'create', 'down', 'exec', 'image',
+    'info', 'inspect', 'kill', 'load', 'logs', 'ls', 'network', 'ps', 'pull', 'push',
+    'restart', 'rm', 'rmi', 'run', 'save', 'setup', 'start', 'stop', 'tag', 'up',
+    'volume', 'wait'))
+# Group words whose real operation is a later word (`docker image inspect`,
+# `docker compose --project-name ... up`).
+COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
+FAILED_COMMAND_TAIL_BYTES = 4096
+FAILED_COMMANDS_KEPT = 64
+
+
+def command_operation(args):
+    """The first fixed subcommand word, plus the next fixed one after a group word."""
+    words = [str(arg) for arg in args[1:] if str(arg) in COMMAND_OPERATIONS]
+    if not words:
+        return None
+    if words[0] in COMMAND_GROUPS and len(words) > 1:
+        return words[0] + ' ' + words[1]
+    return words[0]
+
+
+def failed_command_tail(path, secret_values=()):
+    """The redacted last 4 KiB of a failed command's stderr, or None if unreadable.
+
+    Redact a wider window first, then cut, so the cut cannot split a value the
+    filter would otherwise have matched.
+    """
+    try:
+        with open(path, 'rb') as source:
+            source.seek(max(0, os.fstat(source.fileno()).st_size - 32768))
+            raw = source.read(32768)
+    except OSError:
+        return None
+    text = redacted_tail(raw, secret_values, limit=32768).encode('utf-8')
+    return text[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
+
+
 def _leaf_identities(paths):
     result = []
     for path in paths:
@@ -944,7 +984,9 @@ class ProductHarness:
         # Never inherit an operator's provider keys, Compose overlays or profiles.
         self.env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
         self.env["DOCKER_CONTEXT"] = CONTEXT
-        self.sequence = max((int(p.stem.split("-")[1]) for p in self.evidence.glob("command-*.json")), default=0)
+        # Numbered command records only; command-diagnostics.json shares the prefix.
+        records = self.evidence.glob("command-[0-9]*.json")
+        self.sequence = max((int(p.stem.split("-")[1]) for p in records), default=0)
         self.model: Optional[dict] = None
         self.ports: dict = {}
 
@@ -1275,17 +1317,63 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             def limiter():
                 resource.setrlimit(resource.RLIMIT_FSIZE, (max_output_bytes, max_output_bytes))
 
-        with (self.evidence / (name + ".stderr")).open("wb") as err:
-            result = subprocess.run(args, cwd=str(self.source), env=self.env,
-                                    input=input, stdout=output or subprocess.PIPE,
-                                    stderr=err, timeout=timeout, preexec_fn=limiter)
+        stderr = self.evidence / (name + ".stderr")
+        try:
+            with stderr.open("wb") as err:
+                result = subprocess.run(args, cwd=str(self.source), env=self.env,
+                                        input=input, stdout=output or subprocess.PIPE,
+                                        stderr=err, timeout=timeout, preexec_fn=limiter)
+        except subprocess.TimeoutExpired:
+            self.record_failed_command(name, args, "timed_out", None, started, stderr)
+            raise
         if output is None:
             (self.evidence / (name + ".stdout")).write_bytes(result.stdout)
         self.record(name + ".json", dict(args=args, seconds=time.monotonic() - started,
                                          returncode=result.returncode))
-        if check and result.returncode:
-            raise RuntimeError(name + " failed; see private command logs")
+        if result.returncode:
+            entry = self.record_failed_command(name, args, "failed", result.returncode,
+                                               started, stderr)
+            if check:
+                # Same redacted, bounded tail as the artifact, so the test
+                # failure text says why without the private logs.
+                described = entry["executable"]
+                if "operation" in entry:
+                    described += " " + entry["operation"]
+                raise RuntimeError("{} failed ({}, exit {}); stderr tail:\n{}".format(
+                    name, described, result.returncode,
+                    entry["stderr_tail"] or "(unavailable)"))
         return result
+
+    def record_failed_command(self, name, args, outcome, returncode, started, stderr):
+        """Add a failed or timed-out command to the uploaded command-diagnostics.json.
+
+        The command-NNNN.* files stay private. This summary names only the
+        executable and fixed operation, never the argv, and keeps a redacted
+        stderr tail. Only the most recent failures are kept, so polling loops
+        cannot grow it without bound.
+        """
+        entry = dict(name=name, executable=Path(str(args[0])).name, outcome=outcome,
+                     seconds=round(time.monotonic() - started, 3),
+                     stderr_tail=failed_command_tail(stderr, self._secret_values))
+        operation = command_operation(args)
+        if operation is not None:
+            entry["operation"] = operation
+        if returncode is not None:
+            entry["exit_code"] = returncode
+        path = self.evidence / "command-diagnostics.json"
+        try:
+            commands = json.loads(path.read_bytes())["commands"]
+            if not isinstance(commands, list):
+                commands = []
+        except (OSError, ValueError, KeyError, TypeError):
+            commands = []
+        commands = [*commands, entry][-FAILED_COMMANDS_KEPT:]
+        try:
+            self.record("command-diagnostics.json", dict(
+                schema_version=1, qualification_evidence=False, commands=commands))
+        except OSError:
+            pass  # evidence I/O must not hide the command's own failure
+        return entry
 
     def docker(self, *args, **kwargs):
         return self.command(["docker", "--context", CONTEXT, *args], **kwargs)
