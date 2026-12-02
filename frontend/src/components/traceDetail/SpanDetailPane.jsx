@@ -55,6 +55,8 @@ import {
   askedFor,
   askedForVersion,
   versionName,
+  viaName,
+  ownName,
 } from "src/sections/skills/runtime/runtimeCopy";
 import { buildSkillTraceLink } from "src/sections/skills/utils/traces";
 import {
@@ -1830,10 +1832,10 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
             </SkillCardRow>
           )}
           {asked && <SkillCardRow label={SKILL_CARD.askedFor}>{asked}</SkillCardRow>}
-          {identity.via && <SkillCardRow label={SKILL_CARD.via}>{identity.via}</SkillCardRow>}
+          {identity.via && <SkillCardRow label={SKILL_CARD.via}>{viaName(identity.via)}</SkillCardRow>}
           {!identity.failed && identity.evidence && (
             <SkillCardRow label={SKILL_CARD.evidence}>
-              {EVIDENCE[identity.evidence] || identity.evidence}
+              {ownName(EVIDENCE, identity.evidence, identity.evidence)}
             </SkillCardRow>
           )}
           {!identity.failed && yesNo(identity.cached) && (
@@ -1852,7 +1854,7 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
           )}
           {identity.failed && (
             <SkillCardRow label={SKILL_CARD.errorType}>
-              {ERROR_TYPE_DETAIL[identity.errorType] || ERROR_TYPE_DETAIL.other}
+              {ownName(ERROR_TYPE_DETAIL, identity.errorType, ERROR_TYPE_DETAIL.other)}
             </SkillCardRow>
           )}
           {identity.failed && (

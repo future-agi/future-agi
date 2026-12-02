@@ -157,6 +157,7 @@ export function attemptVerdict(ids: Ids): Json {
     must_pass_regressions: [],
     patch_available: true,
     pull_request_url: '',
+    changed_files: [],
   };
 }
 

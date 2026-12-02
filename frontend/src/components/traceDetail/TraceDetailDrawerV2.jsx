@@ -91,6 +91,7 @@ import {
   askedForVersion,
   failedLoadChip,
   versionName,
+  ownName,
 } from "src/sections/skills/runtime/runtimeCopy";
 import {
   OBSERVE_SKILL_COPY,
@@ -350,7 +351,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                   <Chip
                     size="small"
                     variant="outlined"
-                    label={EVIDENCE[row.evidence] || row.evidence}
+                    label={ownName(EVIDENCE, row.evidence, row.evidence)}
 
                   />
                 )}

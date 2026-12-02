@@ -35,6 +35,27 @@ Pill.propTypes = {
   refused: PropTypes.bool,
 };
 
+// The look the view's small controls share: a 24px outlined button.
+const controlSx = (on, disabled) => ({
+  height: 24,
+  px: 1,
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 0.5,
+  border: "1px solid",
+  borderColor: "divider",
+  borderRadius: "6px",
+  bgcolor: on ? "action.selected" : "background.paper",
+  color: disabled ? "text.disabled" : "text.primary",
+  typography: "s3",
+  fontWeight: 500,
+  cursor: disabled ? "default" : "pointer",
+  whiteSpace: "nowrap",
+  "&:hover": disabled
+    ? {}
+    : { bgcolor: on ? "action.selected" : "action.hover" },
+});
+
 /* A small on/off control for the view (not an action). */
 export function Toggle({ on, onClick, children, disabled }) {
   return (
@@ -44,25 +65,7 @@ export function Toggle({ on, onClick, children, disabled }) {
       aria-pressed={on}
       disabled={disabled}
       onClick={onClick}
-      sx={{
-        height: 24,
-        px: 1,
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.5,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "6px",
-        bgcolor: on ? "action.selected" : "background.paper",
-        color: disabled ? "text.disabled" : "text.primary",
-        typography: "s3",
-        fontWeight: 500,
-        cursor: disabled ? "default" : "pointer",
-        whiteSpace: "nowrap",
-        "&:hover": disabled
-          ? {}
-          : { bgcolor: on ? "action.selected" : "action.hover" },
-      }}
+      sx={controlSx(on, disabled)}
     >
       {/* The tick keeps its space when off, so the button never changes width on click. */}
       <Iconify
@@ -79,6 +82,24 @@ Toggle.propTypes = {
   onClick: PropTypes.func,
   children: PropTypes.node,
   disabled: PropTypes.bool,
+};
+
+/* A small action beside the view's toggles, drawn like them. */
+export function Action({ onClick, children }) {
+  return (
+    <Box
+      component="button"
+      type="button"
+      onClick={onClick}
+      sx={controlSx(false, false)}
+    >
+      {children}
+    </Box>
+  );
+}
+Action.propTypes = {
+  onClick: PropTypes.func.isRequired,
+  children: PropTypes.node,
 };
 
 export function Legend({ seq }) {
