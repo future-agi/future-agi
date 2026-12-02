@@ -2267,8 +2267,9 @@ def test_list_groups_hold_the_calls_the_calls_page_groups(auth_client, workspace
 
 # Queries a compare makes: a constant plus one per run warm, five per run cold.
 # +2 fixed since dev: the run payload's readiness labels and its batched connected-call count.
-COLD_QUERIES = (27, 5)
-WARM_QUERIES = (18, 1)
+# -1 each since the environment lookup dropped the list projection prefetch.
+COLD_QUERIES = (26, 5)
+WARM_QUERIES = (17, 1)
 
 
 @pytest.mark.integration

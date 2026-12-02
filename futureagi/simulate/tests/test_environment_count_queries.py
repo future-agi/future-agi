@@ -48,6 +48,7 @@ def test_identity_lookup_does_not_build_a_list_projection():
     sql, params = lookup.query.sql_with_params()
     assert identifier in params
     assert not lookup.query.annotations
+    assert not lookup.query.group_by
     assert HostedHarnessScenario._meta.db_table not in sql
     assert not lookup._prefetch_related_lookups
 
