@@ -247,6 +247,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
 
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
@@ -309,6 +310,7 @@ describe("EnvironmentWorkspace run start", () => {
     const user = userEvent.setup();
     renderWorkspace();
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     const run = await screen.findByRole("button", { name: /^Run$/ });
     await waitFor(() => expect(run).toBeEnabled());
     await user.click(run);
@@ -328,6 +330,7 @@ describe("EnvironmentWorkspace run start", () => {
 
     dialogPicks.current = {};
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     expect(axios.post).not.toHaveBeenCalled();
     expect(screen.getByTestId("run-dialog")).toHaveTextContent(
       JSON.stringify({ trials: 1 }),
@@ -502,6 +505,32 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
+  it("reads Ready to run again when a run meets a check of its versions", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    axios.post.mockRejectedValueOnce({
+      statusCode: 409,
+      error: "pair_validating",
+      message: "These versions are being checked together.",
+    });
+    const client = newClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    renderWorkspace(undefined, client);
+
+    await user.click(
+      await screen.findByRole("button", { name: "run selection" }),
+    );
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+    expect(
+      await screen.findByText("error:pair_validating"),
+    ).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    // The report then reads the check, holds Run and polls until it ends.
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["harness-env-versions", "job-done", "run-plan"],
+    });
+  });
+
   it("asks with a new key when the same picks resolve to moved defaults", async () => {
     getHarnessJob.mockResolvedValue(VERSIONED_JOB);
     axios.post
@@ -575,6 +604,7 @@ describe("EnvironmentWorkspace run start", () => {
     renderWorkspace();
 
     await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
     axios.get.mockClear();
     await user.click(screen.getByRole("button", { name: "submit picks" }));
     await waitFor(() =>

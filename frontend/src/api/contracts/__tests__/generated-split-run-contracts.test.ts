@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  SimulateApiHarnessEnvironmentsCompareResponse,
+  SimulateApiHarnessEnvironmentsCompareRunsResponse,
   SimulateApiHarnessEnvironmentsRunPlanResponse,
   SimulateRunTestsExecutionsListResponse,
   SimulateV3TestExecutionAnalyticsResponse,
@@ -85,17 +85,14 @@ describe.each([
   });
 });
 
+// Both roles now use runs[].execution rather than versions.current/against.
+const comparedExecution =
+  SimulateApiHarnessEnvironmentsCompareRunsResponse.shape.runs.element.shape
+    .execution.shape;
+
 describe.each([
-  [
-    "compare, current run",
-    SimulateApiHarnessEnvironmentsCompareResponse.shape.versions.shape.current
-      .shape,
-  ],
-  [
-    "compare, against run",
-    SimulateApiHarnessEnvironmentsCompareResponse.shape.versions.shape.against.unwrap()
-      .shape,
-  ],
+  ["compare, current run", comparedExecution],
+  ["compare, against run", comparedExecution],
   [
     "executions list",
     SimulateRunTestsExecutionsListResponse.shape.results.unwrap().element.shape,

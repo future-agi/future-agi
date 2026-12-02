@@ -15,7 +15,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, Func, JSONField, OuterRef, Q, Value
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -30,6 +30,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
     HostedHarnessStageOutput,
+    TestExecution,
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.selectors.runs import user_environment_runs
@@ -40,6 +41,7 @@ from simulate.services.hosted_harness import (
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.run_results_v3_page import run_outcome_summaries
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -71,6 +73,8 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.COMPLETED,
         HostedHarnessJob.State.FAILED,
         HostedHarnessJob.State.CANCELED,
+        # A parked copy's chat waits for Continue: nothing runs it until then.
+        HostedHarnessJob.State.PARKED,
     }
 )
 _ACTIVE_CONVERSATION_STATES = (
@@ -130,11 +134,17 @@ def serialize_conversation(
     lease = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation=conversation
     ).first()
+    from simulate.services.harness_designs import is_design
+
     # A live job always accepts messages: they wait in order until its sandbox can run chat.
+    terminal = conversation.job.state in _TERMINAL_JOB_STATES
     chat_available = (
         conversation.state != HostedHarnessConversation.State.RETIRED
+        # Only a design's own process answers it: a finished design is continued or started
+        # again, never chatted with.
+        and not (terminal and is_design(job_metadata))
         and bool(
-            conversation.job.state not in _TERMINAL_JOB_STATES
+            not terminal
             or conversation.latest_workspace_object_key
             or job_metadata.get("authoring_object_key")
             # A composition's workspace is assembled from its releases (contract §7.8).
@@ -493,6 +503,20 @@ def _abandon_outstanding(conversation_id) -> int:
                 "delivered. Send it again to retry."
             ),
         )
+
+
+@transaction.atomic
+def fail_source_mismatch(conversation_id, message):
+    conversation = (
+        HostedHarnessConversation.no_workspace_objects.select_for_update().get(
+            pk=conversation_id
+        )
+    )
+    return _fail_outstanding(
+        conversation,
+        state=HostedHarnessConversation.State.DEGRADED,
+        reply=message,
+    )
 
 
 def _fail_outstanding(
@@ -1090,6 +1114,36 @@ def _keep_working_sandbox_alive(conversation, lease, now) -> None:
         )
 
 
+def _attachment_notes(conversation, messages):
+    from simulate.models import HarnessSourceReview
+
+    ids = set()
+    for message in messages:
+        if review_id := (message.payload or {}).get("source_review_id"):
+            try:
+                ids.add(uuid.UUID(str(review_id)))
+            except ValueError:
+                continue
+    if not ids:
+        return {}
+    reviews = HarnessSourceReview.objects.filter(
+        id__in=ids,
+        owner_id=conversation.job_id,
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
+    ).values_list("id", "state")
+    return {
+        str(review_id): (
+            f"The user attached a source review. Its current state is {state}. "
+            "Acknowledge the attachment. If it is awaiting approval, direct the user to "
+            "Review sources on the attachment card. Its contents can only be used after approval. "
+            "Keep any already approved workspace sources distinct from this attachment."
+        )
+        for review_id, state in reviews
+    }
+
+
 def pending_commands(
     conversation: HostedHarnessConversation, *, after: int
 ) -> dict[str, Any]:
@@ -1116,6 +1170,7 @@ def pending_commands(
         )
         .order_by("sequence")[:COMMAND_LIMIT]
     )
+    attachment_notes = _attachment_notes(conversation, messages)
     return {
         "schema_version": CONVERSATION_SCHEMA_VERSION,
         "commands": [
@@ -1135,6 +1190,17 @@ def pending_commands(
                         for key, value in message.payload.items()
                         if key != "command_kind" and not key.startswith("_")
                     },
+                    **(
+                        {
+                            "content": f"{message.content}\n\n[Platform source review] {note}"
+                        }
+                        if (
+                            note := attachment_notes.get(
+                                str(message.payload.get("source_review_id"))
+                            )
+                        )
+                        else {}
+                    ),
                 },
             }
             for message in messages
@@ -1306,6 +1372,19 @@ def _ingest_event(
                 event.get("payload") or {},
                 event["sequence"],
                 event["emitted_at"],
+            )
+        )
+    from simulate.services.harness_readiness import fix_driver
+
+    if event["kind"] in fix_driver.EVENT_KINDS:
+        transaction.on_commit(
+            partial(
+                fix_driver.on_conversation_event,
+                str(conversation.id),
+                event["kind"],
+                event.get("payload") or {},
+                event["sequence"],
+                event.get("message_id"),
             )
         )
     if chat_only and event["kind"] == "turn_completed":
@@ -2093,6 +2172,30 @@ def publish_conversation_workspace(
     }
 
 
+def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
+    """Exclude calls represented only by historical receipts; unlinked calls still grade."""
+    current = Q(pk__in=[])
+    for run in runs:
+        current |= current_receipt_filter(run)
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(
+        job_id__in=[run.pk for run in runs]
+    )
+
+    def call_ids(predicate: Q) -> set[uuid.UUID]:
+        selected = receipts.filter(predicate)
+        registrations = selected.filter(
+            execution__isnull=True,
+            scenario__call_execution__test_execution_id=F("job__test_execution_id"),
+        ).values_list("scenario__call_execution_id", flat=True)
+        allocations = selected.filter(
+            execution__call_execution__test_execution_id=F("job__test_execution_id")
+        ).values_list("execution__call_execution_id", flat=True)
+        return {pk for pk in registrations.union(allocations) if pk is not None}
+
+    stale = call_ids(~current)
+    return stale - call_ids(current) if stale else stale
+
+
 def conversation_runs(
     conversation: HostedHarnessConversation, *, run_id: str = "", limit: int = 10
 ) -> dict[str, Any]:
@@ -2101,10 +2204,16 @@ def conversation_runs(
     environment = job.environment or job
     runs = user_environment_runs(environment)
     if not run_id:
-        from simulate.services.run_outcome import receipt_outcome_counts
-
         page = list(runs.order_by("-created_at")[: max(1, min(limit, 50))])
-        tallies = receipt_outcome_counts(run.pk for run in page)
+        # completed/failed count harness verdicts; pass_rate is the graded one.
+        graded = run_outcome_summaries(
+            list(
+                TestExecution.no_workspace_objects.filter(
+                    id__in=[run.test_execution_id for run in page]
+                )
+            ),
+            exclude_call_ids=_superseded_call_ids(page),
+        )
         return {
             "runs": [
                 {
@@ -2114,9 +2223,9 @@ def conversation_runs(
                     "stage": run.current_stage,
                     "calls": run.scenario_count,
                     "completed": run.completed_count,
-                    "failed": tallies[run.pk]["by_status"].get("failed", 0)
-                    if run.pk in tallies
-                    else 0,
+                    "failed": run.failed_count,
+                    "pass_rate": graded.get(run.test_execution_id, {}).get("pass_rate"),
+                    "measured": graded.get(run.test_execution_id, {}).get("measured"),
                     "failure": run.failure or None,
                 }
                 for run in page
@@ -2278,7 +2387,8 @@ def promote_turn_checkpoint(
     ).first()
     if turn is None:
         return None
-    from simulate.services.harness_versioning import rebuild
+    from simulate.services.harness_readiness import fix_driver
+    from simulate.services.harness_versioning import drafts, rebuild
 
     command = HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation=conversation,
@@ -2286,6 +2396,8 @@ def promote_turn_checkpoint(
         role=HostedHarnessConversationMessage.Role.USER,
     ).first()
     nudge = rebuild.nudge_for_command(command)
+    fix = fix_driver.run_for_command(command)
+    refs_before = drafts.draft_refs(conversation.job) if fix else None
     checkpoints = HostedHarnessConversationEvent.no_workspace_objects.filter(
         conversation=conversation,
         kind="checkpoint_committed",
@@ -2301,6 +2413,8 @@ def promote_turn_checkpoint(
     if committed is None:
         if nudge is not None:
             rebuild.land_nudge_result(nudge, checkpoint_key=None, turn_event=turn)
+        if fix:
+            fix_driver.on_published(fix, turn, wrote=False)
         return None
     sequence, payload = committed
     digest = str(payload["digest"])
@@ -2320,12 +2434,18 @@ def promote_turn_checkpoint(
             command=command,
         )
     except HostedHarnessError as exc:
+        if fix and not exc.retryable:
+            fix_driver.on_publish_refused(fix, exc, turn)
         if nudge is None or exc.retryable:
             raise
         rebuild.fail_landing(nudge, exc, turn_event=turn)
         return None
     if nudge is not None:
         rebuild.land_nudge_result(nudge, checkpoint_key=object_key, turn_event=turn)
+    if fix and environment is not None:
+        fix_driver.on_published(
+            fix, turn, wrote=drafts.draft_refs(conversation.job) != refs_before
+        )
     return environment
 
 
@@ -2398,15 +2518,22 @@ class _DraftCommand:
 
 
 def _draft_command(
-    command: HostedHarnessConversationMessage | None, environment: HostedHarnessJob
+    command: HostedHarnessConversationMessage | None,
+    environment: HostedHarnessJob,
+    sequence: int | None = None,
 ) -> _DraftCommand | None:
-    """``None`` drops the save: it is a rebuild's, and that rebuild is over."""
+    """``None`` drops the save (event ``sequence``): it is a rebuild's, and that
+    rebuild is over, or a fix's whose run ended or whose command settled, or it came
+    from a sandbox a fix gave up."""
+    from simulate.services.harness_readiness import fix_driver
     from simulate.services.harness_versioning.drafts import command_author
     from simulate.services.harness_versioning.rebuild import draft_command
 
     payload = (command.payload or {}) if command is not None else {}
     rebuild = draft_command(command)
     if rebuild is None:
+        return None
+    if rebuild == ("", {}) and fix_driver.draft_command(command, sequence) is None:
         return None
     origin, draft_kwargs = rebuild
     return _DraftCommand(
@@ -2474,6 +2601,11 @@ def promote_conversation_checkpoint(
     )
     environment = job.environment or job
     if environment.state != HostedHarnessJob.State.COMPLETED:
+        return None
+    from simulate.services.harness_designs import is_design
+
+    # A design's checkpoints are for continuing it; what it made is the releases it sealed.
+    if is_design((environment.payload or {}).get("metadata") or {}):
         return None
     checkpoint = _read_object(object_key)
     if checkpoint is None:
@@ -2568,7 +2700,7 @@ def promote_conversation_checkpoint(
 
         basis = checkpoint_basis or expected_revision
         if basis != current_revision and not rebuild.only_agent_moved(
-            command, environment
+            command, environment, basis
         ):
             stale_revision = current_revision
         elif drafts.drafts_apply(environment):
@@ -2577,7 +2709,7 @@ def promote_conversation_checkpoint(
             # An outdated working copy: a newer one holds the drafts, so it is not
             # recomposed.
             outdated = expected is None
-            draft_command = _draft_command(command, environment)
+            draft_command = _draft_command(command, environment, sequence)
             if draft_command is None:
                 return environment
             try:
@@ -2786,7 +2918,7 @@ def _bind_added_scenarios(
     *,
     personas: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    """Give scenarios the chat added the platform identity a Run creates its calls from.
+    """Bind newly added scenarios to the platform identities used by Runs.
 
     ``rows`` limits it to those scenarios, dropped ones included; by default every live
     unbound scenario of the environment is bound. ``personas`` gives each new scenario's
@@ -2797,6 +2929,7 @@ def _bind_added_scenarios(
         ALKSimulateIngestionError,
         append_alk_sim_scenarios,
     )
+    from simulate.services.harness_scenarios import provision_persona
 
     added = (
         sorted(
@@ -2816,7 +2949,7 @@ def _bind_added_scenarios(
         shared, created = append_alk_sim_scenarios(
             environment.run_test,
             [
-                personas[one.scenario_key] if personas else _provision_persona(one)
+                personas[one.scenario_key] if personas else provision_persona(one)
                 for one in added
             ],
         )
@@ -2832,18 +2965,6 @@ def _bind_added_scenarios(
     HostedHarnessScenario._base_manager.bulk_update(
         added, ["scenario", "dataset_row", "updated_at"]
     )
-
-
-def _provision_persona(registration: HostedHarnessScenario) -> dict[str, Any]:
-    """The persona record ALK registers for a scenario (fi.alk.harness.platform.persona_of)."""
-    persona = registration.persona if isinstance(registration.persona, dict) else {}
-    return {
-        "name": str(persona.get("name") or registration.name or "caller")[:255],
-        "role": str(persona.get("role") or persona.get("occupation") or "")[:255],
-        "situation": registration.instruction,
-        "outcome": registration.tests,
-        "persona": persona,
-    }
 
 
 def _workspace_object_key(conversation: HostedHarnessConversation, digest: str) -> str:
@@ -2873,7 +2994,7 @@ def store_workspace_archive(
             "workspace archive digest did not match",
             status_code=422,
         )
-    _validate_workspace_archive(body)
+    validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
     client = get_storage_client()
@@ -2922,7 +3043,7 @@ def _read_object(object_key: str) -> bytes | None:
         response.release_conn()
 
 
-def _validate_workspace_archive(body: bytes) -> None:
+def validate_workspace_archive(body: bytes) -> None:
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             for member in archive.getmembers():

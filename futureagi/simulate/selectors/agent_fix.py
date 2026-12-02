@@ -99,7 +99,12 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
-from simulate.services.harness_environment import environment_name
+from simulate.services.harness_environment import (
+    environment_name,
+    environment_ref,
+    filter_for_list,
+    with_version_contract,
+)
 from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     runnable_eval_configs,
@@ -108,6 +113,7 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    requested_scenario_keys,
     run_max_duration_seconds,
 )
 from simulate.services.hosted_harness_ingestion import (
@@ -1408,12 +1414,14 @@ def answers_request(
     trials: int | None,
     parallelism: int,
 ) -> bool:
-    """Whether a finished check run answers a request for these scenarios (in the order
-    sent), trials and parallelism, so a fix reads it again instead of running it. A run
-    at another parallelism is not comparable (ran_at), so it runs again."""
+    """Whether a finished check run answers a request for these scenarios (in any order),
+    trials and parallelism, so a fix reads it again instead of running it. An attempt
+    may ask for the same scenarios in another order, and the hold counts that run as
+    read again (_reused_baselines). A run at another parallelism is not comparable
+    (ran_at), so it runs again."""
     metadata = (run.payload or {}).get("metadata") or {}
     return (
-        metadata.get("selected_scenario_keys") == list(scenario_keys)
+        sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
         and ran_at(run) == parallelism
     )
@@ -1442,7 +1450,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
         for run in finished
         if answers_request(
             run,
-            scenario_keys=newest.get("selected_scenario_keys") or [],
+            scenario_keys=requested_scenario_keys(newest),
             trials=newest.get("trials"),
             parallelism=parallelism,
         )
@@ -1675,17 +1683,64 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
     )
 
 
-def fix_runs_for_environment(
-    environment: HostedHarnessJob, states: list[str] | None = None
+def listed_epochs(
+    environments: QuerySet[HostedHarnessJob],
+    *,
+    states: list[str] | None = None,
+    search: str | None = None,
 ) -> QuerySet[AgentFixRun]:
-    """An environment's fixes, newest first; with `states`, only those in them."""
-    fixes = AgentFixRun.no_workspace_objects.filter(environment=environment)
+    """The epochs of ``environments`` a list shows. With ``states``, only those in them;
+    with ``search``, only those whose environment's name, as the Environments list
+    searches it, or whose agent's name holds it."""
+    fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
     if states:
         fixes = fixes.filter(state__in=states)
+    term = (search or "").strip()
+    if term:
+        fixes = fixes.filter(
+            Q(environment__in=filter_for_list(environments, search=term).values("id"))
+            | Q(base_agent_version__agent_definition__agent_name__icontains=term)
+        )
+    return fixes
+
+
+def epoch_environments(
+    environments: QuerySet[HostedHarnessJob],
+) -> list[dict[str, Any]]:
+    """The ``environments`` that have an epoch, newest first, as a list's Environment filter
+    offers them: all of them, whichever page, state or search the list is on."""
+    with_epochs = Exists(
+        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    )
+    return [
+        environment_ref(job)
+        for job in with_version_contract(environments.filter(with_epochs))
+        # What ``environment_ref`` reads, so a list call skips the rest of each row.
+        .only("id", "name", "payload", "stage_outputs")
+        .order_by("-created_at", "-id")
+    ]
+
+
+def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """``fixes`` (from listed_epochs) newest first, with what a list row reads."""
     return fix_runs_for_read(
         fixes.select_related("base_agent_version", "source_run")
         # The id breaks ties, so a page holds still while fixes are added.
         .order_by("-created_at", "-id")
+    )
+
+
+def epoch_counts(
+    fixes: QuerySet[AgentFixRun], environment_ids: Collection[UUID]
+) -> dict[UUID, int]:
+    """How many of ``fixes`` each of ``environment_ids`` has, across every page: what an
+    environment's group on a list says, when one page holds only some of them."""
+    return dict(
+        fixes.filter(environment_id__in=environment_ids)
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id"))
+        .values_list("environment_id", "n")
     )
 
 
