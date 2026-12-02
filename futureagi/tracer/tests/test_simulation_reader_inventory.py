@@ -937,7 +937,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "_world_tables": filed(
             NO_SPAN_TABLE,
             why="lists the tables of a release's own SQLite world file",
-            table="the tables inside the release's world.sqlite",
+            table="world.sqlite",
         ),
     },
     "simulate.services.preview_pagination": {
