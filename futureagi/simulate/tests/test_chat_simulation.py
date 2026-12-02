@@ -3706,6 +3706,53 @@ class TestChatSendMessageViewInitiateOnce:
             ChatMessageModel.objects.filter(call_execution=call_execution).count() == 1
         )
 
+    def test_a_failure_after_the_first_message_keeps_the_start(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The first message is stored, then initiate_chat fails: the message
+        # counts from this start, so the start stays and is not initiated again.
+        with patch(
+            "simulate.services.chat_sim.notify_simulation_update",
+            side_effect=RuntimeError("notify failed"),
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 500, response.content
+        call_execution.refresh_from_db()
+        started_at = call_execution.started_at
+        assert started_at is not None
+        assert (
+            ChatMessageModel.objects.filter(call_execution=call_execution).count() == 1
+        )
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == started_at
+        chat_service.create_assistant.assert_called_once()
+
+    def test_a_reclaim_refuses_once_a_message_is_stored_after_the_read(
+        self, auth_client, chat_service, call_execution, organization, workspace
+    ):
+        # The gate read an abandoned claim, then a message under that start was
+        # stored before the reclaim's UPDATE: the UPDATE matches no row.
+        from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT
+
+        started_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(started_at=started_at)
+        _store_message(call_execution, organization, workspace, tokens=self.TURN_TOKENS)
+
+        with patch(
+            "simulate.views.chat_simulation._has_messages_since", return_value=False
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == started_at
+        chat_service.create_assistant.assert_not_called()
+
     def test_an_old_start_with_messages_since_is_not_claimed_again(
         self, auth_client, chat_service, call_execution, organization, workspace
     ):

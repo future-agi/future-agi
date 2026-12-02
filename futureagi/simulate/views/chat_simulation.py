@@ -46,9 +46,10 @@ logger = structlog.get_logger(__name__)
 
 # How long a start claim may stand with no message stored under it before it
 # is taken as abandoned (the process holding it died or could not release it)
-# and a new initiate may claim the call. Longer than an initiate takes,
-# including the simulator's first-message call.
-CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=10)
+# and a new initiate may claim the call. Above the slowest live initiate: its
+# first-message call may take 15 minutes through the gateway (300 s timeout,
+# 2 retries) and 20 more through the fallback (300 s timeout, 3 retries).
+CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=60)
 
 
 def _messages_since(start):
@@ -56,6 +57,13 @@ def _messages_since(start):
     return ChatMessageModel.objects.filter(
         call_execution_id=OuterRef("id"), created_at__gte=start
     )
+
+
+def _has_messages_since(call_execution_id, start):
+    """Whether the call has a chat message stored at or after `start`."""
+    return ChatMessageModel.objects.filter(
+        call_execution_id=call_execution_id, created_at__gte=start
+    ).exists()
 
 
 class RunTestNameView(APIView):
@@ -495,17 +503,18 @@ class ChatSendMessageView(APIView):
         self.gm = GeneralMethods()
 
     @staticmethod
-    def _release_start_claim(call_execution_id, claimed_at):
+    def _release_start_claim(call_execution_id, claimed_at, own_start):
         """Clear a start this initiate wrote (its claim, or initiate_chat's
-        own start) when it stored no message, so the call can be initiated
-        again. Runs for any failure, including one after initiate_chat wrote
-        its own start. If the release itself fails, the claim is taken as
-        abandoned once CHAT_START_CLAIM_TIMEOUT passes."""
+        own start, `own_start`) when it stored no message, so the call can
+        be initiated again. Only those two values are cleared, never a start
+        another initiate wrote. Runs for any failure, including one after
+        initiate_chat wrote its own start. If the release itself fails, the
+        claim is taken as abandoned once CHAT_START_CLAIM_TIMEOUT passes."""
         try:
             CallExecution.objects.filter(
                 ~Exists(_messages_since(claimed_at)),
                 id=call_execution_id,
-                started_at__gte=claimed_at,
+                started_at__in=[claimed_at, own_start],
             ).update(started_at=None)
         except DatabaseError:
             logger.exception(
@@ -595,10 +604,7 @@ class ChatSendMessageView(APIView):
                 abandoned_claim = (
                     started_at is not None
                     and started_at <= timezone.now() - CHAT_START_CLAIM_TIMEOUT
-                    and not ChatMessageModel.objects.filter(
-                        call_execution_id=call_execution.id,
-                        created_at__gte=started_at,
-                    ).exists()
+                    and not _has_messages_since(call_execution.id, started_at)
                 )
                 if (
                     (started_at is not None and not abandoned_claim)
@@ -648,7 +654,9 @@ class ChatSendMessageView(APIView):
                     )
                 finally:
                     if message is None:
-                        self._release_start_claim(call_execution.id, claimed_at)
+                        self._release_start_claim(
+                            call_execution.id, claimed_at, call_execution.started_at
+                        )
                 if message is None:
                     return self.gm.bad_request("Failed to initiate chat")
 
