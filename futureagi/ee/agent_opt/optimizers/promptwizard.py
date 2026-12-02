@@ -14,7 +14,7 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult, scored_average
+from ..types import IterationHistory, OptimizationResult, scored_average  # noqa: E402
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import PromptWizardStepper
 

@@ -1,5 +1,5 @@
 import random
-from typing import List, Dict, Any, Optional, Callable
+from typing import List, Dict, Any, Optional, Callable  # noqa: UP035
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
@@ -289,9 +289,7 @@ class SimulationEvaluator(Evaluator):
                     except Exception as e:
                         # Leave the issue component out; the eval configs
                         # below still score this input.
-                        logger.warning(
-                            "issue_component_unscored", input_index=i, error=str(e)
-                        )
+                        logger.exception("issue_component_unscored", input_index=i)
                         reason_parts.append(f"Issues: unscored ({e})")
                     else:
                         issue_duration = time.time() - issue_start
@@ -322,7 +320,9 @@ class SimulationEvaluator(Evaluator):
                     eval_details = [
                         f"{cfg.name}: "
                         + ("unscored" if score is None else f"{score:.2f}")
-                        for cfg, score in zip(self.user_eval_configs, eval_scores)
+                        for cfg, score in zip(
+                            self.user_eval_configs, eval_scores, strict=False
+                        )
                     ]
 
                     if scored_evals:
