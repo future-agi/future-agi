@@ -2488,6 +2488,17 @@ class LiteLLMModelListView(APIView):
                 minimum=1,
                 default=1,
             ),
+            openapi.Parameter(
+                ExtendedPageNumberPagination.page_size_query_param,
+                openapi.IN_QUERY,
+                description=(
+                    "Number of results per page. Invalid or non-positive values "
+                    "use the default page size of 10."
+                ),
+                type=openapi.TYPE_INTEGER,
+                required=False,
+                minimum=1,
+            ),
         ],
         responses={
             200: ModelListResponseSerializer,

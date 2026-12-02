@@ -1587,6 +1587,16 @@ def test_model_list_live_swagger_documents_page_query_parameter():
     assert page["type"] == "integer"
     assert page["required"] is False
     assert page["minimum"] == page["default"] == 1
+    limit_params = [
+        param
+        for param in model_list["get"]["parameters"]
+        if param["name"] == "limit" and param["in"] == "query"
+    ]
+    assert len(limit_params) == 1
+    (limit,) = limit_params
+    assert limit["type"] == "integer"
+    assert limit["required"] is False
+    assert limit["minimum"] == 1
 
 
 def test_model_list_publishes_typed_decision_rows_without_narrowing_provider_metadata():
