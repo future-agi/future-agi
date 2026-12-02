@@ -151,8 +151,7 @@ export const lockPatch = (env, envState) => {
 const SESSION_STATUS = { Finished: "Complete", Failed: "Step limit" };
 export const sessionStatusOf = (s) => SESSION_STATUS[s?.status] || s?.status;
 
-/** Reward versions a trainer can pick; "reward r1" in older saves is v1. */
-export const REWARD_VERSIONS = ["v1", "v2"];
+/** The reward version is fixed by the locked release; "reward r1" in older saves is v1. */
 export const rewardLabelOf = (v) => String(v || "v1").replace(/^reward r/, "v");
 
 /** Tool formats the session prompt can be returned in. */
@@ -167,11 +166,11 @@ export const isToolFormat = (id) => TOOL_FORMATS.some((f) => f.id === id);
 export const RL_REFUSALS = {
   capacity: {
     title: "No capacity right now — the session was refused, not queued.",
-    todo: "Try again in a few minutes, or ask us for more capacity.",
+    todo: "The SDK retries on its own after the Retry-After time (30 s here).",
   },
   credits: {
     title: "Out of credits — the session was refused, not queued.",
-    todo: "Raise your credit limit or wait for it to reset, then try again.",
+    todo: "Raise your credit limit; the SDK stops and reports it.",
   },
 };
 
@@ -226,6 +225,7 @@ envr = client.rl.environment("${env?.id || "<environment-id>"}", release="${r?.v
 envr.tool_format = "${toolFormat}"
 
 for task in envr.tasks():
+    # the SDK retries refused sessions after Retry-After
     session = envr.open_session(task.id)      # a fresh, isolated world
     prompt = session.prompt()                 # instructions and tools
     result = session.call_tool("${tool}", {...})

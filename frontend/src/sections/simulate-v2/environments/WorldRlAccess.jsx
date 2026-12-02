@@ -1,20 +1,20 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
+import { Box, MenuItem, Stack, TextField, Typography } from "@mui/material";
+import { useSearchParams } from "react-router-dom";
 import {
-  Box,
-  Button,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
-import Iconify from "src/components/iconify";
-import {
-  REWARD_VERSIONS,
+  RL_REFUSALS,
+  RL_SCALE,
   TOOL_FORMATS,
   orsCodeOf,
   rlCodeOf,
 } from "../_mock/release";
+import {
+  RlKeyRow,
+  RlRefusal,
+  RlRewardLine,
+  RlSessions,
+} from "../workspace/RlAccessParts";
 import { rlOpenOf, splitsOf } from "../_mock/catalogue";
 import { RlClientCode, RlScaleFacts } from "../workspace/RlScaleFacts";
 
@@ -60,8 +60,11 @@ export default function WorldRlAccess({ world }) {
   const host = entry?.host || null;
   const [split, setSplit] = useState("train");
   const [format, setFormat] = useState("openai");
-  const [reward, setReward] = useState("v1");
-  const [key, setKey] = useState(null);
+  const reward = "v1";
+  const [keys, setKeys] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [params] = useSearchParams();
+  const refusal = RL_REFUSALS[params.get("rl")] || null;
 
   if (!ready)
     return (
@@ -121,12 +124,6 @@ export default function WorldRlAccess({ world }) {
               run&apos;s pass or fail. A scoring failure is a grading error,
               never 0.
             </Row>
-            <Row label="Reward checks">
-              <Box component="span" sx={{ color: "status.success.fg" }}>
-                Passed
-              </Box>
-              {" — repeating an action earns nothing (negative control)"}
-            </Row>
           </>
         )}
       </Box>
@@ -160,58 +157,56 @@ export default function WorldRlAccess({ world }) {
             </MenuItem>
           ))}
         </TextField>
-        {/* A third-party world keeps its own grader, so there is no version to pick. */}
-        {!host && (
-          <TextField
-            select
-            size="small"
-            label="Reward version"
-            value={reward}
-            onChange={(e) => setReward(e.target.value)}
-            sx={{ width: 150 }}
-          >
-            {REWARD_VERSIONS.map((v) => (
-              <MenuItem key={v} value={v}>
-                {v}
-              </MenuItem>
-            ))}
-          </TextField>
-        )}
       </Stack>
 
-      <RlScaleFacts />
+      <RlRefusal refusal={refusal} />
 
-      <Stack direction="row" alignItems="center" spacing={1.5}>
-        <Typography
-          sx={{ typography: "s2", color: "text.tertiary", width: 70 }}
-        >
-          API key
-        </Typography>
-        <Typography
-          sx={{
-            typography: "s2",
-            flex: 1,
-            fontFamily: "ui-monospace, Menlo, monospace",
-          }}
-        >
-          {key || "None yet"}
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() =>
-            setKey(`fi_rl_••••••••${Math.random().toString(36).slice(2, 6)}`)
-          }
-          startIcon={<Iconify icon="solar:key-linear" width={14} />}
-          sx={{ color: "text.primary", borderColor: "divider" }}
-        >
-          {key ? "Create another" : "Create API key"}
-        </Button>
-      </Stack>
+      <RlRewardLine
+        reward={reward}
+        release={entry.release.version}
+        host={host}
+      />
+
+      <RlKeyRow
+        created={keys}
+        onCreate={() => {
+          const k = {
+            id: `rlk-${Date.now().toString(36)}`,
+            masked: `fi_rl_••••••••${Math.random().toString(36).slice(2, 6)}`,
+          };
+          setKeys((ks) => [k, ...ks]);
+          return k;
+        }}
+      />
 
       <RlClientCode
         sdk={code}
         ors={orsCodeOf(codeId, entry.release.version, split)}
+      />
+
+      <RlScaleFacts
+        credits={sessions.reduce((n, x) => n + (x.credits || 0), 0)}
+      />
+
+      <RlSessions
+        sessions={sessions}
+        releaseOf={(x) => x.release}
+        tryDisabled={!!refusal}
+        onTry={() =>
+          setSessions((ss) => [
+            {
+              id: `rl-${Date.now().toString(36)}`,
+              task: `Task ${ss.length + 1}`,
+              split,
+              status: "Complete",
+              release: entry.release.version,
+              rewardVersion: reward,
+              reward: 1,
+              credits: RL_SCALE.creditsPerSession,
+            },
+            ...ss,
+          ])
+        }
       />
     </Stack>
   );

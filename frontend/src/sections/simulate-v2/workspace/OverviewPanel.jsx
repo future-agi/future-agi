@@ -75,6 +75,7 @@ export default function OverviewPanel({
   agentConnected,
   locked = false,
   onFork,
+  ownEnv = false,
   contractProgress,
   buildDone = null,
 }) {
@@ -150,6 +151,7 @@ export default function OverviewPanel({
       patch={viewAs || (locked && !envState.lockedRelease) ? null : patch}
       onCopy={onFork}
       onGo={go}
+      own={ownEnv}
     />
   );
   const showMap =
@@ -341,9 +343,7 @@ export default function OverviewPanel({
           <StateSummary env={env} envState={envState} onGo={go} />
         </FadeIn>
       )}
-      {!stopped && (
-        <ResultsMovedNote move={moved} sx={{ mt: -1.5, mb: 3 }} />
-      )}
+      {!stopped && <ResultsMovedNote move={moved} sx={{ mt: -1.5, mb: 3 }} />}
 
       {/* The release: checks that gate Ready, Lock, and RL access once locked.
           A template or an older version can't change it; a locked release
@@ -661,6 +661,7 @@ OverviewPanel.propTypes = {
   agentConnected: PropTypes.bool,
   locked: PropTypes.bool,
   onFork: PropTypes.func,
+  ownEnv: PropTypes.bool,
   /* While a build is reading the agent: how many tools, rules and stores it
      has found so far — the build table fills in as they land. */
   contractProgress: PropTypes.object,
@@ -2415,7 +2416,11 @@ function SourceToSandboxMap({ env, envState, progress }) {
           defaultOpen={streaming}
           label="Tools"
           hint={`${fromDescription ? (envState?.toolsRead ? `read from ${envState.toolsRead.from} when it was connected` : "read when your agent is connected") : "from the agent config & call-graph"}${viaMcp ? ` · ${viaMcp} added from MCP` : ""}`}
-          right={found(tools.length, allTools.length, `${tools.length} in the world`)}
+          right={found(
+            tools.length,
+            allTools.length,
+            `${tools.length} in the world`,
+          )}
           first
         >
           {streaming && tools.length < allTools.length && (

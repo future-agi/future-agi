@@ -231,6 +231,7 @@ import { builderPromptFor, builderStepsFor } from "../compat/BuilderFixChat";
 import BuilderRail from "./BuilderRail";
 import { readBuilderCollapsed, writeBuilderCollapsed } from "./builderCollapse";
 import OverviewPanel from "./OverviewPanel";
+import { RlAccessTab } from "./ReleasePanel";
 import ScenariosStep from "./ScenariosStep";
 import EvalsStep from "./EvalsStep";
 import RunsPanel from "./RunsPanel";
@@ -304,6 +305,7 @@ const TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
+  { id: "rl", label: "RL access", icon: "solar:key-linear" },
   { id: "analytics", label: "Analytics", icon: "solar:chart-2-linear" },
   { id: "history", label: "History", icon: "solar:history-linear" },
   { id: "settings", label: "Settings", icon: "solar:settings-linear" },
@@ -330,6 +332,7 @@ const tabHintOf = (id, env) =>
       "Every epoch this environment scored, wherever it started: a run, an Error Feed issue or a goal.",
     actors:
       "The other people in a conversation, such as a manager or colleague, each with their own goal.",
+    rl: "Open sessions from your own trainer: split, API key, the calls and what ran.",
     analytics:
       "Trends across this environment's runs — by agent version, scenario source and outcome.",
     history:
@@ -339,7 +342,13 @@ const tabHintOf = (id, env) =>
 
 const PANEL_IDS = TABS.map((t) => t.id);
 /* Tabs that need a built environment — hidden until the first build finishes. */
-const UNBUILT_HIDDEN_TABS = ["runs", "improvements", "analytics", "history"];
+const UNBUILT_HIDDEN_TABS = [
+  "runs",
+  "improvements",
+  "rl",
+  "analytics",
+  "history",
+];
 
 /* Suggested builder prompts per tab — the same console the build screen uses. */
 const CHIPS_BY_TAB = {
@@ -445,7 +454,10 @@ export default function EnvironmentWorkspace() {
   const isSeededTemplate = !!envState.seededFromTemplate && !env?.templateId;
   /* A locked release is read-only the same way: copy it to edit. */
   const lockedRelease = envState.lockedRelease || null;
-  const readOnlyEnv = isSeededTemplate || !!lockedRelease;
+  /* Own = built or adopted by the user (not a catalogue template opened
+     as-is): its edits make a new version, so there is no Copy to edit. */
+  const ownEnv = !isSeededTemplate;
+  const readOnlyEnv = isSeededTemplate || (!!lockedRelease && !ownEnv);
   /* Suggested evaluations picked in the run plan are added on start. */
   const { add: addEvals } = useAppliedEvals(
     envState.evals ? envState : { ...envState, evals: [] },
@@ -2794,10 +2806,7 @@ export default function EnvironmentWorkspace() {
       const addStep = {
         kind: "node",
         node: (
-          <ChatAddProposals
-            envId={env.id}
-            ids={stamped.map((sc) => sc.id)}
-          />
+          <ChatAddProposals envId={env.id} ids={stamped.map((sc) => sc.id)} />
         ),
       };
       sayWith(addStep)(
@@ -4603,7 +4612,7 @@ export default function EnvironmentWorkspace() {
         onFix={gates.canEdit ? fixStoppedBuild : undefined}
         onOpenLogs={() => setBuildLogOpen(true)}
       />
-      {readOnlyEnv && (
+      {(readOnlyEnv || (ownEnv && !!lockedRelease)) && (
         <Box sx={{ px: 2, pt: 1.5, flexShrink: 0 }}>
           <Stack
             direction="row"
@@ -4634,32 +4643,38 @@ export default function EnvironmentWorkspace() {
                 }}
               >
                 {lockedRelease
-                  ? `Locked release ${lockedRelease.version}`
+                  ? ownEnv
+                    ? `Locked release ${lockedRelease.version} · Edits make a new version; release ${lockedRelease.version} stays locked.`
+                    : `Locked release ${lockedRelease.version}`
                   : "You're viewing a template"}
               </Typography>
-              <Typography
-                noWrap
-                sx={{ typography: "s3", color: "text.tertiary" }}
-              >
-                {lockedRelease
-                  ? "Tasks, splits and the scorer are frozen. Run it as-is, or copy it to edit (the copy isn't comparable)."
-                  : "Scenarios, evaluations, contract and agent are read-only. Run as-is, or fork to make changes."}
-              </Typography>
+              {!(lockedRelease && ownEnv) && (
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.tertiary" }}
+                >
+                  {lockedRelease
+                    ? "Tasks, splits and the scorer are frozen. Run it as-is, or copy it to edit (the copy isn't comparable)."
+                    : "Scenarios, evaluations, contract and agent are read-only. Run as-is, or fork to make changes."}
+                </Typography>
+              )}
             </Box>
 
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={() => setCopyOpen({})}
-              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
-              sx={{
-                color: "text.primary",
-                borderColor: "divider",
-                flexShrink: 0,
-              }}
-            >
-              {lockedRelease ? "Copy to edit" : "Fork to edit"}
-            </Button>
+            {!ownEnv && (
+              <Button
+                variant="outlined"
+                size="small"
+                onClick={() => setCopyOpen({})}
+                startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+                sx={{
+                  color: "text.primary",
+                  borderColor: "divider",
+                  flexShrink: 0,
+                }}
+              >
+                {lockedRelease ? "Copy to edit" : "Fork to edit"}
+              </Button>
+            )}
           </Stack>
         </Box>
       )}
@@ -5020,6 +5035,13 @@ export default function EnvironmentWorkspace() {
                     patch={patch}
                     locked={readOnlyEnv || !!viewingOlder}
                   />
+                ) : panel === "rl" ? (
+                  <RlAccessTab
+                    env={worldEnv}
+                    envState={envState}
+                    patch={patch}
+                    onGo={go}
+                  />
                 ) : panel === "analytics" ? (
                   <AnalyticsPanel env={worldEnv} envState={envState} />
                 ) : panel === "history" ? (
@@ -5066,6 +5088,7 @@ export default function EnvironmentWorkspace() {
                     agentConnected={!!envState.agent}
                     locked={readOnlyEnv}
                     onFork={() => setCopyOpen({})}
+                    ownEnv={ownEnv}
                   />
                 )}
               </>
