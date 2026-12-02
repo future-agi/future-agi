@@ -3296,6 +3296,12 @@ class HostedHarnessProvider:
                 "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
                 status_code=503,
             )
+        if not base_url.startswith("https://"):
+            raise HostedHarnessError(
+                "public_base_url_invalid",
+                "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
+                status_code=503,
+            )
         job = (
             HostedHarnessJob.no_workspace_objects.filter(
                 id=job_id, organization=organization, workspace=workspace

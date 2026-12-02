@@ -226,3 +226,20 @@ def test_design_base_url_refuses_a_missing_or_plain_http_url(
         design_base_url(_other_host_request())
 
     assert refused.value.code == error
+
+
+@pytest.mark.parametrize(("configured", "error"), UNUSABLE)
+def test_reruns_are_refused_without_an_https_public_url(settings, configured, error):
+    from simulate.services.hosted_harness import rerun_calls_in_run
+
+    settings.HARNESS_PUBLIC_BASE_URL = configured
+    with pytest.raises(HostedHarnessError) as saved:
+        HostedHarnessProvider().rerun_saved(
+            "job", organization=None, workspace=None, environment_values={}
+        )
+    with pytest.raises(HostedHarnessError) as calls:
+        rerun_calls_in_run(None, [])
+
+    assert saved.value.code == error
+    assert calls.value.code == error
+
