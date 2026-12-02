@@ -738,13 +738,15 @@ def _observe_one(
 
 
 def _parent_github_source(
-    environment: HostedHarnessJob, parent: AgentVersion, repository: str
+    environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
 ) -> dict[str, Any]:
     """The source facts ``parent`` stands for in ``environment``'s runs, when it is
     a GitHub source on ``repository``; empty otherwise, so nothing of another
     repository's source is carried over."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
+    if parent is None:
+        return {}
     # A shared legacy row records the first environment's facts: read this one's.
     facts = effective_runtime(environment, _side_row(parent.id), version=parent)
     if facts is None or facts.source_kind != SourceKind.GITHUB:

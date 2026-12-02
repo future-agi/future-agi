@@ -448,6 +448,11 @@ class TestPush:
         assert row.source_kind == parent.source_kind
         assert row.parent.agent_version_id == parent.agent_version_id
 
+    def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
+        environment = _environment(user, workspace, "push-no-parent", storage)
+
+        assert changes._parent_github_source(environment, None, "acme/agent") == {}
+
     def test_a_version_from_a_push_on_a_private_source_stays_private(
         self, user, workspace, storage, gh, scheduled
     ):
