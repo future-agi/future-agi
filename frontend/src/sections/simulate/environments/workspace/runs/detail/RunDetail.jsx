@@ -27,6 +27,7 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -46,7 +47,8 @@ import {
   lockedVersionSplitInline,
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
-import { runColorValue } from "../runs.constants";
+import { kpisQueryOptions } from "src/hooks/useKpis";
+import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -164,24 +166,26 @@ export default function RunDetail({
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
 
-  // Analytics and an open call drawer don't poll for grading, so both are
-  // refreshed once, when grading on this run finishes and the scores are
-  // final.
   const executionStatus = identity?.executionStatus ?? null;
-  const previousStatus = useRef(executionStatus);
+  const scoringPending = identity?.scoringPending === true;
+  const previous = useRef(null);
   useEffect(() => {
-    const was = previousStatus.current;
-    previousStatus.current = executionStatus;
-    if (
-      was === "evaluating" &&
-      executionStatus &&
-      executionStatus !== "evaluating"
-    ) {
+    const was = previous.current;
+    previous.current = { executionId, executionStatus, scoringPending };
+    if (!executionStatus || was?.executionId !== executionId) return;
+    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+      !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
+    const gradingChanged = was.executionStatus !== executionStatus &&
+      (was.executionStatus === "evaluating" ||
+        ["completed", "failed", "cancelled"].includes(executionStatus));
+    if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
-  }, [executionStatus, executionId, queryClient]);
+  }, [executionStatus, scoringPending, executionId, queryClient]);
 
   const openOptimization = (row) =>
     navigate(
@@ -203,8 +207,8 @@ export default function RunDetail({
   const ruleBlocked = identity
     ? debugFailuresBlockedReason({
         connectedCalls: stats.connected,
-        failingCalls: stats.failed,
-      })
+        failingCalls: stats.failingCalls,
+      }) ?? (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {

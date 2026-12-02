@@ -4,6 +4,7 @@ import {
   DEBUG_FAILURES_REFUSALS,
   NOTHING_FAILED_REASON,
   TOO_FEW_CALLS_REASON,
+  UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
   debugFailuresRefusalReason,
 } from "../debugFailuresRule";
@@ -15,10 +16,10 @@ describe("debugFailuresBlockedReason", () => {
     [{ connectedCalls: 15, failingCalls: 0 }, NOTHING_FAILED_REASON],
     [{ connectedCalls: 15, failingCalls: 1 }, null],
     [{ connectedCalls: 200, failingCalls: 40 }, null],
-    // A count the server did not send blocks nothing; the server still refuses.
-    [{ connectedCalls: undefined, failingCalls: 0 }, NOTHING_FAILED_REASON],
-    [{ connectedCalls: null, failingCalls: null }, null],
-    [{}, null],
+    // Unknown connected calls must fail closed, even when a stale KPI says calls failed.
+    [{ connectedCalls: undefined, failingCalls: 1 }, UNKNOWN_COUNTS_REASON],
+    [{ connectedCalls: null, failingCalls: null }, UNKNOWN_COUNTS_REASON],
+    [{}, UNKNOWN_COUNTS_REASON],
   ])("%o -> %s", (counts, reason) => {
     expect(debugFailuresBlockedReason(counts)).toBe(reason);
   });
