@@ -45,6 +45,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_validation import (
     receipt_call_times,
+    storable_jsonb_strings,
     validate_jsonb_strings,
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
@@ -172,8 +173,16 @@ def ingest_event_batch(
     attempt: HostedHarnessAttempt, events: list[dict[str, Any]]
 ) -> dict[str, Any]:
     # Validate the entire raw batch before digest encoding or any event, watermark
-    # or heartbeat write, matching the conversation event channel.
-    validate_jsonb_strings(events, field="events")
+    # or heartbeat write, matching the conversation event channel. Payload text is
+    # the exception: one NUL, such as in an agent's crash output, must not refuse
+    # the batch, so it is checked per event and stored cleaned (_store_event).
+    validate_jsonb_strings(
+        [
+            {**event, "payload": storable_jsonb_strings(event.get("payload"))}
+            for event in events
+        ],
+        field="events",
+    )
     rejected: list[dict[str, Any]] = []
     with transaction.atomic():
         attempt = (
@@ -626,12 +635,27 @@ def _validate_event(
         _assert_body_binding(attempt, event)
     except HostedHarnessError as exc:
         return reject(exc.code, exc.message)
-    if len(canonical_json_bytes(event["payload"])) > 32 * 1024:
+    try:
+        payload_bytes = canonical_json_bytes(event["payload"])
+    except UnicodeEncodeError:
+        # A lone surrogate has no UTF-8 form, so no digest can cover the payload.
+        return reject(
+            "invalid_jsonb_string",
+            "event payload contains an invalid Unicode surrogate",
+        )
+    if len(payload_bytes) > 32 * 1024:
         return reject("event_payload_too_large", "event payload exceeds 32 KB")
     if event["type"] not in _EVENT_TYPES:
         return reject("event_type_unknown", f"unknown event type: {event['type']}")
     if canonical_digest(event["payload"]) != event["digest"]:
         return reject("digest_mismatch", "event payload digest did not match")
+    if event["type"] in ("scenario_started", "call_connected") and (
+        storable_jsonb_strings(event["payload"]) != event["payload"]
+    ):
+        # Keys are looked up and stored as sent; never match a cleaned one.
+        return reject(
+            "event_payload_invalid", "scenario events must contain storable text"
+        )
     payload_error = _event_payload_error(
         event["type"], event["stage"], event["payload"]
     )
@@ -681,6 +705,10 @@ def _store_event(
         event_id=event["event_id"]
     ).exists():
         return
+    if rejection is None:
+        # The digest was checked against the payload as sent. Store, and act on
+        # (a terminal failure included), a copy JSONB can hold: NUL dropped.
+        event = {**event, "payload": storable_jsonb_strings(event["payload"])}
     HostedHarnessEvent.no_workspace_objects.create(
         event_id=event["event_id"],
         attempt=attempt,
@@ -1875,6 +1903,10 @@ def _ingest_hosted_transcript(
             payload = _load_artifact_json(raw, field="transcript artifact")
         except json.JSONDecodeError:
             payload = {"transcript": raw, "messages": []}
+        # An agent's reply can hold U+0000 or half of an emoji. The rendered call
+        # keeps the rest of that text rather than refusing the graded receipt; the
+        # sealed artifact and the signed receipt stay as they were verified.
+        payload = storable_jsonb_strings(payload)
         messages = payload.get("messages") if isinstance(payload, dict) else []
         # Who else was in the call, who took part and when; a rerun without them clears it.
         if metadata is not None:
@@ -2165,6 +2197,15 @@ def _ingest_hosted_transcript(
             response.release_conn()
 
 
+# The platform's own failure for a started call whose result it never stored.
+_RESULT_NOT_RECEIVED = {
+    "domain": "platform_sync",
+    "stage": "running",
+    "code": "result_not_received",
+    "message": "The call ran, but its result did not reach the platform.",
+}
+
+
 def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
     executions = list(
         HostedHarnessExecution.no_workspace_objects.filter(job=attempt.job)
@@ -2202,10 +2243,26 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
         # simulation results until a user submits a Run.
         return
 
+    # The guest ended its run completed, so a call it started yet delivered no result
+    # for was not skipped: its result was refused or never arrived. It is recorded as
+    # the platform's failure, which is not a delivered result, so the call runs again.
+    started: set[str] = set()
+    if attempt.terminal_stage == "completed":
+        started = {
+            str((payload or {}).get("scenario_key") or "")
+            for payload in HostedHarnessEvent.no_workspace_objects.filter(
+                attempt=attempt,
+                accepted=True,
+                event_type__in=("scenario_started", "call_connected"),
+            ).values_list("payload", flat=True)
+        }
+
     for allocation, registration, execution in allocations:
         scenario_key = (
             getattr(allocation, "execution_key", None) or registration.scenario_key
         )
+        lost = scenario_key in started
+        status = "errored" if lost else "skipped"
         body = {
             "schema_version": "futureagi.harness-result.v1",
             "job_id": str(attempt.job_id),
@@ -2215,11 +2272,11 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             "scenario_id": str(registration.scenario_id),
             "scenario_attempt": 1,
             "world_index": None,
-            "status": "skipped",
+            "status": status,
             "sub_goals": [],
             "evaluations": [],
             "call": None,
-            "failure": None,
+            "failure": dict(_RESULT_NOT_RECEIVED) if lost else None,
         }
         digest = canonical_digest(body)
         body["digest"] = digest
@@ -2230,7 +2287,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             execution=execution,
             attempt_number=attempt.attempt_number,
             digest=digest,
-            status="skipped",
+            status=status,
             body=body,
         )
         _apply_receipt_to_call(allocation, body)
