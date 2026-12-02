@@ -415,6 +415,25 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
         )
 
 
+def _can_replace_livekit_breakdown(usage: dict, existing: dict) -> bool:
+    """A retry can add measurements, but must not drop a previously priced quantity."""
+    measured = False
+    for stage, quantities in (
+        ("stt", {"duration"}),
+        ("llm", {"prompt_tokens", "completion_tokens"}),
+        ("tts", {"characters"}),
+    ):
+        previous = existing.get(stage, {})
+        current = usage.get(stage, {})
+        if not previous and not current:
+            continue
+        observed = quantities.intersection(current)
+        if not observed or not quantities.intersection(previous).issubset(observed):
+            return False
+        measured = True
+    return measured
+
+
 @activity.defn(name="fetch_and_persist_call_result")
 async def fetch_and_persist_call_result(
     input: FetchAndPersistCallResultInput,
@@ -646,8 +665,13 @@ async def fetch_and_persist_call_result(
                     )
                     cost_breakdown = vapi_metrics.cost_breakdown or {}
 
-                if cost_breakdown or costs.usage_snapshot is not None:
-                    call.customer_cost_breakdown = cost_breakdown or None
+                if cost_breakdown and (
+                    costs.usage_snapshot is None
+                    or _can_replace_livekit_breakdown(
+                        costs.usage_snapshot, call.customer_cost_breakdown or {}
+                    )
+                ):
+                    call.customer_cost_breakdown = cost_breakdown
                     update_fields.append("customer_cost_breakdown")
 
                 call.customer_cost_cents = int(round(costs.total * 100))

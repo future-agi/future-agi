@@ -220,6 +220,19 @@ def _compose(organization, workspace, suite, version, connection, binding):
 
 @pytest.mark.django_db
 class TestCompose:
+    def test_hosted_agent_replay_keeps_original_suite(
+        self, organization, workspace, archives
+    ):
+        environment = _environment(organization)
+        original = _suite(archives, environment, ["returns"])
+        other = _suite(archives, environment, ["shipping"], letter="b")
+        job = _hosted(organization, workspace, original)
+        assert _hosted(organization, workspace, original).id == job.id
+        with pytest.raises(HostedHarnessError) as conflict:
+            _hosted(organization, workspace, other)
+        assert conflict.value.code == "idempotency_conflict"
+        assert conflict.value.status_code == 409
+
     def test_an_agent_that_names_no_workspace_is_composed_where_it_may_be_fitted(
         self, organization, workspace, archives
     ):

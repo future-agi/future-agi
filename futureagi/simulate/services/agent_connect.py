@@ -24,6 +24,7 @@ from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     advisory_xact_lock,
     create_agent_version,
+    uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -298,6 +299,7 @@ def connect_agent(
         return Connected(definition, version, created=False)
     if cleaned.get("kind") == "github" and not cleaned.get("commit_sha"):
         cleaned["commit_sha"] = branch_head_of(organization.id, workspace_id, cleaned)
+    source_fingerprint = uploaded_fingerprint(organization.id, cleaned)
     with transaction.atomic():
         advisory_xact_lock(connect_lock_name(organization.id, workspace_id, cleaned))
         found = existing_connected_agent(organization.id, workspace_id, cleaned)
@@ -325,6 +327,7 @@ def connect_agent(
             secret_values=dict(env_values or {}) or None,
             trigger=Trigger.CONNECT,
             user=user if getattr(user, "pk", None) else None,
+            source_fingerprint=source_fingerprint,
         )
     logger.info(
         "agent_connect_created",

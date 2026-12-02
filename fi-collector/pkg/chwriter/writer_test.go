@@ -460,9 +460,9 @@ func TestInsertBestEffort_FailureNoRetryNoDeadLetter(t *testing.T) {
 func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 	// CH treats &, <, > literally; we must NOT use the json package's default
 	// HTML-escape which would turn "a&b" into "a&b" and bloat payloads.
-	b, err := encodeBatch([]map[string]any{{"k": "<a&b>"}})
-	if err != nil {
-		t.Fatal(err)
+	b, skipped := encodeBatch([]map[string]any{{"k": "<a&b>"}})
+	if len(skipped) != 0 {
+		t.Fatalf("rows left out: %v", skipped)
 	}
 	if !strings.Contains(string(b), "<a&b>") {
 		t.Errorf("HTML should not be escaped: %q", string(b))
