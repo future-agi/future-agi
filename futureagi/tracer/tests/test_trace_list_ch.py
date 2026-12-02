@@ -381,7 +381,14 @@ class TestPerfQueryShapes:
         )
         query, _ = builder.build()
         sub = query.split("trace_id IN (")[1]
-        assert "created_at >= %(start_date)s - INTERVAL 1 DAY" in sub
+        # A whole-second bound keeps its historical text; a sub-second one
+        # (a rolling default window) renders exactly via epoch microseconds.
+        assert (
+            "created_at >= %(start_date)s - INTERVAL 1 DAY" in sub
+            or "created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')"
+            " - INTERVAL 1 DAY"
+            in sub
+        )
 
     def test_span_date_scope_defaults_off_for_other_builders(self, project_id):
         """The membership time bound is opt-in: a compiler constructed without
