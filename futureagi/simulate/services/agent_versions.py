@@ -1022,7 +1022,9 @@ def build_preflight(
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
     from simulate.services.harness_agent_versions import (
+        VERSION_UNOWNED,
         values_to_warn_of,
+        version_build_refusal,
         version_credential_names,
     )
     from simulate.services.harness_versioning.archives import archive_exists
@@ -1041,6 +1043,7 @@ def build_preflight(
         return {"ok": False, "version_id": None, "checks": checks}
     runtime = _runtime(version)
     label = f"v{version.version_number}"
+    refusal = version_build_refusal(definition.id, runtime)
     if runtime is None:
         connector = str(definition.provider or "")
         remedy = (
@@ -1053,6 +1056,13 @@ def build_preflight(
             False,
             f"{label} can't be built from here: it was made before agent versions"
             f" were checked. {remedy} to make a version that can be built",
+        )
+    elif refusal == VERSION_UNOWNED:
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: its agent is not connected on the"
+            " Agents page. Connect the agent to make a version that can be built",
         )
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)

@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import re
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -2876,6 +2877,52 @@ def connected_agent(definition_id: Any) -> bool:
     ).exists()
 
 
+VERSION_UNCHECKED = "unchecked"
+VERSION_UNOWNED = "unowned"
+
+
+def version_build_refusal(
+    definition_id: Any, runtime: HarnessAgentVersionRuntime | None
+) -> str | None:
+    """Why a build naming this version can't build it from here, or None when it can.
+
+    The build preflight and the creation's ``version_not_buildable`` refusal both ask
+    this. A version needs a checked runtime. A GitHub or upload version carries its
+    own source; any other builds only for an agent connected on the Agents page or
+    made by environments.
+    """
+    if runtime is None:
+        return VERSION_UNCHECKED
+    if runtime.source_kind in (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    ):
+        return None
+    if connected_agent(definition_id) or environment_owned(definition_id):
+        return None
+    return VERSION_UNOWNED
+
+
+def named_version_refusal(
+    organization_id: Any, workspace_id: Any, metadata: Mapping[str, Any]
+) -> str:
+    """Why a creation naming an agent's version can't build it from here."""
+    try:
+        definition_id = uuid.UUID(str(metadata.get("agent_definition_id") or ""))
+        version_id = uuid.UUID(str(metadata.get("agent_version_id") or ""))
+    except ValueError:
+        return VERSION_UNCHECKED
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_definition_id=definition_id,
+        agent_version_id=version_id,
+        agent_version__deleted=False,
+        agent_definition__organization_id=organization_id,
+        agent_definition__workspace_id=workspace_id,
+        agent_definition__deleted=False,
+    ).first()
+    return version_build_refusal(definition_id, runtime) or VERSION_UNOWNED
+
+
 def agent_definition_owner(job: HostedHarnessJob) -> str:
     """``environment`` for an agent made with the environment, else ``legacy``."""
     metadata = (job.payload or {}).get("metadata") or {}
@@ -3488,8 +3535,6 @@ def _requested_definition(
 ) -> tuple[AgentDefinition | None, str | None]:
     """The agent a creation names, when it is one of the job's workspace that can run
     the connector; else why not."""
-    import uuid
-
     try:
         definition_id = uuid.UUID(str(raw_id))
     except (TypeError, ValueError, AttributeError):

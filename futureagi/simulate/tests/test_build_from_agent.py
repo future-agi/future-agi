@@ -258,6 +258,7 @@ def test_build_preflight_refuses_a_version_the_build_would_refuse(
     built = _post(client, workspace, dialog_request)
     assert built.status_code == status.HTTP_409_CONFLICT, built.content
     assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unchecked"
 
 
 @pytest.mark.parametrize(
@@ -565,3 +566,65 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
     assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
     first.refresh_from_db()
     assert first.status == AgentVersion.StatusChoices.ARCHIVED
+
+
+def _owned_by(version, owner):
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    payload = {
+        key: value
+        for key, value in (runtime.agent_payload or {}).items()
+        if key != "definition_owner"
+    }
+    if owner is not None:
+        payload["definition_owner"] = owner
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        agent_payload=payload
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner", "buildable"),
+    [("connected", True), ("environment", True), (None, False)],
+)
+def test_build_preflight_and_the_build_agree_on_a_provider_version(
+    auth_client,
+    client,
+    workspace,
+    gates,
+    hosted,  # noqa: F811
+    owner,
+    buildable,
+):
+    _owned_by(hosted, owner)
+    definition = hosted.agent_definition
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/",
+        {"version_id": str(hosted.id)},
+    ).json()
+    built = _post(
+        client,
+        workspace,
+        _body(
+            source={"kind": "provider", "visibility": "public"},
+            metadata={
+                "agent_definition_id": str(definition.id),
+                "agent_version_id": str(hosted.id),
+            },
+        ),
+    )
+
+    assert preflight["ok"] is buildable, preflight
+    assert (built.status_code == status.HTTP_202_ACCEPTED) is buildable, built.content
+    if not buildable:
+        assert preflight["checks"][0] == {
+            "name": "version",
+            "status": "blocked",
+            "message": (
+                "v1 can't be built from here: its agent is not connected on the"
+                " Agents page. Connect the agent to make a version that can be built"
+            ),
+        }
+        assert built.status_code == status.HTTP_409_CONFLICT, built.content
+        assert built.json()["error"] == "version_not_buildable"
+        assert built.json()["reason"] == "unowned"
