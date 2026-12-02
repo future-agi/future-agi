@@ -83494,7 +83494,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Modality",
           type: "string",
           enum: ["chat", "voice"],
-          default: "chat",
+          "x-nullable": true,
         },
         template_suite_id: {
           title: "Template suite id",
@@ -133030,6 +133030,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent type",
           type: "string",
           enum: ["voice", "chat"],
+          "x-nullable": true,
         },
         status: {
           title: "Status",
@@ -133418,6 +133419,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent type",
           type: "string",
           enum: ["voice", "chat"],
+          "x-nullable": true,
         },
         status: {
           title: "Status",

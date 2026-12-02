@@ -63227,7 +63227,6 @@ export const simulateApiHarnessEnvironmentDesignsCreateBodyNameMax = 255;
 
 export const simulateApiHarnessEnvironmentDesignsCreateBodyRequirementsMax = 20000;
 
-export const simulateApiHarnessEnvironmentDesignsCreateBodyModalityDefault = `chat`;
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsDefault =
   [];
 export const simulateApiHarnessEnvironmentDesignsCreateBodySourceSelectionDocumentIdsMax = 100;
@@ -63258,9 +63257,7 @@ export const SimulateApiHarnessEnvironmentDesignsCreateBody = zod.object({
   personal_data_mode: zod
     .enum(["none", "synthetic_replace", "keep"])
     .optional(),
-  modality: zod
-    .enum(["chat", "voice"])
-    .default(simulateApiHarnessEnvironmentDesignsCreateBodyModalityDefault),
+  modality: zod.enum(["chat", "voice"]).optional(),
   template_suite_id: zod.string().uuid().optional(),
   source_selection: zod
     .object({
