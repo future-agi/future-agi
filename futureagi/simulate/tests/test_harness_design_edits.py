@@ -106,7 +106,7 @@ def design(user, workspace):
     return _design_job(user, workspace)
 
 
-def _ask(job, *, offer=None, proposal=PROPOSAL, with_offer=True):
+def _ask(job, *, offer=None, proposal=PROPOSAL, with_offer=True, options=OPTIONS):
     conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
     question = HostedHarnessConversationMessage.no_workspace_objects.create(
         conversation=conversation,
@@ -115,7 +115,7 @@ def _ask(job, *, offer=None, proposal=PROPOSAL, with_offer=True):
         kind=HostedHarnessConversationMessage.Kind.QUESTION,
         state=HostedHarnessConversationMessage.State.COMPLETED,
         content="Build this design?",
-        payload={"prompt": "Build this design?", "options": OPTIONS},
+        payload={"prompt": "Build this design?", "options": options},
     )
     conversation.next_message_sequence += 1
     conversation.state = HostedHarnessConversation.State.WAITING_FOR_USER
@@ -123,7 +123,7 @@ def _ask(job, *, offer=None, proposal=PROPOSAL, with_offer=True):
         "message_id": str(question.id),
         "kind": "question_requested",
         "prompt": "Build this design?",
-        "options": OPTIONS,
+        "options": options,
         "design_proposal": proposal,
         **({"design_edits": offer or _offer()} if with_offer else {}),
     }
@@ -396,10 +396,30 @@ class TestApprove:
 
         assert _approve(client, workspace, design).status_code == 200
 
-        assert _answer(design, question).payload["design_edits"] == {
-            "proposal_digest": DIGEST,
-            "edits": [],
-        }
+        assert "design_edits" not in _answer(design, question).payload
+
+    def test_a_card_without_approve_refuses_the_approval(
+        self, client, workspace, design, scheduled
+    ):
+        question = _ask(
+            design,
+            options=[
+                {"id": "chat", "label": "Chat"},
+                {"id": "voice", "label": "Voice call"},
+            ],
+        )
+        _edit(client, workspace, design, "remove", "tools", 0)
+
+        response = _approve(client, workspace, design)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "design_approve_not_offered",
+        )
+        assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
+            reply_to=question.id
+        ).exists()
+        assert _get(client, workspace, design).json()["status"] == "awaiting_approval"
 
     def test_a_stale_revision_is_refused(self, client, workspace, design, scheduled):
         question = _ask(design)

@@ -414,6 +414,16 @@ def _reply_edits(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _offers_approval(question: dict[str, Any]) -> bool:
+    for option in question.get("options") or []:
+        if isinstance(option, dict):
+            if option.get("id") == "approve" or option.get("label") == APPROVE_ANSWER:
+                return True
+        elif str(option) in APPROVALS:
+            return True
+    return False
+
+
 def _approver(user: User) -> dict[str, str] | None:
     if not user.pk:
         return None
@@ -458,6 +468,13 @@ def approve(
                 "Settle what can't be built here before approving",
                 status_code=409,
             )
+        if not _offers_approval(question):
+            raise HostedHarnessError(
+                "design_approve_not_offered",
+                "The builder isn't asking to approve this design yet; answer its "
+                "question in the chat first",
+                status_code=409,
+            )
         edits = record.get("edits") or []
         try:
             conversation, message, _created = enqueue_message(
@@ -466,12 +483,16 @@ def approve(
                 client_request_id=f"design-approve-{uuid.uuid4().hex}",
                 kind="user_response",
                 reply_to=uuid.UUID(str(question["message_id"])),
-                payload={
-                    EDITS_KEY: {
-                        "proposal_digest": record["proposal_digest"],
-                        "edits": _reply_edits(edits),
+                payload=(
+                    {
+                        EDITS_KEY: {
+                            "proposal_digest": record["proposal_digest"],
+                            "edits": _reply_edits(edits),
+                        }
                     }
-                },
+                    if edits
+                    else None
+                ),
                 server_payload={"_author_id": str(user.pk or "")},
             )
         except HostedHarnessError as exc:
