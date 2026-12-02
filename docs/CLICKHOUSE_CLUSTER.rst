@@ -555,9 +555,12 @@ Migration, backfill, cutover and rollback
    watermark. This release provides a bounded downtime migration, not an online
    CDC migration between ClickHouse clusters. The PostgreSQL outbox remains
    captured while its drain is paused; never discard its pending rows.
-4. The source and target must agree on insertable column names, types and order.
-   If a source lacks later columns (for example, the trajectory pointers added
-   by 040), stop and qualify the version alignment on a restored copy first.
+4. Every insertable source column must exist in the target with the same name
+   and exact type. The target may carry later additive columns the source never
+   applied (for example, the trajectory pointers added by 040) only when each
+   has a plain ``DEFAULT`` that reads copied columns and sits outside every key;
+   ``--plan`` lists them as ``defaults=(...)``. Anything else (a source-only,
+   retyped or computed column, or one without a default) stops the plan.
    The copier does not fill, discard or reinterpret historical columns.
    Copy with ``ch25_cluster_migrate`` (see "Migration tooling"), run from the
    new release (its own ClickHouse settings are the target). It copies the
@@ -620,7 +623,8 @@ reconcile. Before copying from a cluster source, confirm it is quiet with
   traces, curated users/sessions and both remaps). With explicit ``--table``
   selection every selected table must exist; an absent/unrelated database or
   missing required table is never treated as an empty successful migration.
-  Source and target insertable columns must match exactly; a native table without a
+  Source and target insertable columns must match by name and exact type, except
+  reviewed target-only ``DEFAULT`` columns (see rule 4 above); a native table without a
   reviewed windowing spec fails the plan. Sorting keys and column names are
   read from the server and inlined into bound statements, so a sorting key
   containing ``%`` (a modulo) or a column name that is not a plain identifier
@@ -745,9 +749,10 @@ project only: ``--project-id`` applies, but ``--since``/``--until`` do not trim
 retained attempts or manifests by their different event timestamps. Migrate all
 three together to preserve committed-only visibility; an explicit ``--table``
 subset is a partial migration, not a complete metric-history transfer. Target
-readers must remain off until the full copy and reconciliation finish. Source
-and target must have matching insertable columns, including the uncertainty
-columns from 029; a schema mismatch is refused rather than dropping fields.
+readers must remain off until the full copy and reconciliation finish. Every
+source insertable column, including the uncertainty columns from 029, must exist
+in the target with the same type; a source-only or retyped column is refused
+rather than dropping or converting fields.
 
 Useful operator queries (run from an administrative connection)::
 
