@@ -19,7 +19,9 @@ from typing import cast
 
 import structlog
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
+from pydantic import ValidationError
 
 from simulate.models import (
     EvidenceImport,
@@ -31,8 +33,12 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.harness_versioning import HashKind
-from simulate.selectors.evidence_import import source_noun
-from simulate.services.harness_usage import require_harness_authoring
+from simulate.pydantic_schemas.evidence_import import DraftNotes
+from simulate.selectors.evidence_import import DRAFT_BATCH, source_noun
+from simulate.services.harness_usage import (
+    check_harness_action,
+    require_harness_authoring,
+)
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError
@@ -66,6 +72,35 @@ NO_VERSION = (
     "This environment has no saved version to draft against. Save the "
     f"environment, then {RETRY[0].lower()}{RETRY[1:]}"
 )
+NO_STARTING_STATE = (
+    "The record has no starting state, and this import keeps such cases blocked. "
+    f"{RETRY}"
+)
+_CODES = EvidenceImportCase.ReasonCode
+# Each blocked reason's code: the review shows a fixed sentence per code, never
+# the builder's own text.
+REASON_CODES = {
+    ENVIRONMENT_CHANGED: _CODES.BUILDER_CHANGED_ENVIRONMENT,
+    NO_SCENARIO: _CODES.NOT_DRAFTED,
+    TURN_FAILED: _CODES.DRAFTING_FAILED,
+    TIMED_OUT: _CODES.TIMED_OUT,
+    SAVE_UNREADABLE: _CODES.UNREADABLE_DRAFT,
+    NO_VERSION: _CODES.NO_VERSION,
+    NO_STARTING_STATE: _CODES.NO_STARTING_STATE,
+}
+# What each goal asks every case to show, unless the person says otherwise.
+GOAL_SHOWS: dict[str, str] = {
+    EvidenceImport.Goal.REPRODUCE: EvidenceImportCase.Shows.FAILURE,
+    EvidenceImport.Goal.PRESERVE: EvidenceImportCase.Shows.SUCCESS,
+}
+# What each generated variant of a source changes. It never happened.
+VARIANT_ASKS = {
+    1: "the same situation with its details changed (names, amounts, the order "
+    "of requests)",
+    2: "the same situation with one of the agent's tools failing mid-call",
+}
+# The builder's notes on each draft, kept for the review, never in the suite.
+NOTES_FILE = "import_notes.json"
 # What a drafting chat's capability leaves out; its server-side refusals stand too.
 # The sandbox client will not load a capability without `rerun` and `adjust`, so
 # those two stay offered and refuse_for_drafting_job refuses them when called.
@@ -119,13 +154,15 @@ def turn_message(
     shows: dict[str, str] | None = None,
     *,
     production: bool = True,
+    starting_data: str = EvidenceImport.StartingData.SYNTHETIC,
 ) -> str:
     """What the builder is asked in an evidence turn. The evidence itself is in
     the sandbox's EVIDENCE_PATH, never in the message (chat caps its length).
     ``shows`` is what the person asks each case to become. Evidence that is not
     ``production`` (an Observe import's from a Simulator project, or transcripts
     or dataset rows nobody said come from production) is never called
-    production evidence."""
+    production evidence. A generated variant is asked as one, never as
+    something that happened."""
     shows = shows or {}
     asks = SHOWN if production else SHOWN_NOT_PRODUCTION
     listed = "\n".join(
@@ -136,7 +173,23 @@ def turn_message(
             if shows.get(str(case.id)) in asks
             else ""
         )
+        + (
+            f"; write a generated variation of it: {VARIANT_ASKS[case.variant]}. "
+            "It never happened: the scenario's instruction says it is a generated "
+            "variation"
+            if case.variant in VARIANT_ASKS
+            else ""
+        )
         for case in cases
+    )
+    state = (
+        "- Starting state: seed no records. Write a conversation-only test, and say "
+        "in the scenario's instruction that checks on records are unmeasured.\n"
+        if starting_data == EvidenceImport.StartingData.CONVERSATION
+        else "- Starting state: seed the records the evidence shows. Anything it "
+        "does not show (for example an earlier refund) is an assumption: seed a "
+        "stand-in and say in the scenario's instruction that it is synthetic. Never "
+        "claim the scenario replays the recorded state exactly.\n"
     )
     if source_kind == "transcript":
         source = (
@@ -179,10 +232,11 @@ def turn_message(
         "fixed source), never from what the agent did in the recording, which often "
         "shows the failure.\n"
         f"{EXPECTED_OUTCOME_RULE if source_kind == 'dataset' else ''}"
-        "- Starting state: seed the records the evidence shows. Anything it does not "
-        "show (for example an earlier refund) is an assumption: seed a stand-in and "
-        "say in the scenario's instruction that it is synthetic. Never claim the "
-        "scenario replays the recorded state exactly.\n"
+        f"{state}"
+        f"- Beside each scenario.json, write {NOTES_FILE} as "
+        '{"happened": what the evidence shows happened, in one or two sentences, '
+        '"assumptions": [each thing you assumed rather than read in the evidence]}. '
+        "It is kept for the person's review and never joins the suite.\n"
         "- Checks: use the existing ones where they fit. A behaviour no check covers "
         "gets a new check under a new name; never edit an existing check.\n"
         "- A case that cannot become a sound scenario (a tool the agent needs is "
@@ -235,7 +289,7 @@ def land(
                 evidence_import_id=payload.get("_evidence_import_id"),
                 evidence_import__environment=environment,
                 id__in=payload.get("_case_ids") or [],
-                status=EvidenceImportCase.Status.PENDING,
+                status=EvidenceImportCase.Status.QUEUED,
             )
         )
         if cases:
@@ -307,7 +361,7 @@ def _settle(
         document = by_token.get(_token(key))
         proposal = _proposal(split.suite, document, key) if document else None
         if document is None or proposal is None:
-            _block([case], _with_reply(NO_SCENARIO, last_words))
+            _block([case], _with_reply(NO_SCENARIO, last_words), NO_SCENARIO)
             continue
         object_key = archives.suite_key(
             environment.organization_id, environment.id, proposal
@@ -321,10 +375,14 @@ def _settle(
         case.proposal_object_key = object_key
         case.environment_hash = basis.hash
         case.new_sub_goals = [one for one in added if one.get("name") in named]
+        case.draft_notes = _draft_notes(split.suite, document)
+        case.reason_code = ""
         case.save(
             update_fields=[
                 "status",
                 "reason",
+                "reason_code",
+                "draft_notes",
                 "scenario_key",
                 "scenario_name",
                 "proposal_object_key",
@@ -409,21 +467,26 @@ def _token(value: object) -> str:
     return _scenario_token(value)
 
 
-def _proposal(suite: dict[str, bytes], document: dict, key: str) -> bytes | None:
-    """The case's scenario folder under its own key: suite files only, never the
-    environment's."""
-    folder = PurePosixPath(
+def _folder(document: dict) -> str:
+    """Where the builder wrote a scenario: its suite folder's prefix."""
+    name = PurePosixPath(
         str(
             document.get("folder")
             or document.get("scenario_key")
             or document.get("name")
         )
     ).name
-    prefix = f"scenarios/{folder}/"
+    return f"scenarios/{name}/"
+
+
+def _proposal(suite: dict[str, bytes], document: dict, key: str) -> bytes | None:
+    """The case's scenario folder under its own key: suite files only, never the
+    environment's, and never the builder's notes (``_draft_notes``)."""
+    prefix = _folder(document)
     moved = {
         f"scenarios/{key}/{path.removeprefix(prefix)}": data
         for path, data in suite.items()
-        if path.startswith(prefix)
+        if path.startswith(prefix) and path != f"{prefix}{NOTES_FILE}"
     }
     scenario = moved.get(f"scenarios/{key}/scenario.json")
     if scenario is None:
@@ -440,11 +503,29 @@ def _proposal(suite: dict[str, bytes], document: dict, key: str) -> bytes | None
     return archives.pack_archive(moved)
 
 
-def _block(cases: list[EvidenceImportCase], reason: str) -> None:
+def _draft_notes(suite: dict[str, bytes], document: dict) -> dict | None:
+    """The builder's notes on a draft (DraftNotes); None when it wrote none it
+    could read."""
+    data = suite.get(f"{_folder(document)}{NOTES_FILE}")
+    if data is None:
+        return None
+    try:
+        return DraftNotes.model_validate_json(data).model_dump()
+    except ValidationError:
+        return None
+
+
+def _block(
+    cases: list[EvidenceImportCase], reason: str, code_of: str | None = None
+) -> None:
+    """Block ``cases`` with ``reason``; ``code_of`` is the fixed reason it starts
+    with, when the builder's reply follows it."""
+    code = REASON_CODES.get(code_of or reason, EvidenceImportCase.ReasonCode.NONE)
     for case in cases:
         case.status = EvidenceImportCase.Status.BLOCKED
         case.reason = reason[:REASON_LENGTH]
-        case.save(update_fields=["status", "reason", "updated_at"])
+        case.reason_code = code
+        case.save(update_fields=["status", "reason", "reason_code", "updated_at"])
 
 
 def _with_reply(reason: str, reply: str) -> str:
@@ -505,87 +586,246 @@ def refuse_for_drafting_job(job: HostedHarnessJob) -> None:
 
 def start_drafting(
     evidence_import: EvidenceImport,
-    case_ids: list[str],
+    case_ids: list[str] | None,
     *,
-    endpoint_base_url: str,
     user,
     shows: dict[str, str] | None = None,
-) -> HostedHarnessConversation:
-    """Ask the environment's builder to draft a scenario for each of ``case_ids``,
-    in a throwaway job of the import's own: its chat, memory and checkpoints never
-    touch the environment's chat, and are deleted once the turn settles."""
-    from simulate.services.hosted_harness_conversation import enqueue_message
-    from simulate.tasks.hosted_harness_conversation import (
-        schedule_conversation_runtime,
-    )
-
-    wanted = {str(case_id) for case_id in case_ids}
-    # The turn is a builder turn the organization pays for; a refusal leaves nothing.
+    endpoint_base_url: str | None = None,
+) -> HostedHarnessConversation | None:
+    """Queue ``case_ids`` of the import's waiting cases (None: every one) for the
+    environment's builder. It drafts them DRAFT_BATCH at a time, one batch after
+    another, each turn in a throwaway job of the import's own: its chat, memory
+    and checkpoints never touch the environment's chat, and are deleted once the
+    turn settles. A request while a batch drafts joins the queue. ``shows`` is
+    what the person says each case records; the import's goal says it for the
+    rest. Clears a Stop."""
+    # Each turn is a builder turn the organization pays for; a refusal leaves nothing.
     require_harness_authoring(str(evidence_import.organization_id))
+    shows = shows or {}
     with transaction.atomic():
         locked = (
             EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
             .select_related("environment")
             .get(id=evidence_import.id)
         )
-        environment = locked.environment
-        if locked.drafting_job_id is not None:
-            raise HostedHarnessError(
-                "evidence_drafting_busy",
-                "This import's cases are being drafted already",
-                status_code=409,
-            )
-        if not drafts.drafts_apply(environment):
+        if not drafts.drafts_apply(locked.environment):
             raise HostedHarnessError(
                 "drafts_unavailable",
                 "This environment keeps no unsaved changes, so imported cases "
                 "cannot be drafted",
                 status_code=409,
             )
-        cases = list(
-            locked.cases.filter(
-                id__in=wanted, status=EvidenceImportCase.Status.PENDING
-            ).order_by("position")
-        )
-        if not wanted or len(cases) != len(wanted):
+        waiting = locked.cases.filter(status=EvidenceImportCase.Status.PENDING)
+        if case_ids is not None:
+            waiting = waiting.filter(id__in=case_ids)
+        cases = list(waiting.order_by("position", "variant"))
+        if not cases or (case_ids is not None and len(cases) != len(set(case_ids))):
             raise HostedHarnessError(
                 "evidence_case_not_pending",
                 "Only this import's cases that are waiting can be drafted",
                 status_code=409,
             )
-        locked.drafting_job = _drafting_job(environment, locked)
-        locked.save(update_fields=["drafting_job", "updated_at"])
-        from simulate.selectors.evidence_import import is_production
-
-        conversation, _command, _created = enqueue_message(
-            locked.drafting_job,
-            content=turn_message(
-                cases, locked.source_kind, shows, production=is_production(locked)
-            ),
-            client_request_id=f"evidence-{locked.id}",
-            payload={"from_platform": True},
-            server_payload={
-                "_origin": ORIGIN,
-                "_evidence_import_id": str(locked.id),
-                "_case_ids": [str(case.id) for case in cases],
-                # Kept now, so an edit while the turn drafts never moves what
-                # the landing counts its added scenarios against.
-                "_starting_scenarios": _scenarios_at_start(environment),
-                **({"_author_id": str(user.id)} if user is not None else {}),
-            },
+        idle = (
+            locked.drafting_job_id is None
+            and not locked.cases.filter(
+                status=EvidenceImportCase.Status.QUEUED
+            ).exists()
         )
-        conversation_id = str(conversation.id)
+        default = (
+            ""
+            if locked.source_kind == EvidenceImport.SourceKind.DATASET
+            else GOAL_SHOWS.get(locked.goal, "")
+        )
+        for case in cases:
+            case.status = EvidenceImportCase.Status.QUEUED
+            case.shows = shows.get(str(case.id)) or case.shows or default
+        EvidenceImportCase.objects.bulk_update(cases, ["status", "shows", "updated_at"])
+        locked.drafting_stopped_at = None
+        locked.drafting_stopped_reason = None
+        if idle:
+            locked.drafting_batches_done = 0
+        locked.save(
+            update_fields=[
+                "drafting_stopped_at",
+                "drafting_stopped_reason",
+                "drafting_batches_done",
+                "updated_at",
+            ]
+        )
+    return start_next_batch(
+        str(locked.id), user=user, endpoint_base_url=endpoint_base_url
+    )
 
-        def schedule() -> None:
-            try:
-                schedule_conversation_runtime(conversation_id, endpoint_base_url)
-            except Exception:  # noqa: BLE001 - the queued turn waits for recovery
-                logger.exception(
-                    "evidence_drafting_schedule_failed", conversation=conversation_id
+
+def stop_batches(evidence_import: EvidenceImport) -> None:
+    """Stop drafting between batches: the batch drafting now runs to its end and
+    keeps its drafts; every case still waiting for its batch waits again to be
+    drafted, and no further batch starts. Asking again changes nothing."""
+    from simulate.selectors.evidence_review import in_flight_case_ids
+
+    with transaction.atomic():
+        locked = EvidenceImport.no_workspace_objects.select_for_update(
+            of=("self",)
+        ).get(id=evidence_import.id)
+        if locked.drafting_stopped_at is None:
+            _stop(locked, EvidenceImport.StopReason.USER)
+        locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).exclude(
+            id__in=in_flight_case_ids(locked)
+        ).update(status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now())
+
+
+def _stop(locked: EvidenceImport, reason: str) -> None:
+    locked.drafting_stopped_at = timezone.now()
+    locked.drafting_stopped_reason = reason
+    locked.save(
+        update_fields=["drafting_stopped_at", "drafting_stopped_reason", "updated_at"]
+    )
+
+
+def start_next_batch(
+    evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
+) -> HostedHarnessConversation | None:
+    """Start the import's next batch when none drafts and it is not stopped. Its
+    sources are read first (outside any lock: a read takes seconds), then, under
+    the environment's and the import's locks, a source gone is unavailable, a
+    conversation the environment already holds is a duplicate, and a case with no
+    starting state is blocked when the import keeps such cases blocked. The rest
+    go to one builder turn; a batch with none left moves on to the next."""
+    from simulate.selectors.evidence_import import is_production
+    from simulate.services.evidence_import import lock_import_environment, read_batch
+    from simulate.services.hosted_harness_conversation import enqueue_message
+    from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.tasks.hosted_harness_conversation import (
+        schedule_conversation_runtime,
+    )
+
+    while True:
+        evidence_import = (
+            EvidenceImport.no_workspace_objects.filter(
+                id=evidence_import_id, deleted=False
+            )
+            .select_related("project", "dataset", "environment", "created_by")
+            .first()
+        )
+        if (
+            evidence_import is None
+            or evidence_import.drafting_job_id is not None
+            or evidence_import.drafting_stopped_at is not None
+        ):
+            return None
+        batch = list(
+            evidence_import.cases.filter(
+                status=EvidenceImportCase.Status.QUEUED
+            ).order_by("position", "variant")[:DRAFT_BATCH]
+        )
+        if not batch:
+            return None
+        evidence = read_batch_evidence(evidence_import, batch)
+        with transaction.atomic():
+            environment = lock_import_environment(evidence_import.environment_id)
+            locked = (
+                EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("project", "dataset")
+                .get(id=evidence_import.id)
+            )
+            if locked.drafting_job_id is not None or locked.drafting_stopped_at:
+                return None
+            cases = list(
+                locked.cases.select_for_update(of=("self",))
+                .filter(
+                    id__in=[case.id for case in batch],
+                    status=EvidenceImportCase.Status.QUEUED,
                 )
+                .order_by("position", "variant")
+            )
+            read_batch(locked, cases, evidence)
+            ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
+            if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
+                # No source records its starting state yet, so every case is held.
+                _block(ready, NO_STARTING_STATE)
+                ready = []
+            if not ready:
+                continue
+            # Each batch is a builder turn the organization pays for. A refusal
+            # stops drafting: its cases wait again, and the review says why.
+            if not check_harness_action(
+                str(locked.organization_id), "harness_authoring"
+            )["allowed"]:
+                _stop(locked, EvidenceImport.StopReason.USAGE_LIMIT)
+                locked.cases.filter(status=EvidenceImportCase.Status.QUEUED).update(
+                    status=EvidenceImportCase.Status.PENDING, updated_at=timezone.now()
+                )
+                logger.info(
+                    "evidence_drafting_usage_refused", evidence_import=str(locked.id)
+                )
+                return None
+            author = user or evidence_import.created_by
+            locked.drafting_job = _drafting_job(environment, locked)
+            locked.save(update_fields=["drafting_job", "updated_at"])
+            conversation, _command, _created = enqueue_message(
+                locked.drafting_job,
+                content=turn_message(
+                    ready,
+                    locked.source_kind,
+                    {str(case.id): case.shows for case in ready},
+                    production=is_production(locked),
+                    starting_data=locked.starting_data,
+                ),
+                client_request_id=f"evidence-{locked.id}",
+                payload={"from_platform": True},
+                server_payload={
+                    "_origin": ORIGIN,
+                    "_evidence_import_id": str(locked.id),
+                    "_case_ids": [str(case.id) for case in ready],
+                    # Kept now, so an edit while the turn drafts never moves what
+                    # the landing counts its added scenarios against.
+                    "_starting_scenarios": _scenarios_at_start(environment),
+                    **({"_author_id": str(author.id)} if author is not None else {}),
+                },
+            )
+            conversation_id = str(conversation.id)
+            base_url = endpoint_base_url or _public_base_url(None)
 
-        transaction.on_commit(schedule)
-    return conversation
+            def schedule(conversation_id=conversation_id, base_url=base_url) -> None:
+                try:
+                    schedule_conversation_runtime(conversation_id, base_url)
+                except Exception:  # noqa: BLE001 - the queued turn waits for recovery
+                    logger.exception(
+                        "evidence_drafting_schedule_failed",
+                        conversation=conversation_id,
+                    )
+
+            transaction.on_commit(schedule)
+        return conversation
+
+
+def read_batch_evidence(
+    evidence_import: EvidenceImport, batch: list[EvidenceImportCase]
+) -> dict:
+    """What the batch's cases not read yet hold now: their source read again, or
+    a transcript's stored text (a variant is read at its own batch)."""
+    from simulate.selectors.evidence_import import current_evidence
+
+    unread = [case for case in batch if case.parts is None]
+    if not unread:
+        return {}
+    return current_evidence(evidence_import, unread)
+
+
+def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
+    """A batch settled: count it when ``settled`` (this call deleted its job, so
+    no other call counts it), and start the next one. Never raises: the sweep
+    starts a batch this could not."""
+    if settled:
+        EvidenceImport._base_manager.filter(id=evidence_import_id).update(
+            drafting_batches_done=F("drafting_batches_done") + 1
+        )
+    try:
+        start_next_batch(evidence_import_id)
+    except Exception:  # noqa: BLE001 - the sweep starts it on its next pass
+        logger.exception(
+            "evidence_next_batch_failed", evidence_import=evidence_import_id
+        )
 
 
 def _drafting_job(
@@ -675,11 +915,11 @@ def turn_ended(conversation_id: str, command_id: str, outcome: str) -> None:
             EvidenceImportCase.objects.select_for_update().filter(
                 evidence_import_id=payload.get("_evidence_import_id"),
                 id__in=payload.get("_case_ids") or [],
-                status=EvidenceImportCase.Status.PENDING,
+                status=EvidenceImportCase.Status.QUEUED,
             )
         )
         last_words = _last_words(command.conversation, command)
-        _block(cases, _with_reply(TURN_FAILED, last_words))
+        _block(cases, _with_reply(TURN_FAILED, last_words), TURN_FAILED)
         import_id = str(payload.get("_evidence_import_id") or "")
         job_id = str(command.conversation.job_id)
         transaction.on_commit(lambda: forget_later(import_id, job_id))
@@ -792,15 +1032,36 @@ def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
                 environment.save(update_fields=["payload", "updated_at"])
         HostedHarnessConversation._base_manager.filter(id=conversation.id).delete()
     # The import's drafting_job is SET_NULL by this delete.
-    HostedHarnessJob._base_manager.filter(id=job_id).delete()
+    _total, deleted = HostedHarnessJob._base_manager.filter(id=job_id).delete()
     logger.info("evidence_drafting_forgotten", evidence_import=str(evidence_import.id))
+    _next_batch(
+        str(evidence_import.id),
+        settled=deleted.get(HostedHarnessJob._meta.label, 0) > 0,
+    )
 
 
 def sweep() -> dict[str, int]:
-    """Settle drafting that never finished and delete every settled drafting job,
-    including one a deletion left part way."""
+    """Settle drafting that never finished, delete every settled drafting job,
+    including one a deletion left part way, and start the next batch of an import
+    whose chain broke between batches."""
     stale_before = timezone.now() - DRAFTING_TIMEOUT
     timed_out = forgotten = 0
+    stalled = (
+        EvidenceImport.no_workspace_objects.filter(
+            drafting_job__isnull=True,
+            drafting_stopped_at__isnull=True,
+            cases__status=EvidenceImportCase.Status.QUEUED,
+        )
+        .values_list("id", flat=True)
+        .distinct()
+    )
+    for import_id in stalled:
+        try:
+            start_next_batch(str(import_id))
+        except Exception:  # noqa: BLE001 - logged; the next sweep tries again
+            logger.exception(
+                "evidence_next_batch_failed", evidence_import=str(import_id)
+            )
     for evidence_import in EvidenceImport._base_manager.filter(
         drafting_job__isnull=False
     ).select_related("drafting_job"):
@@ -818,7 +1079,7 @@ def sweep() -> dict[str, int]:
         command = _drafting_command(conversation)
         waiting = evidence_import.cases.filter(
             id__in=((command.payload or {}) if command else {}).get("_case_ids") or [],
-            status=EvidenceImportCase.Status.PENDING,
+            status=EvidenceImportCase.Status.QUEUED,
         )
         if waiting.exists():
             job = evidence_import.drafting_job

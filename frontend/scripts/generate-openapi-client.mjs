@@ -222,10 +222,49 @@ const HARNESS_READINESS_NULLABLE_REFS = {
   WorkerBoundary: ["fix"],
   HarnessCapabilityFix: ["recheck"],
 };
+// An evidence import's review, its cases and their detail send these as null: no
+// project or dataset for a transcript import, no Epoch yet or nothing that blocks one,
+// not stopped, a case that is no variant or merged into nothing, a source that cannot be
+// read now, and a case with no draft or notes yet. EvidenceImportCase itself is
+// patched in the post-processing below, with the import it is part of.
+const EVIDENCE_IMPORT_NULLABLE_REFS = {
+  EvidenceImportReview: [
+    "source_name",
+    "project_id",
+    "dataset_id",
+    "epoch_blocker",
+    "epoch",
+  ],
+  EvidenceProgress: ["stopped_reason"],
+  EvidenceEpoch: [
+    "baseline_run_id",
+    "baseline_run_test_id",
+    "fix_run_id",
+    "ending",
+  ],
+  EvidenceReviewCase: ["variant_of", "merged_into"],
+  EvidenceImportCaseDetail: [
+    "changed_since_import",
+    "duplicate_of",
+    "started_at",
+    "ended_at",
+    "draft",
+    "notes",
+  ],
+  EvidenceDraft: ["fixture", "door_problem"],
+  EvidenceImportListItem: ["source_name"],
+  EvidenceDatasetColumns: ["expected"],
+  EvidenceImportRunEpoch: ["cost_limit_usd"],
+};
 const NULLABLE_REFS = {
   ...AGENT_FIX_ISSUE_NULLABLE_REFS,
+  ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  // First and last pages use null links rather than omitting them.
+  AgentDefinitionListPaginatedResponse: [],
+  // An agent without linked observability has no Observe project.
+  AgentDefinitionListResponse: ["observe_project"],
 };
 
 function hasNullableFields(name) {
@@ -306,6 +345,17 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate"],
+    TestExecutionItemResponse: ["pass_rate", "trial_pass_rate"],
+    AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
+    // Analytics rows are emitted with null rates when no calls are graded.
+    Risk: ["pass_rate"],
+    ReliabilityRow: ["pass_rate"],
+    EvaluationSummary: ["pass_rate"],
+    ProviderBreakdown: ["pass_rate"],
+    ModalityBreakdown: ["pass_rate"],
+    Trend: ["pass_rate"],
+    SimulateRunV3CallsSummary: ["pass_rate"],
     PromptRunModelConfiguration: ["response_format", "model"],
     AutoReloadSettingsRequest: ["autoreload_maxcharge"],
     EvalTask: ["filters"],
@@ -909,6 +959,19 @@ export type ${jsonAlias} = JsonValueApi;`,
         `${field}${marker}: ${type};`,
         `${field}${marker}: ${type} | null;`,
         `${name}.${field} nullable`,
+      );
+    }
+    // A drafted scenario's fixture and door problem are any JSON the builder wrote, or
+    // null when it wrote none.
+    for (const jsonAlias of [
+      "EvidenceDraftApiFixture",
+      "EvidenceDraftApiDoorProblem",
+    ]) {
+      schemas = assertReplace(
+        schemas,
+        `export type ${jsonAlias} = { [key: string]: unknown } | null;`,
+        `export type ${jsonAlias} = JsonValueApi;`,
+        `${jsonAlias} → recursive JSON value`,
       );
     }
     schemas = assertReplace(
@@ -2142,6 +2205,14 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
         );
       }
     }
+    // A case's draft holds the builder's fixture and door problem as any JSON, or null.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse = zod.object({",
+      /zod\.object\(\{\n\n\}\)\.passthrough\(\)(?=(?:\.(?:optional|nullish|nullable)\(\)|\.default\([^)]*\))*\.describe\('Any valid JSON value\.'\))/g,
+      "jsonValueSchema",
+      "evidence case draft JSON values → recursive JSON value",
+    );
     // Add sends a null draft id for a piece with no open draft.
     zod = assertReplaceRegexInNamedBlock(
       zod,
