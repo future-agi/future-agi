@@ -2300,19 +2300,14 @@ class HostedHarnessProvider:
         if test_focus := payload.pop("test_focus", None):
             payload["metadata"]["test_focus"] = test_focus
         selection = payload.pop("source_selection", None)
+        if selection is not None and not (
+            selection.get("document_ids") or selection.get("knowledge_base")
+        ):
+            selection = None
         if selection is not None:
             from simulate.services.harness_source_reviews import require_source_scope
 
             require_source_scope(request, write=True)
-            if not selection.get("document_ids") and not selection.get(
-                "knowledge_base"
-            ):
-                return Response(
-                    build_error_envelope(
-                        "Choose files or organization knowledge.", status_code=422
-                    ),
-                    status=422,
-                )
             payload["metadata"]["build_source_selection"] = json.loads(
                 json.dumps(selection, default=str)
             )
