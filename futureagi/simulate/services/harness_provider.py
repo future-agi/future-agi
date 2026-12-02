@@ -2037,6 +2037,7 @@ class HostedHarnessProvider:
     def create_design(self, request) -> Response:
         """Start designing an environment (contract §7.9): a hosted job whose payload carries
         `metadata.design`, from requirements and optionally a root template and documents."""
+        from simulate.models import HarnessDesignDocument
         from simulate.services.harness_designs import design_payload
         from simulate.services.harness_releases import visible_suite
         from simulate.services.hosted_harness import HostedHarnessError
@@ -2052,7 +2053,16 @@ class HostedHarnessProvider:
         data = request.validated_data
         try:
             selection = data.get("source_selection")
-            if not selection and data.get("document_ids"):
+            document_ids = data.get("document_ids")
+            # Audio is never captured for review, so an audio-only upload skips it.
+            audio_only = bool(document_ids) and not (
+                HarnessDesignDocument.no_workspace_objects.filter(
+                    organization=organization, id__in=document_ids, deleted=False
+                )
+                .exclude(content_type__startswith="audio/")
+                .exists()
+            )
+            if not selection and document_ids and not audio_only:
                 selection = {
                     "document_ids": data["document_ids"],
                     "document_purposes": {},
@@ -2069,13 +2079,14 @@ class HostedHarnessProvider:
                 name=data["name"],
                 requirements=data["requirements"],
                 personal_data_mode=data.get("personal_data_mode"),
-                modality=data["modality"],
+                modality=data.get("modality"),
                 template_suite=(
                     visible_suite(organization, data["template_suite_id"])
                     if data.get("template_suite_id")
                     else None
                 ),
                 source_selection=selection,
+                document_ids=document_ids if audio_only and not selection else None,
                 target_table=data.get("target_table"),
                 workspace_id=getattr(request_workspace(request), "id", None),
             )

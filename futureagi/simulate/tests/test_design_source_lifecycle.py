@@ -205,6 +205,55 @@ def _create(request, key, **kwargs):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("kinds", "reviewed"),
+    [(["audio/wav"], False), (["audio/wav", "text/plain"], True)],
+)
+def test_audio_only_upload_skips_source_review(
+    kinds, reviewed, user, workspace, monkeypatch
+):
+    from simulate.models import HarnessDesignDocument
+
+    submitted = []
+    monkeypatch.setattr(
+        HostedHarnessProvider,
+        "_submit_design",
+        lambda self, request, organization, payload, key: (
+            submitted.append(payload) or SimpleNamespace(status_code=202)
+        ),
+    )
+    documents = [
+        HarnessDesignDocument.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name=f"file{index}",
+            content_type=kind,
+            sha256="0" * 64,
+            size=1,
+            object_key=f"designs/{index}",
+        )
+        for index, kind in enumerate(kinds)
+    ]
+    request = _request(user, workspace)
+    serializer = HarnessDesignRequestSerializer(
+        data={
+            "name": "Orders",
+            "requirements": "r",
+            "idempotency_key": f"audio-{reviewed}",
+            "document_ids": [str(one.id) for one in documents],
+        }
+    )
+    serializer.is_valid(raise_exception=True)
+    request.validated_data = serializer.validated_data
+    assert HostedHarnessProvider().create_design(request).status_code == 202
+    metadata = submitted[0]["metadata"]
+    assert ("design_source_selection" in metadata) is reviewed
+    assert {one["id"] for one in metadata["design"]["documents"]} == {
+        str(one.id) for one in documents
+    }
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("templated", [False, True])
 def test_source_free_design_starts_directly(
     templated, user, workspace, request, tmp_path, monkeypatch

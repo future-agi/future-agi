@@ -191557,7 +191557,7 @@
                         "chat",
                         "voice"
                     ],
-                    "default": "chat"
+                    "x-nullable": true
                 },
                 "template_suite_id": {
                     "title": "Template suite id",
@@ -191719,7 +191719,8 @@
                     "enum": [
                         "voice",
                         "chat"
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
@@ -192002,7 +192003,8 @@
                     "enum": [
                         "voice",
                         "chat"
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "status": {
                     "title": "Status",
