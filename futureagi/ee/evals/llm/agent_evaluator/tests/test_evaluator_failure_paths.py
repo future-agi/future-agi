@@ -3,9 +3,7 @@
 The real agent/retry integration is covered by test_grading_errors.py.
 """
 
-import asyncio
 import base64
-import re
 import wave
 from io import BytesIO
 from unittest.mock import patch, MagicMock, AsyncMock
@@ -19,6 +17,7 @@ from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     USER_FACING_EVAL_FAILED,
     GradingError,
+    _build_openai_media_blocks,
 )
 
 
@@ -685,3 +684,23 @@ def test_readable_audio_input_reaches_the_judge(evaluator, mime):
 def test_unreadable_audio_input_fails_with_a_clear_message(evaluator, mime, payload):
     with pytest.raises(EvalConfigError, match="'input_audio' could not be read"):
         _strict_audio_blocks(evaluator, mime, payload)
+
+
+def test_run_passes_the_unreadable_audio_error_through(evaluator):
+    with (
+        patch("ee.falcon_ai.agent.AgentLoop"),
+        patch("ee.evals.llm.agent_evaluator.evaluator.EvalLLMClient"),
+        patch("ai_tools.registry.registry"),
+        patch.object(evaluator, "_build_tool_context"),
+        patch.object(evaluator, "_build_llm_override", return_value={"model": "x"}),
+        pytest.raises(EvalConfigError, match="'input_audio' could not be read"),
+    ):
+        evaluator.run(
+            input_audio="data:audio/wav;base64,", required_keys=["input_audio"]
+        )
+
+
+def test_lenient_audio_blocks_keep_junk_and_skip_empty_payloads():
+    urls = ["data:audio/wav;base64,anVuaw==", "data:audio/wav;base64,"]
+    blocks = _build_openai_media_blocks(urls, dict.fromkeys(urls, "audio"))
+    assert [b["type"] for b in blocks] == ["input_audio"]
