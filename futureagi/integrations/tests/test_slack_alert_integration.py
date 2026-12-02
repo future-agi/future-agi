@@ -100,11 +100,13 @@ class TestSlackOAuthState:
 @pytest.mark.django_db
 class TestSlackIntegrationAPI:
     def test_install_endpoint_returns_authorization_url_without_leaking_state_payload(
-        self, settings, auth_client, organization, workspace, user
+        self, settings, signed_in_client, organization, workspace, user
     ):
         settings.SLACK_CLIENT_ID = "client-id"
         settings.SLACK_CLIENT_SECRET = "client-secret"
-        response = auth_client.post("/integrations/slack/install/", {}, format="json")
+        response = signed_in_client.post(
+            "/integrations/slack/install/", {}, format="json"
+        )
         assert response.status_code == status.HTTP_200_OK
         authorization_url = response.json()["result"]["authorization_url"]
         assert authorization_url.startswith(slack_oauth.AUTHORIZE_URL)

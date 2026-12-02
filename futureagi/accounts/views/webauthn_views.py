@@ -3,12 +3,12 @@ import json
 import structlog
 from django.core.cache import cache
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -39,7 +39,11 @@ logger = structlog.get_logger(__name__)
 class PasskeyRegisterOptionsView(APIView):
     """POST /accounts/passkey/register/options/ - Get registration options."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -59,7 +63,11 @@ class PasskeyRegisterOptionsView(APIView):
 class PasskeyRegisterVerifyView(APIView):
     """POST /accounts/passkey/register/verify/ - Verify registration."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -139,9 +147,9 @@ class PasskeyDetailView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
-            permission_classes.append(RequiresIndependentAuth)
+            permission_classes += [RequiresIndependentAuth, RequiresUserSignIn]
         return [permission() for permission in permission_classes]
 
     @validated_request(

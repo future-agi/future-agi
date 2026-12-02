@@ -181,18 +181,28 @@ def test_a_system_key_skips_an_earliest_user_whose_membership_is_deleted(
 
 
 @pytest.mark.parametrize("transport", ["header", "basic"])
-def test_a_system_key_acts_as_an_earliest_user_with_no_membership_rows(
+def test_a_system_key_acts_as_an_active_user_with_no_membership_rows(
     user, organization, workspace, transport
 ):
-    _later_member(organization, workspace, user)
+    later = _later_member(organization, workspace, user)
     key = _system_key(organization, workspace)
-    # An account from before memberships: linked to the org, no row at all.
+    # Accounts from before memberships: linked to the org, no row at all.
     with mute_audit_signals():
-        _memberships(user, organization).delete()
-    assert not _memberships(user, organization).exists()
+        for account in (user, later):
+            _memberships(account, organization).delete()
+    for account in (user, later):
+        assert not _memberships(account, organization).exists()
+    later.refresh_from_db()
+    assert later.organization_id == organization.id
 
     authenticated, _ = _authenticate(transport, key)
     assert authenticated.id == user.id
+
+    # The earliest account is inactive: the later one with no rows acts.
+    _set_active(user, False)
+    authenticated, _ = _authenticate(transport, key)
+    assert authenticated.id == later.id
+    assert authenticated.is_active
 
 
 def test_a_coding_agent_key_is_refused_while_its_minter_is_inactive(

@@ -9,7 +9,7 @@ class RequiresUserSignIn(BasePermission):
     made for the user by a connected app, cannot grant new access on the
     user's behalf."""
 
-    message = "Sign in to approve connected apps; API keys cannot approve them"
+    message = "Sign in to the web app to do this; API keys and connected apps cannot"
 
     def has_permission(self, request, view):
         from accounts.authentication import is_browser_session

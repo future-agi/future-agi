@@ -6,6 +6,7 @@ from rest_framework.test import APIClient, force_authenticate
 
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
+from conftest import sign_in
 from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
@@ -14,6 +15,8 @@ from tfc.middleware.workspace_context import (
 )
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
+
+TENANT_PASSWORD = "test-password-not-a-secret"
 
 
 def _bind_org(user, organization):
@@ -46,6 +49,14 @@ def _as_org_owner(user, organization=None):
     return _bind_org(user, organization)
 
 
+def _signed_in(user, organization, workspace):
+    """The admin's own sign-in, which changing an IdP needs; a session forced
+    in with ``force_authenticate`` is refused before the view runs."""
+    return sign_in(
+        user, organization=organization, workspace=workspace, password=TENANT_PASSWORD
+    )
+
+
 def test_config_retrieve_foreign_is_404_envelope(saml_tenants, idp_b):
     client = _as_org_owner(saml_tenants.a1)
 
@@ -74,7 +85,7 @@ def test_config_list_excludes_foreign_idp(saml_tenants, idp_a, idp_b):
 def test_config_delete_foreign_is_404_and_row_stays(saml_tenants, idp_b):
     """A foreign id must not soft-delete another org's IdP."""
 
-    client = _bind_org(saml_tenants.a1, saml_tenants.org_a)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     response = client.delete(f"/saml2_auth/idp-uploads/{idp_b.id}/")
     idp_b.refresh_from_db()
 
@@ -88,7 +99,7 @@ def test_config_update_foreign_is_404_and_row_stays(saml_tenants, idp_b):
 
     original_name = idp_b.name
     original_generation = idp_b.security_generation
-    client = _bind_org(saml_tenants.a1, saml_tenants.org_a)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     response = client.put(
         f"/saml2_auth/idp-uploads/{idp_b.id}/",
         {
@@ -112,7 +123,7 @@ def test_noop_config_update_preserves_generation_and_saml_tokens(
     saml_tenants, idp_a, make_saml_token
 ):
     _row, _token = make_saml_token(saml_tenants.a1, saml_tenants.org_a, idp_a)
-    client = _as_org_owner(saml_tenants.a1)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     idp_a.refresh_from_db()
     generation = idp_a.security_generation
 
@@ -139,7 +150,7 @@ def test_noop_config_update_preserves_generation_and_saml_tokens(
 def test_config_update_ignores_posted_organization(saml_tenants, idp_b):
     """A caller must not use a global lookup to move a foreign IdP into A."""
 
-    client = _as_org_owner(saml_tenants.a1)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     response = client.put(
         f"/saml2_auth/idp-uploads/{idp_b.id}/",
         {
@@ -183,10 +194,14 @@ def test_each_organization_can_upload_its_own_idp(saml_tenants, idp_metadata):
     ).update(level=Level.ADMIN)
 
     first = _upload_idp(
-        _as_org_owner(saml_tenants.a1), idp_metadata["okta"], "tenant-a-idp"
+        _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a),
+        idp_metadata["okta"],
+        "tenant-a-idp",
     )
     second = _upload_idp(
-        _as_org_owner(saml_tenants.b_only), idp_metadata["google"], "tenant-b-idp"
+        _signed_in(saml_tenants.b_only, saml_tenants.org_b, saml_tenants.workspace_b),
+        idp_metadata["google"],
+        "tenant-b-idp",
     )
 
     assert first.status_code == 200, first.content
@@ -206,7 +221,7 @@ def test_organization_can_upload_an_idp_after_deleting_one(
 ):
     """The deleted IdP still holds the organization's one-to-one row."""
 
-    client = _as_org_owner(saml_tenants.a1)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     assert client.delete(f"/saml2_auth/idp-uploads/{idp_a.id}/").status_code == 200
     idp_a.refresh_from_db(from_queryset=SAMLMetadataModel.all_objects)
     deleted_generation = idp_a.security_generation
@@ -220,7 +235,7 @@ def test_organization_can_upload_an_idp_after_deleting_one(
 
 
 def test_upload_reports_the_invalid_field(saml_tenants, idp_metadata):
-    client = _as_org_owner(saml_tenants.a1)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
 
     response = _upload_idp(client, idp_metadata["okta"], "name with spaces")
 
@@ -229,7 +244,7 @@ def test_upload_reports_the_invalid_field(saml_tenants, idp_metadata):
 
 
 def test_deleted_idp_cannot_be_reactivated_without_fresh_metadata(saml_tenants, idp_a):
-    client = _as_org_owner(saml_tenants.a1)
+    client = _signed_in(saml_tenants.a1, saml_tenants.org_a, saml_tenants.workspace_a)
     assert client.delete(f"/saml2_auth/idp-uploads/{idp_a.id}/").status_code == 200
 
     response = client.post(

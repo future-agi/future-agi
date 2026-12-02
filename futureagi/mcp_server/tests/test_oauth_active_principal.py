@@ -1,8 +1,10 @@
-"""MCP OAuth tokens cannot be used or refreshed once their user or membership
-is no longer active, /revoke still deletes them, and client registration is
-limited and attributed."""
+"""MCP OAuth tokens cannot be used, refreshed or obtained from a code once their
+user or membership is no longer active, /revoke still deletes them, and client
+registration is limited and attributed."""
 
 import asyncio
+import base64
+import hashlib
 import time
 from threading import Barrier, Lock
 
@@ -162,6 +164,9 @@ class TestTokensFollowTheAccount:
             )
 
         assert refused.value.error == "invalid_grant"
+        # The SDK's token handler answers an unknown refresh token with exactly
+        # this description, so the caller cannot tell the two apart.
+        assert refused.value.error_description == "refresh token does not exist"
         # Nothing was minted, and the refused token was not rotated.
         assert cache.get(f"{REFRESH_PREFIX}{token}") is not None
 
@@ -272,6 +277,13 @@ class TestAccountCheckConnections:
 
 
 class TestClientOwner:
+    @pytest.fixture(autouse=True)
+    def _principals_active(self, monkeypatch):
+        # Owner claims are pinned with synthetic ids and no database rows. The
+        # account check on a code exchange is covered against real rows in
+        # TestSDKCodeExchangeFollowsTheAccount.
+        monkeypatch.setattr(oauth_provider, "_principal_is_active", lambda *a: True)
+
     def test_first_account_is_recorded_and_others_are_logged(self):
         _record_client_owner("client-9", "user-a", "org-a")
         with capture_logs() as logs:
@@ -720,3 +732,123 @@ class TestRefreshDuringAnOutage:
 
         assert response.status_code >= 500
         assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None
+
+
+SDK_VERIFIER = "v" * 64
+SDK_CALLBACK = "https://client.example.com/callback"
+
+
+def _sdk_challenge():
+    digest = hashlib.sha256(SDK_VERIFIER.encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def _seed_sdk_code(client_id, code_value, user):
+    """A code as the approve view stores it, for ``user`` in their org."""
+    code = FutureAGIAuthorizationCode(
+        code=code_value,
+        scopes=["evaluations"],
+        expires_at=time.time() + 600,
+        client_id=client_id,
+        code_challenge=_sdk_challenge(),
+        redirect_uri=SDK_CALLBACK,
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(user.organization_id),
+    )
+    key = f"{CODE_PREFIX}{code_value}"
+    cache.set(key, code.model_dump(mode="json"), 600)
+    return key
+
+
+async def _register_client(app, source):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        response = await _register(http, source)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _exchange_codes(app, client, code_values):
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver"
+    ) as http:
+        return [
+            await http.post(
+                "/token",
+                data={
+                    "grant_type": "authorization_code",
+                    "code": code_value,
+                    "redirect_uri": SDK_CALLBACK,
+                    "client_id": client["client_id"],
+                    "client_secret": client["client_secret"],
+                    "code_verifier": SDK_VERIFIER,
+                },
+            )
+            for code_value in code_values
+        ]
+
+
+def _header_names(response):
+    return {name.lower() for name in response.headers.keys()} - {"date"}
+
+
+@pytest.mark.django_db
+class TestSDKCodeExchangeFollowsTheAccount:
+    """The MCP SDK /token route answers a code whose user or membership is no
+    longer active exactly as it answers an unknown code, spends the code and
+    writes no tokens.
+
+    Sync tests driving the app through async_to_sync, so the provider's
+    account check runs on the test's own database connection."""
+
+    @pytest.mark.parametrize(
+        "change, undo",
+        [
+            (_deactivate_user, _reactivate_user),
+            (_revoke_membership, _restore_membership),
+        ],
+        ids=["user", "membership"],
+    )
+    def test_the_refusal_reads_like_an_unknown_code(
+        self, monkeypatch, user, change, undo
+    ):
+        app = _app(monkeypatch)
+        client = async_to_sync(_register_client)(app, "203.0.113.30")
+        client_id = client["client_id"]
+        code_key = _seed_sdk_code(client_id, "sdk-code-held", user)
+        owner_key = f"{CLIENT_OWNER_PREFIX}{client_id}"
+        calls = _CacheCalls(owner_key=owner_key)
+        monkeypatch.setattr(oauth_provider, "cache", calls.provider_cache())
+        change(user)
+
+        refused, unknown = async_to_sync(_exchange_codes)(
+            app, client, ["sdk-code-held", "sdk-code-unknown"]
+        )
+
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["error"] == "invalid_grant"
+        assert "access_token" not in refused.json()
+        assert refused.status_code == unknown.status_code
+        assert refused.content == unknown.content
+        assert refused.headers["content-type"] == unknown.headers["content-type"]
+        assert _header_names(refused) == _header_names(unknown)
+        # The code is spent, no token was written and no owner was claimed.
+        assert cache.get(code_key) is None
+        assert calls.code_deletes == [(code_key, True)]
+        assert calls.token_writes == []
+        assert calls.claim_attempts == 0
+        assert cache.get(owner_key) is None
+
+        # A code seeded the same way is exchanged once the account is active.
+        undo(user)
+        _seed_sdk_code(client_id, "sdk-code-fresh", user)
+        (issued,) = async_to_sync(_exchange_codes)(app, client, ["sdk-code-fresh"])
+
+        assert issued.status_code == 200, issued.text
+        access = issued.json()["access_token"]
+        assert access
+        assert cache.get(f"{ACCESS_PREFIX}{access}") is not None

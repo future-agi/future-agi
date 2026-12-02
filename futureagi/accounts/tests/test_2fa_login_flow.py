@@ -3,6 +3,11 @@ import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
 
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.services.recovery_service import (
+    generate_recovery_codes,
+    get_remaining_count,
+)
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from accounts.services.two_factor_challenge import create_challenge, validate_challenge
 
@@ -132,13 +137,13 @@ class TestLoginWith2FA:
         assert "access" in tokens
         assert "refresh" in tokens
 
-    def test_full_login_with_recovery(self, user, auth_client):
+    def test_full_login_with_recovery(self, user, signed_in_client):
         """Full login flow: email+password -> challenge -> recovery -> tokens."""
         # Setup TOTP via API to get recovery codes
-        setup_resp = auth_client.post("/accounts/2fa/totp/setup/")
+        setup_resp = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = setup_resp.json()["secret"]
         totp = pyotp.TOTP(secret)
-        confirm_resp = auth_client.post(
+        confirm_resp = signed_in_client.post(
             "/accounts/2fa/totp/confirm/", {"code": totp.now()}
         )
         recovery_codes = confirm_resp.json()["recovery_codes"]
@@ -204,12 +209,12 @@ class TestLoginWith2FA:
         assert body["message"] == "Invalid or expired verification session."
         assert "access" not in body
 
-    def test_verify_recovery_invalid_code(self, user, auth_client):
+    def test_verify_recovery_invalid_code(self, user, signed_in_client):
         """Wrong recovery code during login verify is rejected."""
-        setup_resp = auth_client.post("/accounts/2fa/totp/setup/")
+        setup_resp = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = setup_resp.json()["secret"]
         totp = pyotp.TOTP(secret)
-        auth_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
 
         client = APIClient()
         login_resp = client.post(
@@ -229,6 +234,67 @@ class TestLoginWith2FA:
         assert body["status"] is False
         assert body["code"] == "invalid"
         assert body["message"] == "Invalid or already used recovery code."
+
+    def test_verify_totp_refuses_a_deactivated_account(self, user):
+        """An account deactivated after the password step gets no tokens, and
+        the session is refused before the code is checked."""
+        secret = self._setup_totp_for_user(user)
+        challenge_token = str(create_challenge(user, ["totp", "recovery"]))
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+        verify_resp = APIClient().post(
+            "/accounts/2fa/verify/totp/",
+            {"challenge_token": challenge_token, "code": pyotp.TOTP(secret).now()},
+            format="json",
+        )
+
+        assert verify_resp.status_code == 400
+        body = verify_resp.json()
+        assert body["status"] is False
+        assert body["message"] == "Invalid verification session."
+        assert "access" not in body
+        assert "refresh" not in body
+        # A checked code would have stamped the device; it stays untouched.
+        assert UserTOTPDevice.objects.get(user=user).last_used_at is None
+
+    def test_verify_recovery_refuses_a_deactivated_account(self, user):
+        """An account deactivated after the password step gets no tokens, and
+        its recovery code is not spent."""
+        self._setup_totp_for_user(user)
+        recovery_codes = generate_recovery_codes(user)
+        remaining = get_remaining_count(user)
+        assert remaining == len(recovery_codes)
+        challenge_token = str(create_challenge(user, ["totp", "recovery"]))
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        client = APIClient()
+
+        verify_resp = client.post(
+            "/accounts/2fa/verify/recovery/",
+            {"challenge_token": challenge_token, "code": recovery_codes[0]},
+            format="json",
+        )
+
+        assert verify_resp.status_code == 400
+        body = verify_resp.json()
+        assert body["status"] is False
+        assert body["message"] == "Invalid verification session."
+        assert "access" not in body
+        assert "refresh" not in body
+        assert get_remaining_count(user) == remaining
+
+        # The same code still works once the account is active again.
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        retry = client.post(
+            "/accounts/2fa/verify/recovery/",
+            {"challenge_token": challenge_token, "code": recovery_codes[0]},
+            format="json",
+        )
+        assert retry.status_code == 200, retry.content
+        assert "access" in retry.json()
+        assert get_remaining_count(user) == remaining - 1
 
 
 @pytest.mark.django_db

@@ -132,7 +132,6 @@ accounts/views/user.py:0: error: Incompatible type for lookup 'id': (got "Any | 
 accounts/views/user.py:0: error: Incompatible type for lookup 'id': (got "Any | None", expected "UUID | str")  [misc]
 accounts/views/user.py:0: error: Incompatible type for lookup 'id': (got "Any | None", expected "UUID | str")  [misc]
 accounts/views/user.py:0: error: Incompatible type for lookup 'id': (got "Any | None", expected "UUID | str")  [misc]
-accounts/views/webauthn_views.py:0: error: Argument 1 to "append" of "list" has incompatible type "type[RequiresIndependentAuth]"; expected "type[IsAuthenticated]"  [arg-type]
 accounts/views/workspace.py:0: error: Statement is unreachable  [unreachable]
 accounts/views/workspace_management.py:0: error: Cannot assign to a type  [misc]
 accounts/views/workspace_management.py:0: error: Cannot assign to a type  [misc]

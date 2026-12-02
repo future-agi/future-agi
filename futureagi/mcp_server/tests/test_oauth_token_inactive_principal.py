@@ -4,8 +4,9 @@ longer active.
 An authorization code or refresh token stays well formed after its user is
 deactivated or leaves the organization; the exchange then answers
 ``invalid_grant``, byte for byte the same answer as an unknown grant, and
-stores nothing. The grant itself was valid, so the refusal is not counted
-toward the invalid-attempt lockout.
+stores nothing. The refusal is counted toward the invalid-attempt lockout like
+any invalid grant, and only an exchange that passes the account check clears
+the count.
 """
 
 from unittest.mock import patch
@@ -30,6 +31,8 @@ CLIENT_SECRET = "synthetic-client-secret"
 REDIRECT_URI = "https://client.example.com/callback"
 STORED_ACCESS = "synthetic-stored-access"
 INACTIVE = {"error": "invalid_grant"}
+# Header names whose presence can depend on the moment, not on the answer.
+VOLATILE_HEADERS = {"date", "vary"}
 
 
 @pytest.fixture(autouse=True)
@@ -219,17 +222,31 @@ def test_refresh_for_an_active_account_replaces_the_stored_token(
     assert connection.oauth_token_encrypted != STORED_ACCESS
 
 
+def _header_names(response):
+    return {name.lower() for name in response.headers} - VOLATILE_HEADERS
+
+
+def _assert_same_answer(refused, other):
+    assert refused.status_code == other.status_code
+    assert refused.content == other.content
+    assert refused["Content-Type"] == other["Content-Type"]
+    assert _header_names(refused) == _header_names(other)
+
+
 @pytest.mark.parametrize("grant", ["authorization_code", "refresh_token"])
-def test_an_inactive_account_refusal_is_not_counted_as_an_invalid_attempt(
+def test_an_inactive_account_refusal_is_counted_like_an_invalid_grant(
     user, workspace, oauth_client, grant
 ):
     _auth_code(user, workspace, oauth_client, "synthetic-code-3")
     _, refresh_token = _connection(user, workspace)
     _deactivate_user(user)
 
-    with patch(
-        "mcp_server.views.oauth.record_invalid_token_attempt", return_value=0
-    ) as record:
+    with (
+        patch(
+            "mcp_server.views.oauth.record_invalid_token_attempt", return_value=0
+        ) as record,
+        patch("mcp_server.views.oauth.clear_invalid_token_attempts") as clear,
+    ):
         if grant == "authorization_code":
             refused = _exchange_code("synthetic-code-3")
         else:
@@ -237,16 +254,25 @@ def test_an_inactive_account_refusal_is_not_counted_as_an_invalid_attempt(
 
         assert refused.status_code == 400
         assert refused.data == INACTIVE
-        record.assert_not_called()
+        record.assert_called_once()
+        clear.assert_not_called()
 
         # A grant that is not valid is counted through the same patched name.
         unknown = _refresh("synthetic-unknown-refresh-token")
         assert unknown.status_code == 400
         assert unknown.data["error"] == "invalid_grant"
-        record.assert_called_once()
+        assert record.call_count == 2
+        clear.assert_not_called()
+
+        # Once the account is active again, a valid grant clears the count.
+        _reactivate_user(user)
+        issued = _refresh(refresh_token)
+        assert issued.status_code == 200, issued.data
+        clear.assert_called_once()
+        assert record.call_count == 2
 
     # The caller cannot tell an inactive account from an unknown grant.
     unknown_code = _exchange_code("synthetic-unknown-code")
     assert unknown_code.status_code == 400
-    assert refused.content == unknown.content
-    assert refused.content == unknown_code.content
+    _assert_same_answer(refused, unknown)
+    _assert_same_answer(refused, unknown_code)

@@ -583,6 +583,18 @@ class TestSDKTokenEndpointCodeReplay:
         yield
         cache.clear()
 
+    @pytest.fixture(autouse=True)
+    def _principals_active(self, monkeypatch):
+        # These codes carry synthetic ids with no database rows. The account
+        # check on a code exchange is covered against real rows in
+        # test_oauth_active_principal.py.
+        monkeypatch.setattr(
+            "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+        )
+        monkeypatch.setattr(
+            "mcp_server.oauth_provider.close_old_connections", lambda: None
+        )
+
     def _challenge(self):
         import base64
         import hashlib

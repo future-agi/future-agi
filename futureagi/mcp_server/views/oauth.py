@@ -310,12 +310,16 @@ class MCPOAuthTokenView(APIView):
             )
         return super().handle_exception(exc)
 
-    def _inactive_principal_response(self, user_id):
-        # The grant itself was valid, so this is not counted as a bad attempt.
-        # The caller gets the same answer as for any invalid grant; only the
-        # log says why.
+    def _inactive_principal_response(self, request, user_id):
+        # Answered and counted like any invalid grant, so repeated tries can't
+        # tell an inactive account from a bad grant; only the log says why.
         logger.warning("mcp_oauth_token_user_inactive", user_id=str(user_id))
-        return Response({"error": "invalid_grant"}, status=400)
+        return self._invalid_token_response(
+            request,
+            error="invalid_grant",
+            status=400,
+            reason="principal_inactive",
+        )
 
     def _invalid_token_response(
         self,
@@ -459,14 +463,13 @@ class MCPOAuthTokenView(APIView):
                 },
                 status=400,
             )
-        clear_invalid_token_attempts(request)
-
         # The code was issued to a user who may have left since. Imported here:
         # the provider module needs the optional mcp package.
         from mcp_server.oauth_provider import _principal_is_active
 
         if not _principal_is_active(auth_code.user_id, auth_code.organization_id):
-            return self._inactive_principal_response(auth_code.user_id)
+            return self._inactive_principal_response(request, auth_code.user_id)
+        clear_invalid_token_attempts(request)
 
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
@@ -577,13 +580,12 @@ class MCPOAuthTokenView(APIView):
                 reason="refresh_connection_not_found",
             )
 
-        clear_invalid_token_attempts(request)
-
         # A refresh token outlives its user's access, so check the user again.
         from mcp_server.oauth_provider import _principal_is_active
 
         if not _principal_is_active(user_id, org_id):
-            return self._inactive_principal_response(user_id)
+            return self._inactive_principal_response(request, user_id)
+        clear_invalid_token_attempts(request)
 
         # Get current scope from tool config
         try:
