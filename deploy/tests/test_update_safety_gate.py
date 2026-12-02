@@ -1217,13 +1217,13 @@ class DeclarationTests(unittest.TestCase):
     def test_placeholder_reviewer_fails(self):
         for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
                      "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
-                     "placeholder", "xxx", "someone"):
+                     "placeholder", "xxx", "someone", "reviewer-login"):
             value = {**self.value, "reviewer": name}
             with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
                 gate.validate_declaration(value, self.risks, registry(), "migration.py")
 
     def test_real_looking_reviewer_passes(self):
-        for name in ("nik13", "NVJKKartik", "reviewer-login", "owner-ops", "nathan",
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
                      "tbd-team"):
             value = {**self.value, "reviewer": name}
             with self.subTest(name=name):

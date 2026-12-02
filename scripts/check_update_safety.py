@@ -33,7 +33,8 @@ DOMAINS = {"postgres_app", "clickhouse", "object_store", "temporal", "shared_fil
 # Sentinel names that stand in for a reviewer instead of naming one (any case;
 # anything starting with PENDING is one too).
 PLACEHOLDER_REVIEWERS = {"TBD", "TODO", "OWNER", "REVIEWER", "NONE", "NA", "N-A",
-                         "UNKNOWN", "PLACEHOLDER", "XXX", "SOMEONE"}
+                         "UNKNOWN", "PLACEHOLDER", "XXX", "SOMEONE",
+                         "REVIEWER-LOGIN", "GITHUB-LOGIN"}  # the docs' examples
 
 
 class GateError(ValueError):
