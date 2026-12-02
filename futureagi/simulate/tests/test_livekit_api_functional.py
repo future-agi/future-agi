@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from django.test import override_settings
-from model_hub.models.choices import StatusType
 
+from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
 from simulate.models.test_execution import (
     CallExecution,

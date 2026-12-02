@@ -521,14 +521,8 @@ class LiveCallListenerTokenView(APIView):
             )
 
 
-LIVEKIT_URL_REFUSED_MESSAGE = (
-    "This LiveKit URL cannot be checked. Use the https:// or wss:// address "
-    "of a publicly reachable LiveKit server."
-)
-LIVEKIT_CHECK_FAILED_MESSAGE = (
-    "Could not validate the LiveKit credentials. Check the URL, API key "
-    "and API secret."
-)
+LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit server."
+LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
 
 
 class LiveKitAgentMissing(Exception):
@@ -633,9 +627,10 @@ class ValidateLiveKitCredentialsView(APIView):
             http_url = _livekit_base_url(livekit_url)
         except ValueError:
             logger.info("livekit_validate_credentials_url_refused")
-            return self.gm.success_response(
+            refused: Response = self.gm.success_response(
                 {"valid": False, "error": LIVEKIT_URL_REFUSED_MESSAGE}
             )
+            return refused
 
         async def _validate():
             room_name = f"_validate_creds_{uuid.uuid4().hex[:8]}"
@@ -678,11 +673,14 @@ class ValidateLiveKitCredentialsView(APIView):
         try:
             async_to_sync(_validate)()
         except LiveKitAgentMissing:
-            missing = (
+            error = (
                 f"agent_not_found:No agent worker with name '{agent_name}' "
                 f"is registered on {http_url}"
             )
-            return self.gm.success_response({"valid": False, "error": missing})
+            missing: Response = self.gm.success_response(
+                {"valid": False, "error": error}
+            )
+            return missing
         except Exception as exc:
             logger.warning(
                 "livekit_validate_credentials_failed",
