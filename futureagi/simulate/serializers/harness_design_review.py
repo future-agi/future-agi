@@ -195,6 +195,11 @@ class ScratchDesignEditSerializer(serializers.Serializer):
     at = serializers.CharField()
 
 
+class ScratchDesignRefusalSerializer(serializers.Serializer):
+    code = serializers.CharField(allow_blank=True)
+    message = serializers.CharField(allow_blank=True)
+
+
 class ScratchDesignEditsSerializer(serializers.Serializer):
     environment_id = serializers.UUIDField()
     status = serializers.ChoiceField(choices=SCRATCH_STATUSES)
@@ -205,6 +210,7 @@ class ScratchDesignEditsSerializer(serializers.Serializer):
     edits = ScratchDesignEditSerializer(many=True)
     revision = serializers.CharField()
     approved_at = serializers.DateTimeField(allow_null=True)
+    refused = ScratchDesignRefusalSerializer(allow_null=True, required=False)
 
 
 class ScratchDesignImpactRuleSerializer(serializers.Serializer):

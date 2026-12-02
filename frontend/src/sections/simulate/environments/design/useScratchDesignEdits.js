@@ -161,11 +161,12 @@ export default function useScratchDesignEdits({
     offered,
     canApprove: Boolean(approveWith),
     editsNotApplied: Boolean(
-      sentEditsFor &&
+      (sentEditsFor || query.data?.refused) &&
         proposal &&
         questionId !== sentEditsFor &&
         edits.length === 0,
     ),
+    refusalReason: query.data?.refused?.message || "",
     editable,
     pending,
     removed,

@@ -1687,6 +1687,11 @@ def _project_event(
             role=HostedHarnessConversationMessage.Role.USER,
             reply_to=message_id,
         ).update(state=HostedHarnessConversationMessage.State.COMPLETED)
+        refused = payload.get("design_edits_refused")
+        if isinstance(refused, dict):
+            from simulate.services.harness_design_edits import record_refusal
+
+            record_refusal(conversation.job_id, refused)
         open_question = (conversation.blocking_input or {}).get("message_id")
         if str(open_question or "") == str(message_id):
             conversation.blocking_input = None

@@ -185,7 +185,10 @@ function ProposedPlan({
   return (
     <>
       {edits.editsNotApplied && (
-        <Alert severity="info">{SCRATCH_COPY.editsNotApplied}</Alert>
+        <Alert severity="info">
+          {SCRATCH_COPY.editsNotApplied}
+          {edits.refusalReason ? ` ${edits.refusalReason}` : ""}
+        </Alert>
       )}
       <DesignReview
         live

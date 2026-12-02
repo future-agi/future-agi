@@ -114,7 +114,10 @@ def _current(
     asked = str(question["message_id"])
     same_question = stored.get("question_id") in (asked, None)
     if not same_question or stored.get("proposal_digest") != offer["proposal_digest"]:
-        return _fresh(question)
+        fresh = _fresh(question)
+        if stored.get("refused"):
+            fresh["refused"] = stored["refused"]
+        return fresh
     return {**stored, "question_id": asked}
 
 
@@ -166,7 +169,29 @@ def _document(
         "edits": record.get("edits") or [],
         "revision": _revision(record),
         "approved_at": record.get("approved_at"),
+        "refused": record.get("refused"),
     }
+
+
+def record_refusal(job_id: Any, refused: dict[str, Any]) -> None:
+    """The builder's reason for refusing the person's approved changes, shown with the next
+    question so the changes do not vanish without a word."""
+    with transaction.atomic():
+        job = HostedHarnessJob.objects.select_for_update().filter(id=job_id).first()
+        stored = _stored(job) if job is not None else None
+        if stored is None:
+            return
+        _write(
+            job,
+            {
+                **stored,
+                "refused": {
+                    "code": str(refused.get("code") or ""),
+                    "message": str(refused.get("message") or ""),
+                },
+            },
+        )
+        job.save(update_fields=["payload", "updated_at"])
 
 
 def edits_document(job: HostedHarnessJob) -> dict[str, Any]:
