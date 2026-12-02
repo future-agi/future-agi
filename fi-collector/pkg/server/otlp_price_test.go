@@ -250,6 +250,23 @@ func calShapes() []calShape {
 				}
 			})
 		}},
+		// Conversion derives up to derivedMetadataMaxKeys typed entries from a
+		// span's "metadata" string, which the request does not carry: short
+		// keys, and keys of the longest eligible length, each with a value of
+		// the longest JSON a derived number writes. TestScanCoversDerivedMetadata
+		// checks that these strings derive every entry.
+		{"spans x metadata with 32 numeric keys", func() ptrace.Traces {
+			meta := derivedMetadataJSON(3, worstDerivedFloat())
+			return calTraces(1, 1, 1025, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.Attributes().PutStr("metadata", meta)
+			})
+		}},
+		{"spans x metadata with 32 numeric 128-byte keys", func() ptrace.Traces {
+			meta := derivedMetadataJSON(derivedMetadataMaxKeyLen, worstDerivedFloat())
+			return calTraces(1, 1, 1025, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.Attributes().PutStr("metadata", meta)
+			})
+		}},
 		{"513 LLM spans (SDK batch)", func() ptrace.Traces { return calTraces(1, 1, 513, llmSpan(2000, 800)) }},
 		{"calN LLM spans (Collector batch)", func() ptrace.Traces { return calTraces(4, 2, calN/8, llmSpan(900, 300)) }},
 		{"events with names and attributes", func() ptrace.Traces {

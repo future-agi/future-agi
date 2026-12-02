@@ -313,6 +313,103 @@
         "metadata.k32": 32
       },
       "bool": {}
+    },
+    {
+      "name": "negative zero is derived as 0",
+      "attributes": {
+        "metadata": "{\"a\": -0, \"b\": -0.0}"
+      },
+      "number": {
+        "metadata.a": 0,
+        "metadata.b": 0
+      },
+      "bool": {}
+    },
+    {
+      "name": "a float with a zero fraction is derived",
+      "attributes": {
+        "metadata": "{\"a\": 1.0}"
+      },
+      "number": {
+        "metadata.a": 1
+      },
+      "bool": {}
+    },
+    {
+      "name": "exactly -2^53 is derived",
+      "attributes": {
+        "metadata": "{\"a\": -9007199254740992}"
+      },
+      "number": {
+        "metadata.a": -9007199254740992
+      },
+      "bool": {}
+    },
+    {
+      "name": "a float literal above 2^53 is derived as its float64 value",
+      "attributes": {
+        "metadata": "{\"a\": 9007199254740993.0}"
+      },
+      "number": {
+        "metadata.a": 9007199254740992
+      },
+      "bool": {}
+    },
+    {
+      "name": "a leading UTF-8 BOM derives nothing",
+      "attributes": {
+        "metadata": "﻿{\"a\": 1}"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "an empty object derives nothing",
+      "attributes": {
+        "metadata": "{}"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "a top-level scalar string derives nothing",
+      "attributes": {
+        "metadata": "3"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "a trailing comma derives nothing",
+      "attributes": {
+        "metadata": "{\"a\": 1,}"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "an Infinity literal derives nothing",
+      "attributes": {
+        "metadata": "{\"a\": 1, \"b\": Infinity}"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "a raw control character in a string value derives nothing",
+      "attributes": {
+        "metadata": "{\"a\": 1, \"s\": \"x\u0001y\"}"
+      },
+      "number": {},
+      "bool": {}
+    },
+    {
+      "name": "a repeated key whose first value is a string derives nothing",
+      "attributes": {
+        "metadata": "{\"a\": \"x\", \"a\": 1}"
+      },
+      "number": {},
+      "bool": {}
     }
   ]
 }

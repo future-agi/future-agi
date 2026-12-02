@@ -3,6 +3,7 @@ package adapter
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -206,5 +207,91 @@ func TestMetadataDerivationSizeCapCountsBytes(t *testing.T) {
 	_, n, _, _ = splitMaps(m)
 	if n["metadata.a"] != 1 {
 		t.Fatal("metadata under the byte cap must derive")
+	}
+}
+
+// metadataBenchAttributes builds a span's attributes for BenchmarkSplitMetadata:
+// a few ordinary attributes, plus (when withMetadata) a metadata JSON string
+// holding maxDerivedMetadataKeys numeric keys k01..k32.
+func metadataBenchAttributes(withMetadata bool) pcommon.Map {
+	m := pcommon.NewMap()
+	m.PutStr("llm.model_name", "gpt-4o-mini")
+	m.PutStr("fi.span.kind", "LLM")
+	m.PutInt("llm.token_count.total", 1200)
+	m.PutDouble("llm.invocation_parameters.temperature", 0.2)
+	m.PutBool("llm.stream", true)
+	if withMetadata {
+		var sb strings.Builder
+		sb.WriteByte('{')
+		for i := 1; i <= maxDerivedMetadataKeys; i++ {
+			if i > 1 {
+				sb.WriteString(", ")
+			}
+			fmt.Fprintf(&sb, `"k%02d": %d`, i, i)
+		}
+		sb.WriteByte('}')
+		m.PutStr(metadataAttribute, sb.String())
+	}
+	return m
+}
+
+func countDerivedMetadata(n map[string]float64) int {
+	count := 0
+	for k := range n {
+		if strings.HasPrefix(k, metadataDerivedPrefix) {
+			count++
+		}
+	}
+	return count
+}
+
+// Benchmarks do not run under plain `go test`; this pins the benchmark
+// fixture so a malformed one cannot silently benchmark the reject path.
+func TestMetadataBenchFixture(t *testing.T) {
+	_, n, _, _ := splitMaps(metadataBenchAttributes(true))
+	if got := countDerivedMetadata(n); got != maxDerivedMetadataKeys {
+		t.Fatalf("derived %d metadata numbers, want %d: %v", got, maxDerivedMetadataKeys, n)
+	}
+	if n["metadata.k01"] != 1 || n["metadata.k32"] != 32 {
+		t.Fatalf("unexpected derived values: %v", n)
+	}
+	_, n, _, _ = splitMaps(metadataBenchAttributes(false))
+	if got := countDerivedMetadata(n); got != 0 {
+		t.Fatalf("derived %d metadata numbers without metadata, want 0: %v", got, n)
+	}
+}
+
+func BenchmarkSplitMetadata(b *testing.B) {
+	for _, tc := range []struct {
+		name         string
+		withMetadata bool
+		want         int
+	}{
+		{"32-numeric-keys", true, maxDerivedMetadataKeys},
+		{"no-metadata", false, 0},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			attrs := metadataBenchAttributes(tc.withMetadata)
+			strs := map[string]string{}
+			nums := map[string]float64{}
+			bools := map[string]uint8{}
+			overflow := map[string]any{}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				// Clear every iteration: otherwise the derived keys from the
+				// previous iteration are already present and derivation takes
+				// the "explicit attribute wins" skip path instead of writing.
+				clear(strs)
+				clear(nums)
+				clear(bools)
+				clear(overflow)
+				Split(attrs, strs, nums, bools, overflow)
+			}
+			b.StopTimer()
+			if got := countDerivedMetadata(nums); got != tc.want {
+				b.Fatalf("derived %d metadata numbers, want %d", got, tc.want)
+			}
+		})
 	}
 }

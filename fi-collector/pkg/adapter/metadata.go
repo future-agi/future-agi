@@ -61,7 +61,18 @@ func deriveMetadataScalars(
 		return
 	}
 	var picked []derivedMetadata
+	// seen holds every eligible key, including those past the derivation cap.
+	// It is deliberately not capped at maxDerivedMetadataKeys: a repeat after
+	// the cap must still derive nothing (shared case "a repeat after the cap
+	// still derives nothing"), so keys beyond the cap must still be recorded.
+	// It stays bounded because the input is capped at maxMetadataJSONBytes
+	// (64 KiB), which bounds the number of keys the object can hold.
 	var seen map[string]struct{}
+	// RawMessage validates the value without building nested containers.
+	// It is reused across keys: Decode into an existing RawMessage truncates
+	// and appends, reusing its capacity. Nothing kept outside the loop body
+	// aliases it (string(value) copies).
+	var value json.RawMessage
 	for dec.More() {
 		tok, err := dec.Token()
 		if err != nil {
@@ -71,8 +82,6 @@ func deriveMetadataScalars(
 		if !ok {
 			return
 		}
-		// RawMessage validates the value without building nested containers.
-		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
 			return
 		}
