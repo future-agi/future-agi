@@ -1103,6 +1103,34 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
     )
 
 
+@pytest.mark.django_db
+def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organization):
+    # The receipt says no eval decided, and the configured evals' verdicts are
+    # undecided (NULL in SQL): no eval passed, so the call reads no_score on
+    # both paths, not inconclusive. These are the corpus entries the sampled
+    # lifecycle call above puts on such a call.
+    execution, scenario = run
+    eval_ids = [
+        _config(execution, organization, name, **dict(template))
+        for name, template in CORPUS_SPECS
+    ]
+    columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
+    entries = _corpus_entries("pass/fail")
+    outputs = {key: entries[312] for key in eval_ids[:3]}
+    outputs["native"] = entries[408]
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        call_metadata={"harness_outcome_status": "no_score"},
+        eval_outputs=outputs,
+    )
+
+    scanned = scan_call_values(execution, columns, "-started_at")
+    _assert_identical(scanned, _orm_rows(execution, columns, "-started_at"))
+    assert [row["result_outcome"] for row in scanned] == ["no_score"]
+
+
 ORDERING_CHOICES = list(RunCallsV3QuerySerializer().fields["ordering"].choices)
 
 

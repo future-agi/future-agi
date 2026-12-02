@@ -17,7 +17,7 @@ import StatusPill from "src/sections/simulate/environments/components/StatusPill
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
 import { canFollow, isBehind, policyLabel } from "./environmentPolicy";
 import { Card, LineSkeleton, Row } from "./bits";
-import { MONO, ago, rateTone } from "./format";
+import { MONO, ago, formatRate, rateTone } from "./format";
 import { isRunning, pairLabel } from "./runFacts";
 import useAgentRoute from "./useAgentRoute";
 
@@ -45,7 +45,7 @@ function LastResult({ env }) {
     <>
       {rate != null && (
         <Box component="span" sx={{ fontWeight: 500, color: rateTone(rate) }}>
-          {`${rate}%`}
+          {formatRate(rate)}
         </Box>
       )}
       <Box component="span" sx={{ color: "text.secondary" }}>

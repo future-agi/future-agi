@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import React from "react";
 import { Box, Stack, Typography } from "@mui/material";
-import { rateTone } from "./format";
+import { formatRate, rateTone } from "./format";
 import { isRunning } from "./runFacts";
 
 export default function PassRateCell({ run }) {
@@ -51,7 +51,7 @@ export default function PassRateCell({ run }) {
           color: rate == null ? "text.disabled" : rateTone(rate),
         }}
       >
-        {rate == null ? "—" : `${rate}%`}
+        {rate == null ? "—" : formatRate(rate)}
         {hasCounts && (
           <Box
             component="span"

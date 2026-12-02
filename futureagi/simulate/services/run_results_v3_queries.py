@@ -814,6 +814,15 @@ def _environment_error():
 # test_every_stored_entry_shape_scores_like_the_sql_read_model.
 def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
     harness_error, agent_harness_error = _harness_error_conditions()
+    # "No eval passed" must hold when an eval is undecided too: ~passed_eval
+    # is NULL then (NOT NULL), so the no_score branch below would not fire and
+    # the call would fall through to inconclusive. The scan reads it as
+    # ``passed is not True``.
+    eval_passed = Case(
+        When(passed_eval, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
     return Case(
         When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
         When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
@@ -836,7 +845,7 @@ def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
         When(failed_eval, then=Value("failed")),
         When(
             Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
-            & ~passed_eval,
+            & Q(Exact(eval_passed, Value(False))),
             then=Value("no_score"),
         ),
         When(errored_eval, then=Value("inconclusive")),
