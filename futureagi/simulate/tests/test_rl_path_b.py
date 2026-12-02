@@ -112,6 +112,17 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     assert started == [str(run.id)]
 
 
+def test_another_organization_cannot_start_a_run_by_this_environments_name(
+    chat_agent, started
+):
+    response = _start(_tenant())
+    assert (response.status_code, response.json()["error"]) == (
+        404,
+        "environment_not_found",
+    )
+    assert started == []
+
+
 def test_a_name_two_environments_share_is_refused_not_guessed(
     trainer, chat_agent, started, user, workspace, storage
 ):

@@ -905,6 +905,14 @@ class TestRelayBounds:
         assert "end" not in dict(events)
 
 
+def test_a_key_pair_with_a_nul_byte_is_refused_not_a_server_error(lock):
+    """Postgres refuses a NUL in a query, so the key check refuses it first."""
+    client = _Client()
+    client.credentials(HTTP_X_API_KEY="key:sec\x00ret")
+    response = client.get(f"{BASE}/list_environments")
+    assert response.status_code in (401, 403)
+
+
 class TestStockClientHeaders:
     """A trainer asks for an event stream; the front door answers in the protocol's own bytes."""
 
@@ -983,6 +991,37 @@ class TestSandboxLost:
         assert session.state == RlSession.State.FAILED
         later = _call(trainer, "get", "/prompt", sid)
         assert (later.status_code, later.json()["error"]) == (410, "sandbox_lost")
+
+    def test_a_dead_sandbox_behind_a_known_address_ends_the_session(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        """The provider's edge answers a dead sandbox with a 502, not a dropped connection."""
+        sid = self._ready(trainer)
+        monkeypatch.setattr(
+            rl_sessions.requests, "request", lambda *a, **kw: _Response(502, b"edge")
+        )
+        provider.sandboxes.clear()
+        lost = _call(trainer, "get", "/prompt", sid)
+        assert (lost.status_code, lost.json()["error"]) == (410, "sandbox_lost")
+        assert (
+            RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.FAILED
+        )
+
+    def test_a_live_sandboxs_own_502_is_relayed_as_it_came(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        sid = self._ready(trainer)
+        monkeypatch.setattr(
+            rl_sessions.requests,
+            "request",
+            lambda *a, **kw: _Response(502, {"detail": "its own"}),
+        )
+        response = _call(trainer, "get", "/prompt", sid)
+        assert (response.status_code, json.loads(_content(response))) == (
+            502,
+            {"detail": "its own"},
+        )
+        assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.READY
 
     @pytest.mark.parametrize("how", ["provider_api_fails", "health_check_unreachable"])
     def test_an_uncertain_answer_is_retryable_and_keeps_the_session(
