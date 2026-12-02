@@ -681,10 +681,13 @@ def test_a_run_stored_with_its_payload_digest_still_replays(
     _unpinned(environment)
     original = hosted_harness.create_hosted_job
 
-    def keyed_by_payload(*args, **kwargs):
-        # As before the fix: the digest is the payload's.
+    def keyed_by_payload(organization, payload, **kwargs):
+        # As a Run stored before caller-intent replay: no run_request in its metadata,
+        # and its digest is the payload's.
         kwargs.pop("request_digest", None)
-        return original(*args, **kwargs)
+        legacy = json.loads(json.dumps(payload))
+        (legacy.get("metadata") or {}).pop("run_request", None)
+        return original(organization, legacy, **kwargs)
 
     monkeypatch.setattr(hosted_harness, "create_hosted_job", keyed_by_payload)
     run, _ = create_selected_harness_run(
