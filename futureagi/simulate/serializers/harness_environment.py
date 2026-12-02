@@ -77,6 +77,11 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
     agent_definition_id = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(
+        required=False,
+        help_text="Only environments of agents whose production traffic is this "
+        "Observe project: linked to it, or its observability project.",
+    )
     search = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=True, max_length=255
     )
@@ -184,10 +189,12 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True, help_text="Passed receipts; null for a run without receipts."
     )
     outcome_failed = serializers.IntegerField(
-        allow_null=True, help_text="Failed plus errored receipts."
+        allow_null=True,
+        help_text="Failed verdicts, including errors attributed to the agent.",
     )
     outcome_errored = serializers.IntegerField(
-        allow_null=True, help_text="Errored receipts, also counted in outcome_failed."
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
     )
     outcome_skipped = serializers.IntegerField(allow_null=True)
     outcome_cancelled = serializers.IntegerField(
@@ -205,12 +212,11 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True,
         min_value=0,
         max_value=100,
-        help_text="Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a "
-        "whole percent; null when there is none or the run has no receipts.",
+        help_text="Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
     )
     scored = serializers.IntegerField(
         allow_null=True,
-        help_text="The pass rate's base; null for a run without receipts.",
+        help_text="Passed, failed, and skipped receipts; null for a run without receipts.",
     )
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
@@ -1308,6 +1314,11 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )
     call_execution_id = serializers.UUIDField(allow_null=True)
+    suite = serializers.CharField(
+        allow_blank=True,
+        help_text="The named suite a person put it in when adding it; blank for none.",
+    )
+    tags = serializers.ListField(child=serializers.CharField())
     group = serializers.CharField(
         required=False, help_text="Its section on this page, when the page is grouped."
     )
@@ -2668,7 +2679,10 @@ class HarnessCapabilityReportSerializer(serializers.Serializer):
     counts = HarnessCapabilityCountsSerializer()
     blockers = serializers.IntegerField(
         min_value=0,
-        help_text="Blocked rows plus blocked workers: what the run plan counts as blockers.",
+        help_text=(
+            "Blocked rows plus blocked workers. A failed check that names no row is not"
+            " counted."
+        ),
     )
     catalog_version = serializers.CharField()
     rules_version = serializers.CharField()
@@ -3248,6 +3262,14 @@ class HarnessNudgeSerializer(serializers.Serializer):
     target = serializers.ChoiceField(choices=HarnessNudge.Target.values)
     state = serializers.ChoiceField(choices=NUDGE_STATES)
     facts = HarnessNudgeFactsSerializer()
+    missing_values = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "Required names the version a rebuild would use has no value for, read"
+            " now; names only, and empty once the offer can't be answered."
+        ),
+    )
     trigger_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_environment_version = RunVersionLabelSerializer(allow_null=True)
