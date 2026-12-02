@@ -294,6 +294,31 @@ def test_push_idempotency_and_api_key_attribution(
         assert key.hub_skill_versions.get().pk == uuid.UUID(first["version"]["id"])
 
 
+def test_push_without_tags_keeps_existing_tags(client, make_skill_files):
+    files = make_skill_files()
+    first = result(
+        client.post(
+            BASE + "publish/", {"files": files, "tags": ["help"]}, format="json"
+        ),
+        201,
+    )
+    path = BASE + first["skill"]["id"] + "/"
+    assert result(client.get(path))["tags"] == ["help"]
+    repeated = result(client.post(BASE + "publish/", {"files": files}, format="json"))
+    assert repeated["unchanged"]
+    assert result(client.get(path))["tags"] == ["help"]
+    changed = result(
+        client.post(
+            BASE + "publish/",
+            {"files": make_skill_files(body="A changed instruction.")},
+            format="json",
+        ),
+        201,
+    )
+    assert changed["version"]["number"] == 2
+    assert result(client.get(path))["tags"] == ["help"]
+
+
 def test_import_preview_commit_and_unchanged(client, make_skill_files):
     files = make_skill_files(
         extra=[{"path": "references/policy.md", "content": "Policy text."}]
