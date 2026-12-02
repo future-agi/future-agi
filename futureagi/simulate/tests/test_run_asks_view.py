@@ -200,6 +200,13 @@ def queued():
         yield apply_async
 
 
+@pytest.fixture(autouse=True)
+def _settle_not_queued():
+    # The later settle is queued next to the job; no test reaches a real queue.
+    with patch.object(engine.settle_ask_later, "apply_async") as later:
+        yield later
+
+
 @pytest.fixture
 def no_model():
     """Any call to the decision model fails the test."""
