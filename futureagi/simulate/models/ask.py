@@ -57,8 +57,7 @@ class SimulateAsk(BaseModel):
         max_length=16, choices=Status.choices, default=Status.RUNNING
     )
     stop_cause = models.CharField(max_length=64, blank=True, default="")
-    # The engine that graded it and its own run id (the queued job's id).
-    engine = models.CharField(max_length=64)
+    # The queued job's own id: the only link from an ask to its job.
     engine_run_id = models.CharField(max_length=255, blank=True, default="")
     # Made once per check by the page and sent with its launch: a repeat of the
     # same launch (a retry after a lost response) returns this ask instead of

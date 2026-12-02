@@ -59,7 +59,6 @@ def test_an_ask_naming_the_run_among_others_is_one_of_the_runs_asks(
         selection={"call_ids": [], "description": {"run_ids": ["someone-else"]}},
         questions=[],
         shown={},
-        engine=engine.ENGINE,
     )
 
     found = selectors.asks_of_run(

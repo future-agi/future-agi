@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from django.apps import apps
 
-from simulate.models import SimulateEvalResult
+from simulate.models import SimulateAsk, SimulateEvalResult
 from simulate.selectors import run_asks as selectors
 from simulate.services import ask_engine as engine
 from simulate.services import ask_selection
@@ -48,7 +48,6 @@ ANSWER_COLUMNS = {
     "score": ("ask_engine._grade", "selectors.ask_rows"),
     "reason": ("ask_engine._grade", "selectors.ask_rows"),
     "ask": ("ask_engine.launch_ask", "ask_engine, selectors"),
-    "question_version": ("ask_engine.launch_ask", "none"),
     "confidence": ("ask_engine._grade", "selectors.ask_rows"),
     "evidence": ("ask_engine._grade", "none"),
     "evaluator_log_id": ("ask_engine._grade, _close_dead", "ask_engine._write"),
@@ -61,6 +60,31 @@ def test_the_answer_table_has_only_the_columns_the_ask_code_writes_or_reads():
     columns = {field.name for field in SimulateEvalResult._meta.concrete_fields}
 
     assert columns - BASE_COLUMNS == set(ANSWER_COLUMNS)
+
+
+# The ask table: each column, the code that writes it and what reads it. A column
+# no code reads stays only where it cannot be worked out later and a person reads
+# it when an answer or a charge is questioned.
+ASK_COLUMNS = {
+    "id": ("ask_engine.launch_ask", "everything"),
+    "organization": ("ask_engine.launch_ask", "selectors, views"),
+    "workspace": ("ask_engine.launch_ask", "selectors, views"),
+    "selection": ("ask_engine.launch_ask", "ask_engine, selectors.asks_of_run"),
+    "questions": ("ask_engine.launch_ask", "ask_engine, serializers"),
+    "shown": ("ask_engine.launch_ask", "person: the check behind a charge"),
+    "credits_estimate": ("ask_engine.launch_ask", "serializers"),
+    "asked_by": ("ask_engine.launch_ask", "serializers"),
+    "status": ("ask_engine._finish, _stop_ask", "ask_engine, selectors"),
+    "stop_cause": ("ask_engine._stop_ask", "serializers"),
+    "engine_run_id": ("ask_engine._queue", "person: the ask's link to its job"),
+    "launch_key": ("ask_engine.launch_ask", "views (a repeated launch)"),
+}
+
+
+def test_the_ask_table_has_only_the_columns_the_ask_code_writes_or_a_person_reads():
+    columns = {field.name for field in SimulateAsk._meta.concrete_fields}
+
+    assert columns - BASE_COLUMNS == set(ASK_COLUMNS)
 
 
 def test_every_answer_column_is_named_by_the_ask_code():

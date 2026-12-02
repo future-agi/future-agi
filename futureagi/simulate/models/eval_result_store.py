@@ -67,10 +67,6 @@ class SimulateEvalResult(BaseModel):
         blank=True,
         related_name="results",
     )
-    # A hash of what decided the answer: the template and its version, the
-    # model, the criteria as sent, the labels, the kinds read, the reader's
-    # version. The readable parts are on the ask.
-    question_version = models.CharField(max_length=64, null=True, blank=True)
     confidence = models.FloatField(null=True, blank=True)
     # Per kind read: where it came from, a digest of the exact content sent,
     # and any cut or mark.

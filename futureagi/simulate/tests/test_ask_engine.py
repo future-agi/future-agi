@@ -458,7 +458,7 @@ def test_a_grading_writes_the_answer_on_its_row_through_the_shared_evaluator(
     assert all(r.reason for r in rows)
     assert all(r.evaluator_log_id for r in rows)
     assert all(r.finished_at for r in rows)
-    assert len({r.question_version for r in rows}) == 1
+    assert len({r.question_definition["version"] for r in rows}) == 1
     evidence = rows[0].evidence["agent_instructions"]
     assert evidence["source"] == "stated_by_the_user"
     assert evidence["digest"]

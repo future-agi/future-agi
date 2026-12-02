@@ -58,7 +58,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("stop_cause", models.CharField(blank=True, default="", max_length=64)),
-                ("engine", models.CharField(max_length=64)),
                 (
                     "engine_run_id",
                     models.CharField(blank=True, default="", max_length=255),
@@ -140,10 +139,6 @@ class Migration(migrations.Migration):
                 ("label", models.TextField(blank=True, null=True)),
                 ("score", models.FloatField(blank=True, null=True)),
                 ("reason", models.TextField(blank=True, null=True)),
-                (
-                    "question_version",
-                    models.CharField(blank=True, max_length=64, null=True),
-                ),
                 ("confidence", models.FloatField(blank=True, null=True)),
                 ("evidence", models.JSONField(blank=True, null=True)),
                 ("evaluator_log_id", models.UUIDField(blank=True, null=True)),

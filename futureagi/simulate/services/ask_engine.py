@@ -80,7 +80,6 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = structlog.get_logger(__name__)
 
-ENGINE = "simulate_ask_step"
 # Instant Eval's own model and tag (frontend InstantEval/instantEvalPayloads.js:
 # INSTANT_EVAL_MODEL, INSTANT_EVAL_TAG). A typed question is saved as it saves one.
 TYPED_QUESTION_MODEL = "jev-latest"
@@ -684,7 +683,6 @@ def launch_ask(
             shown=shown,
             credits_estimate=shown["credits_estimate"],
             asked_by=asked_by,
-            engine=ENGINE,
             launch_key=launch_key,
         )
         SimulateEvalResult.objects.bulk_create(
@@ -697,7 +695,6 @@ def launch_ask(
                     call_execution_id=call_id,
                     question_key=question["key"],
                     question_definition=question,
-                    question_version=question["version"],
                     state=RESULT.PENDING,
                 )
                 for call_id in selection.call_ids
