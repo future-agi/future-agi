@@ -3,8 +3,22 @@
 import pytest
 from rest_framework.test import APIClient
 
+from tfc.middleware.workspace_context import clear_workspace_context
+
 # The password the ``user`` fixture in conftest.py is created with.
 TEST_USER_PASSWORD = "testpassword123"
+
+
+class SignedInClient(APIClient):
+    """Clears the workspace context around each request, as the request
+    middleware does, so test code after a call sees no tenant scope."""
+
+    def request(self, **kwargs):
+        clear_workspace_context()
+        try:
+            return super().request(**kwargs)
+        finally:
+            clear_workspace_context()
 
 
 def sign_in(user, *, organization=None, workspace=None, password=TEST_USER_PASSWORD):
@@ -18,7 +32,7 @@ def sign_in(user, *, organization=None, workspace=None, password=TEST_USER_PASSW
     """
     if organization is None and workspace is not None:
         organization = workspace.organization
-    client = APIClient()
+    client = SignedInClient()
     login = client.post(
         "/accounts/token/",
         {"email": user.email, "password": password},

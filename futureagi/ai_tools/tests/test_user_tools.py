@@ -306,6 +306,28 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
+def test_an_admin_asking_for_a_key_is_sent_to_settings(tool_context):
+    from accounts.models.user import OrgApiKey
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    before = OrgApiKey.all_objects.filter(
+        organization=tool_context.organization
+    ).count()
+
+    result = run_tool("create_api_key", {"name": "from chat", "key_type": "mcp"}, actor)
+
+    assert not result.is_error, result.content
+    assert result.data == {"settings_path": "/dashboard/settings/api_keys"}
+    assert (
+        OrgApiKey.all_objects.filter(organization=tool_context.organization).count()
+        == before
+    )
+
+
 def test_the_creator_of_a_key_revokes_it(tool_context):
     from accounts.models.user import OrgApiKey
     from tfc.constants.levels import Level
