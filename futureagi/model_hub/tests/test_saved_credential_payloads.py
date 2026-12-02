@@ -4,7 +4,8 @@ A saved credential dict without a usable credential for its provider is
 refused before any provider call, since LiteLLM would otherwise fill the gap
 and the call uses the environment's credentials. A saved key is always sent
 to its own provider: the provider is pinned on the call, and a model name
-that points to another provider is refused.
+that points to another provider is refused. An OpenAI-compatible model id is
+opaque, so an OpenAI key keeps any model id and is still sent to OpenAI.
 """
 
 import re
@@ -29,7 +30,6 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     BEDROCK_API_KEY_REQUIRED,
     MODEL_PROVIDER_MISMATCH,
-    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     model_name_provider_mismatch,
 )
@@ -205,13 +205,23 @@ def test_payload_builder_string_key_under_another_providers_model_is_refused():
     with pytest.raises(
         CustomModelCredentialError, match=_matches(MODEL_PROVIDER_MISMATCH)
     ):
-        _add_api_key("openai", "synthetic-key", model=VERTEX_PREFIXED_MODEL)
+        _add_api_key("anthropic", "synthetic-key", model=VERTEX_PREFIXED_MODEL)
+
+
+def test_payload_builder_openai_string_key_keeps_a_vendor_prefixed_id():
+    payload = _add_api_key("openai", "synthetic-key", model=VERTEX_PREFIXED_MODEL)
+
+    assert payload["custom_llm_provider"] == "openai"
+    assert payload["api_key"] == "synthetic-key"
+    assert payload["model"] == VERTEX_PREFIXED_MODEL
 
 
 @pytest.mark.parametrize(
     "model,provider,expected",
     [
-        ("vertex_ai/x", "openai", True),
+        ("vertex_ai/x", "anthropic", True),
+        ("vertex_ai/x", "openai", False),
+        ("anthropic/x", "text-completion-openai", False),
         ("azure_ai/x", "azure", False),
         ("openai/x", "openai", False),
         ("meta-llama/x", "together_ai", False),
@@ -220,6 +230,8 @@ def test_payload_builder_string_key_under_another_providers_model_is_refused():
     ],
     ids=[
         "other-provider",
+        "openai-id-is-opaque",
+        "openai-family-id-is-opaque",
         "same-family",
         "same-provider",
         "not-a-provider-prefix",
@@ -247,7 +259,9 @@ def test_image_run_with_a_string_key_pins_its_provider(monkeypatch):
 def test_image_run_under_another_providers_model_is_refused(monkeypatch):
     generate = Mock()
     monkeypatch.setattr(litellm, "image_generation", generate)
-    handler = _image_handler("synthetic-key", model="vertex_ai/imagen")
+    handler = _image_handler(
+        "synthetic-key", provider="anthropic", model="vertex_ai/imagen"
+    )
 
     with pytest.raises(
         CustomModelCredentialError, match=_matches(MODEL_PROVIDER_MISMATCH)
@@ -255,6 +269,21 @@ def test_image_run_under_another_providers_model_is_refused(monkeypatch):
         handler._image_generation_response(start_time=0.0)
 
     generate.assert_not_called()
+
+
+def test_image_run_with_an_openai_key_keeps_a_vendor_prefixed_id(monkeypatch):
+    # Stop right after the provider call; only its arguments matter here.
+    generate = Mock(side_effect=RuntimeError("provider called"))
+    monkeypatch.setattr(litellm, "image_generation", generate)
+    handler = _image_handler("synthetic-key", model="vertex_ai/imagen")
+
+    with pytest.raises(RuntimeError, match="provider called"):
+        handler._image_generation_response(start_time=0.0)
+
+    kwargs = generate.call_args.kwargs
+    assert kwargs["custom_llm_provider"] == "openai"
+    assert kwargs["model"] == "vertex_ai/imagen"
+    assert kwargs["api_key"] == "synthetic-key"
 
 
 def test_run_prompt_image_with_a_string_key_pins_its_provider(monkeypatch):
@@ -282,7 +311,7 @@ def test_run_prompt_image_under_another_providers_model_is_refused(monkeypatch):
     with pytest.raises(
         CustomModelCredentialError, match=_matches(MODEL_PROVIDER_MISMATCH)
     ):
-        prompt._image_generation_response(0.0, "synthetic-key", "openai")
+        prompt._image_generation_response(0.0, "synthetic-key", "anthropic")
 
     generate.assert_not_called()
 
@@ -295,15 +324,31 @@ def test_run_prompt_image_under_another_providers_model_is_refused(monkeypatch):
 @pytest.mark.django_db
 def test_evaluator_string_key_under_another_providers_model_is_refused(monkeypatch):
     llm, provider_call = _evaluator(
+        monkeypatch, "anthropic", "synthetic-key", VERTEX_PREFIXED_MODEL
+    )
+
+    # The call is pinned to the key's own provider, so a model name for
+    # another provider is refused.
+    with pytest.raises(ValueError, match=_matches(MODEL_PROVIDER_MISMATCH)):
+        llm.call_llm(PROMPT, "anthropic")
+
+    provider_call.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_evaluator_openai_string_key_sends_a_vendor_prefixed_id_to_openai(
+    monkeypatch,
+):
+    llm, provider_call = _evaluator(
         monkeypatch, "openai", "synthetic-key", VERTEX_PREFIXED_MODEL
     )
 
-    # The call is pinned to the model name's provider, so the string key is
-    # checked as that provider's credential and refused.
-    with pytest.raises(ValueError, match=_matches(VERTEX_CREDENTIALS_REQUIRED)):
-        llm.call_llm(PROMPT, "openai")
+    assert llm.call_llm(PROMPT, "openai") == "ok"
 
-    provider_call.assert_not_called()
+    kwargs = provider_call.call_args.kwargs
+    assert kwargs["model"] == f"openai/{VERTEX_PREFIXED_MODEL}"
+    assert kwargs["api_key"] == "synthetic-key"
+    assert "custom_llm_provider" not in kwargs
 
 
 @pytest.mark.django_db

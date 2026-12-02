@@ -103,6 +103,8 @@ class LiteLLMModelManager:
         self.organization_id = organization_id
         self.models = AVAILABLE_MODELS
         self.exclude_providers = exclude_providers
+        # The provider of the credentials get_api_key last returned.
+        self.credential_provider: str | None = None
         if organization_id:
             self._add_custom_models(organization_id)
         self._remove_failed_models()
@@ -248,11 +250,16 @@ class LiteLLMModelManager:
             error = custom_model_credential_error(custom_models.provider, credentials)
             if error:
                 raise InvalidCustomModelKeyError(custom_models.provider, error)
+            # Callers that build the provider call themselves (the evaluator)
+            # use the provider these credentials were saved for.
+            self.credential_provider = custom_models.provider
             return credentials
         if not provider:
             provider = self.get_provider(self.model_name)
 
-        return self.get_provider_api_key(organization_id, provider, workspace_id)
+        credentials = self.get_provider_api_key(organization_id, provider, workspace_id)
+        self.credential_provider = provider
+        return credentials
 
     def get_provider_api_key(self, organization_id, provider, workspace_id=None):
         """The key saved under Settings -> AI Providers for ``provider``.
@@ -271,6 +278,17 @@ class LiteLLMModelManager:
             raise MissingProviderKeyError(provider)
 
         if api_key_entry.key:
+            from model_hub.utils.custom_model_credentials import (
+                plain_key_credential_error,
+            )
+
+            # Vertex AI, AWS and Azure keys are JSON; a plain string saved for
+            # them is never a usable credential of their own.
+            error = plain_key_credential_error(
+                api_key_entry.provider or provider, api_key_entry.actual_key
+            )
+            if error:
+                raise InvalidProviderKeyError(provider, error)
             return api_key_entry.actual_key
 
         if api_key_entry.actual_json:

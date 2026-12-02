@@ -5,7 +5,8 @@
 * A Bedrock API key needs its region, and the region survives every unwrap
   and payload builder, so the call never uses the environment's credentials.
 * A custom model's name may not point to another provider than its saved
-  credentials, on create and on every rename.
+  credentials, on create and on every rename. An OpenAI-compatible model id
+  is opaque and always sent to OpenAI, so it may read like another vendor's.
 * Vertex AI speech and transcription refuse saved credentials, since those
   calls would otherwise use the environment's credentials.
 """
@@ -24,6 +25,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import payload_
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
     BEDROCK_API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -44,6 +46,12 @@ REGION = "us-east-1"
 BEDROCK_MODEL = "anthropic.claude-3-haiku-20240307-v1:0"
 OTHER_PROVIDER_NAME = "vertex_ai/gemini-x"
 SAME_PROVIDER_NAME = "gpt-4o-mini"
+OPENAI_VENDOR_PREFIXED_ID = "anthropic/claude-x"
+AZURE_CONFIG = {
+    "api_base": "https://synthetic.openai.azure.com",
+    "api_version": "2024-02-15-preview",
+    "api_key": USER_KEY,
+}
 VERTEX_AUDIO_MODEL = "vertex_ai/chirp"
 # A synthetic Vertex AI service account key; the private key is a plain
 # placeholder string.
@@ -177,18 +185,21 @@ def test_plain_key_provider_saves_the_key_and_drops_config_json(
 
 
 @pytest.mark.django_db
-def test_plain_key_provider_config_json_without_key_is_not_stored(
+def test_plain_key_provider_config_json_without_key_is_refused(
     auth_client, organization
 ):
-    # Whatever the response, no openai row may hold a config_json.
-    auth_client.post(
+    response = auth_client.post(
         API_KEYS_URL,
         {"provider": "openai", "config_json": {"note": "x"}},
         format="json",
     )
 
+    # A new provider key with no key of its own is refused, so no empty row
+    # is created.
+    assert response.status_code == 400, response.data
+    assert API_KEY_REQUIRED in str(response.data)
     assert not ApiKey.no_workspace_objects.filter(
-        organization=organization, provider="openai", config_json__isnull=False
+        organization=organization, provider="openai"
     ).exists()
 
 
@@ -286,7 +297,7 @@ def test_create_with_model_name_for_another_provider_is_refused(
 ):
     response = auth_client.post(
         CREATE_URL,
-        _create_body("openai", {"key": SYNTHETIC_KEY}, OTHER_PROVIDER_NAME),
+        _create_body("azure", dict(AZURE_CONFIG), OTHER_PROVIDER_NAME),
         format="json",
     )
 
@@ -300,11 +311,33 @@ def test_create_with_model_name_for_another_provider_is_refused(
 
 
 @pytest.mark.django_db
+def test_create_openai_with_a_vendor_prefixed_id_is_sent_to_openai(
+    auth_client, organization, completion
+):
+    response = auth_client.post(
+        CREATE_URL,
+        _create_body("openai", {"key": SYNTHETIC_KEY}, OPENAI_VENDOR_PREFIXED_ID),
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    completion.assert_called_once()
+    kwargs = completion.call_args.kwargs
+    assert kwargs["model"] == f"openai/{OPENAI_VENDOR_PREFIXED_ID}"
+    assert kwargs["api_key"] == SYNTHETIC_KEY
+    assert "custom_llm_provider" not in kwargs
+    saved = CustomAIModel.no_workspace_objects.get(
+        organization=organization, user_model_id=OPENAI_VENDOR_PREFIXED_ID
+    )
+    assert saved.provider == "openai"
+
+
+@pytest.mark.django_db
 def test_details_rename_to_another_provider_is_refused(
     auth_client, organization, workspace, user, completion, validate
 ):
     model = _saved_model(
-        organization, workspace, user, "openai", {"key": USER_KEY}, "local-llama"
+        organization, workspace, user, "azure", dict(AZURE_CONFIG), "gpt-4o"
     )
 
     response = auth_client.post(
@@ -313,7 +346,7 @@ def test_details_rename_to_another_provider_is_refused(
 
     assert response.status_code == 400, response.data
     assert MODEL_PROVIDER_MISMATCH in str(response.data)
-    assert CustomAIModel.objects.get(id=model.id).user_model_id == "local-llama"
+    assert CustomAIModel.objects.get(id=model.id).user_model_id == "gpt-4o"
     validate.assert_not_called()
     completion.assert_not_called()
 
@@ -323,7 +356,7 @@ def test_edit_rename_to_another_provider_is_refused(
     auth_client, organization, workspace, user, completion, validate
 ):
     model = _saved_model(
-        organization, workspace, user, "openai", {"key": USER_KEY}, "local-llama"
+        organization, workspace, user, "azure", dict(AZURE_CONFIG), "gpt-4o"
     )
 
     response = auth_client.patch(
@@ -334,9 +367,27 @@ def test_edit_rename_to_another_provider_is_refused(
 
     assert response.status_code == 400, response.data
     assert MODEL_PROVIDER_MISMATCH in str(response.data)
-    assert CustomAIModel.objects.get(id=model.id).user_model_id == "local-llama"
+    assert CustomAIModel.objects.get(id=model.id).user_model_id == "gpt-4o"
     validate.assert_not_called()
     completion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_details_rename_openai_to_a_vendor_prefixed_id_is_saved(
+    auth_client, organization, workspace, user, completion, validate
+):
+    model = _saved_model(
+        organization, workspace, user, "openai", {"key": USER_KEY}, "local-llama"
+    )
+
+    response = auth_client.post(
+        _details_url(model), {"model_name": OPENAI_VENDOR_PREFIXED_ID}, format="json"
+    )
+
+    assert response.status_code == 200, response.data
+    saved = CustomAIModel.objects.get(id=model.id)
+    assert saved.user_model_id == OPENAI_VENDOR_PREFIXED_ID
+    assert saved.actual_json == {"key": USER_KEY}
 
 
 @pytest.mark.django_db

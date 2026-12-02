@@ -390,6 +390,9 @@ def validate_model_working(model_name, api_key, provider):
             # "temperature": 0.7,
             # "max_tokens": 1,
         }
+        if provider == "bedrock" and "key" not in api_key and "api_key" in api_key:
+            # A Bedrock API key saved as {"api_key", "aws_region_name"}.
+            api_key = {**api_key, "key": api_key["api_key"]}
         if "key" in api_key.keys():
             # The saved provider is pinned so the model name cannot pick a
             # provider that ignores this key (such as SageMaker) and signs

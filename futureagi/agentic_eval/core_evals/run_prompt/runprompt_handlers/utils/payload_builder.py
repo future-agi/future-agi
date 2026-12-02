@@ -62,6 +62,8 @@ class PayloadBuilder:
         context: ModelHandlerContext,
         provider: str,
         api_key: Any,
+        *,
+        custom_goes_to_http: bool = False,
     ) -> Dict[str, Any]:
         """
         Build payload for litellm.completion() call.
@@ -70,6 +72,8 @@ class PayloadBuilder:
             context: Handler context with model and parameters
             provider: Provider name (openai, anthropic, etc.)
             api_key: API key (string or dict)
+            custom_goes_to_http: set only by callers that hand a "custom"
+                payload to the plain-HTTP handler instead of LiteLLM
 
         Returns:
             Clean payload dict ready for litellm.completion()
@@ -131,7 +135,9 @@ class PayloadBuilder:
         payload = {k: v for k, v in payload.items() if v not in [None, [], {}, ""]}
 
         # Add API key configuration (provider-specific)
-        PayloadBuilder._add_api_key(payload, provider, api_key)
+        PayloadBuilder._add_api_key(
+            payload, provider, api_key, custom_goes_to_http=custom_goes_to_http
+        )
 
         # Add reasoning parameters if present
         if context.reasoning_effort:
@@ -307,7 +313,13 @@ class PayloadBuilder:
         return messages
 
     @staticmethod
-    def _add_api_key(payload: Dict[str, Any], provider: str, api_key: Any):
+    def _add_api_key(
+        payload: Dict[str, Any],
+        provider: str,
+        api_key: Any,
+        *,
+        custom_goes_to_http: bool = False,
+    ):
         """
         Add API key configuration to payload.
 
@@ -401,11 +413,11 @@ class PayloadBuilder:
             payload["api_key"] = api_key
 
         # Last check on what LiteLLM receives, by the provider it will use.
-        # LLMHandler hands a "custom" payload to CustomModelHandler (plain
-        # HTTP) rather than LiteLLM.
+        # Only callers that hand a "custom" payload to CustomModelHandler
+        # (plain HTTP with its own request guards) let it through.
         check_litellm_payload_credentials(
             payload,
             provider,
-            custom_goes_to_http=True,
+            custom_goes_to_http=custom_goes_to_http,
             org_credential=api_key not in (None, ""),
         )

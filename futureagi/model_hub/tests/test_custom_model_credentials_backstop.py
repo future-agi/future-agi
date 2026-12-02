@@ -7,8 +7,8 @@ use. These tests pin each rule of that check and of the copy helpers:
 * Vertex AI runs only on a full service account key, never on an API key,
   base URL or string key, whatever the provider spelling.
 * Routing overrides and settings that pick the environment's identity (AWS
-  profile, web identity, STS or runtime endpoint, a role without access keys)
-  are refused when saved and dropped, by name only in the log, at run time.
+  profile, web identity, STS or runtime endpoint, a role) are refused when
+  saved and dropped, by name only in the log, at run time.
 * Custom endpoint models never go through LiteLLM.
 * Image, speech and transcription calls carry a string API key of their own.
 """
@@ -443,14 +443,17 @@ def test_payload_with_routing_or_ambient_settings_is_refused(extra):
         )
 
 
-def test_payload_with_a_role_next_to_access_keys_is_accepted():
-    check_litellm_payload_credentials(
-        {"model": BEDROCK_MODEL, **AWS_CONFIG, "aws_role_name": "synthetic-role"},
-        "bedrock",
-    )
+def test_payload_with_a_role_next_to_access_keys_is_refused():
+    with pytest.raises(
+        CustomModelCredentialError, match=_matches(DISALLOWED_CREDENTIAL_FIELDS)
+    ):
+        check_litellm_payload_credentials(
+            {"model": BEDROCK_MODEL, **AWS_CONFIG, "aws_role_name": "synthetic-role"},
+            "bedrock",
+        )
 
 
-def test_aws_role_is_copied_only_next_to_access_keys():
+def test_aws_role_is_never_copied():
     with_keys = _add_api_key(
         "bedrock", {**AWS_CONFIG, "aws_role_name": "synthetic-role"}
     )
@@ -463,7 +466,8 @@ def test_aws_role_is_copied_only_next_to_access_keys():
         },
     )
 
-    assert with_keys["aws_role_name"] == "synthetic-role"
+    assert "aws_role_name" not in with_keys
+    assert {name: with_keys.get(name) for name in AWS_CONFIG} == AWS_CONFIG
     assert "aws_role_name" not in without_keys
     assert without_keys["api_key"] == USER_KEY
 
@@ -1007,7 +1011,7 @@ def test_provider_key_with_disallowed_settings_is_refused(
 
 
 @pytest.mark.django_db
-def test_provider_key_with_a_role_next_to_access_keys_is_saved(
+def test_provider_key_with_a_role_next_to_access_keys_is_refused(
     auth_client, organization
 ):
     config = {**AWS_CONFIG, "aws_role_name": "synthetic-role"}
@@ -1018,8 +1022,9 @@ def test_provider_key_with_a_role_next_to_access_keys_is_saved(
         format="json",
     )
 
-    assert response.status_code == 200, response.data
-    assert ApiKey.no_workspace_objects.filter(
+    assert response.status_code == 400, response.data
+    assert DISALLOWED_CREDENTIAL_FIELDS in str(response.data)
+    assert not ApiKey.no_workspace_objects.filter(
         organization=organization, provider="bedrock"
     ).exists()
 

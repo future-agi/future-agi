@@ -1,10 +1,13 @@
 """Where a saved credential goes on the evaluator, validation and audio paths.
 
-An evaluator call with a saved string key is pinned to the provider its model
-name routes to, and the key must be a usable credential of that provider; a
-call without a saved key keeps its model name as given. Validation pins the
-saved provider. Transcription refuses saved Vertex AI credentials. A saved
-Azure AD token is used only when it is a literal token.
+An evaluator call with a saved string key goes to the provider the key was
+saved for: an OpenAI key is sent under an "openai/" model name, any other
+provider is pinned on the call, and the key must be a usable credential of
+that provider. A model name for another provider is refused, and so is a key
+whose provider is not known. A call without a saved key keeps its model name
+as given. Validation pins the saved provider. Transcription refuses saved
+Vertex AI credentials. A saved Azure AD token is used only when it is a
+literal token.
 """
 
 import re
@@ -19,9 +22,14 @@ import pytest
 from agentic_eval.core_evals.run_prompt.runprompt_handlers import ModelHandlerContext
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import payload_builder
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
     AZURE_CREDENTIALS_REQUIRED,
+    BEDROCK_API_KEY_REQUIRED,
+    MODEL_PROVIDER_MISMATCH,
+    PROVIDER_UNKNOWN,
     VERTEX_AUDIO_NOT_SUPPORTED,
+    VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     literal_azure_ad_token,
     model_name_provider,
@@ -29,6 +37,9 @@ from model_hub.utils.custom_model_credentials import (
 )
 
 PROMPT = [{"role": "user", "content": "Score this."}]
+BEDROCK_MODEL = "bedrock/anthropic.claude-3-haiku-20240307-v1:0"
+VERTEX_MODEL = "vertex_ai/gemini-2.5-pro"
+VENDOR_PREFIXED_ID = "anthropic/claude-x"
 SERVICE_ACCOUNT = {
     "type": "service_account",
     "project_id": "synthetic-project",
@@ -53,7 +64,9 @@ def _completion_response():
 def _evaluator(monkeypatch, provider, api_key, model_name):
     from agentic_eval.core.llm.llm import LLM
 
+    monkeypatch.setattr(LLM, "_init_client", lambda *_: None)
     monkeypatch.setattr(LLM, "_requires_managed_transport", lambda *_: False)
+    # No gateway client, so a call without a saved key goes to LiteLLM.
     gateway_module = types.ModuleType("ee.usage.services.gateway_llm_client")
     gateway_module.get_gateway_client = lambda: None
     monkeypatch.setitem(
@@ -66,53 +79,100 @@ def _evaluator(monkeypatch, provider, api_key, model_name):
 
 
 # ---------------------------------------------------------------------------
-# Evaluator string keys, one model-name prefix family at a time
+# Evaluator string keys go to the provider they were saved for
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "model_name, message",
+    "provider, model_name, message",
     [
-        ("sagemaker/synthetic-endpoint", AWS_CREDENTIALS_REQUIRED),
-        ("bedrock/anthropic.claude-3-haiku-20240307-v1:0", AWS_CREDENTIALS_REQUIRED),
-        ("azure/gpt-4o", AZURE_CREDENTIALS_REQUIRED),
+        ("sagemaker", "sagemaker/synthetic-endpoint", AWS_CREDENTIALS_REQUIRED),
+        ("bedrock", BEDROCK_MODEL, AWS_CREDENTIALS_REQUIRED),
+        ("azure", "azure/gpt-4o", AZURE_CREDENTIALS_REQUIRED),
+        ("vertex_ai", VERTEX_MODEL, VERTEX_CREDENTIALS_REQUIRED),
     ],
-    ids=["sagemaker", "bedrock", "azure"],
+    ids=["sagemaker", "bedrock-without-region", "azure-without-base", "vertex"],
 )
-def test_evaluator_string_key_needs_the_routed_providers_credential(
-    monkeypatch, model_name, message
+def test_evaluator_string_key_needs_its_own_providers_credential(
+    monkeypatch, provider, model_name, message
 ):
-    llm, provider_call = _evaluator(monkeypatch, "openai", "synthetic-key", model_name)
+    llm, provider_call = _evaluator(monkeypatch, provider, "synthetic-key", model_name)
 
     with pytest.raises(ValueError, match=_matches(message)):
-        llm.call_llm(PROMPT, "openai")
+        llm.call_llm(PROMPT, provider)
 
     provider_call.assert_not_called()
 
 
 @pytest.mark.django_db
-def test_evaluator_string_key_is_pinned_to_the_model_names_provider(monkeypatch):
+def test_evaluator_string_key_under_another_providers_model_is_refused(monkeypatch):
     llm, provider_call = _evaluator(
-        monkeypatch, "openai", "synthetic-key", "anthropic/claude-3-5-sonnet"
+        monkeypatch, "anthropic", "synthetic-key", VERTEX_MODEL
     )
 
-    assert llm.call_llm(PROMPT, "openai") == "ok"
+    with pytest.raises(ValueError, match=_matches(MODEL_PROVIDER_MISMATCH)):
+        llm.call_llm(PROMPT, "anthropic")
+
+    provider_call.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_evaluator_string_key_is_pinned_to_its_saved_provider(monkeypatch):
+    llm, provider_call = _evaluator(
+        monkeypatch, "anthropic", "synthetic-key", "claude-3-5-sonnet"
+    )
+
+    assert llm.call_llm(PROMPT, "anthropic") == "ok"
 
     kwargs = provider_call.call_args.kwargs
     assert kwargs["custom_llm_provider"] == "anthropic"
+    assert kwargs["model"] == "claude-3-5-sonnet"
     assert kwargs["api_key"] == "synthetic-key"
 
 
 @pytest.mark.django_db
-def test_evaluator_string_key_without_a_prefix_is_unchanged(monkeypatch):
-    llm, provider_call = _evaluator(monkeypatch, "openai", "synthetic-key", "gpt-4o")
+@pytest.mark.parametrize(
+    "model_name, sent_model",
+    [
+        (VENDOR_PREFIXED_ID, f"openai/{VENDOR_PREFIXED_ID}"),
+        ("gpt-4o", "openai/gpt-4o"),
+        ("openai/gpt-4o", "openai/gpt-4o"),
+    ],
+    ids=["vendor-prefixed-id", "no-prefix", "already-prefixed"],
+)
+def test_evaluator_openai_string_key_is_sent_under_openai(
+    monkeypatch, model_name, sent_model
+):
+    llm, provider_call = _evaluator(monkeypatch, "openai", "synthetic-key", model_name)
 
     assert llm.call_llm(PROMPT, "openai") == "ok"
 
     kwargs = provider_call.call_args.kwargs
-    assert kwargs["model"] == "gpt-4o"
+    assert kwargs["model"] == sent_model
     assert kwargs["api_key"] == "synthetic-key"
+    assert "custom_llm_provider" not in kwargs
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["", "   ", None], ids=["empty", "blank", "none"])
+def test_evaluator_string_key_without_a_provider_is_refused(monkeypatch, provider):
+    llm, provider_call = _evaluator(monkeypatch, provider, "synthetic-key", "gpt-4o")
+
+    with pytest.raises(ValueError, match=_matches(PROVIDER_UNKNOWN)):
+        llm.call_llm(PROMPT, provider)
+
+    provider_call.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_evaluator_call_without_a_saved_key_keeps_the_model_name(monkeypatch):
+    llm, provider_call = _evaluator(monkeypatch, "openai", None, VENDOR_PREFIXED_ID)
+
+    assert llm.call_llm(PROMPT, "openai") == "ok"
+
+    kwargs = provider_call.call_args.kwargs
+    assert kwargs["model"] == VENDOR_PREFIXED_ID
     assert "custom_llm_provider" not in kwargs
 
 
@@ -164,12 +224,31 @@ def test_validation_with_a_saved_key_pins_the_saved_provider(
     provider_call = Mock(return_value=_completion_response())
     monkeypatch.setattr(litellm, "completion", provider_call)
 
-    assert validate_model_working("gpt-4o", saved, provider) == "ok"
+    # The saved-key path returns None once the provider call succeeds.
+    assert validate_model_working("gpt-4o", saved, provider) is None
 
     kwargs = provider_call.call_args.kwargs
     assert kwargs["api_key"] == "synthetic-key"
     for name, value in expected.items():
         assert kwargs[name] == value
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "bedrock"])
+def test_validation_refuses_a_blank_saved_key_before_any_call(monkeypatch, provider):
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(return_value=_completion_response())
+    monkeypatch.setattr(litellm, "completion", provider_call)
+    saved = {"key": "   "}
+    if provider == "bedrock":
+        saved["aws_region_name"] = "us-east-1"
+
+    result = validate_model_working("gpt-4o", saved, provider)
+
+    expected = BEDROCK_API_KEY_REQUIRED if provider == "bedrock" else API_KEY_REQUIRED
+    assert isinstance(result, Exception)
+    assert str(result) == expected
+    provider_call.assert_not_called()
 
 
 def test_validation_refuses_a_saved_key_under_another_providers_model(monkeypatch):

@@ -11,10 +11,10 @@ Three layers use the helpers here:
   the credentials its provider needs. It runs at create, edit, validation
   and every run-time read of a custom model.
 * ``disallowed_credential_fields`` names settings that would route a call
-  away from the caller's own credentials (an AWS profile, web identity or
-  STS endpoint, a role without access keys, or a provider or routing
-  override). Saving such a config is refused; at run time those settings
-  are dropped by the copy helpers and only their names are logged.
+  away from the caller's own credentials (an AWS profile, role, web identity
+  or STS endpoint, a value read from the environment, or a provider or
+  routing override). Saving such a config is refused; at run time those
+  settings are dropped by the copy helpers and only their names are logged.
 * ``check_litellm_payload_credentials`` is the last check on the payload a
   builder is about to hand LiteLLM, keyed on the provider LiteLLM will use.
 """
@@ -38,8 +38,9 @@ VERTEX_CREDENTIALS_REQUIRED = (
 CREDENTIALS_NOT_AN_OBJECT = "Model credentials must be a JSON object."
 DISALLOWED_CREDENTIAL_FIELDS = (
     "These credentials contain settings that are not supported: an AWS "
-    "profile, web identity, STS or runtime endpoint, a role without access "
-    "keys, or a provider or routing override. Remove them and save again."
+    "profile, role, web identity, STS or runtime endpoint, a value read from "
+    "the environment, or a provider or routing override. Remove them and save "
+    "again."
 )
 CUSTOM_ENDPOINT_NOT_SUPPORTED = (
     "Custom endpoint models can only be called through their own endpoint."
@@ -50,6 +51,9 @@ BEDROCK_API_KEY_REQUIRED = (
 MODEL_PROVIDER_MISMATCH = (
     "This model's name points to a different provider than its saved "
     "credentials. Use a model name for the credentials' own provider."
+)
+PROVIDER_UNKNOWN = (
+    "The provider for this model's saved credentials could not be determined."
 )
 VERTEX_AUDIO_NOT_SUPPORTED = (
     "Vertex AI speech and transcription can't use saved Vertex AI credentials yet."
@@ -85,15 +89,29 @@ _AMBIENT_AWS_FIELDS = (
 _ROUTING_FIELDS = ("model_list", "fallbacks", "deployment_id", "base_url", "azure")
 # The builders set "custom_llm_provider" and "model" themselves; a saved
 # config may not.
+# A role to assume can resolve to the platform's own AWS identity when the
+# platform runs as that role, whatever access keys sit next to it.
 _SAVED_CONFIG_DENIED = (
     "custom_llm_provider",
     "model",
     *_ROUTING_FIELDS,
     *_AMBIENT_AWS_FIELDS,
+    *_AWS_ROLE_FIELDS,
 )
-_PAYLOAD_DENIED = (*_ROUTING_FIELDS, *_AMBIENT_AWS_FIELDS)
+_PAYLOAD_DENIED = (*_ROUTING_FIELDS, *_AMBIENT_AWS_FIELDS, *_AWS_ROLE_FIELDS)
 _ENDPOINT_FIELDS = ("api_base", "azure_endpoint")
 _VERTEX_NON_CREDENTIAL_KEYS = ("key", "api_key", "api_base")
+_SECRET_REFERENCES = ("os.environ/", "oidc/")
+# Payload fields that carry a credential or where to send it.
+_PAYLOAD_CREDENTIAL_FIELDS = (
+    "api_key",
+    "api_base",
+    "api_version",
+    "azure_ad_token",
+    "azure_endpoint",
+    *_AWS_STATIC_FIELDS,
+    *_AWS_ROLE_FIELDS,
+)
 
 
 class CustomModelCredentialError(ValueError):
@@ -108,12 +126,6 @@ def is_filled_secret(value):
 def has_aws_credentials(config):
     """True when the AWS access key ID, secret key and region are all filled."""
     return all(is_filled_secret(config.get(field)) for field in _AWS_FIELDS)
-
-
-def _has_aws_access_keys(config):
-    return is_filled_secret(config.get("aws_access_key_id")) and is_filled_secret(
-        config.get("aws_secret_access_key")
-    )
 
 
 def _saved_api_key(config):
@@ -191,9 +203,40 @@ def model_name_provider_mismatch(model, provider):
     prefix = model.split("/", 1)[0].strip().lower()
     if not prefix or not _normalized_provider(provider):
         return False
+    # An OpenAI-compatible endpoint's model id is opaque (it may well read
+    # "anthropic/..." or "deepseek/..."); every OpenAI call sends it under an
+    # "openai/" prefix or with the provider pinned, so it cannot be rerouted.
+    if _provider_family(provider) == "openai":
+        return False
     if prefix not in _known_litellm_providers():
         return False
     return _provider_family(prefix) != _provider_family(provider)
+
+
+def is_secret_reference(value):
+    """True for a value LiteLLM may resolve from the platform's environment
+    or identity (``os.environ/NAME`` or ``oidc/...``) instead of using it."""
+    return isinstance(value, str) and value.strip().startswith(_SECRET_REFERENCES)
+
+
+def plain_key_credential_error(provider, key):
+    """The message when a plain string key can't serve ``provider``, else None.
+
+    Vertex AI, AWS and Azure take JSON credentials, so a plain string is never
+    a usable credential for them.
+    """
+    family = _provider_family(provider)
+    if family == "vertex_ai":
+        return VERTEX_CREDENTIALS_REQUIRED
+    if family == "bedrock":
+        return BEDROCK_API_KEY_REQUIRED
+    if family == "sagemaker":
+        return AWS_CREDENTIALS_REQUIRED
+    if family == "azure":
+        return AZURE_CREDENTIALS_REQUIRED
+    if is_secret_reference(key):
+        return DISALLOWED_CREDENTIAL_FIELDS
+    return None if is_filled_secret(key) else API_KEY_REQUIRED
 
 
 def _normalized_provider(provider):
@@ -258,23 +301,15 @@ def vertex_location(config):
 def aws_credential_kwargs(config, provider):
     """The caller's own AWS credentials from a saved config, as LiteLLM kwargs.
 
-    Only access keys, region and session token are copied, plus a role to
-    assume when access keys are present and, for Bedrock, a saved API key.
-    Profile, web identity, STS and endpoint settings are never copied.
+    Only access keys, region and session token are copied, plus, for
+    Bedrock, a saved API key. Role, profile, web identity, STS and endpoint
+    settings are never copied.
     """
     kwargs = {
         field: config[field]
         for field in _AWS_STATIC_FIELDS
         if is_filled_secret(config.get(field))
     }
-    if _has_aws_access_keys(config):
-        kwargs.update(
-            {
-                field: config[field]
-                for field in _AWS_ROLE_FIELDS
-                if is_filled_secret(config.get(field))
-            }
-        )
     if _normalized_provider(provider) == "bedrock":
         api_key = config.get("api_key")
         if not is_filled_secret(api_key):
@@ -320,8 +355,9 @@ def disallowed_credential_fields(config):
     found: set[str] = set()
     for layer in _credential_layers(config):
         found.update(field for field in _SAVED_CONFIG_DENIED if field in layer)
-        if layer.get("aws_role_name") and not _has_aws_access_keys(layer):
-            found.add("aws_role_name")
+        found.update(
+            str(field) for field, value in layer.items() if is_secret_reference(value)
+        )
     return sorted(found)
 
 
@@ -374,15 +410,15 @@ def custom_model_credential_error(provider, config):
             return None if has_bedrock_api_key(config) else BEDROCK_API_KEY_REQUIRED
         return None if has_aws_credentials(config) else AWS_CREDENTIALS_REQUIRED
 
-    if "key" in config:
-        return None if is_filled_secret(config["key"]) else API_KEY_REQUIRED
-
     if provider.startswith("azure"):
-        api_key = config.get("api_key") or config.get("apiKey")
+        api_key = config.get("api_key") or config.get("apiKey") or config.get("key")
         api_base = config.get("api_base") or config.get("apiBase")
         if is_filled_secret(api_key) and is_filled_secret(api_base):
             return None
         return AZURE_CREDENTIALS_REQUIRED
+
+    if "key" in config:
+        return None if is_filled_secret(config["key"]) else API_KEY_REQUIRED
 
     # OpenAI, OpenAI-compatible servers and every other LiteLLM provider.
     return None if is_filled_secret(config.get("api_key")) else API_KEY_REQUIRED
@@ -423,7 +459,7 @@ def check_litellm_payload_credentials(
 
     if any(payload.get(field) not in (None, "", False) for field in _PAYLOAD_DENIED):
         raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
-    if payload.get("aws_role_name") and not _has_aws_access_keys(payload):
+    if any(is_secret_reference(payload.get(f)) for f in _PAYLOAD_CREDENTIAL_FIELDS):
         raise CustomModelCredentialError(DISALLOWED_CREDENTIAL_FIELDS)
 
     if _is_custom_http_provider(effective):
@@ -471,8 +507,9 @@ def audio_api_key(api_key, provider, model):
     provider = _normalized_provider(provider)
     if _is_custom_http_provider(provider):
         raise CustomModelCredentialError(CUSTOM_ENDPOINT_NOT_SUPPORTED)
-    is_vertex = provider.startswith("vertex_ai") or str(model or "").lower().startswith(
-        "vertex_ai/"
+    routed = model_name_provider(model)
+    is_vertex = _provider_family(provider) == "vertex_ai" or (
+        routed is not None and _provider_family(routed) == "vertex_ai"
     )
     if is_vertex:
         if api_key not in (None, ""):
@@ -481,6 +518,47 @@ def audio_api_key(api_key, provider, model):
     if isinstance(api_key, Mapping):
         return require_string_api_key(api_key)
     return api_key
+
+
+def audio_credential_kwargs(api_key, provider, model):
+    """The credential kwargs for a speech or transcription call.
+
+    The platform's own call (no saved credential) is left as it is. With a
+    saved credential the call is pinned to the provider it was saved for and
+    checked like any other LiteLLM payload, so a model name LiteLLM would
+    route elsewhere (for example a bare Gemini name to Vertex AI) can't pull
+    it onto the platform's credentials. Vertex AI speech and transcription
+    never pass saved credentials to Google, so a saved one is refused there.
+    """
+    provider = _normalized_provider(provider)
+    if _is_custom_http_provider(provider):
+        raise CustomModelCredentialError(CUSTOM_ENDPOINT_NOT_SUPPORTED)
+    routed = model_name_provider(model)
+    is_vertex = _provider_family(provider) == "vertex_ai" or (
+        routed is not None and _provider_family(routed) == "vertex_ai"
+    )
+    if api_key in (None, ""):
+        return {"api_key": api_key}
+    if is_vertex:
+        raise CustomModelCredentialError(VERTEX_AUDIO_NOT_SUPPORTED)
+    if not provider:
+        raise CustomModelCredentialError(PROVIDER_UNKNOWN)
+    kwargs = {"custom_llm_provider": provider}
+    if isinstance(api_key, Mapping):
+        kwargs["api_key"] = require_string_api_key(api_key)
+        kwargs.update(
+            {
+                field: api_key[field]
+                for field in ("api_base", "api_version")
+                if is_filled_secret(api_key.get(field))
+            }
+        )
+    else:
+        kwargs["api_key"] = api_key
+    check_litellm_payload_credentials(
+        {"model": model, **kwargs}, provider, org_credential=True
+    )
+    return kwargs
 
 
 def require_string_api_key(credentials):

@@ -35,6 +35,7 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     AWS_CREDENTIALS_REQUIRED,
+    PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     api_key_kwargs,
@@ -45,7 +46,6 @@ from model_hub.utils.custom_model_credentials import (
     is_filled_secret,
     literal_azure_ad_token,
     log_dropped_credential_fields,
-    model_name_provider,
     service_account_info,
     vertex_location,
 )
@@ -2321,6 +2321,10 @@ class LLM:
             # Handle API key scenarios
             if isinstance(self.api_key, dict):
                 provider_str = provider or ""
+                if not provider_str.strip():
+                    # Saved credentials are only sent to the provider they
+                    # were saved for, so one that can't be told is refused.
+                    raise CustomModelCredentialError(PROVIDER_UNKNOWN)
                 log_dropped_credential_fields(self.api_key, provider_str, "call_llm")
                 payload["custom_llm_provider"] = provider_str
                 # Only the caller's own credential fields are copied from the
@@ -2387,17 +2391,22 @@ class LLM:
                 )
             else:
                 if is_filled_secret(self.api_key):
-                    # A saved key goes where LiteLLM routes the model name: a
-                    # "<provider>/<model>" name is pinned to that provider, and
-                    # the key must be a usable credential of that provider.
-                    # Calls without a saved key (the platform's own) are left
-                    # as they were.
-                    prefix_provider = model_name_provider(payload.get("model"))
-                    if prefix_provider:
-                        payload["custom_llm_provider"] = prefix_provider
+                    # A saved key goes only to the provider it was saved for
+                    # (resolved from the saved credentials by the caller): the
+                    # provider is pinned, an OpenAI-compatible model id is sent
+                    # under "openai/", and a model name for another provider
+                    # is refused. Calls without a saved key (the platform's
+                    # own) are left as they were.
+                    if not (provider or "").strip():
+                        raise CustomModelCredentialError(PROVIDER_UNKNOWN)
+                    if provider == "openai":
+                        if not str(payload.get("model", "")).startswith("openai/"):
+                            payload["model"] = f"openai/{payload.get('model', '')}"
+                    else:
+                        payload["custom_llm_provider"] = provider
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key},
-                        prefix_provider or provider,
+                        provider,
                         org_credential=True,
                     )
                 else:

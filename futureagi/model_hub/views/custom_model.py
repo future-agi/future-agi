@@ -261,18 +261,32 @@ class CustomAIModelCreateView(APIView):
                     return self._gm.bad_request(
                         {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
                     )
-                if (
-                    not all(
-                        key in config_json
-                        for key in [
-                            "aws_access_key_id",
-                            "aws_secret_access_key",
-                            "aws_region_name",
-                        ]
+                # A Bedrock API key comes with its region: in config_json as
+                # {"key"|"api_key", "aws_region_name"}, or as the top-level key
+                # with the region in config_json, which is then saved with it.
+                bedrock_key = None
+                if model_provider == "bedrock":
+                    bedrock_key = key or config_json.get("key")
+                    bedrock_key = bedrock_key or config_json.get("api_key")
+                has_aws_fields = all(
+                    field in config_json
+                    for field in (
+                        "aws_access_key_id",
+                        "aws_secret_access_key",
+                        "aws_region_name",
                     )
-                ) and (not key):
+                )
+                if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
-                if not key:
+                if bedrock_key and not has_aws_fields:
+                    # Validated and saved as the same key and region.
+                    api_key_params = {
+                        "key": bedrock_key,
+                        "aws_region_name": config_json.get("aws_region_name"),
+                    }
+                    if key:
+                        config_json = {**config_json, "key": key}
+                elif has_aws_fields:
                     api_key_params = {
                         "aws_access_key_id": config_json["aws_access_key_id"],
                         "aws_secret_access_key": config_json["aws_secret_access_key"],

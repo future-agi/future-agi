@@ -119,6 +119,8 @@ def _saved_model(organization, workspace, user, provider, key_config, name):
         ("anthropic", {}, API_KEY_REQUIRED),
         ("azure", {"api_base": AZURE_BASE, "api_key": ""}, AZURE_CREDENTIALS_REQUIRED),
         ("azure", {"api_key": USER_KEY}, AZURE_CREDENTIALS_REQUIRED),
+        # A lone key has no API base, so it is not an Azure credential.
+        ("azure", {"key": USER_KEY}, AZURE_CREDENTIALS_REQUIRED),
         ("azure", {}, AZURE_CREDENTIALS_REQUIRED),
         (
             "bedrock",
@@ -200,7 +202,6 @@ def test_incomplete_credentials_are_named(provider, config, expected):
         ("openai", {"key": USER_KEY, "api_base": API_BASE}),
         ("openai", {"api_key": USER_KEY, "api_base": API_BASE}),
         ("anthropic", {"api_key": USER_KEY}),
-        ("azure", {"key": USER_KEY}),
         ("azure", {"api_base": AZURE_BASE, "api_key": USER_KEY}),
         ("bedrock", AWS_CONFIG),
         # A Bedrock API key with its own region.

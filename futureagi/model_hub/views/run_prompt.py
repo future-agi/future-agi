@@ -29,9 +29,12 @@ from model_hub.serializers.decision_models import (
     ModelListResponseSerializer,
 )
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
     custom_model_credential_error,
     disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -273,6 +276,25 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
             context["workspace"] = workspace
         return context
 
+    def _check_stored_provider_key(self, provider, instance):
+        """An update that keeps the stored credential (for example one that
+        only changes the provider) must leave a credential usable for the
+        effective provider."""
+        stored_json = instance.actual_json
+        if self._provider_uses_json_config(provider):
+            if isinstance(stored_json, dict) and stored_json:
+                if disallowed_credential_fields(stored_json):
+                    raise _DisallowedProviderKeyFields()
+                error = custom_model_credential_error(provider, stored_json)
+            else:
+                error = plain_key_credential_error(provider, instance.actual_key)
+        elif isinstance(stored_json, dict) and stored_json:
+            error = API_KEY_REQUIRED
+        else:
+            error = plain_key_credential_error(provider, instance.actual_key)
+        if error:
+            raise _DisallowedProviderKeyFields(error)
+
     def _normalize_provider_key_payload(self, data, instance=None):
         payload = data.copy() if hasattr(data, "copy") else dict(data)
         provider = payload.get("provider") or getattr(instance, "provider", None)
@@ -288,8 +310,17 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     config_json = None
             if disallowed_credential_fields(config_json):
                 raise _DisallowedProviderKeyFields()
+            if is_secret_reference(payload.get("key")):
+                raise _DisallowedProviderKeyFields()
+            if instance is None:
+                # A new key must be a usable plain key for this provider.
+                error = plain_key_credential_error(provider, payload.get("key"))
+                if error:
+                    raise _DisallowedProviderKeyFields(error)
             if "key" in payload or "config_json" in payload:
                 payload["config_json"] = None
+            elif instance is not None:
+                self._check_stored_provider_key(provider, instance)
             return payload
 
         has_config_json = "config_json" in payload and payload.get(
@@ -301,6 +332,12 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
         has_key = "key" in payload and payload.get("key") not in (None, "")
 
         if not has_config_json and not has_key:
+            if instance is None:
+                # A new JSON key must carry its provider's credentials.
+                raise _DisallowedProviderKeyFields(
+                    custom_model_credential_error(provider, {}) or API_KEY_REQUIRED
+                )
+            self._check_stored_provider_key(provider, instance)
             return payload
 
         config_json = (
