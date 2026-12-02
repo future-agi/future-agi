@@ -606,10 +606,14 @@ class CIDiagnosticTests(unittest.TestCase):
                 # git and other tools are not docker tools: no tail at all.
                 with self.assertRaises(RuntimeError):
                     driver.command(['git', 'rev-parse', 'HEAD'])
+                # A failed pull keeps its filtered tail, as in the real harness.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'pull', 'x'])
             path = Path(temp)/'command-diagnostics.json'
             text = path.read_text()
-            docker_row, git_row = json.loads(text)['commands']
+            docker_row, git_row, pull_row = json.loads(text)['commands']
             self.assertEqual(docker_row['stderr_tail'], 'Error: manifest unknown\n')
+            self.assertEqual(pull_row['stderr_tail'], 'Error: manifest unknown\n')
             for leaked in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host'):
                 self.assertNotIn(leaked, text)
             self.assertEqual((git_row['operation'], git_row['exit_code']), ('rev-parse', 1))

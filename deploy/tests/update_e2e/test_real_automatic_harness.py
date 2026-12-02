@@ -837,10 +837,6 @@ class ArchiveTests(unittest.TestCase):
                 real.inspect_archive(path, Path(root) / "members.jsonl")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DiagnosticsTests(unittest.TestCase):
     def test_data_usage_keeps_only_product_entry_names_and_kib(self):
         from types import SimpleNamespace
@@ -1047,6 +1043,33 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('private-app-detail', text)
         self.assertNotIn('private-app-detail', str(raised.exception))
 
+    def test_run_and_compose_exec_or_run_get_no_tail(self):
+        docker = self.fake('docker', b'container said private-app-detail\n', 1)
+        compose = self.fake('docker-compose', b'container said private-app-detail\n', 1)
+        cases = ([str(docker), 'run', '--rm', 'image'],
+                 [str(docker), 'compose', '-p', 'p', 'exec', 'app', 'sh'],
+                 [str(compose), '-p', 'p', 'run', 'app', 'sh'])
+        for args in cases:
+            with self.subTest(args=args[1:]):
+                self.assertIsNone(real.tail_operation(args))
+                with self.assertRaises(RuntimeError) as raised:
+                    self.h.command(args)
+                self.assertIn('stderr tail withheld', str(raised.exception))
+        text, data = self.diagnostics()
+        self.assertEqual(len(data['commands']), 3)
+        self.assertTrue(all('stderr_tail' not in row for row in data['commands']))
+        self.assertNotIn('private-app-detail', text)
+
+    def test_only_the_newest_failures_are_kept(self):
+        docker = self.fake('docker', b'Error: gone\n', 1)
+        for _ in range(real.FAILED_COMMANDS_KEPT + 1):
+            self.h.command([str(docker), 'inspect', 'x'], check=False)
+        _, data = self.diagnostics()
+        names = [row['name'] for row in data['commands']]
+        self.assertEqual(len(names), real.FAILED_COMMANDS_KEPT)
+        self.assertEqual(names[0], 'command-0002')
+        self.assertEqual(names[-1], 'command-{:04d}'.format(real.FAILED_COMMANDS_KEPT + 1))
+
     def test_failed_bin_update_is_listed_without_a_tail(self):
         update = self.fake('update', b'setup failed for /private/path detail\n', 4)
         result = self.h.command([str(update), 'setup', '--yes'], check=False)
@@ -1082,3 +1105,7 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         (self.evidence / 'command-0007.json').write_text('{}')
         (self.evidence / 'command-diagnostics.json').write_text('{}')
         self.assertEqual(self.harness().sequence, 7)
+
+
+if __name__ == "__main__":
+    unittest.main()

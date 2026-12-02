@@ -427,6 +427,18 @@ def command_operation(args):
     return words[0]
 
 
+def tail_operation(args):
+    """The operation of a failed command whose stderr tail may be published, or None.
+
+    Only docker tools with a fixed operation qualify, and never exec or run,
+    whose stderr is the product's own output.
+    """
+    operation = command_operation(args)
+    if operation is None or operation.split()[-1] in APP_OUTPUT_OPERATIONS:
+        return None
+    return operation
+
+
 def drop_credential_lines(lines):
     """Remove whole lines that look like they carry a credential.
 
@@ -1408,7 +1420,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         if operation is not None:
             entry["operation"] = operation
             # exec and run print the product's own output, not docker's: no tail.
-            if operation.split()[-1] not in APP_OUTPUT_OPERATIONS:
+            if tail_operation(args) is not None:
                 entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
         if returncode is not None:
             entry["exit_code"] = returncode
