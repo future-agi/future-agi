@@ -72,7 +72,17 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 			seen.InvalidateProject(projectID)
 		})
 	}
+	gate := trajectory.NewGate(gateConfigFor(log, cfg, writer, rdb))
+	go gate.Run(ctx)
+	return []server.Option{server.WithTrajectory(cfg, seen), server.WithTrajectoryGate(gate)}
+}
+
+// gateConfigFor builds the dedup gate's configuration. The writer is the
+// prober: it reports column defaults (trajectory.DefinitionProber) and reads
+// every replica of FI_TRAJECTORY_GATE_CLUSTER (trajectory.ClusterProber).
+func gateConfigFor(log *slog.Logger, cfg trajectory.Config, writer *chwriter.Writer, rdb *redis.Client) trajectory.GateConfig {
 	gateCfg := trajectory.GateConfig{
+		Cluster:            cfg.GateCluster,
 		ItemsInsertTimeout: cfg.ItemsInsertTimeout,
 		Log:                log,
 	}
@@ -86,7 +96,5 @@ func trajectoryOptions(ctx context.Context, log *slog.Logger, cfg trajectory.Con
 		log.Warn("trajectory dedup configured without Redis (FI_AUTH_REDIS_ADDR): the dedup gate key cannot be read, so dedup stays off",
 			"event", "trajectory_dedup_gate_closed", "reason", "redis_not_configured")
 	}
-	gate := trajectory.NewGate(gateCfg)
-	go gate.Run(ctx)
-	return []server.Option{server.WithTrajectory(cfg, seen), server.WithTrajectoryGate(gate)}
+	return gateCfg
 }

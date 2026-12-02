@@ -220,6 +220,27 @@ func TestRequireDormantAcceptsDefaultsAndKillSwitch(t *testing.T) {
 	}
 }
 
+// TestConfigGateCluster: FI_TRAJECTORY_GATE_CLUSTER replaces gate_cluster,
+// both are trimmed, the default is empty (writer endpoint only), and a
+// cluster alone is not an enable setting (it only adds checks).
+func TestConfigGateCluster(t *testing.T) {
+	cfg, err := ConfigFromEnv(Config{}, envOf(nil))
+	if err != nil || cfg.GateCluster != "" {
+		t.Fatalf("default gate cluster %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = ConfigFromEnv(Config{GateCluster: "yaml_cluster"}, envOf(map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": " env_cluster "}))
+	if err != nil || cfg.GateCluster != "env_cluster" {
+		t.Fatalf("env gate cluster %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = ConfigFromEnv(Config{GateCluster: " yaml_cluster "}, envOf(map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": "  "}))
+	if err != nil || cfg.GateCluster != "yaml_cluster" {
+		t.Fatalf("a blank env keeps the trimmed YAML cluster: %q %v", cfg.GateCluster, err)
+	}
+	if err := cfg.RequireDormant(); err != nil {
+		t.Fatalf("gate_cluster alone must stay dormant-compatible: %v", err)
+	}
+}
+
 // TestConfigFromEnvOnNormalizedBase: env overrides on an already normalized
 // base still take effect after Normalize (FI_TRAJECTORY_DEDUP_PROJECTS was
 // dropped when Normalize returned the base's stale canary set).

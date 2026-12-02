@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +35,9 @@ type recordedCHInsert struct {
 	Rows  []map[string]any
 	// RawQuery is the request's URL query string, byte for byte.
 	RawQuery string
+	// Body is the request body, byte for byte (Rows decodes numbers as
+	// float64, which cannot tell nanosecond _version values apart).
+	Body []byte
 }
 
 // fakeTrajectoryCH is a ClickHouse HTTP double: it records inserts, answers
@@ -114,7 +118,7 @@ func (f *fakeTrajectoryCH) handler() http.Handler {
 			}
 		}
 		f.mu.Lock()
-		f.inserts = append(f.inserts, recordedCHInsert{Table: table, Rows: rows, RawQuery: r.URL.RawQuery})
+		f.inserts = append(f.inserts, recordedCHInsert{Table: table, Rows: rows, RawQuery: r.URL.RawQuery, Body: body})
 		f.mu.Unlock()
 		if strictErr != "" {
 			w.Header().Set("X-ClickHouse-Exception-Code", "117")
@@ -143,7 +147,10 @@ func (f *fakeTrajectoryCH) answerMetadata(w http.ResponseWriter, r *http.Request
 		}
 		for _, col := range contract {
 			if !f.missingColumns[col.Name] {
-				_ = enc.Encode(map[string]string{"name": col.Name, "type": col.Type})
+				// The writer reads defaults (DefinitionProber): answer the 040
+				// defaults, as ClickHouse does after 040.
+				_ = enc.Encode(map[string]string{"name": col.Name, "type": col.Type,
+					"default_kind": col.DefaultKind, "default_expression": col.DefaultExpression})
 			}
 		}
 	case strings.Contains(sql, "system.tables"):
@@ -1024,6 +1031,83 @@ func TestItemsV1BatchUnknownColumnClosesGate(t *testing.T) {
 	requireNoPointerKeys(t, spans[0].Rows)
 	if strings.Contains(spans[0].RawQuery, "input_format_skip_unknown_fields") {
 		t.Fatal("inline batches must use dev's URL")
+	}
+}
+
+// TestItemsV1BatchResendBumpsVersion: the refused pointer batch may still have
+// been stored by an attempt whose answer was lost, so the inline resend of a
+// pointer row carries _version one higher than the pointer row and can never
+// tie with a stored pointer twin. A row of a project without dedup is resent
+// with its own _version.
+func TestItemsV1BatchResendBumpsVersion(t *testing.T) {
+	const otherPID = "22222222-2222-4222-8222-222222222222"
+	ch := &fakeTrajectoryCH{strictSpansError: "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)"}
+	f := newTrajFixture(t, trajectory.Config{Mode: trajectory.ModeCanary, CanaryProjectList: []string{trajTestPID}}, ch, true)
+	postTrajOTLP(t, f.srv, trajTestOID, trajTestPID, agentTurn(t, 1))
+	otherMsgs := []map[string]any{{"role": "user", "content": "Other project question " + strings.Repeat("o", 300)}}
+	postTrajOTLP(t, f.srv, trajTestOID, otherPID, makeAgentHTTPReq(t, otherPID, trajTestOID, "sess-other", 0x41, 1, otherMsgs, "Other reply"))
+	f.srv.drainNow(context.Background())
+	spans := insertsInto(ch.snapshot(), "spans")
+	if len(spans) != 2 {
+		t.Fatalf("want the refused strict insert and one inline resend, got %d spans inserts", len(spans))
+	}
+	type sent struct {
+		version  uint64
+		encoding string
+	}
+	decode := func(body []byte) map[string]sent {
+		t.Helper()
+		out := map[string]sent{}
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.UseNumber()
+		for dec.More() {
+			var row map[string]any
+			if err := dec.Decode(&row); err != nil {
+				t.Fatal(err)
+			}
+			num, ok := row["_version"].(json.Number)
+			if !ok {
+				t.Fatalf("row without a numeric _version: %v", row["_version"])
+			}
+			v, err := strconv.ParseUint(num.String(), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid, _ := row["project_id"].(string)
+			id, _ := row["id"].(string)
+			enc, _ := row["payload_encoding"].(string)
+			out[pid+"/"+id] = sent{version: v, encoding: enc}
+		}
+		return out
+	}
+	refused, resent := decode(spans[0].Body), decode(spans[1].Body)
+	if len(refused) != 2 || len(resent) != 2 {
+		t.Fatalf("want both projects' rows in each insert, got %d refused and %d resent", len(refused), len(resent))
+	}
+	var sawPointer, sawPlain bool
+	for key, first := range refused {
+		again, ok := resent[key]
+		if !ok {
+			t.Fatalf("row %s was not resent", key)
+		}
+		if again.encoding == trajectory.EncodingItemsV1 {
+			t.Fatalf("row %s was resent with pointers", key)
+		}
+		switch {
+		case first.encoding == trajectory.EncodingItemsV1:
+			sawPointer = true
+			if again.version != first.version+1 {
+				t.Fatalf("pointer row %s resent with _version %d, want %d (one above the refused pointer row)", key, again.version, first.version+1)
+			}
+		default:
+			sawPlain = true
+			if again.version != first.version {
+				t.Fatalf("row %s without dedup resent with _version %d, want its own %d", key, again.version, first.version)
+			}
+		}
+	}
+	if !sawPointer || !sawPlain {
+		t.Fatalf("want one pointer row and one plain row in the refused batch (pointer %v, plain %v)", sawPointer, sawPlain)
 	}
 }
 

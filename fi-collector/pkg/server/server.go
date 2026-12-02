@@ -1335,6 +1335,12 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 // inline and inserts them once on dev's URL; rows from projects without
 // dedup are sent as they are. The writer dead-letters what this insert does
 // not store, now as inline rows. confirmed is updated in place.
+//
+// A held row may still have been stored by an attempt whose answer was lost
+// before the schema refusal, so each restored pointer row is resent with
+// _version one higher (as InlineCopy does for the dead-letter file): the
+// inline copy then always supersedes that pointer twin instead of tying
+// with it.
 func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, batch []map[string]any, confirmed, held []bool) {
 	var rows []map[string]any
 	var at []int
@@ -1348,7 +1354,20 @@ func (s *Server) resendHeldInline(ctx context.Context, traj *trajectory.Batch, b
 		return
 	}
 	if traj != nil {
+		pointer := make([]bool, len(rows))
+		for j, r := range rows {
+			pointer[j] = r["payload_encoding"] == trajectory.EncodingItemsV1
+		}
 		traj.RestoreInlineRows(rows)
+		for j, r := range rows {
+			if !pointer[j] || r["payload_encoding"] == trajectory.EncodingItemsV1 {
+				// Not a pointer row, or one the batch could not restore.
+				continue
+			}
+			if v, ok := r["_version"].(uint64); ok && v < ^uint64(0) {
+				r["_version"] = v + 1
+			}
+		}
 	}
 	again, err := s.writer.InsertConfirmed(ctx, rows)
 	for j, ok := range again {
