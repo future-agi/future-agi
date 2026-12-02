@@ -152,7 +152,6 @@ def test_agents_group_matches_legacy_agents_category():
         "get_run_trial_routes",
         "get_run_call_traces",
         "compare_environment_runs",
-        "cancel_run",
         "add_run_evaluation",
         "rerun_run_evaluations",
     }

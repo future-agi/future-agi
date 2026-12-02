@@ -101,11 +101,6 @@ OPERATIONS = [
         "GET",
         "/simulate/v3/test-executions/{test_execution_id}/calls/",
     ),
-    (
-        "cancel_run",
-        "POST",
-        "/simulate/test-executions/{test_execution_id}/cancel/",
-    ),
     ("update_eval_task", "PATCH", "/tracer/eval-task/update_eval_task/"),
     ("pause_eval_task", "POST", "/tracer/eval-task/pause_eval_task/"),
     ("resume_eval_task", "POST", "/tracer/eval-task/unpause_eval_task/"),

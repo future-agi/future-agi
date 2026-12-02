@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 218
+expected_tool_count: 217
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -875,11 +875,6 @@ tools:
     access: read
     pagination:
       page_size: {maximum: 100}
-  - name: cancel_run
-    group: simulation
-    description: Stop a run (test execution) that is still going; it will not finish. Results its calls already have are kept.
-    operation: {method: POST, path: "/simulate/test-executions/{test_execution_id}/cancel/"}
-    access: destructive
   - name: add_run_evaluation
     group: simulation
     description: Add an eval (name) to the environment from inside a finished run (execution_id, its test execution ID) and grade that run's calls with it. Grading calls models, so it may incur usage charges.

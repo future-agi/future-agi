@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "bad19e0b17591dab5b35d2caa3bc7b591af8c1a66cbe50bf2a7e626740246eda",
-  "tool_count": 218,
+  "tool_names_sha256": "bd596f6f9d6b44c0fe27a02974cfd8cf2eb8980e95242d0bc08ff361b2f0f554",
+  "tool_count": 217,
   "tools": [
     {
       "name": "whoami",
@@ -15976,46 +15976,6 @@
       },
       "source": {
         "operationId": "simulate_api_harness-environments_compare_runs"
-      }
-    },
-    {
-      "name": "cancel_run",
-      "description": "Stop a run (test execution) that is still going; it will not finish. Results its calls already have are kept.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "test_execution_id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "test_execution_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/simulate/test-executions/{test_execution_id}/cancel/",
-        "parameters": {
-          "path": [
-            "test_execution_id"
-          ],
-          "query": [],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_test-executions_cancel_create"
       }
     },
     {
