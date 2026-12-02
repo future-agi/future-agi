@@ -930,6 +930,16 @@ def _runtime_hash(runtime: HarnessAgentVersionRuntime) -> str:
     )
 
 
+def uploaded_fingerprint(organization_id: Any, source: Mapping[str, Any]) -> str | None:
+    """The fingerprint of the upload ``source`` names; None for any other source. Asked
+    of storage, so never inside a transaction or under a lock."""
+    from simulate.services.hosted_harness_gateway import stored_upload_fingerprint
+
+    if source.get("kind") != "archive" or not source.get("archive_artifact_id"):
+        return None
+    return stored_upload_fingerprint(organization_id, source["archive_artifact_id"])
+
+
 def create_agent_version(
     definition: AgentDefinition,
     *,
@@ -944,6 +954,7 @@ def create_agent_version(
     user: Any = None,
     activate: bool = True,
     explicit_reuse: bool = True,
+    source_fingerprint: str | None = None,
 ) -> AgentVersion:
     """The next agent version of ``definition``, asked for by environment ``env``, as a
     draft whose preflight is queued.
@@ -960,6 +971,8 @@ def create_agent_version(
     Without ``activate`` nothing is queued or made a default: the caller checks it.
     Without ``explicit_reuse`` (a change found in the background) a reused version
     moves the default as a background activation does, never by hand.
+    ``source_fingerprint`` is ``uploaded_fingerprint`` of ``source``, read by the caller
+    before its transaction; a version that keeps its parent's source keeps its value.
     """
     from simulate.services.harness_versioning.assembly import legacy_runtime
     from simulate.services.harness_versioning.backfill import (
@@ -1037,10 +1050,10 @@ def create_agent_version(
             source_kind, source_facts = legacy_source(
                 {"source": dict(source or {}), "agent": payload}
             )
-            fingerprint = None
+            fingerprint = source_fingerprint
         else:
             source_kind, source_facts = parent_kind, copy.deepcopy(parent_source)
-            fingerprint = None if legacy_parent else parent_runtime.source_fingerprint
+            fingerprint = parent_facts.source_fingerprint
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
@@ -3269,6 +3282,7 @@ def ensure_environment_agent(
     check: CreationCheck,
     user: Any = None,
     repository_id: int | None = None,
+    source_fingerprint: str | None = None,
 ) -> AgentVersion:
     """Make a new environment's agent and its first version, and pin the job to it.
 
@@ -3337,6 +3351,7 @@ def ensure_environment_agent(
         trigger=Trigger.CREATION,
         user=user,
         activate=False,
+        source_fingerprint=source_fingerprint,
     )
     runtime = _side_row(version.id, lock=True)
     stored = dict(runtime.agent_payload or {})

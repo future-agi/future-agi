@@ -8,6 +8,7 @@ import pytest
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.runtime_usage import read_runtime_statement
+from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.query_service import QueryResult
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
@@ -29,6 +30,13 @@ from tracer.tests.test_bounded_trace_filter_reads import (
 
 skill_query_client = evidence.skill_query_client
 MAX_SQL_BYTES = 256 * 1024
+
+
+def _read_clock(monkeypatch):
+    """Stop the read deadline's clock; a test advances ``now[0]`` (seconds)."""
+    now = [0.0]
+    monkeypatch.setattr(read_budget, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
 
 
 class _NativeReads:
@@ -146,10 +154,12 @@ def test_unrelated_loads_cannot_overflow_runtime_picker(
     ],
 )
 def test_runtime_read_exposes_only_the_specific_replay_size_error(
-    driver, code, diagnostic, overflow
+    monkeypatch, driver, code, diagnostic, overflow
 ):
     from clickhouse_connect.driver.exceptions import DatabaseError
     from clickhouse_driver.errors import ServerException
+
+    _read_clock(monkeypatch)
 
     message = f"{diagnostic} (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO)"
     if driver == "native":
@@ -181,7 +191,10 @@ def test_runtime_read_exposes_only_the_specific_replay_size_error(
 
 
 @pytest.mark.parametrize("per_query_settings", [True, False])
-def test_replay_uses_one_cumulative_fact_sentinel(per_query_settings):
+def test_replay_uses_one_cumulative_fact_sentinel(monkeypatch, per_query_settings):
+    # The deadline only moves when a read "takes" time, so the size check is
+    # reached however slowly the statement is built or the runner executes.
+    now = _read_clock(monkeypatch)
     project = str(uuid4())
     query = SkillRuntimeQueryBuilder(
         project_ids=[project], start=evidence.START, end=evidence.END
@@ -195,6 +208,7 @@ def test_replay_uses_one_cumulative_fact_sentinel(per_query_settings):
         def execute_ch_query(self, sql, params, *, server_execution_cap_ms, **kwargs):
             calls.append(server_execution_cap_ms)
             assert len(calls) <= 3  # never read beyond the rejection sentinel
+            now[0] += 0.25
             rows = [{}] * (10_000 if len(calls) <= 2 else 1)
             return SimpleNamespace(data=rows, row_count=len(rows))
 
@@ -204,7 +218,40 @@ def test_replay_uses_one_cumulative_fact_sentinel(per_query_settings):
             session, query.build_usage_spans(members=members), max_rows=20_000
         )
     assert error.value.code == "runtime_read_too_large"
-    assert len(calls) == 3 and 0 < calls[-1] <= calls[0] <= 1000
+    assert calls == [1000, 750, 500]  # each page capped by the one shared wall
+
+
+@pytest.mark.parametrize("per_query_settings", [True, False])
+def test_replay_stops_paging_once_the_shared_wall_is_spent(
+    monkeypatch, per_query_settings
+):
+    now = _read_clock(monkeypatch)
+    project = str(uuid4())
+    query = SkillRuntimeQueryBuilder(
+        project_ids=[project], start=evidence.START, end=evidence.END
+    )
+    members = [(project, str(uuid4())) for _ in range(4000)]
+    calls = []
+
+    class Service:
+        supports_per_query_read_settings = per_query_settings
+
+        def execute_ch_query(self, sql, params, *, server_execution_cap_ms, **kwargs):
+            calls.append(server_execution_cap_ms)
+            now[0] += 1.0  # the first page spends the whole wall
+            rows = [{}] * 10_000
+            return SimpleNamespace(data=rows, row_count=len(rows))
+
+    session = RuntimeReadSession(Service(), deadline=ReadDeadline.start(1000))
+    with pytest.raises(SkillsHubError) as error:
+        read_runtime_statement(
+            session, query.build_usage_spans(members=members), max_rows=20_000
+        )
+    assert (error.value.code, error.value.status) == (
+        "runtime_read_budget_exceeded",
+        503,
+    )
+    assert calls == [1000]  # no page is sent after the wall expires
 
 
 @pytest.mark.integration

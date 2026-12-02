@@ -4783,6 +4783,14 @@
                 ],
                 "type": "object",
                 "properties": {
+                  "attribute_semantics": {
+                    "title": "Attribute semantics",
+                    "description": "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+                    "type": "string",
+                    "enum": [
+                      "overflow-v1"
+                    ]
+                  },
                   "version": {
                     "title": "Version",
                     "type": "integer",
@@ -5414,6 +5422,14 @@
                 ],
                 "type": "object",
                 "properties": {
+                  "attribute_semantics": {
+                    "title": "Attribute semantics",
+                    "description": "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+                    "type": "string",
+                    "enum": [
+                      "overflow-v1"
+                    ]
+                  },
                   "version": {
                     "title": "Version",
                     "type": "integer",
