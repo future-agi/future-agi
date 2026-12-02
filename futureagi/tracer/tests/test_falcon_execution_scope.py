@@ -391,11 +391,133 @@ def test_interactive_tools_keep_creation_and_latest_selection(
     )
     assert scores.data["clustering_triggered"] is True
     reader.root_ids_by_trace_ids.assert_called_once_with([tid])
-    for call in scoring_followups[:2]:
-        call.assert_called_once_with(tid)
-    scoring_followups[2].assert_called_once_with(str(project.pk))
+    clear, ingest, cluster = scoring_followups
+    clear.assert_called_once_with(tid)
+    ingest.assert_called_once_with(tid, project_id=str(project.pk))
+    cluster.assert_called_once_with(str(project.pk))
     first.refresh_from_db()
     assert first.total_errors == 0 and first.overall_score is None
+
+
+SCORE_FIELDS = {
+    "overall_score",
+    "factual_grounding_score",
+    "factual_grounding_reason",
+    "privacy_and_safety_score",
+    "privacy_and_safety_reason",
+    "instruction_adherence_score",
+    "instruction_adherence_reason",
+    "optimal_plan_execution_score",
+    "optimal_plan_execution_reason",
+    "insights",
+    "recommended_priority",
+}
+
+
+@pytest.fixture
+def shared_trace_id(trace, observe_project, user, monkeypatch):
+    """One trace id with analyses in two projects of the same workspace.
+
+    The requesting project owns the first root span; the other project holds
+    the newest analysis for the same trace id.
+    """
+    project = trace.project
+    assert project.workspace_id == observe_project.workspace_id
+    tid = str(trace.pk)
+    install_reader(monkeypatch, project, tid)
+    ctx = ToolContext(user, project.organization, project.workspace)
+    other = TraceErrorAnalysis.objects.create(
+        project=observe_project,
+        trace_id=tid,
+        overall_score=4.0,
+        insights="Other project notes",
+    )
+    return ctx, project, tid, other
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("has_own_analysis", [True, False])
+def test_scores_without_analysis_id_stay_in_trace_project(
+    shared_trace_id, scoring_followups, has_own_analysis
+):
+    from ai_tools.registry import registry
+
+    ctx, project, tid, other = shared_trace_id
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    own = None
+    if has_own_analysis:
+        own = rows.create(project=project, trace_id=tid, insights="Own notes")
+        # Keep the other project's analysis the newest for this trace id.
+        rows.filter(pk=own.pk).update(
+            analysis_date=other.analysis_date - timedelta(minutes=1)
+        )
+    assert rows.latest("analysis_date").pk == other.pk
+    other_before = rows.values().get(pk=other.pk)
+    own_before = rows.values().get(pk=own.pk) if own else None
+
+    result = registry.get("submit_trace_scores").run(score_params(tid), ctx)
+
+    assert not result.is_error
+    own_rows = rows.filter(project=project)
+    assert own_rows.count() == 1
+    own_after = own_rows.values().get()
+    assert result.data["analysis_id"] == str(own_after["id"])
+    assert result.data["analysis_id"] != str(other.pk)
+    assert own_after["overall_score"] == 2.0
+    assert own_after["insights"] == "Requesting project only"
+    if own_before is not None:
+        assert own_after["id"] == own.pk
+        changed = {k for k, v in own_before.items() if own_after[k] != v}
+        assert changed == SCORE_FIELDS
+    assert rows.values().get(pk=other.pk) == other_before
+    assert rows.count() == 2
+    _, ingest, cluster = scoring_followups
+    ingest.assert_called_once_with(tid, project_id=str(project.pk))
+    cluster.assert_called_once_with(str(project.pk))
+
+
+@pytest.mark.django_db
+def test_scores_reject_analysis_id_from_another_project(
+    shared_trace_id, scoring_followups
+):
+    from ai_tools.registry import registry
+
+    ctx, project, tid, other = shared_trace_id
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    rows.create(project=project, trace_id=tid, insights="Own notes")
+    before = list(rows.order_by("pk").values())
+
+    result = registry.get("submit_trace_scores").run(
+        score_params(tid) | {"analysis_id": str(other.pk)}, ctx
+    )
+
+    assert result.is_error and result.error_code == "NOT_FOUND"
+    assert result.data is None
+    assert list(rows.order_by("pk").values()) == before
+    for call in scoring_followups:
+        call.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_finding_with_analysis_id_from_another_project_starts_own_analysis(
+    shared_trace_id,
+):
+    from ai_tools.registry import registry
+
+    ctx, project, tid, other = shared_trace_id
+    rows = TraceErrorAnalysis.objects.filter(trace_id=tid)
+    other_before = rows.values().get(pk=other.pk)
+
+    result = registry.get("submit_trace_finding").run(
+        finding_params(tid) | {"analysis_id": str(other.pk)}, ctx
+    )
+
+    assert not result.is_error
+    own = rows.get(project=project)
+    assert result.data["analysis_id"] == str(own.pk)
+    assert own.total_errors == 1
+    assert rows.values().get(pk=other.pk) == other_before
+    assert not TraceErrorDetail.objects.filter(analysis=other).exists()
 
 
 @pytest.fixture

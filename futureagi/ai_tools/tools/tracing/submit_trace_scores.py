@@ -112,24 +112,18 @@ class SubmitTraceScoresTool(BaseTool):
         if project is None:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
-        # Find the analysis record
-        analysis = None
+        # Find the analysis record. The same trace id can exist in more than
+        # one project, so only this project's analyses are candidates.
+        analyses = TraceErrorAnalysis.objects.filter(
+            trace_id=params.trace_id, project=project
+        )
         if params.analysis_id:
-            try:
-                analysis = TraceErrorAnalysis.objects.get(
-                    id=params.analysis_id,
-                    trace_id=params.trace_id,
-                )
-            except TraceErrorAnalysis.DoesNotExist:
-                analysis = None
-
-        # Fallback: get the most recent analysis for this trace
-        if analysis is None:
-            analysis = (
-                TraceErrorAnalysis.objects.filter(trace_id=params.trace_id)
-                .order_by("-analysis_date")
-                .first()
-            )
+            analysis = analyses.filter(id=params.analysis_id).first()
+            if analysis is None:
+                return ToolResult.not_found("Analysis", str(params.analysis_id))
+        else:
+            # Fallback: get the most recent analysis for this trace
+            analysis = analyses.order_by("-analysis_date").first()
 
         # If still no analysis, create one (scores-only, no findings)
         if analysis is None:
@@ -179,7 +173,9 @@ class SubmitTraceScoresTool(BaseTool):
             from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
             db = TraceErrorAnalysisDB()
-            db.ingest_trace_error_embeddings(str(params.trace_id))
+            db.ingest_trace_error_embeddings(
+                str(params.trace_id), project_id=str(project.id)
+            )
         except Exception as e:
             logger.warning(
                 "embedding_ingestion_failed",
