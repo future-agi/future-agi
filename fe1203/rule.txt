@@ -1,0 +1,99 @@
+fe1203 frontend bench - pre-declared rule (copied to results/RULE.txt before the first walk; computed by summarize.py)
+
+Trees (exact SHAs, results/states.txt): BASE = dev d9221c4cb35745cd1309cc4493fbc3938ccacb3f (merge of PR #5355),
+AUTH = 062c950bfffb1e5be907f7b8b612d2e30727b1f4 (perf/auth-first-paint-v2, exactly 1 commit on BASE).
+There is no TRACE tree in this run.
+Each tree is built from its own commit as committed (yarn install --frozen-lockfile, yarn build), the Dockerfile's
+.map deletion and PRUNE_PUBLIC_ASSETS pruning applied, config.js written by the tree's own docker-entrypoint.sh
+(FRONTEND_CONFIG_ONLY=true, VITE_HOST_API=http://127.0.0.1:8000), served by nginx with the tree's own
+frontend/nginx.conf and security-headers.conf (only listen/root/include paths and an access_log line changed).
+Build env (every tree): VITE_ENVIRONMENT=production, VITE_HOST_API=http://127.0.0.1:8000, VITE_SKILL_TRACES=off
+(the Dockerfile default); nothing else. No Sentry DSN, PostHog key, GTM id or reCAPTCHA key is set.
+PostHog: with no VITE_POSTHOG_KEY, initPostHog() skips initialization and trackPostHogEvent() returns before
+capture, so AUTH's new auth_page_timing event (trackEvent -> trackPostHogEvent) is built in the page but never
+sent and nothing contacts a PostHog host. Its LCP observer and 2.5 s settle timer DO run in AUTH and are part of
+what is measured. Any request to a *.posthog.com host would make the walk INVALID (third-party rule below).
+
+Cells (cells.json; N=5 measured reps per cell x tree; rep-major order; inside a rep, cell k runs its two trees in
+the order (first, second) when (rep + k) is odd and (second, first) otherwise, so every pair alternates rep to rep):
+  auth-login-{mobile,desktop}, auth-register-{mobile,desktop}   BASE vs AUTH, signed out, cold
+  inapp-first-d400           BASE vs AUTH, the dashboard LLM-tracing page, observe project, signed in, no remembered
+                             source (AUTH's regression check)
+  dNNN = stub project-detail delay (ms); the list (list_traces_of_session) delay is 2600 ms. Every walk uses a fresh
+  browser profile (empty HTTP cache, empty storage except the seed: inapp-first-d400 has accessToken =
+  speedapp-fake-token, the auth cells have nothing).
+  Stub: /accounts/config/ answers 200 with the hosted-US body recorded in RegionSelect.test.jsx (cloud, two
+  regions; 150 ms), so the auth forms render their "Data Region" select as in production.
+  Protocol (declared limitation): every tree is served by nginx over cleartext HTTP/1.1 on 127.0.0.1. Production
+  sits behind a TLS layer (normally HTTP/2); here Chrome's 6-connections-per-origin limit applies and Lighthouse's
+  simulation models HTTP/1.1 connections, so request-scheduling changes (AUTH's modulepreload / page preload) may
+  rank differently than under h2. The protocol of every tree-origin request in the LH pass is recorded (FLAG).
+
+Walk = two passes against the same build and a freshly started stub (one stub log per pass):
+  LH pass  Lighthouse 12.6.1, performance category, mobile = default config (simulated throttling),
+           desktop = desktop-config (simulated throttling). Source of LCP, FCP, TBT, CLS.
+  PW pass  Playwright 1.48.2 Chromium, new context, no throttling, viewport of the form factor. Source of JS bytes,
+           request timeline, row-visibility, storage observations. Its window ends 3 s after the first list response
+           (and >= 2.5 s after rows are shown with no list in flight) on inapp-first-d400, 3 s after load + 1 s
+           network quiet on auth cells.
+
+Metrics per walk:
+  LCP        (verdict metric; which value depends on the cell kind)
+             auth cells (A1): Lighthouse largest-contentful-paint audit numericValue, simulated under the default
+               throttlingMethod.
+             inapp-first-d400 (A3): LHR metrics observedLargestContentfulPaint of the same LH pass, i.e. the
+               unthrottled observed load, which keeps the stub's detail/list delays that gate the grid-row LCP
+               element. The simulated value does not keep them.
+             Recorded beside it: the other LH value, PW-pass LCP, LCP element.
+  FCP, TBT   Lighthouse audit numericValues. CLS: Lighthouse cumulative-layout-shift numericValue.
+  JS bytes   sum of nginx $body_bytes_sent (gzip bytes as served) of status-200 responses whose URI ends in .js, from
+             the tree's access log, PW pass window only: the byte-offset slice of the log around the PW pass, then
+             only lines whose $msec (response completed) is <= windowEndEpochMs + 250 ms. Later .js lines (during the
+             final page.evaluate / context close) are recorded and printed as a FLAG, not counted. JS files = count.
+
+Walk validity (a walk failing any check is INVALID; reasons recorded in results/walks/<walk>.json):
+  - Lighthouse report present, no runtimeError, LCP/FCP/TBT/CLS numeric (inapp-first-d400: observed LCP numeric
+    too); final URL path = the cell's path.
+  - inapp-first-d400, LH pass: the LH-pass stub log has list_traces_of_session answered 200 with the browser still
+    connected.
+  - PW pass completed; final URL path = the cell's path.
+  - no stub request classed UNKNOWN in either pass (a path no list in stub_api.py covers).
+  - no font/icon third-party request (fonts.googleapis.com, fonts.gstatic.com, api.iconify.design, api.simplesvg.com,
+    api.unisvg.com) failed or answered >= 400 in either pass; any OTHER non-local host (including any PostHog host)
+    is a failure too.
+  - no .js/.css request to the tree's nginx answered >= 400 in the PW pass.
+  - no counted .js response of >= 1024 bytes in the PW pass was served without Content-Encoding gzip.
+  - inapp-first-d400: a POST list_traces_of_session answered 200 and trace-row text appeared (PW pass).
+  - auth cells: the page has at least one <input> at the end of the PW pass.
+  - the walk's stub logs name the walk's cell (delays as declared).
+
+Aggregates: median over the 5 valid measured reps of a cell x tree; p75 = nearest rank (4th of 5 sorted ascending).
+  improvement % = (BASE median - head median) / BASE median x 100; "worse by > x%" = head median > BASE median x (1 + x/100).
+
+AUTH ships iff ALL of (A1 LCP = LH simulated LCP; A3 LCP = LH observed LCP, see "Metrics"):
+  A1 for at least one form factor F in {mobile, desktop}: login AND register LCP median AUTH <= 0.90 x BASE on F,
+     AND on the other form factor neither login nor register LCP median AUTH > 1.05 x BASE.
+  A2 each of the four auth cells: JS bytes median AUTH <= 1.05 x BASE.
+  A3 inapp-first-d400: LCP median AUTH <= 1.05 x BASE AND CLS p75 AUTH - CLS p75 BASE <= 0.02.
+INVALID: a verdict is INVALID (not SHIP, not DO NOT SHIP) if any cell x tree it reads has fewer than 5 valid
+  measured reps, more than 5, or a duplicated rep; or the dry run / build provenance checks did not pass (the run
+  stops before measuring in that case). Missing walks (deadline guard) count as not valid.
+
+Report-only lines (never change a verdict; printed after the verdict, medians over the 5 valid reps):
+  - FCP per auth cell x tree: Lighthouse simulated FCP, Lighthouse observed FCP, PW-pass FCP;
+  - observed LCP per auth cell x tree: Lighthouse observed LCP and PW-pass LCP (beside the simulated LCP A1 uses);
+  - LCP element per auth cell x tree (Lighthouse pass): every valid rep must be the hero <img> whose src is
+    /assets/img_observe_auth.svg, in BOTH trees; any other element is printed as a FLAG (the % is then not
+    like-for-like). inapp-first-d400's elements are only listed;
+  - request start, in ms from navigation start (PW pass, Playwright "request" event), of /assets/img_observe_auth.svg
+    and of the cell's own chunk (/assets/login-<hash>.js for the login cells, /assets/register-<hash>.js for the
+    register cells; sso-login-*.js is not matched) per auth cell x tree. If either is not requested under that name
+    the count shown (n=) is short and a FLAG names the cell; walk.json lists every tree-origin .js request start
+    (js_request_starts) so the chunk can be identified by hand.
+
+Informational FLAG lines (never change a verdict; for the human gate):
+  - AUTH recomputed with the simulated LCP everywhere, the observed LCP everywhere, and PW-pass LCP;
+  - protocol of tree-origin requests in the LH pass per cell x tree (declared HTTP/1.1 limitation);
+  - .js lines after the PW window end (not counted in JS bytes) per cell x tree;
+  - distinct LCP elements per cell x tree (if BASE and head land on different elements the % is not like-for-like);
+  - third-party hosts contacted per tree (BASE's render-blocking Google Fonts @import is a real network dependency).
