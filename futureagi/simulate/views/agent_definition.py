@@ -16,8 +16,9 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
-from simulate.models import AgentDefinition, AgentVersion
+from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
+from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.serializers.requests.agent_definition import (
     AgentDefinitionBulkDeleteRequestSerializer,
     AgentDefinitionCreateRequestSerializer,
@@ -60,11 +61,18 @@ from simulate.services.agent_overview import (
     recent_agent_runs,
     version_list_context,
 )
-from simulate.services.agent_versions import store_provider_document
+from simulate.services.agent_versions import (
+    connected_payload,
+    document_prompt,
+    store_provider_document,
+)
+from simulate.services.configured_agent import ensure_configured_document
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     connected_agent,
+    create_agent_version,
     environment_owned,
+    resnapshot_version,
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
@@ -72,7 +80,12 @@ from simulate.services.production_project import (
     ProductionProjectError,
     link_production_project,
 )
-from simulate.services.provider_profile import connect_document, reads_at_connect
+from simulate.services.provider_profile import (
+    CONNECTOR_PROVIDERS,
+    connect_document,
+    profile_digest,
+    reads_at_connect,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from tfc.ee_stub import _ee_stub
 
@@ -106,6 +119,9 @@ from tracer.utils.replay_session import link_agent_to_replay_session
 logger = structlog.get_logger(__name__)
 
 
+_CONFIGURED_CONNECTORS = ("livekit", "phone")
+
+
 class _ChecksOnly(Exception):
     pass
 
@@ -120,6 +136,92 @@ def _conflict(exc: HostedHarnessError) -> Response:
         build_error_envelope(exc.message, status_code=exc.status_code, code=exc.code),
         status=exc.status_code,
     )
+
+
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
+def _connected_kind(validated) -> str | None:
+    provider = _text(validated.get("provider"))
+    if reads_at_connect(
+        provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
+    ):
+        return provider
+    if validated.get("agent_type") != AgentDefinition.AgentTypeChoices.VOICE:
+        return None
+    if provider in ("livekit", "livekit_bridge"):
+        return "livekit"
+    if (
+        provider in ("phone", ProviderChoices.OTHERS)
+        and _text(validated.get("contact_number"))
+        and not _text(validated.get("assistant_id"))
+        and not _text(validated.get("websocket_url"))
+    ):
+        return "phone"
+    return None
+
+
+def _connect_secrets(connector: str, validated) -> dict[str, str]:
+    if connector == "livekit":
+        values = {
+            "LIVEKIT_URL": validated.get("livekit_url"),
+            "LIVEKIT_API_KEY": validated.get("livekit_api_key"),
+            "LIVEKIT_API_SECRET": validated.get("livekit_api_secret"),
+        }
+    elif connector in CONNECTOR_PROVIDERS:
+        values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    else:
+        values = {}
+    return {name: _text(value) for name, value in values.items() if _text(value)}
+
+
+def _connect_target(connector: str, validated) -> str:
+    if connector == "livekit":
+        return _text(validated.get("livekit_agent_name"))
+    if connector == "phone":
+        return _text(validated.get("contact_number"))
+    return _text(validated.get("assistant_id"))
+
+
+def _connect_version(request, agent, validated, connector, creds_input, document):
+    description = validated.get("description") or ""
+    source: dict = {}
+    if connector in CONNECTOR_PROVIDERS:
+        source = {"kind": "provider"}
+        if document is not None:
+            source["profile_digest"] = profile_digest(document["extension"]["profile"])
+    prompt = (document_prompt(document) if document is not None else "") or description
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source=source,
+        prompt=prompt or None,
+        agent_payload=connected_payload(
+            connector,
+            target=_connect_target(connector, validated),
+            inbound=validated.get("inbound", True),
+            speaks_first=validated.get("target_speaks_first"),
+            prompt=description,
+            livekit_url=_text(validated.get("livekit_url")),
+        ),
+        secret_values=_connect_secrets(connector, validated) or None,
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        user=request.user,
+    )
+    if connector != "phone":
+        sync_provider_credentials(
+            version,
+            creds_input.model_copy(
+                update={"provider": CONNECTOR_PROVIDERS.get(connector, connector)}
+            ),
+        )
+    AgentVersion.objects.filter(id=version.id).update(
+        commit_message=validated["commit_message"]
+    )
+    version.refresh_from_db()
+    return version
 
 
 def soft_delete_agent_definition_and_versions(agent):
@@ -343,7 +445,7 @@ class CreateAgentDefinitionView(APIView):
                 ]
             )
 
-            def create():
+            def create(document=None):
                 return self._create_agent(
                     request,
                     validated,
@@ -351,6 +453,7 @@ class CreateAgentDefinitionView(APIView):
                     workspace=workspace,
                     user_id=user_id,
                     turn_on_observability=turn_on_observability,
+                    document=document,
                 )
 
             document = None
@@ -369,11 +472,18 @@ class CreateAgentDefinitionView(APIView):
                 )
 
             with transaction.atomic():
-                agent, version = create()
+                agent, version = create(document)
 
             if document is not None:
                 try:
                     store_provider_document(version, document, at_connect=True)
+                except Exception:
+                    logger.exception(
+                        "connect_document_not_stored", agent_version_id=str(version.id)
+                    )
+            elif _connected_kind(validated) in _CONFIGURED_CONNECTORS:
+                try:
+                    ensure_configured_document(version.id)
                 except Exception:
                     logger.exception(
                         "connect_document_not_stored", agent_version_id=str(version.id)
@@ -414,12 +524,14 @@ class CreateAgentDefinitionView(APIView):
         workspace,
         user_id,
         turn_on_observability,
+        document=None,
     ):
         description = validated.get("description", "")
         provider = validated.get("provider")
         api_key = validated.get("api_key")
         assistant_id = validated.get("assistant_id")
         commit_message = validated["commit_message"]
+        connector = _connected_kind(validated)
         # Create agent definition: livekit_* fields are NOT model
         # columns, they're routed to ProviderCredentials below.
         agent = AgentDefinition.objects.create(
@@ -445,15 +557,6 @@ class CreateAgentDefinitionView(APIView):
             observability_provider=None,
         )
 
-        # Create the first version first so ProviderCredentials can link to it.
-        version = agent.create_version(
-            description=description,
-            commit_message=commit_message,
-            status=AgentVersion.StatusChoices.ACTIVE,
-        )
-
-        # Route livekit/provider credentials to ProviderCredentials table,
-        # now linked to the version instead of the agent definition.
         creds_input = ProviderCredentialsInput(
             provider=provider or "",
             api_key=api_key,
@@ -466,7 +569,20 @@ class CreateAgentDefinitionView(APIView):
             livekit_max_concurrency=validated.get("livekit_max_concurrency"),
             provider_was_provided="provider" in request.data,
         )
-        sync_provider_credentials(version, creds_input)
+        if connector is not None:
+            version = _connect_version(
+                request, agent, validated, connector, creds_input, document
+            )
+        else:
+            # Create the first version first so ProviderCredentials can link to it.
+            version = agent.create_version(
+                description=description,
+                commit_message=commit_message,
+                status=AgentVersion.StatusChoices.ACTIVE,
+            )
+            # Route livekit/provider credentials to ProviderCredentials table,
+            # now linked to the version instead of the agent definition.
+            sync_provider_credentials(version, creds_input)
 
         if turn_on_observability:
             set_agent_observability(
@@ -477,6 +593,9 @@ class CreateAgentDefinitionView(APIView):
                 workspace=agent.workspace,
             )
 
+        if connector is not None:
+            resnapshot_version(version.id, agent.id)
+            return agent, version
         # Re-snapshot now that ProviderCredentials exist (LiveKit fields)
         version.configuration_snapshot = version.create_snapshot(
             commit_message=version.commit_message or ""
