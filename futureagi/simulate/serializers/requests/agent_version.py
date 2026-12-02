@@ -116,7 +116,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
 
     kind = serializers.ChoiceField(choices=("sync", "upload", "credentials", "manual"))
     archive_artifact_id = serializers.UUIDField(required=False)
-    prompt = serializers.CharField(required=False, allow_blank=True, max_length=65_536)
+    prompt = serializers.CharField(required=False, max_length=65_536)
     settings = HarnessAgentConfigChangeSerializer(required=False)
     secret_values = serializers.DictField(
         child=serializers.CharField(max_length=65_536, trim_whitespace=False),

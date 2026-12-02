@@ -103,3 +103,42 @@ def trainer(request, user, workspace):
     from simulate.tests.test_rl_front_door import trainer_client
 
     return trainer_client(user, workspace, request.param)
+
+
+@pytest.fixture
+def source_tasks_async():
+    """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
+
+
+@pytest.fixture(autouse=True)
+def source_review_tasks_inline(request, monkeypatch):
+    """Run source preparation and acceptance where they are dispatched, as one request did before.
+
+    A test of the background hand-off asks for `source_tasks_async` instead.
+    """
+    if "source_tasks_async" in request.fixturenames:
+        return
+    from simulate.services import harness_source_reviews
+    from simulate.tasks import environment_source_imports as tasks
+
+    monkeypatch.setattr(
+        harness_source_reviews,
+        "_start_after_commit",
+        lambda dispatch, *args: dispatch(*args),
+    )
+
+    def run_inline(task):
+        def apply_async(args, **_options):
+            # The request never sees the task's error, only the state it leaves.
+            try:
+                task._original_func(*args)
+            except Exception:  # noqa: BLE001
+                pass
+
+        return apply_async
+
+    for task in (
+        tasks.prepare_environment_source_review,
+        tasks.accept_environment_source_review,
+    ):
+        monkeypatch.setattr(task, "apply_async", run_inline(task))

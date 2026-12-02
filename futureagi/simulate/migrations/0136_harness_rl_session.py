@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
-        ("simulate", "0132_merge_readiness_fix_and_locked_version_index"),
+        ("simulate", "0135_merge_parked_jobs_and_source_review_accepting"),
     ]
 
     operations = [

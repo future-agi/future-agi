@@ -1595,6 +1595,29 @@ describe("RunDialog split of a locked version", () => {
       ).toBeInTheDocument();
     });
 
+    it("gives the scenarios a failed check holds the reason a run is refused with", () => {
+      state.selection = selection({
+        held_back: {
+          count: 1,
+          keys: ["k2"],
+          names: { k2: "Refund twice" },
+          by: { pair_failed: 1 },
+          by_key: { k2: "pair_failed" },
+        },
+        reasons: {
+          pair_failed: "the agent did not pass this environment's checks",
+        },
+      });
+      renderDialog();
+      const held = within(screen.getByTestId("run-held-back"));
+      expect(
+        held.getByText("The agent did not pass this environment's checks"),
+      ).toBeInTheDocument();
+      expect(
+        held.queryByText("These versions failed their check together"),
+      ).not.toBeInTheDocument();
+    });
+
     it("lists five held scenarios, the rest one click away, and counts what the report leaves out", async () => {
       const user = userEvent.setup();
       const keys = ["a", "b", "c", "d", "e", "f"];
