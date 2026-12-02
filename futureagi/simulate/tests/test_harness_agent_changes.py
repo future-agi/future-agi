@@ -402,17 +402,9 @@ class TestPush:
         self, user, workspace, storage, gh, scheduled
     ):
         environment = _environment(user, workspace, "push-app", storage)
-        a1 = HarnessAgentVersionRuntime.no_workspace_objects.get(
-            agent_version_id=_a1(environment).id
-        )
-        a1.agent_payload = {
-            **a1.agent_payload,
-            "source_access": {
-                **a1.agent_payload["source_access"],
-                "installation_id": "42",
-            },
-        }
-        a1.save(update_fields=["agent_payload"])
+        # A1's side row is legacy: this environment's own payload says how its source
+        # is reached.
+        _edit_payload(environment, lambda p: p["source"].update(installation_id="42"))
         gh.heads[("acme/agent", "main")] = HEAD_Y
 
         assert _observe(environment) == {str(environment.id): "created"}
@@ -451,7 +443,8 @@ class TestPush:
     def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
         environment = _environment(user, workspace, "push-no-parent", storage)
 
-        assert changes._parent_github_source(environment, None, "acme/agent") == {}
+        inherited = changes._parent_github_source(environment, None, "acme/agent")
+        assert inherited == ({}, None)
 
     def test_a_version_from_a_push_on_a_private_source_stays_private(
         self, user, workspace, storage, gh, scheduled
@@ -489,6 +482,80 @@ class TestPush:
         [row] = _push_rows(environment)
         assert row.agent_payload["source_access"]["visibility"] == "private"
         assert row.agent_payload["source_access"]["installation_id"] == "42"
+
+    def test_a_push_reaches_the_source_as_its_own_environment_does(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        definition = _definition(user, workspace)
+        _agent_version(definition)
+        first = _environment(
+            user,
+            workspace,
+            "push-shared-a",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                subfolder="apps/first", visibility="private", installation_id="42"
+            ),
+        )
+        second = _environment(
+            user,
+            workspace,
+            "push-shared-b",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                repository="acme/other", subfolder="apps/other"
+            ),
+        )
+        assert first.agent_version_id == second.agent_version_id
+        # The one legacy row both were backfilled onto records the first's facts.
+        shared = _side(_a1(first))
+        assert shared.preflight_status == "legacy"
+        assert shared.source["subfolder"] == "apps/first"
+        assert shared.agent_payload["source_access"]["visibility"] == "private"
+        assert shared.agent_payload["source_access"]["installation_id"] == "42"
+        gh.heads[("acme/other", "main")] = HEAD_Y
+
+        # The second's repository only: the first's is read through its installation.
+        outcomes = observe_repository_head(definition.id, repository="acme/other")
+
+        assert outcomes == {str(second.id): "created"}
+        [row] = _push_rows(second)
+        assert row.source["repository"] == "acme/other"
+        assert row.source["subfolder"] == "apps/other"
+        assert row.source["commit_sha"] == HEAD_Y
+        access = row.agent_payload["source_access"]
+        assert access["visibility"] == "public"
+        assert not access.get("installation_id")
+
+        # The first's repository: still read through its own installation.
+        with (
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=True,
+            ),
+            patch(
+                "integrations.services.github_app.branch_head", return_value=HEAD_Y
+            ) as head,
+        ):
+            outcomes = observe_repository_head(definition.id, repository="acme/agent")
+
+        assert outcomes == {str(first.id): "created"}
+        assert head.call_args.args == ("42",)
+        [own] = _push_rows(first)
+        assert own.agent_version_id != row.agent_version_id
+        assert own.source["repository"] == "acme/agent"
+        assert own.source["subfolder"] == "apps/first"
+        assert own.source["commit_sha"] == HEAD_Y
+        access = own.agent_payload["source_access"]
+        assert access["visibility"] == "private"
+        assert access["installation_id"] == "42"
+        [row] = _push_rows(second)
+        access = row.agent_payload["source_access"]
+        assert access["visibility"] == "public"
+        assert not access.get("installation_id")
 
     def test_one_version_for_environments_with_the_same_facts(
         self, user, workspace, storage, gh, scheduled

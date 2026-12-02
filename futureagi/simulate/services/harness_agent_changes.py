@@ -698,20 +698,25 @@ def _observe_one(
         or environment.agent_version
     )
     first_new = next_version_number(parent.agent_definition_id)
+    # Only the revision moves with a push: everything else the parent's source names
+    # (the folder of a repository holding several agents, say) is kept.
+    inherited, access = _parent_github_source(environment, parent, watched.repository)
+    if access is None:
+        # The parent is not a GitHub source on this repository in this environment's
+        # runs (a change on its way from an upload, say): nothing of this
+        # environment's says how the repository is reached, so the parent's side row
+        # still does, as before this read, and no agent loses the access it had.
+        access = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=parent.id
+            )
+            .values_list("agent_payload__source_access", flat=True)
+            .first()
+        ) or {}
     # The GitHub App installation the repository was connected through: a private
     # source is read through it, and without it a fix on the new version cannot open
     # a pull request.
-    access = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .values_list("agent_payload__source_access", flat=True)
-        .first()
-    ) or {}
     installation_id = access.get("installation_id")
-    # Only the revision moves with a push: everything else the parent's source names
-    # (the folder of a repository holding several agents, say) is kept.
-    inherited = _parent_github_source(environment, parent, watched.repository)
     # No transaction or lock around it: its activation takes the environment's lock
     # after releasing the definition's.
     version = create_agent_version(
@@ -739,22 +744,23 @@ def _observe_one(
 
 def _parent_github_source(
     environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
-) -> dict[str, Any]:
-    """The source facts ``parent`` stands for in ``environment``'s runs, when it is
-    a GitHub source on ``repository``; empty otherwise, so nothing of another
-    repository's source is carried over."""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The source facts ``parent`` stands for in ``environment``'s runs and how that
+    source is reached (its visibility and installation), when it is a GitHub source
+    on ``repository``. Otherwise an empty source and no access, so nothing of
+    another repository's source is carried over."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if parent is None:
-        return {}
+        return {}, None
     # A shared legacy row records the first environment's facts: read this one's.
     facts = effective_runtime(environment, _side_row(parent.id), version=parent)
     if facts is None or facts.source_kind != SourceKind.GITHUB:
-        return {}
+        return {}, None
     source = dict(facts.source or {})
     if str(source.get("repository") or "").lower() != repository.lower():
-        return {}
-    return source
+        return {}, None
+    return source, dict((facts.agent_payload or {}).get("source_access") or {})
 
 
 def _observe_connected(
