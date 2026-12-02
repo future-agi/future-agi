@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Collapse, Stack, Tooltip, Typography, Grid } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -29,7 +29,6 @@ import {
   useConnectEnvironmentAgent,
   useEnvironmentAgentPick,
 } from "src/api/simulate-environments/environmentAgent";
-import { PICK_AGENT_PARAM } from "src/sections/agent-playground/connect/connectReturn";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { GroupHeading, Fact } from "./OverviewPrimitives";
 import AgentSummarySection from "./AgentSummarySection";
@@ -104,23 +103,6 @@ export default function OverviewPanel({
   const canConnect = fromDesign && !env.testSubject;
   // Also open while the URL asks for it, so it opens on a mounted Overview too.
   const [params, setParams] = useSearchParams();
-  // Back from connecting a new agent on the Agents page: the drawer connects
-  // it, or opens to say why it can't. Nothing to connect drops the parameter.
-  const incomingAgentId = canConnect ? params.get(PICK_AGENT_PARAM) : null;
-  useEffect(() => {
-    if (canConnect || !params.has(PICK_AGENT_PARAM)) return;
-    const next = new URLSearchParams(params);
-    next.delete(PICK_AGENT_PARAM);
-    setParams(next, { replace: true });
-  }, [canConnect, params, setParams]);
-  const openConnect = useCallback(() => setConnectOpen(true), []);
-  const closeConnect = () => {
-    setConnectOpen(false);
-    if (!params.has(PICK_AGENT_PARAM)) return;
-    const next = new URLSearchParams(params);
-    next.delete(PICK_AGENT_PARAM);
-    setParams(next, { replace: true });
-  };
   const agentDrawerShown =
     agentDrawerOpen || params.get(AGENT_VERSIONS_PARAM) === "open";
   const closeAgentDrawer = () => {
@@ -484,13 +466,11 @@ export default function OverviewPanel({
           open={connectOpen && canConnect}
           env={env}
           current={pick}
-          incomingAgentId={incomingAgentId}
-          onOpenIncoming={openConnect}
-          onClose={closeConnect}
+          onClose={() => setConnectOpen(false)}
           onPick={(picked) => {
             if (design) connectDesignEnvAgent(env.id, picked);
             else connect(picked);
-            closeConnect();
+            setConnectOpen(false);
           }}
         />
       )}

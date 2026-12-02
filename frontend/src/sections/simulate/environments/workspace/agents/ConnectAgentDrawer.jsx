@@ -1,11 +1,12 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useFormContext } from "react-hook-form";
-import { useLocation, useNavigate } from "react-router-dom";
+import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
   Collapse,
+  Fade,
   IconButton,
   Skeleton,
   Stack,
@@ -13,17 +14,27 @@ import {
 } from "@mui/material";
 import FormProvider from "src/components/hook-form";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import Iconify from "src/components/iconify";
 import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
-import { useConnectedAgents } from "src/api/agents/connectedAgents";
-import { useDebounce } from "src/hooks/use-debounce";
 import AgentVersionSelect from "src/sections/agent-playground/connected/detail/AgentVersionSelect";
-import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
-import { CONNECT_AGENT_PATH } from "src/sections/agent-playground/agentsTabs";
+import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
 import { AgentRow } from "../../buildDrawer/starts/AgentPicker";
+import { useConnectedAgents } from "src/api/agents/connectedAgents";
+import { useDebounce } from "src/hooks/use-debounce";
+import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
+import ConnectSection from "../../buildDrawer/ConnectSection";
+import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import {
+  ConnectModeContext,
+  ConnectNewAgentContext,
+  connectTitleFor,
+} from "../../buildDrawer/connectNewAgent";
+import { FORMS_BY_PANEL } from "../../buildDrawer/forms/formsByPanel";
+import HostedForm from "../../buildDrawer/forms/HostedForm";
+import LiveKitForm from "../../buildDrawer/forms/LiveKitForm";
+import PhoneForm from "../../buildDrawer/forms/PhoneForm";
 import {
   BTN_SX,
   PANEL_SX,
@@ -33,8 +44,16 @@ import {
 } from "../../buildDrawer/drawerStyles";
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
+// Hosted, LiveKit and phone use the forms that can finish a connect; the
+// build drawer's own ones only build.
+const CONNECT_FORMS = {
+  ...FORMS_BY_PANEL,
+  hosted: HostedForm,
+  livekit: LiveKitForm,
+  phone: PhoneForm,
+};
 
-function Header({ title, subtitle, onClose }) {
+function Header({ title, subtitle, onBack, onClose }) {
   return (
     <Stack
       direction="row"
@@ -48,6 +67,16 @@ function Header({ title, subtitle, onClose }) {
         flexShrink: 0,
       }}
     >
+      {onBack && (
+        <IconButton
+          aria-label="Back"
+          size="small"
+          onClick={onBack}
+          sx={{ color: "text.secondary" }}
+        >
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+        </IconButton>
+      )}
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography noWrap sx={{ ...T14, fontWeight: 600 }}>
@@ -73,6 +102,7 @@ function Header({ title, subtitle, onClose }) {
 Header.propTypes = {
   title: PropTypes.string.isRequired,
   subtitle: PropTypes.string,
+  onBack: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };
 
@@ -80,8 +110,9 @@ Header.propTypes = {
 const metaOf = (agent) =>
   [
     agent.source && sourceLabel(agent.source),
-    agent.versionCount != null &&
-      `${agent.versionCount} version${agent.versionCount === 1 ? "" : "s"}`,
+    agent.versionCount != null
+      ? `${agent.versionCount} version${agent.versionCount === 1 ? "" : "s"}`
+      : agent.latestLabel,
     agent.environments?.length &&
       `used in ${agent.environments.map((e) => e.name).join(", ")}`,
   ]
@@ -90,21 +121,25 @@ const metaOf = (agent) =>
 
 // Above this many agents of the type, the list gets a search box.
 const SEARCH_FROM = 6;
-// How many agents of the type the list shows; search finds the rest.
-const PAGE_SIZE = 25;
 
 const skeletonSx = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
 
 // The version to test: the agent's versions a page at a time, the one in
-// production picked first.
+// production picked first. A sample agent has no versions.
 function VersionField({ agent }) {
   const { control, getValues, setValue } = useFormContext();
-  const detail = useAgentDetail(agent.id);
+  const detail = useAgentDetail(agent.sample ? null : agent.id);
   const activeVersionId = detail.data?.activeVersionId;
   useEffect(() => {
     if (activeVersionId && !getValues("versionId"))
       setValue("versionId", activeVersionId);
   }, [activeVersionId, getValues, setValue]);
+  if (agent.sample)
+    return (
+      <Typography sx={{ ...T12, color: "text.secondary" }}>
+        {`Version to test: ${agent.latestLabel || "latest"}`}
+      </Typography>
+    );
   return (
     <Stack spacing={0.75} alignItems="flex-start">
       <Typography sx={{ ...T12, color: "text.secondary" }}>
@@ -132,15 +167,16 @@ function VersionField({ agent }) {
 }
 VersionField.propTypes = { agent: PropTypes.object.isRequired };
 
-/* First a way to connect a new agent, on the Agents page's own connect flow,
-   then the agents already connected to pick from, with the version to test.
-   Mounted only while the drawer is open, so the list loads then. The server
-   filters by type and searches by name. */
-function PickAgent({ modality, picked, onPick }) {
+// How many agents of the type the list shows; search finds the rest.
+const PAGE_SIZE = 25;
+
+/* First a way to connect a new agent of the environment's type, then the ones
+   already connected to pick from, with the version to test. Mounted only
+   while the drawer is open, so the list loads then. The server filters by type
+   and searches by name. */
+function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const word = TYPE_WORD[modality];
   const reduce = usePrefersReducedMotion();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
   const [query, setQuery] = useState("");
   const search = useDebounce(query.trim(), 300);
   const { data, isLoading } = useConnectedAgents({
@@ -149,13 +185,17 @@ function PickAgent({ modality, picked, onPick }) {
     search,
     filters: { agent_type: [modality] },
   });
-  const agents = data?.items ?? [];
+  const listed = data?.items ?? [];
   const total = data?.total ?? 0;
-  // The new agent comes back here, picked, once it's saved.
-  const connectNew = () =>
-    navigate(
-      `${CONNECT_AGENT_PATH}?${new URLSearchParams({ returnTo: pathname })}`,
-    );
+  // Agents connected here are in this browser only, so they're matched here.
+  const local = samples.filter(
+    (s) => !search || s.name.toLowerCase().includes(search.toLowerCase()),
+  );
+  const agents = [
+    ...local,
+    ...listed.filter((a) => !local.some((s) => s.id === a.id)),
+  ];
+  const shown = agents;
   return (
     <Stack spacing={2.5}>
       <Box>
@@ -163,14 +203,14 @@ function PickAgent({ modality, picked, onPick }) {
           {`Connect a new ${word} agent`}
         </Typography>
         <Typography sx={{ ...T12, color: "text.secondary", mt: 0.25, mb: 1 }}>
-          From wherever it runs. Once it&apos;s saved, you come back here with
-          it connected.
+          From a repository, an endpoint, a framework or a hosted platform,
+          wherever it runs.
         </Typography>
         <Button
           size="small"
           variant="outlined"
           color="inherit"
-          onClick={connectNew}
+          onClick={onConnectNew}
           startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
           sx={BTN_SX}
         >
@@ -208,13 +248,13 @@ function PickAgent({ modality, picked, onPick }) {
               </Stack>
             ))}
           </Box>
-        ) : agents.length ? (
+        ) : shown.length ? (
           <Box
             role="radiogroup"
             aria-label={`Connected ${word} agents`}
             sx={PANEL_SX}
           >
-            {agents.map((a, i) => (
+            {shown.map((a, i) => (
               <AgentRow
                 key={a.id}
                 agent={a}
@@ -230,9 +270,9 @@ function PickAgent({ modality, picked, onPick }) {
             {query ? "No agents match." : `No ${word} agents connected yet.`}
           </Typography>
         )}
-        {total > agents.length && (
+        {total > listed.length && (
           <Typography sx={{ ...T12, color: "text.secondary", mt: 1 }}>
-            {`Showing ${agents.length} of ${total}. Search to find the rest.`}
+            {`Showing ${listed.length} of ${total}. Search to find the rest.`}
           </Typography>
         )}
         <Collapse in={!!picked} timeout={reduce ? 0 : "auto"} unmountOnExit>
@@ -248,93 +288,56 @@ function PickAgent({ modality, picked, onPick }) {
 }
 PickAgent.propTypes = {
   modality: PropTypes.oneOf(["voice", "text"]).isRequired,
+  samples: PropTypes.array.isRequired,
   picked: PropTypes.object,
   onPick: PropTypes.func.isRequired,
+  onConnectNew: PropTypes.func.isRequired,
 };
 
 // The form's values for a pick kept from before, or an empty pick.
 const formFrom = (current) => ({
   agent: current
-    ? { id: current.agentId, name: current.name, source: current.source }
+    ? {
+        id: current.agentId,
+        name: current.name,
+        source: current.source,
+        sample: current.sample,
+        latestLabel: current.versionLabel,
+      }
     : null,
   versionId: current?.versionId || "",
 });
 
 /**
- * Connect agent on an environment built from a design: connect a new agent on
- * the Agents page (it comes back connected), or pick a connected one and the
- * version to test. Picking isn't sent anywhere yet.
+ * Connect agent on an environment built from a design: connect a new agent of
+ * its type in a second drawer offering only the ways that bring one, or pick a
+ * connected one and the version to test. A new agent is connected straight
+ * away, as a sample agent as in Build environment; nothing is sent anywhere yet.
  */
 export default function ConnectAgentDrawer({
   open,
   env,
   current = null,
-  incomingAgentId = null,
-  onOpenIncoming,
   onClose,
   onPick,
 }) {
+  const reduce = usePrefersReducedMotion();
   const modality =
     (env?.agentType || env?.surface) === "voice" ? "voice" : "text";
   const word = TYPE_WORD[modality];
+  const [samples, setSamples] = useState([]);
   const methods = useForm({ defaultValues: formFrom(current) });
   const { watch, getValues, reset } = methods;
-  // An agent just connected on the Agents page: connected straight away when
-  // it's this environment's type with a version saved, otherwise the drawer
-  // opens on it and says why. Handled once per agent.
-  const incoming = useAgentDetail(incomingAgentId);
-  const incomingVersion = useAgentVersion(
-    incoming.data?.id ?? null,
-    incoming.data?.activeVersionId ?? null,
-  );
-  const handled = useRef(null);
-  const pending = useRef(null);
-  const [notice, setNotice] = useState("");
+  // Opening again starts from the pick already made.
   useEffect(() => {
-    const a = incoming.data;
-    if (!a || handled.current === a.id) return;
-    const sameType = !a.agentType || a.agentType === modality;
-    if (sameType && a.activeVersionId && incomingVersion.isLoading) return;
-    handled.current = a.id;
-    if (sameType && incomingVersion.data) {
-      onPick({
-        agentId: a.id,
-        name: a.name,
-        versionId: a.activeVersionId,
-        versionLabel: incomingVersion.data.label,
-        source: a.source ?? null,
-      });
-      return;
-    }
-    if (sameType)
-      pending.current = {
-        agent: { id: a.id, name: a.name, source: a.source },
-        versionId: "",
-      };
-    setNotice(
-      sameType
-        ? `${a.name} has no version saved yet. Pick its version once it has one.`
-        : `${a.name} is a ${TYPE_WORD[a.agentType] || a.agentType} agent; this environment tests a ${word} agent.`,
-    );
-    onOpenIncoming?.();
-  }, [
-    incoming.data,
-    incomingVersion.data,
-    incomingVersion.isLoading,
-    modality,
-    word,
-    onPick,
-    onOpenIncoming,
-  ]);
-  // Opening starts from the pick already made, or the agent that just came back.
-  useEffect(() => {
-    if (!open) return;
-    reset(pending.current || formFrom(current));
-    pending.current = null;
+    if (open) reset(formFrom(current));
   }, [open, current, reset]);
   const picked = watch("agent");
   const versionId = watch("versionId");
-  const version = useAgentVersion(picked?.id ?? null, versionId || null);
+  const version = useAgentVersion(
+    picked && !picked.sample ? picked.id : null,
+    versionId || null,
+  );
   const setPicked = useCallback(
     (agent) => {
       if (getValues("agent")?.id === agent.id) return;
@@ -342,65 +345,160 @@ export default function ConnectAgentDrawer({
     },
     [getValues, reset],
   );
-  const ready = !!picked && !!versionId && !!version.data && !version.isError;
+  const ready =
+    !!picked &&
+    (picked.sample || (!!versionId && !!version.data && !version.isError));
   const submit = () =>
     onPick({
       agentId: picked.id,
       name: picked.name,
-      versionId,
-      versionLabel: version.data.label,
+      versionId: picked.sample ? null : versionId,
+      versionLabel: picked.sample ? picked.latestLabel : version.data.label,
       source: picked.source ?? null,
+      sample: Boolean(picked.sample),
     });
+  // { onConnected, item? } while the second drawer is open.
+  const [connecting, setConnecting] = useState(null);
+
+  const requestConnect = useCallback(
+    ({ onConnected }) => setConnecting({ onConnected }),
+    [],
+  );
+  const connectApi = useMemo(
+    () => ({ requestConnect, samples }),
+    [requestConnect, samples],
+  );
+  const connectMode = useMemo(
+    () =>
+      connecting?.item && {
+        item: connecting.item,
+        modality,
+        sample: true,
+        // A new agent is the one to test: it's connected straight away.
+        onConnected: (agent) => {
+          setSamples((s) => [agent, ...s]);
+          enqueueSnackbar(
+            `UI only: ${agent.name} is connected as a sample agent.`,
+            { variant: "info" },
+          );
+          connecting.onConnected?.(agent);
+          setConnecting(null);
+          onPick({
+            agentId: agent.id,
+            name: agent.name,
+            versionId: null,
+            versionLabel: agent.latestLabel,
+            source: agent.source ?? null,
+            sample: true,
+          });
+        },
+      },
+    [connecting, modality, onPick],
+  );
+  const Form = connecting?.item && CONNECT_FORMS[connecting.item.setup.panel];
 
   return (
-    <SideDrawer open={open} onClose={onClose} width={560} hideClose>
-      <Stack sx={{ height: "100%", minHeight: 0 }}>
-        <Header
-          title="Connect your agent"
-          subtitle={`This is a ${word} environment, so it tests a ${word} agent.`}
-          onClose={onClose}
-        />
-        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-          {notice && (
-            <Typography sx={{ ...T12, color: "text.secondary", mb: 2 }}>
-              {notice}
-            </Typography>
-          )}
-          {/* Enter in the search box must not submit the page. */}
-          <FormProvider
-            methods={methods}
-            onSubmit={(event) => event.preventDefault()}
+    <ConnectNewAgentContext.Provider value={connectApi}>
+      {/* One drawer at a time: the picker gives way while a new agent is
+          connected, and comes back with it picked. */}
+      <SideDrawer
+        open={open && !connecting}
+        onClose={onClose}
+        width={560}
+        hideClose
+      >
+        <Stack sx={{ height: "100%", minHeight: 0 }}>
+          <Header
+            title="Connect your agent"
+            subtitle={`This is a ${word} environment, so it tests a ${word} agent.`}
+            onClose={onClose}
+          />
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+            {/* Enter in the search box must not submit the page. */}
+            <FormProvider
+              methods={methods}
+              onSubmit={(event) => event.preventDefault()}
+            >
+              <PickAgent
+                modality={modality}
+                samples={samples}
+                picked={picked}
+                onPick={setPicked}
+                onConnectNew={() => setConnecting({})}
+              />
+            </FormProvider>
+          </Box>
+          <Stack
+            direction="row"
+            justifyContent="flex-end"
+            spacing={1}
+            sx={{
+              px: 2.5,
+              py: 1.5,
+              borderTop: "1px solid",
+              borderColor: "divider",
+            }}
           >
-            <PickAgent modality={modality} picked={picked} onPick={setPicked} />
-          </FormProvider>
-        </Box>
-        <Stack
-          direction="row"
-          justifyContent="flex-end"
-          spacing={1}
-          sx={{
-            px: 2.5,
-            py: 1.5,
-            borderTop: "1px solid",
-            borderColor: "divider",
-          }}
-        >
-          <Button size="small" color="inherit" onClick={onClose} sx={BTN_SX}>
-            Cancel
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!ready}
-            onClick={submit}
-            sx={BTN_SX}
-          >
-            {picked ? `Use ${picked.name} here` : "Pick an agent"}
-          </Button>
+            <Button size="small" color="inherit" onClick={onClose} sx={BTN_SX}>
+              Cancel
+            </Button>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={!ready}
+              onClick={submit}
+              sx={BTN_SX}
+            >
+              {picked ? `Use ${picked.name} here` : "Pick an agent"}
+            </Button>
+          </Stack>
         </Stack>
-      </Stack>
-    </SideDrawer>
+      </SideDrawer>
+      <SideDrawer
+        open={!!connecting}
+        onClose={() => setConnecting(null)}
+        width={760}
+        hideClose
+      >
+        <Stack sx={{ height: "100%", minHeight: 0 }}>
+          <Header
+            title={connecting?.item?.name || connectTitleFor(modality)}
+            subtitle={`This is a ${word} environment, so only ${word} connections are shown.`}
+            onBack={
+              connecting?.item
+                ? () => setConnecting((c) => ({ ...c, item: null }))
+                : () => setConnecting(null)
+            }
+            onClose={() => setConnecting(null)}
+          />
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 3, pt: 2.5 }}>
+            <Fade
+              key={connecting?.item?.id || "ways"}
+              in
+              appear
+              timeout={reduce ? 0 : undefined}
+            >
+              <Box>
+                {Form ? (
+                  <ConnectModeContext.Provider value={connectMode}>
+                    <Form item={connecting.item} onBusyChange={() => {}} />
+                  </ConnectModeContext.Provider>
+                ) : (
+                  <Box sx={{ pb: 4 }}>
+                    <ConnectSection
+                      items={connectItemsFor(modality)}
+                      head={false}
+                      onPick={(item) => setConnecting((c) => ({ ...c, item }))}
+                    />
+                  </Box>
+                )}
+              </Box>
+            </Fade>
+          </Box>
+        </Stack>
+      </SideDrawer>
+    </ConnectNewAgentContext.Provider>
   );
 }
 ConnectAgentDrawer.propTypes = {
@@ -411,11 +509,7 @@ ConnectAgentDrawer.propTypes = {
   }),
   // The pick made before, so Change opens on it.
   current: PropTypes.object,
-  // An agent just connected on the Agents page.
-  incomingAgentId: PropTypes.string,
-  // Asks the page to open the drawer when that agent can't be used as is.
-  onOpenIncoming: PropTypes.func,
   onClose: PropTypes.func.isRequired,
-  // ({ agentId, name, versionId, versionLabel, source }) the pick.
+  // ({ agentId, name, versionId, versionLabel, source, sample }) the pick.
   onPick: PropTypes.func.isRequired,
 };

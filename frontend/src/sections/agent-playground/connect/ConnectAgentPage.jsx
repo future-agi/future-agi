@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
@@ -27,23 +27,11 @@ import {
   hasConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
-import { forgetConnectReturn, rememberConnectReturn } from "./connectReturn";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const source = params.get("source");
-  const returnTo = params.get("returnTo");
-  // On arrival only: a link from an environment keeps the way back; a fresh
-  // visit from Agents drops one an abandoned trip left. Mid-flow (the GitHub
-  // app install comes back with a source) it's kept.
-  const arrived = useRef(false);
-  useEffect(() => {
-    if (arrived.current) return;
-    arrived.current = true;
-    if (returnTo) rememberConnectReturn(returnTo);
-    else if (!source) forgetConnectReturn();
-  }, [returnTo, source]);
   const onGitHub = source === GITHUB_SOURCE;
   const onUpload = source === UPLOAD_SOURCE;
   const onPlatform = PLATFORM_SOURCES.includes(source);

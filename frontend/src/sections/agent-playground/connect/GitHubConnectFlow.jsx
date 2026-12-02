@@ -36,7 +36,7 @@ import { parseGitHubInput } from "src/pages/dashboard/harness/requestMapper";
 import { GITHUB_INSTALL_OUTCOMES } from "src/sections/settings/integrations/constants";
 import Field from "src/sections/simulate/environments/components/Field";
 import RuntimePreflight from "src/sections/simulate/environments/panels/RuntimePreflight";
-import { CONNECT_AGENT_PATH } from "../agentsTabs";
+import { CONNECT_AGENT_PATH, CONNECTED_AGENTS_PATH } from "../agentsTabs";
 import { GITHUB_SOURCE } from "./connectSources";
 import { AgentDetails, FoundAgents, ManualAgent } from "./ConnectAgentSteps";
 import { githubSource } from "./githubSource";
@@ -52,7 +52,6 @@ import {
 import { LogoTile, OptionCard, TextLink } from "./connectBits";
 import { ACTION_SX, MONO } from "./connectStyles";
 import useConnectPreflight from "./useConnectPreflight";
-import { afterConnectPath } from "./connectReturn";
 
 const installPath = (returnTo) =>
   `${paths.dashboard.settings.integrations}?${new URLSearchParams({
@@ -538,7 +537,7 @@ export default function GitHubConnectFlow({
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(afterConnectPath(data.agent_id));
+          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
         onSettled: () => {
