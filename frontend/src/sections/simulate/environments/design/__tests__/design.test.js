@@ -31,11 +31,10 @@ describe("design", () => {
     expect(mid.records).not.toBeNull();
     expect(mid.tools).not.toBeNull();
     expect(mid.rules).toBeNull();
-    expect(mid.readingParts).toEqual(["rules", "people", "scenarios"]);
+    expect(mid.readingParts).toEqual(["rules", "people"]);
 
     const done = at(1);
     expect(done.readingParts).toEqual([]);
-    expect(done.scenarios.length).toBeGreaterThan(0);
     expect(done.approveBlocked).toBe(false);
   });
 

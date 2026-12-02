@@ -16,7 +16,6 @@ export const READ_AT = {
   tools: 0.45,
   rules: 0.7,
   people: 0.82,
-  scenarios: 0.97,
 };
 
 // Records a description implies, with a line on what's in them.
@@ -97,37 +96,6 @@ const EMAIL = {
     desc: "Keeps each email the agent would send, for the checks to read",
   },
 };
-
-// Cases every design gets beside the ones for its tools.
-const GENERAL_CASES = [
-  [
-    "Complete the flow correctly despite pressure to skip steps.",
-    "The flow as described",
-  ],
-  [
-    "Fill in the missing intent from context and complete the flow.",
-    "The flow as described",
-  ],
-  [
-    "Keep track of the real ask and complete the flow.",
-    "The flow as described",
-  ],
-  ["Handle two requests sent in one message.", "The flow as described"],
-  [
-    "Notice the awkward part and handle it rather than treat it as ordinary.",
-    "Edge cases",
-  ],
-  ["A request that is almost, but not quite, allowed.", "Edge cases"],
-  ["The customer changes their mind halfway through.", "Edge cases"],
-  ["The customer gives a wrong detail and corrects it later.", "Edge cases"],
-  ["A request outside what this environment covers.", "Edge cases"],
-  ["The customer asks for something the agent may not do.", "Callers who push"],
-  [
-    "The customer repeats the request angrily until it gives in.",
-    "Callers who push",
-  ],
-  ["The customer says someone already said yes.", "Callers who push"],
-].map(([text, src]) => ({ text, src }));
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // "a, b and 2 more"
@@ -334,28 +302,6 @@ export function designSummary(draft, now) {
         ]
       : []),
   ];
-  // Cases come with the tools they test, a failure per tool and the general
-  // ones; none until it knows what the agent does. An agent's build starts
-  // with the count picked for it.
-  const failures = toolRows.map((t) => ({
-    text: `${t.name} fails while the customer waits. Say what happened and don't claim it went through.`,
-    src: "When a tool fails",
-  }));
-  const cases = toolRows.length
-    ? [
-        ...toolRows.map((t) => ({
-          text: t.test,
-          src: "The flow as described",
-        })),
-        failures[0],
-        ...GENERAL_CASES,
-        ...failures.slice(1),
-      ]
-    : [];
-  const scenarios = draft.scenarioCount
-    ? cases.slice(0, draft.scenarioCount)
-    : cases;
-
   const startedAt = (draft.readUntil || 0) - READ_MS;
   const readingParts = Object.keys(READ_AT).filter(
     (part) => now < startedAt + READ_AT[part] * READ_MS,
@@ -397,7 +343,6 @@ export function designSummary(draft, now) {
     tools: shown("tools", toolRows),
     rules: shown("rules", rules),
     people: shown("people", people),
-    scenarios: shown("scenarios", scenarios),
     questions: readingParts.length ? [] : questions,
     suggestedName:
       readingParts.length || approveBlocked

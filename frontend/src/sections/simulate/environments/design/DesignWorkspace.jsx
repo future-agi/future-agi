@@ -115,17 +115,11 @@ function ProposedPlan({
     tools: names(proposal?.tools),
     rules,
     people: names(proposal?.people),
-    // Plain text, or {text, kind} once the builder tags what each one tests.
-    scenarios: (proposal?.use_cases || []).map((item) =>
-      typeof item === "string" ? { text: item } : item,
-    ),
     deps: (proposal?.dependencies || []).map((request) => ({
       id: request,
       request,
     })),
-    readingParts: question
-      ? []
-      : ["records", "tools", "rules", "people", "scenarios"],
+    readingParts: question ? [] : ["records", "tools", "rules", "people"],
     readingNames,
     readingLine:
       fileNames || !sourceReviewId

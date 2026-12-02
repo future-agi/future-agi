@@ -100,7 +100,7 @@ describe("Design approval", () => {
       ),
     ).toBeVisible();
     expect(screen.getByText("Handle refunds.")).toBeVisible();
-    expect(screen.getAllByText("Reading Returns.pdf…")).toHaveLength(5);
+    expect(screen.getAllByText("Reading Returns.pdf…")).toHaveLength(4);
     expect(
       screen.getByRole("button", { name: "Approve and build" }),
     ).toBeDisabled();
@@ -247,7 +247,7 @@ describe("Source review", () => {
   });
 });
 
-describe("Agent type and scenario kinds", () => {
+describe("Agent type", () => {
   const options = [
     { id: "chat", label: "Chat" },
     { id: "voice", label: "Voice call" },
@@ -298,7 +298,7 @@ describe("Agent type and scenario kinds", () => {
     ).toBe("Voice call");
   });
 
-  it("shows the proposed type with its reason and tags scenarios by kind", () => {
+  it("shows the proposed type with its reason, and no scenarios before the build", () => {
     const send = vi.fn();
     render(
       <DesignWorkspace
@@ -323,8 +323,7 @@ describe("Agent type and scenario kinds", () => {
     );
     expect(screen.getByText("Customers call in.")).toBeInTheDocument();
     expect(screen.getByRole("combobox")).toHaveTextContent("Voice call");
-    expect(screen.getByText("Edge case")).toBeInTheDocument();
-    expect(screen.getByText("Approve an eligible return")).toBeInTheDocument();
+    expect(screen.queryByText("Approve an eligible return")).toBeNull();
     fireEvent.mouseDown(screen.getByRole("combobox"));
     fireEvent.click(screen.getByRole("option", { name: "Chat" }));
     expect(send).toHaveBeenCalledWith("Revise the design. Agent type: Chat");
