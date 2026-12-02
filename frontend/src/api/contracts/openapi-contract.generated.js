@@ -67556,15 +67556,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        channel: {
+          title: "Channel",
+          type: "string",
+          enum: ["slack", "pagerduty"],
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
+        },
+        pagerduty_connection_id: {
+          title: "Pagerduty connection id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         cooldown_seconds: {
           title: "Cooldown seconds",
@@ -67573,6 +67584,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         project: {
           title: "Project",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        pagerduty_connection: {
+          title: "Pagerduty connection",
+          description:
+            "Metric alerts: the PagerDuty connection that receives incidents.",
           type: "string",
           format: "uuid",
           "x-nullable": true,
@@ -112623,6 +112642,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        pagerduty_connection: {
+          title: "Pagerduty connection",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -112757,6 +112782,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uri",
           maxLength: 200,
           "x-nullable": true,
+        },
+        pagerduty_incident_open: {
+          title: "Pagerduty incident open",
+          type: "boolean",
+          readOnly: true,
         },
         is_mute: {
           title: "Is mute",
@@ -113362,6 +113392,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        pagerduty_connection: {
+          title: "Pagerduty connection",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -113496,6 +113532,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "uri",
           maxLength: 200,
           "x-nullable": true,
+        },
+        pagerduty_incident_open: {
+          title: "Pagerduty incident open",
+          type: "boolean",
+          readOnly: true,
         },
         is_mute: {
           title: "Is mute",
@@ -118630,20 +118671,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Filters",
           type: "object",
         },
+        channel: {
+          title: "Channel",
+          type: "string",
+          enum: ["slack", "pagerduty"],
+        },
         slack_connection_id: {
           title: "Slack connection id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         slack_channel_id: {
           title: "Slack channel id",
           type: "string",
-          minLength: 1,
         },
         slack_channel_name: {
           title: "Slack channel name",
           type: "string",
-          minLength: 1,
+        },
+        pagerduty_connection_id: {
+          title: "Pagerduty connection id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        pagerduty_connection: {
+          title: "Pagerduty connection",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        pagerduty_incident_open: {
+          title: "Pagerduty incident open",
+          type: "boolean",
         },
         cooldown_seconds: {
           title: "Cooldown seconds",

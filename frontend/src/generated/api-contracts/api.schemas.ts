@@ -42243,6 +42243,14 @@ export const AlertItemApiSeverityThreshold = {
   critical: "critical",
 } as const;
 
+export type AlertItemApiChannel =
+  (typeof AlertItemApiChannel)[keyof typeof AlertItemApiChannel];
+
+export const AlertItemApiChannel = {
+  slack: "slack",
+  pagerduty: "pagerduty",
+} as const;
+
 export type AlertItemApiFilters = { [key: string]: unknown };
 
 export type AlertItemApiLogsItem = { [key: string]: unknown };
@@ -42259,11 +42267,13 @@ export interface AlertItemApi {
   severity_threshold?: AlertItemApiSeverityThreshold;
   occurrence_threshold?: number;
   filters?: AlertItemApiFilters;
+  channel?: AlertItemApiChannel;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
-  /** @minLength 1 */
   slack_channel_name?: string;
+  pagerduty_connection_id?: string;
+  pagerduty_connection?: string;
+  pagerduty_incident_open?: boolean;
   cooldown_seconds?: number;
   last_triggered_at?: string;
   /** @minLength 1 */
@@ -42329,6 +42339,14 @@ export const AlertWriteRequestApiSeverityThreshold = {
 
 export type AlertWriteRequestApiFilters = { [key: string]: unknown };
 
+export type AlertWriteRequestApiChannel =
+  (typeof AlertWriteRequestApiChannel)[keyof typeof AlertWriteRequestApiChannel];
+
+export const AlertWriteRequestApiChannel = {
+  slack: "slack",
+  pagerduty: "pagerduty",
+} as const;
+
 export interface AlertWriteRequestApi {
   kind?: AlertWriteRequestApiKind;
   /** @minLength 1 */
@@ -42344,12 +42362,15 @@ export interface AlertWriteRequestApi {
    */
   occurrence_threshold?: number;
   filters?: AlertWriteRequestApiFilters;
+  channel?: AlertWriteRequestApiChannel;
   slack_connection_id?: string;
-  /** @minLength 1 */
   slack_channel_id?: string;
+  pagerduty_connection_id?: string;
   /** @minimum 0 */
   cooldown_seconds?: number;
   project?: string;
+  /** Metric alerts: the PagerDuty connection that receives incidents. */
+  pagerduty_connection?: string;
   /** @minLength 1 */
   metric_type?: string;
   metric?: string;
@@ -53988,6 +54009,7 @@ export interface UserAlertMonitorApi {
   name: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  pagerduty_connection?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -54031,6 +54053,7 @@ export interface UserAlertMonitorApi {
   slack_notes?: string;
   /** @maxLength 200 */
   webhook_url?: string;
+  readonly pagerduty_incident_open?: boolean;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -54259,6 +54282,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   name?: string;
   readonly metric_name?: string;
   notification_emails?: string[];
+  pagerduty_connection?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -54302,6 +54326,7 @@ export interface UserAlertMonitorPreviewGraphApi {
   slack_notes?: string;
   /** @maxLength 200 */
   webhook_url?: string;
+  readonly pagerduty_incident_open?: boolean;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];

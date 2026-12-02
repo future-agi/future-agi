@@ -97913,9 +97913,13 @@ export const TracerAlertsListResponse = zod.object({
           .optional(),
         occurrence_threshold: zod.number().optional(),
         filters: zod.object({}).passthrough().optional(),
+        channel: zod.enum(["slack", "pagerduty"]).optional(),
         slack_connection_id: zod.string().uuid().optional(),
-        slack_channel_id: zod.string().min(1).optional(),
-        slack_channel_name: zod.string().min(1).optional(),
+        slack_channel_id: zod.string().optional(),
+        slack_channel_name: zod.string().optional(),
+        pagerduty_connection_id: zod.string().uuid().optional(),
+        pagerduty_connection: zod.string().uuid().optional(),
+        pagerduty_incident_open: zod.boolean().optional(),
         cooldown_seconds: zod.number().optional(),
         last_triggered_at: zod.string().datetime({ offset: true }).optional(),
         health: zod.string().min(1).optional(),
@@ -97968,13 +97972,22 @@ export const TracerAlertsCreateBody = zod.object({
     .max(tracerAlertsCreateBodyOccurrenceThresholdMax)
     .optional(),
   filters: zod.object({}).passthrough().optional(),
+  channel: zod.enum(["slack", "pagerduty"]).optional(),
   slack_connection_id: zod.string().uuid().optional(),
-  slack_channel_id: zod.string().min(1).optional(),
+  slack_channel_id: zod.string().optional(),
+  pagerduty_connection_id: zod.string().uuid().optional(),
   cooldown_seconds: zod
     .number()
     .min(tracerAlertsCreateBodyCooldownSecondsMin)
     .optional(),
   project: zod.string().uuid().optional(),
+  pagerduty_connection: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Metric alerts: the PagerDuty connection that receives incidents.",
+    ),
   metric_type: zod.string().min(1).optional(),
   metric: zod.string().optional(),
   threshold_type: zod.string().min(1).optional(),
@@ -98048,9 +98061,13 @@ export const TracerAlertsReadResponse = zod.object({
       .optional(),
     occurrence_threshold: zod.number().optional(),
     filters: zod.object({}).passthrough().optional(),
+    channel: zod.enum(["slack", "pagerduty"]).optional(),
     slack_connection_id: zod.string().uuid().optional(),
-    slack_channel_id: zod.string().min(1).optional(),
-    slack_channel_name: zod.string().min(1).optional(),
+    slack_channel_id: zod.string().optional(),
+    slack_channel_name: zod.string().optional(),
+    pagerduty_connection_id: zod.string().uuid().optional(),
+    pagerduty_connection: zod.string().uuid().optional(),
+    pagerduty_incident_open: zod.boolean().optional(),
     cooldown_seconds: zod.number().optional(),
     last_triggered_at: zod.string().datetime({ offset: true }).optional(),
     health: zod.string().min(1).optional(),
@@ -98106,13 +98123,22 @@ export const TracerAlertsPartialUpdateBody = zod.object({
     .max(tracerAlertsPartialUpdateBodyOccurrenceThresholdMax)
     .optional(),
   filters: zod.object({}).passthrough().optional(),
+  channel: zod.enum(["slack", "pagerduty"]).optional(),
   slack_connection_id: zod.string().uuid().optional(),
-  slack_channel_id: zod.string().min(1).optional(),
+  slack_channel_id: zod.string().optional(),
+  pagerduty_connection_id: zod.string().uuid().optional(),
   cooldown_seconds: zod
     .number()
     .min(tracerAlertsPartialUpdateBodyCooldownSecondsMin)
     .optional(),
   project: zod.string().uuid().optional(),
+  pagerduty_connection: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Metric alerts: the PagerDuty connection that receives incidents.",
+    ),
   metric_type: zod.string().min(1).optional(),
   metric: zod.string().optional(),
   threshold_type: zod.string().min(1).optional(),
@@ -98142,9 +98168,13 @@ export const TracerAlertsPartialUpdateResponse = zod.object({
       .optional(),
     occurrence_threshold: zod.number().optional(),
     filters: zod.object({}).passthrough().optional(),
+    channel: zod.enum(["slack", "pagerduty"]).optional(),
     slack_connection_id: zod.string().uuid().optional(),
-    slack_channel_id: zod.string().min(1).optional(),
-    slack_channel_name: zod.string().min(1).optional(),
+    slack_channel_id: zod.string().optional(),
+    slack_channel_name: zod.string().optional(),
+    pagerduty_connection_id: zod.string().uuid().optional(),
+    pagerduty_connection: zod.string().uuid().optional(),
+    pagerduty_incident_open: zod.boolean().optional(),
     cooldown_seconds: zod.number().optional(),
     last_triggered_at: zod.string().datetime({ offset: true }).optional(),
     health: zod.string().min(1).optional(),
@@ -136102,6 +136132,7 @@ export const TracerUserAlertsListResponse = zod.object({
       name: zod.string().min(1),
       metric_name: zod.string().optional(),
       notification_emails: zod.array(zod.string().email().min(1)).optional(),
+      pagerduty_connection: zod.string().uuid().optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       deleted: zod.boolean().optional(),
@@ -136179,6 +136210,7 @@ export const TracerUserAlertsListResponse = zod.object({
         .url()
         .max(tracerUserAlertsListResponseResultsItemWebhookUrlMax)
         .optional(),
+      pagerduty_incident_open: zod.boolean().optional(),
       is_mute: zod.boolean().optional(),
       filters: zod.object({}).passthrough().optional(),
       logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -136211,6 +136243,7 @@ export const TracerUserAlertsCreateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -136463,6 +136496,7 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -136597,6 +136631,7 @@ export const TracerUserAlertsReadResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -136674,6 +136709,7 @@ export const TracerUserAlertsReadResponse = zod.object({
     .url()
     .max(tracerUserAlertsReadResponseWebhookUrlMax)
     .optional(),
+  pagerduty_incident_open: zod.boolean().optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -136708,6 +136744,7 @@ export const TracerUserAlertsUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -136806,6 +136843,7 @@ export const TracerUserAlertsUpdateResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -136883,6 +136921,7 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     .url()
     .max(tracerUserAlertsUpdateResponseWebhookUrlMax)
     .optional(),
+  pagerduty_incident_open: zod.boolean().optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -136917,6 +136956,7 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
   project: zod.string().uuid(),
   name: zod.string().min(1),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   metric_type: zod.enum([
     "count_of_errors",
     "error_rates_for_function_calling",
@@ -137015,6 +137055,7 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -137092,6 +137133,7 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     .url()
     .max(tracerUserAlertsPartialUpdateResponseWebhookUrlMax)
     .optional(),
+  pagerduty_incident_open: zod.boolean().optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
@@ -137132,6 +137174,7 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
   name: zod.string().min(1),
   metric_name: zod.string().optional(),
   notification_emails: zod.array(zod.string().email().min(1)).optional(),
+  pagerduty_connection: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
   updated_at: zod.string().datetime({ offset: true }).optional(),
   deleted: zod.boolean().optional(),
@@ -137209,6 +137252,7 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     .url()
     .max(tracerUserAlertsMonitorDetailsResponseWebhookUrlMax)
     .optional(),
+  pagerduty_incident_open: zod.boolean().optional(),
   is_mute: zod.boolean().optional(),
   filters: zod.object({}).passthrough().optional(),
   logs: zod.array(zod.object({}).passthrough()).optional(),
