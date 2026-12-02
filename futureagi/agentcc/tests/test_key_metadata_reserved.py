@@ -21,6 +21,7 @@ from agentcc.services.gateway_client import GatewayClient, _stringify_metadata
 from agentcc.services.key_metadata import (
     RESERVED_KEY_METADATA_MESSAGE,
     platform_key_metadata,
+    platform_speech_marker,
     reserved_key_metadata_names,
 )
 
@@ -74,7 +75,7 @@ class TestCreateKeyReservedMetadata:
             ("type", "internal"),
             ("org_id", OTHER_ORG_ID),
             ("allow_policy_override", "true"),
-            ("platform_speech_relay", "true"),
+            ("auth_platform_speech", "true"),
             ("key_x", "1"),
         ],
     )
@@ -346,7 +347,7 @@ class TestReservedKeyMetadataNames:
             "team",
             "role",
             "allow_policy_override",
-            "platform_speech_relay",
+            "auth_platform_speech",
             "key_",
             "key_x",
             "key_type",
@@ -457,11 +458,11 @@ class TestPlaygroundKeyMetadata:
         assert metadata["allow_policy_override"] == "true"
         assert metadata["org_id"] == org_id
 
-
 @pytest.mark.integration
 class TestPlatformSpeechRelayMarker:
-    """The platform's speech marker: only the platform sets it, and it reaches
-    the gateway only from the stored row, as exactly "true"."""
+    """The platform's speech marker, auth_platform_speech: callers cannot set
+    or keep it on create, update or sync, and the gateway is sent "true" only
+    for a key whose stored value is the platform's own for that key."""
 
     @staticmethod
     def _key(organization, workspace, metadata, gateway_key_id="gw-key-speech"):
@@ -476,8 +477,9 @@ class TestPlatformSpeechRelayMarker:
         )
 
     def test_a_marked_key_is_synced_with_the_marker(self, organization, workspace):
+        marker = platform_speech_marker("gw-key-speech")
         key = self._key(
-            organization, workspace, {"platform_speech_relay": "true", "env": "prod"}
+            organization, workspace, {"auth_platform_speech": marker, "env": "prod"}
         )
 
         payload = auth_bridge.gateway_key_payload(key)
@@ -485,25 +487,55 @@ class TestPlatformSpeechRelayMarker:
         assert payload["metadata"] == {
             "env": "prod",
             "org_id": str(organization.id),
-            "platform_speech_relay": "true",
+            "auth_platform_speech": "true",
         }
 
-    @pytest.mark.parametrize("value", ["yes", "True", "1", True])
-    def test_any_other_marker_value_is_not_synced(self, organization, workspace, value):
-        key = self._key(organization, workspace, {"platform_speech_relay": value})
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "true",
+            "yes",
+            True,
+            platform_speech_marker("gw-key-other"),
+            platform_speech_marker("gw-key-speech").upper(),
+        ],
+    )
+    def test_a_value_that_is_not_the_platforms_for_the_key_is_not_synced(
+        self, organization, workspace, value
+    ):
+        # A caller could have stored any of these before the prefix was
+        # reserved; none reaches the gateway.
+        key = self._key(organization, workspace, {"auth_platform_speech": value})
 
         payload = auth_bridge.gateway_key_payload(key)
 
-        assert "platform_speech_relay" not in payload["metadata"]
+        assert "auth_platform_speech" not in payload["metadata"]
+
+    def test_a_caller_cannot_add_the_marker_on_create(
+        self, auth_client, organization, gateway_client
+    ):
+        response = auth_client.post(
+            "/agentcc/api-keys/",
+            {
+                "name": "speech-key",
+                "metadata": {"auth_platform_speech": "true"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+        gateway_client.create_key.assert_not_called()
 
     def test_a_caller_cannot_add_the_marker_on_update(
         self, auth_client, organization, workspace, gateway_client
     ):
         key = self._key(organization, workspace, {"env": "dev"})
+        # Even the platform's own value for this key is refused from a caller.
+        marker = platform_speech_marker(key.gateway_key_id)
 
         response = auth_client.patch(
             f"/agentcc/api-keys/{key.id}/",
-            {"metadata": {"platform_speech_relay": "true"}},
+            {"metadata": {"auth_platform_speech": marker}},
             format="json",
         )
 
@@ -513,10 +545,11 @@ class TestPlatformSpeechRelayMarker:
         key.refresh_from_db()
         assert key.metadata == {"env": "dev"}
 
-    def test_a_caller_cannot_drop_or_change_the_marker_on_update(
+    def test_an_update_keeps_the_platforms_marker(
         self, auth_client, organization, workspace, gateway_client
     ):
-        key = self._key(organization, workspace, {"platform_speech_relay": "true"})
+        marker = platform_speech_marker("gw-key-speech")
+        key = self._key(organization, workspace, {"auth_platform_speech": marker})
 
         response = auth_client.patch(
             f"/agentcc/api-keys/{key.id}/",
@@ -525,21 +558,38 @@ class TestPlatformSpeechRelayMarker:
         )
 
         assert response.status_code == status.HTTP_200_OK, response.json()
-        expected = {
+        sent = gateway_client.update_key.call_args.kwargs["metadata"]
+        assert sent == {
             "env": "prod",
             "org_id": str(organization.id),
-            "platform_speech_relay": "true",
+            "auth_platform_speech": "true",
         }
-        sent = gateway_client.update_key.call_args.kwargs["metadata"]
-        assert sent == expected
         key.refresh_from_db()
-        assert key.metadata == expected
+        assert key.metadata == {
+            "env": "prod",
+            "org_id": str(organization.id),
+            "auth_platform_speech": marker,
+        }
+        synced = auth_bridge.gateway_key_payload(key)["metadata"]
+        assert synced["auth_platform_speech"] == "true"
+
+    def test_an_update_does_not_keep_a_callers_stored_value(
+        self, organization, workspace, gateway_client
+    ):
+        key = self._key(organization, workspace, {"auth_platform_speech": "true"})
+
+        auth_bridge.update_key(key, metadata={"env": "prod"})
+
+        sent = gateway_client.update_key.call_args.kwargs["metadata"]
+        assert "auth_platform_speech" not in sent
+        key.refresh_from_db()
+        assert "auth_platform_speech" not in key.metadata
 
     def test_provisioning_never_sets_the_marker(self, organization, gateway_client):
         api_key, _ = auth_bridge.provision_key(
             name="metadata-key",
             organization=organization,
-            metadata={"platform_speech_relay": "true", "env": "prod"},
+            metadata={"auth_platform_speech": "true", "env": "prod"},
         )
 
         expected = {"env": "prod", "org_id": str(organization.id)}

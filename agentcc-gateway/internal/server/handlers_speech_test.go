@@ -157,9 +157,9 @@ func TestSpeechRelayPlatformCredentialNeedsThePlatformMarker(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
-		speechKey("harness", "sk-harness", "byok", map[string]string{"platform_speech_relay": "true"}),
+		speechKey("harness", "sk-harness", "byok", map[string]string{"auth_platform_speech": "true"}),
 		speechKey("customer", "sk-customer", "byok", nil),
-		speechKey("not-quite", "sk-not-quite", "byok", map[string]string{"platform_speech_relay": "yes"}),
+		speechKey("not-quite", "sk-not-quite", "byok", map[string]string{"auth_platform_speech": "yes"}),
 		speechKey("internal-service", "sk-internal", "internal", nil),
 	}
 	for _, name := range []string{"deepgram", "cartesia"} {

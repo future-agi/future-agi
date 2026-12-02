@@ -35,9 +35,9 @@ func speechOriginAllowed(r *http.Request) bool { return r.Header.Get("Origin") =
 
 // platformSpeechMetadata is the key metadata entry, set only by the platform, that lets a key
 // limited to its org's providers use the platform's speech credentials. The auth plugin copies a
-// key's metadata entry "platform_speech_relay" here; the control plane refuses that name from
-// customers and sends it only for keys the platform marked.
-const platformSpeechMetadata = "key_platform_speech_relay"
+// key's metadata entry "auth_platform_speech" here. The control plane reserves the auth_ prefix,
+// so callers cannot set it, and sends "true" only for keys the platform marked.
+const platformSpeechMetadata = "key_auth_platform_speech"
 
 // platformSpeechKey reports whether rc's key carries the platform's speech marker.
 func platformSpeechKey(rc *models.RequestContext) bool {
