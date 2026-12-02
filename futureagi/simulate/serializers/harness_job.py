@@ -28,7 +28,7 @@ from tfc.utils.serializer_fields import JsonValueField
 HARNESS_OPERATION_KEY = openapi.Parameter(
     "Idempotency-Key",
     openapi.IN_HEADER,
-    description="One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+    description="A fresh UUID per build or run; reuse it only to repeat the same operation.",
     type=openapi.TYPE_STRING,
     required=True,
 )

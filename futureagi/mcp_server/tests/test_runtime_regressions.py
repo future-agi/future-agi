@@ -446,7 +446,8 @@ def test_session_counters_do_not_lose_updates_from_stale_instances(mcp_session):
 @pytest.mark.django_db
 def test_agents_only_connection_sees_exactly_the_legacy_agents_tools(mcp_connection):
     """A pre-migration config with only `agents` enabled must not silently gain
-    write access to agent definitions / scenarios, nor lose the tools it had."""
+    write access to agent definitions or environments. Its retired legacy
+    scenario, saved-test and run-detail tools are gone; its reads remain."""
     config = mcp_connection.tool_config
     config.enabled_groups = ["agents"]
     config.save(update_fields=["enabled_groups"])
@@ -454,10 +455,7 @@ def test_agents_only_connection_sees_exactly_the_legacy_agents_tools(mcp_connect
     assert get_enabled_tools(mcp_connection) == {
         "list_agents",
         "get_agent",
-        "list_scenarios",
         "list_test_executions",
-        "get_test_execution",
-        "run_simulation",
     }
 
 

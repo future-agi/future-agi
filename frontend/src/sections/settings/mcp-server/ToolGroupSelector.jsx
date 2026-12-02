@@ -81,14 +81,13 @@ const DEFAULT_TOOL_GROUPS = [
   {
     id: "agents",
     name: "Agents & Simulation",
-    description:
-      "Browse agents, scenarios and test executions, and run saved simulation tests",
+    description: "Browse agents and their runs (test executions)",
   },
   {
     id: "simulation",
     name: "Simulation",
     description:
-      "Agent definitions, versions, personas, scenarios, simulator agents, test runs, and call analysis",
+      "Agents and their versions, environments, scenarios, runs, and call analysis",
   },
   {
     id: "prompts",

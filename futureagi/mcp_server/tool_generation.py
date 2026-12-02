@@ -294,11 +294,14 @@ def _build_input_schema(
         location = parameter["in"]
         if location != "body":
             name = parameter["name"]
-            add_property(
-                name, _parameter_schema(parameter), parameter.get("required", False)
-            )
-            if location == "header" and name not in ALLOWED_REQUEST_HEADERS:
-                raise ToolGenerationError(f"Caller header mapping is forbidden: {name}")
+            schema = _parameter_schema(parameter)
+            if location == "header":
+                if name not in ALLOWED_REQUEST_HEADERS:
+                    raise ToolGenerationError(
+                        f"Caller header mapping is forbidden: {name}"
+                    )
+                schema["format"] = "uuid"
+            add_property(name, schema, parameter.get("required", False))
             request_mapping.setdefault(location, []).append(name)
             continue
 

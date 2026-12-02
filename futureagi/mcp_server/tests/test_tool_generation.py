@@ -19,7 +19,7 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 def test_committed_catalog_generates_expected_tools():
     manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
 
-    assert manifest["tool_count"] == 184
+    assert manifest["tool_count"] == 218
     tool_names = [tool["name"] for tool in manifest["tools"]]
     assert len(tool_names) == len(set(tool_names))
     assert {
@@ -30,7 +30,7 @@ def test_committed_catalog_generates_expected_tools():
         "search_traces",
         "submit_annotation",
         "create_experiment",
-        "get_test_execution_analytics",
+        "get_run_analytics",
         "get_gateway_analytics",
         "list_dashboards",
         "query_dashboard_widget",
@@ -136,12 +136,25 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         "run_prompt",
         "add_dataset_prompt",
         "update_dataset_prompt",
-        "create_scenario",
         "run_dataset_prompts",
         "run_dataset_evals",
         "test_evaluation",
-        "run_simulation",
+        # Read the agent's source in a sandbox, or reach GitHub or the provider.
+        "scan_agent_source",
+        "connect_agent",
+        "change_agent_version",
+        "preflight_environment_build",
+        # A new or retried agent version is checked in a sandbox.
+        "retry_agent_version",
+        "create_environment_agent_version",
+        "retry_environment_agent_version",
+        # The environment's builder calls models.
         "create_environment_build",
+        "answer_environment_nudge",
+        "rework_scenario_starting_record",
+        # Grading a run's calls calls models.
+        "add_run_evaluation",
+        "rerun_run_evaluations",
         "run_environment",
         "validate_environment_scenarios",
         "recheck_environment_readiness",

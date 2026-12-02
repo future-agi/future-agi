@@ -5,12 +5,14 @@ model cannot resolve "the last seven days" and guesses at relative syntax
 ('7D', an invented 'period' field) that the schemas reject.
 """
 
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from ee.falcon_ai.prompt_builder import PromptBuilder
+from mcp_server.generated_registry import GeneratedToolRegistry
 
 FIXED_NOW = datetime(2026, 10, 1, 9, 30, 15, tzinfo=UTC)
 
@@ -50,6 +52,19 @@ def test_cost_workflow_uses_portable_tools():
     section = PromptBuilder()._tools([SimpleNamespace(name="list_dashboard_metrics")])
     assert "list_dashboard_metrics → query_dashboard_metrics" in section
     assert "get_usage_overview" not in section
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    ["Agents", "Platform agent environments", "Environments", "Environment runs"],
+)
+def test_simulation_workflows_name_only_catalog_tools(workflow):
+    section = PromptBuilder()._tools([SimpleNamespace(name="list_agents")])
+    line = next(one for one in section.splitlines() if one.startswith(f"- {workflow}:"))
+    named = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", line))
+    registry = GeneratedToolRegistry.from_manifest()
+    assert named
+    assert {name for name in named if registry.get(name) is None} == set()
 
 
 def test_rejected_shorthand_is_named_explicitly(prompt):
