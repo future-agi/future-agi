@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { generate } from "orval";
+import { attachmentTransport } from "./attachment-client.mjs";
 import prettier from "prettier";
 import { checkGeneratedOutput } from "./lib/check-generated-output.mjs";
 
@@ -336,6 +337,8 @@ function normalizeManagementSpec(spec) {
       schemas: Object.fromEntries(
         Object.entries(spec.components?.schemas || {}).map(([name, schema]) => [
           name,
+          name === "AttachmentImportRequest" ||
+          name === "AttachmentImportResponse" ||
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
@@ -677,7 +680,7 @@ async function runGeneration(schemaPath, swagger, outputDir, mutatorPath) {
     "headers: ApiResponseHeaders",
     "Axios response headers",
   );
-  fs.writeFileSync(apiOutputPath, api);
+  fs.writeFileSync(apiOutputPath, attachmentTransport(api));
 
   const promptConfigNullableFields = Object.entries(
     swagger.definitions.PromptConfig.properties,

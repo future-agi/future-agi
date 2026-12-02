@@ -289,64 +289,106 @@ def test_recovery_continues_after_one_dispatch_fails(signup):
     assert {c.kwargs["task_id"] for c in start.call_args_list} == first_ids
 
 
+# Before the publication outbox, but with the non-attachment tracer schema
+# needed by the workspace signal. Skills depends on accounts.0030 and must not
+# be pulled into this historical database.
+_LEGACY_SEED_TARGETS = [
+    ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key"),
+    ("tracer", "0149_alert_when_db_default"),
+]
+
+
+@pytest.fixture
+def legacy_seed_database():
+    """Route the seeder's ordinary default-ORM calls to a disposable database."""
+    from uuid import uuid4
+
+    from django.db import connections
+    from django.db.migrations.executor import MigrationExecutor
+    from psycopg import sql
+
+    shared = connections["default"]
+    current_targets = MigrationExecutor(shared).loader.graph.leaf_nodes()
+    current_tables = set(shared.introspection.table_names())
+    historical = shared.copy()
+    name = f"test_legacy_demo_{uuid4().hex}"
+    historical.settings_dict["NAME"] = name
+    with shared.cursor() as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        try:
+            connections["default"] = historical
+            yield historical
+        finally:
+            connections["default"] = shared
+            historical.close()
+            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+    # No dependent app (including Skills) may lose migrations or tables.
+    assert not MigrationExecutor(shared).migration_plan(current_targets)
+    assert current_tables <= set(shared.introspection.table_names())
+
+
 @pytest.mark.django_db(transaction=True)
-def test_legacy_reseed_works_before_publication_table_exists(signup):
+def test_legacy_reseed_works_before_publication_table_exists(legacy_seed_database):
     from importlib import import_module
 
-    from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
     from accounts.user_onboard import create_demo_traces_and_spans
 
-    user = signup(seed_demo_data=False)
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
+    connection = legacy_seed_database
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
     executor = MigrationExecutor(connection)
-    current_targets = executor.loader.graph.leaf_nodes()
-    current_tables = set(connection.introspection.table_names())
-    try:
-        executor.migrate([old])
-        assert (
-            "accounts_demotracepublication"
-            not in connection.introspection.table_names()
+    apps = executor.migrate(_LEGACY_SEED_TARGETS).apps
+    org = apps.get_model("accounts", "Organization").objects.create(name="Demo")
+    user = apps.get_model("accounts", "User").objects.create(
+        email="legacy@example.com", organization=org
+    )
+    apps.get_model("accounts", "OrganizationMembership").objects.create(
+        user=user, organization=org, role="Owner"
+    )
+    assert "accounts_demotracepublication" not in connection.introspection.table_names()
+    # The shipped accounts.0020 call shape, before the publication table exists.
+    assert create_demo_traces_and_spans(str(user.organization_id)) is None
+    trace_ids = identities(user)
+    assert len(trace_ids) == 2
+    executor = MigrationExecutor(connection)
+    executor.migrate([new])
+    assert (
+        set(DemoTracePublication.objects.values_list("trace_id", flat=True))
+        == trace_ids
+    )
+    # The data operation itself is idempotent.
+    operation = import_module(
+        "accounts.migrations.0030_queue_existing_demo_trace_publications"
+    )
+    with connection.schema_editor() as editor:
+        operation.queue_existing_demo_traces(
+            executor.loader.project_state([new]).apps, editor
         )
-        # The shipped accounts.0020 call shape, before the publication table exists.
-        assert create_demo_traces_and_spans(str(user.organization_id)) is None
-        trace_ids = identities(user)
-        assert len(trace_ids) == 2
-        executor = MigrationExecutor(connection)
-        executor.migrate([new])
-        assert (
-            set(DemoTracePublication.objects.values_list("trace_id", flat=True))
-            == trace_ids
-        )
-        # The data operation itself is idempotent.
-        operation = import_module(
-            "accounts.migrations.0030_queue_existing_demo_trace_publications"
-        )
-        with connection.schema_editor() as editor:
-            operation.queue_existing_demo_traces(
-                executor.loader.project_state([new]).apps, editor
-            )
-        assert DemoTracePublication.objects.count() == 2
-    finally:
-        # Rolling accounts back also unapplies dependent apps, including Skills.
-        # Restore the complete graph, not only the historical accounts target.
-        MigrationExecutor(connection).migrate(current_targets)
-        assert not MigrationExecutor(connection).migration_plan(current_targets)
-        assert current_tables <= set(connection.introspection.table_names())
+    assert DemoTracePublication.objects.count() == 2
 
 
 @pytest.mark.django_db(transaction=True)
-def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup):
+def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(
+    legacy_seed_database,
+):
     from importlib import import_module
 
-    from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
     from model_hub.models.develop_dataset import Dataset, Row
 
-    user = signup(seed_demo_data=False)
+    connection = legacy_seed_database
+    executor = MigrationExecutor(connection)
+    apps = executor.migrate(_LEGACY_SEED_TARGETS).apps
+    org = apps.get_model("accounts", "Organization").objects.create(name="Demo")
+    user = apps.get_model("accounts", "User").objects.create(
+        email="broken-demo@example.com", organization=org
+    )
+    apps.get_model("accounts", "OrganizationMembership").objects.create(
+        user=user, organization=org, role="Owner"
+    )
+    assert "accounts_demotracepublication" not in connection.introspection.table_names()
     broken = Dataset.objects.create(
         name="Demo-dataset", source="demo", organization_id=user.organization_id
     )
@@ -357,27 +399,16 @@ def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup)
         )
         Row.objects.create(dataset=dataset, order=1, metadata={})
 
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
-    executor = MigrationExecutor(connection)
-    try:
-        executor.migrate([old])
-        assert (
-            "accounts_demotracepublication"
-            not in connection.introspection.table_names()
+    operation = import_module("accounts.migrations.0020_reseed_broken_demo_data")
+    with (
+        patch("accounts.user_onboard.upload_demo_dataset", fake_upload),
+        connection.schema_editor() as editor,
+    ):
+        operation.reseed_broken_demo_data(
+            executor.loader.project_state(_LEGACY_SEED_TARGETS).apps, editor
         )
-        operation = import_module("accounts.migrations.0020_reseed_broken_demo_data")
-        with (
-            patch("accounts.user_onboard.upload_demo_dataset", fake_upload),
-            connection.schema_editor() as editor,
-        ):
-            operation.reseed_broken_demo_data(
-                executor.loader.project_state([old]).apps, editor
-            )
-        assert len(identities(user)) == 2
-        assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
-    finally:
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes())
+    assert len(identities(user)) == 2
+    assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
 
 
 @pytest.mark.django_db(transaction=True)

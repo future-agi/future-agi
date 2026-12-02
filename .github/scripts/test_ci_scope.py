@@ -699,6 +699,7 @@ class CandidateScope(unittest.TestCase):
         for job in (
             "plan",
             "test",
+            "attachment-schema-isolated",
             "collection",
             "terminal-parity",
             "saml-multiworker",

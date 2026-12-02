@@ -80,9 +80,15 @@ _capability_service._check_self_hosted_ee = _e2e_check_self_hosted_ee
 # Google fixture endpoints exist only in this E2E image. Production settings
 # and accepted Google issuer policy are unchanged. The callback module imports
 # these legacy constants directly from tfc.settings.settings.
-from tfc.settings import settings as product_settings
-
-product_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
-product_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
-product_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
+production_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
+production_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
+production_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
 GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
+
+# Standalone can bind-mount these settings without the distributed byte store.
+# When attachments are enabled, a missing fixture must fail startup, not fall
+# back to the production storage registry.
+if getattr(production_settings, "FI_ATTACHMENTS_ENABLED", False):
+    import e2e_attachment_storage
+
+    FI_ATTACHMENTS_STORAGE_REGISTRY = e2e_attachment_storage
