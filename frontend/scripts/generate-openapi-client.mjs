@@ -287,10 +287,25 @@ function hasNullableFields(name) {
   );
 }
 
+// Orval reads readOnly from the property itself: it sets the readonly modifier and
+// keeps the field out of request bodies. The null union carries readOnly (as
+// normalizeSwaggerSchema does) and writeOnly, so wrapping a field keeps its direction.
+function nullUnion(property) {
+  const annotations = {};
+  const branch = { ...property };
+  for (const key of ["readOnly", "writeOnly"]) {
+    if (Object.hasOwn(branch, key)) {
+      annotations[key] = branch[key];
+      delete branch[key];
+    }
+  }
+  return { ...annotations, anyOf: [branch, { type: "null" }] };
+}
+
 // A scalar field's x-nullable becomes a null union. A definition's own x-nullable
 // only says how drf-yasg first met it, so it is dropped: the nested objects that are
 // sent as null are the ones NULLABLE_REFS names.
-function withNullableFields(name, schema) {
+export function withNullableFields(name, schema) {
   const fields = NULLABLE_REFS[name] || [];
   if (!hasNullableFields(name) && !fields.length) return schema;
   const { "x-nullable": _definitionNullable, ...definition } = schema;
@@ -298,10 +313,7 @@ function withNullableFields(name, schema) {
     ? Object.fromEntries(
         Object.entries(definition.properties || {}).map(([key, property]) => {
           const { "x-nullable": nullable, ...rest } = property;
-          return [
-            key,
-            nullable === true ? { anyOf: [rest, { type: "null" }] } : rest,
-          ];
+          return [key, nullable === true ? nullUnion(rest) : rest];
         }),
       )
     : { ...definition.properties };
@@ -313,7 +325,7 @@ function withNullableFields(name, schema) {
     }
     // A scalar's own x-nullable may already have made it a null union above.
     if (!properties[field].anyOf?.some((one) => one.type === "null")) {
-      properties[field] = { anyOf: [properties[field], { type: "null" }] };
+      properties[field] = nullUnion(properties[field]);
     }
   }
   return { ...(hasNullableFields(name) ? definition : schema), properties };
