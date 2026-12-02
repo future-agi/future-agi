@@ -1116,7 +1116,7 @@ def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organizat
     ]
     columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
     entries = _corpus_entries("pass/fail")
-    outputs = {key: entries[312] for key in eval_ids[:3]}
+    outputs = dict.fromkeys(eval_ids[:3], entries[312])
     outputs["native"] = entries[408]
     CallExecution.objects.create(
         test_execution=execution,

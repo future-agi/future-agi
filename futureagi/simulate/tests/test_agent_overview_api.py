@@ -1279,7 +1279,10 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
+    # The environments' scenarios are read once, and the runs' graded summary
+    # (one aggregate query for the whole page) names the table in a subquery:
+    # neither grows with the page.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
 
 
 @pytest.mark.django_db
