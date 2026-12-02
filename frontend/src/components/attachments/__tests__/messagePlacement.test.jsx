@@ -221,7 +221,7 @@ describe("unit: actual OpenAI SDK image message keeps its text (TH-2379)", () =>
     });
     expect(question).toBeVisible();
     expect(
-      within(images).getByRole("img", {
+      await within(images).findByRole("img", {
         name: "Input · message 2 · part 2 image",
       }),
     ).toBeInTheDocument();
@@ -263,6 +263,11 @@ describe("unit: actual OpenAI SDK image message keeps its text (TH-2379)", () =>
     };
     render(<SdkView attributes={attributes} />);
     const images = await screen.findByLabelText("Message images");
+    // The image renders after its attachment resolves; wait for it before
+    // counting, so the count cannot pass or fail on render timing.
+    await within(images).findByRole("img", {
+      name: "Input · message 2 · part 2 image",
+    });
     expect(images.parentElement.textContent).toContain("What colour is");
     expect(screen.queryByAltText("injected")).toBeNull();
     expect(screen.getAllByRole("img")).toHaveLength(1);
