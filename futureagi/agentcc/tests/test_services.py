@@ -1006,6 +1006,87 @@ class TestLogIngestion:
 
     @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
     @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
+    def test_one_request_crossing_several_thresholds_raises_one_warning_each(
+        self, mock_deliver_webhook_events, mock_start, organization
+    ):
+        # With several warning thresholds, one request can pass more than one
+        # of them (and more than one budget level): each crossing is its own
+        # webhook event and email.
+        AgentccAPIKey.objects.create(
+            gateway_key_id="test-key-for-two-crossings",
+            name="two-crossings-key",
+            organization=organization,
+        )
+        webhook = AgentccWebhook.objects.create(
+            organization=organization,
+            name="budget-warning-two",
+            url="https://example.com/budget-warning-two",
+            events=["budget.warning"],
+            is_active=True,
+        )
+        alert = AgentccEmailAlert.objects.create(
+            organization=organization,
+            name="budget-two",
+            recipients=["ops@example.com"],
+            events=["budget.warning"],
+            provider="sendgrid",
+            cooldown_minutes=60,
+        )
+        crossings = [
+            {
+                "level": "org",
+                "period": "monthly",
+                "threshold": 0.8,
+                "limit": 100,
+                "spend": 99,
+            },
+            {
+                "level": "org",
+                "period": "monthly",
+                "threshold": 0.95,
+                "limit": 100,
+                "spend": 99,
+            },
+            {
+                "level": "key",
+                "key": "ci-key",
+                "period": "daily",
+                "threshold": 0.8,
+                "limit": 10,
+                "spend": 9,
+            },
+        ]
+
+        ingest_request_logs(
+            [
+                {
+                    "model": "gpt-5.5",
+                    "status_code": 200,
+                    "auth_key_id": "test-key-for-two-crossings",
+                    "request_id": "crossed-several",
+                    "metadata": {"budget_threshold_crossings": json.dumps(crossings)},
+                }
+            ]
+        )
+
+        events = AgentccWebhookEvent.no_workspace_objects.filter(webhook=webhook)
+        assert all(e.event_type == "budget.warning" for e in events)
+        raised = sorted(
+            (e.payload["budget"]["level"], e.payload["budget"]["threshold"])
+            for e in events
+        )
+        assert raised == [("key", 0.8), ("org", 0.8), ("org", 0.95)]
+
+        sent = [call.kwargs["args"] for call in mock_start.call_args_list]
+        emailed = sorted(
+            (ctx["budget_level"], ctx["threshold"])
+            for alert_id, event, ctx in sent
+            if alert_id == str(alert.id) and event == "budget.warning"
+        )
+        assert emailed == [("key", "80%"), ("org", "80%"), ("org", "95%")]
+
+    @patch("agentcc.services.email_sender.send_alert_email_activity.apply_async")
+    @patch("agentcc.services.webhook_delivery.deliver_webhook_events")
     def test_budget_warning_email_sends_once_per_crossing_inside_the_cooldown(
         self, mock_deliver_webhook_events, mock_start, organization
     ):

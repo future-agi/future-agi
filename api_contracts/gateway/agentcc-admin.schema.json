@@ -424,6 +424,7 @@
         "enabled": { "type": "boolean" },
         "default_period": { "type": "string" },
         "warn_threshold": { "type": "number" },
+        "warn_thresholds": { "type": "array", "items": { "type": "number" } },
         "org_limit": { "type": "number" },
         "org_period": { "type": "string" },
         "hard_limit": { "type": "boolean" },

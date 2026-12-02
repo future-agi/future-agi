@@ -37,6 +37,10 @@ type Plugin struct {
 	redisBudget RedisBudgetBackend // nil = local-only
 	orgCounters sync.Map           // orgID -> *orgHierarchyCounters
 
+	// fired holds the warning thresholds already reported in their period;
+	// unlike orgCounters it survives InvalidateOrg.
+	fired firedThresholds
+
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
 }
@@ -257,10 +261,9 @@ func (p *Plugin) checkOrgHierarchicalBudgets(budgets *tenant.BudgetsConfig, orgI
 	if defaultPeriod == "" {
 		defaultPeriod = "monthly"
 	}
-	warnThreshold := budgets.WarnThreshold
-	if warnThreshold <= 0 || warnThreshold >= 1 {
-		warnThreshold = 0.8
-	}
+	// A request above the lowest threshold is flagged as a warning; the
+	// one-off crossings of every threshold are reported after the response.
+	warnThreshold := budgets.NormalizedWarnThresholds()[0]
 
 	lowestRemaining := -1.0
 
@@ -485,27 +488,29 @@ type thresholdCrossing struct {
 const metadataKeyThresholdCrossings = "budget_threshold_crossings"
 
 // warnThresholds returns the fractions of a limit at which a per-org budget
-// warns, in ascending order.
+// warns, in ascending order: the legacy warn_threshold and the
+// warn_thresholds list together, each applied to every budget level.
 func warnThresholds(budgets *tenant.BudgetsConfig) []float64 {
-	t := budgets.WarnThreshold
-	if t <= 0 || t >= 1 {
-		t = 0.8
-	}
-	return []float64{t}
+	return budgets.NormalizedWarnThresholds()
 }
 
 // thresholdsCrossed returns the thresholds that spend passed on its way from
 // before to after. Spend only grows within a period, so each threshold is
 // passed by exactly one recording per period; a new period starts at zero and
-// arms every threshold again.
+// arms every threshold again. Amounts are compared in whole micro-dollars, as
+// the ledgers record them, so float noise cannot put a spend that lands on a
+// line on both sides of it.
 func thresholdsCrossed(limit, before, after float64, thresholds []float64) []float64 {
-	if limit <= 0 || after <= before {
+	limitMicros := models.SpendMicros(limit)
+	beforeMicros := models.SpendMicros(before)
+	afterMicros := models.SpendMicros(after)
+	if limitMicros <= 0 || afterMicros <= beforeMicros {
 		return nil
 	}
 	var crossed []float64
 	for _, t := range thresholds {
-		line := limit * t
-		if before < line && after >= line {
+		line := models.SpendMicros(limit * t)
+		if beforeMicros < line && afterMicros >= line {
 			crossed = append(crossed, t)
 		}
 	}
@@ -541,7 +546,8 @@ func (p *Plugin) recordOrgHierarchicalSpendAt(budgets *tenant.BudgetsConfig, org
 	for _, scope := range HierarchyScopes(budgets, rc) {
 		after := p.recordToCounterWithRedis(hc.getOrCreateCounter(scope.Level, scope.Key), orgID, scope.Level, scope.Key, rc.Model, cost, scope.Period, now)
 		limit := scopeLimit(budgets, scope.Level, scope.Key)
-		for _, t := range thresholdsCrossed(limit, after-models.SpendUSD(cost), after, thresholds) {
+		crossed := thresholdsCrossed(limit, after-models.SpendUSD(cost), after, thresholds)
+		for _, t := range p.firstCrossings(orgID, scope.Level, scope.Key, scope.Period, limit, crossed, now) {
 			crossings = append(crossings, thresholdCrossing{
 				Level:     scope.Level,
 				Key:       scope.Key,

@@ -87,6 +87,7 @@ def test_shared_org_config_fixture_validates_against_generated_python_contract()
     assert dumped["providers"]["openai"]["api_key"] == "sk-test-openai"
     assert dumped["routing"]["strategy"] == "weighted"
     assert dumped["budgets"]["teams"]["engineering"]["action"] == "warn"
+    assert dumped["budgets"]["warn_thresholds"] == [0.8, 0.95]
 
 
 def test_gateway_org_config_accepts_camel_case_input_and_dumps_snake_case():

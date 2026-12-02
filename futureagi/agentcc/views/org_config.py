@@ -20,7 +20,10 @@ from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
 )
-from agentcc.services.config_push import validate_org_config
+from agentcc.services.config_push import (
+    check_budget_warn_thresholds,
+    validate_org_config,
+)
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -136,9 +139,16 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         data["guardrails"] = {**guardrails, "rules": sanitized_rules}
 
                 # Lock active config to prevent concurrent version creation
-                AgentccOrgConfig.no_workspace_objects.select_for_update().filter(
-                    organization=org, is_active=True, deleted=False
-                ).first()
+                active = (
+                    AgentccOrgConfig.no_workspace_objects.select_for_update()
+                    .filter(organization=org, is_active=True, deleted=False)
+                    .first()
+                )
+                # Raises ValueError (400) for warning thresholds the gateway
+                # would drop or ignore; unchanged thresholds are not checked.
+                check_budget_warn_thresholds(
+                    active.budgets if active else None, data.get("budgets", {})
+                )
 
                 # Compute next version number
                 max_version = (

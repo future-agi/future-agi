@@ -281,21 +281,22 @@ type BudgetLevelConfig struct {
 }
 
 type BudgetsConfig struct {
-	Enabled       *bool                         `json:"enabled,omitempty"`
-	DefaultPeriod *string                       `json:"default_period,omitempty"`
-	WarnThreshold *float64                      `json:"warn_threshold,omitempty"`
-	OrgLimit      *float64                      `json:"org_limit,omitempty"`
-	OrgPeriod     *string                       `json:"org_period,omitempty"`
-	HardLimit     *bool                         `json:"hard_limit,omitempty"`
-	Action        *string                       `json:"action,omitempty"`
-	ActionMode    *string                       `json:"action_mode,omitempty"`
-	OnExceed      *string                       `json:"on_exceed,omitempty"`
-	Organization  *BudgetLevelConfig            `json:"organization,omitempty"`
-	Org           *BudgetLevelConfig            `json:"org,omitempty"`
-	Teams         map[string]*BudgetLevelConfig `json:"teams,omitempty"`
-	Users         map[string]*BudgetLevelConfig `json:"users,omitempty"`
-	Keys          map[string]*BudgetLevelConfig `json:"keys,omitempty"`
-	Tags          map[string]*BudgetLevelConfig `json:"tags,omitempty"`
+	Enabled        *bool                         `json:"enabled,omitempty"`
+	DefaultPeriod  *string                       `json:"default_period,omitempty"`
+	WarnThreshold  *float64                      `json:"warn_threshold,omitempty"`
+	WarnThresholds []float64                     `json:"warn_thresholds,omitempty"`
+	OrgLimit       *float64                      `json:"org_limit,omitempty"`
+	OrgPeriod      *string                       `json:"org_period,omitempty"`
+	HardLimit      *bool                         `json:"hard_limit,omitempty"`
+	Action         *string                       `json:"action,omitempty"`
+	ActionMode     *string                       `json:"action_mode,omitempty"`
+	OnExceed       *string                       `json:"on_exceed,omitempty"`
+	Organization   *BudgetLevelConfig            `json:"organization,omitempty"`
+	Org            *BudgetLevelConfig            `json:"org,omitempty"`
+	Teams          map[string]*BudgetLevelConfig `json:"teams,omitempty"`
+	Users          map[string]*BudgetLevelConfig `json:"users,omitempty"`
+	Keys           map[string]*BudgetLevelConfig `json:"keys,omitempty"`
+	Tags           map[string]*BudgetLevelConfig `json:"tags,omitempty"`
 }
 
 type CustomPricing struct {

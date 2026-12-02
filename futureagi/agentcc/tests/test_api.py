@@ -635,6 +635,122 @@ class TestAgentccGatewayAPI:
         assert new_active.budgets["warn_threshold"] == 0.85
         assert new_active.budgets["org_limit"]["alert_threshold"] == 85
 
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_with_an_alert_threshold_turns_budgets_on(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        # A budget saved only from the dialog must reach the gateway's budget
+        # plugin, which applies no per-org budget while budgets are off.
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization, version=1, is_active=True, budgets={}
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {"limit": 100, "alert_threshold": 80, "on_exceed": "warn"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        new_active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert new_active.budgets["enabled"] is True
+        assert new_active.budgets["warn_threshold"] == 0.8
+        assert "warn_thresholds" not in new_active.budgets
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_refuses_to_turn_on_budgets_set_in_settings(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={"enabled": False, "teams": {"eng": {"limit": 50}}},
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {"limit": 100, "alert_threshold": 80, "on_exceed": "warn"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "turn budgets on in gateway Settings" in json.dumps(response.json())
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert active.version == 1
+        mock_push.assert_not_called()
+
+    @patch("agentcc.views.gateway.push_org_config", return_value=True)
+    def test_set_budget_warn_refuses_to_turn_on_a_dormant_block_budget(
+        self, mock_push, auth_client, gateway_id, organization
+    ):
+        # An earlier dialog save left a Block budget while budgets were off.
+        # Turning budgets on for a Warn save would start blocking at its limit.
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": False,
+                "org_limit": {"limit": 50, "on_exceed": "block"},
+            },
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "hard_limit",
+                "config": {"limit": 100, "alert_threshold": 80, "on_exceed": "warn"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "would then block requests" in json.dumps(response.json())
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert active.version == 1
+        assert active.budgets["enabled"] is False
+        mock_push.assert_not_called()
+
+    def test_set_budget_rejects_out_of_range_alert_thresholds(
+        self, auth_client, gateway_id, organization
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization, version=1, is_active=True, budgets={}
+        )
+
+        response = auth_client.post(
+            f"/agentcc/gateways/{gateway_id}/set-budget/",
+            {
+                "level": "org_limit",
+                "config": {
+                    "limit": 100,
+                    "alert_threshold": 80,
+                    "alert_thresholds": [80, 100],
+                    "on_exceed": "warn",
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        active = AgentccOrgConfig.no_workspace_objects.get(
+            organization=organization, is_active=True, deleted=False
+        )
+        assert active.version == 1
+
     def test_set_budget_rejects_missing_fields(
         self, auth_client, gateway_id, organization
     ):

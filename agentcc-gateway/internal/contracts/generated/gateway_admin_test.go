@@ -69,6 +69,11 @@ func TestOrgConfigContractRoundTripsIntoGatewayTenantConfig(t *testing.T) {
 	if runtime.Budgets == nil || !runtime.Budgets.Enabled || !runtime.Budgets.HardLimit {
 		t.Fatalf("budget config mismatch: %#v", runtime.Budgets)
 	}
+	// The contract DTO drops a field it does not declare, so this fails when
+	// warn_thresholds is missing from the generated contract.
+	if got := runtime.Budgets.WarnThresholds; len(got) != 2 || got[0] != 0.8 || got[1] != 0.95 {
+		t.Fatalf("budget warn thresholds mismatch: %#v", got)
+	}
 	teamBudget := runtime.Budgets.Teams["engineering"]
 	if teamBudget == nil || teamBudget.Hard == nil || *teamBudget.Hard {
 		t.Fatalf("team budget hard flag mismatch: %#v", teamBudget)

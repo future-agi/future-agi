@@ -38,6 +38,7 @@ import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useGatewayContext } from "../context/useGatewayContext";
 
 import SetBudgetDialog from "./SetBudgetDialog";
+import { orgAlertPercents } from "./budgetThresholds";
 import { val } from "../utils/analyticsHelpers";
 import {
   formatCost,
@@ -76,6 +77,8 @@ const BUDGET_CONFIG_KEYS = new Set([
   "orgPeriod",
   "warn_threshold",
   "warnThreshold",
+  "warn_thresholds",
+  "warnThresholds",
 ]);
 
 // Friendly labels for budget level keys
@@ -281,6 +284,12 @@ const BudgetDashboardTab = ({ budgets: rawBudgets, overview, gatewayId }) => {
 
 const BudgetConfigTab = ({ config }) => {
   const entries = extractBudgets(config);
+  // Alert thresholds are org-wide: a save at one level sets them for all, so
+  // the org's current thresholds are shown rather than each level's copy.
+  const orgPercents = orgAlertPercents(
+    config?.budgets?.warn_threshold ?? config?.budgets?.warnThreshold,
+    config?.budgets?.warn_thresholds ?? config?.budgets?.warnThresholds,
+  );
 
   return (
     <Stack spacing={2}>
@@ -290,11 +299,25 @@ const BudgetConfigTab = ({ config }) => {
           const hardCap =
             getBudgetValue(budget, "hard_cap", "hardCap") ??
             getBudgetValue(budget, "max");
-          const alertThreshold = getBudgetValue(
+          const alertThresholdList = getBudgetValue(
+            budget,
+            "alert_thresholds",
+            "alertThresholds",
+          );
+          const singleAlertThreshold = getBudgetValue(
             budget,
             "alert_threshold",
             "alertThreshold",
           );
+          let alertThreshold = singleAlertThreshold;
+          if (orgPercents.length) {
+            alertThreshold = orgPercents.join("%, ");
+          } else if (
+            Array.isArray(alertThresholdList) &&
+            alertThresholdList.length
+          ) {
+            alertThreshold = alertThresholdList.join("%, ");
+          }
           const resetDay = getBudgetValue(budget, "reset_day", "resetDay");
           return (
             <Section variant="panel" key={level}>
@@ -721,6 +744,10 @@ const BudgetRBACSection = () => {
         warnThreshold={
           config?.budgets?.warn_threshold ?? config?.budgets?.warnThreshold
         }
+        warnThresholds={
+          config?.budgets?.warn_thresholds ?? config?.budgets?.warnThresholds
+        }
+        budgetsConfig={config?.budgets}
       />
     </Box>
   );

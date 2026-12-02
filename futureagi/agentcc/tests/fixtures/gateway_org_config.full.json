@@ -198,6 +198,7 @@
     "enabled": true,
     "default_period": "monthly",
     "warn_threshold": 0.8,
+    "warn_thresholds": [0.8, 0.95],
     "org_limit": 100,
     "org_period": "monthly",
     "hard_limit": true,

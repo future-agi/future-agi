@@ -1,5 +1,6 @@
 import datetime
 import json
+import math
 import os
 import re
 import uuid
@@ -68,6 +69,10 @@ from agentcc.serializers.provider_credential import (
 )
 from agentcc.services.config_push import (
     _RULE_TO_REGISTRY,
+    MAX_BUDGET_WARN_THRESHOLDS,
+    _extract_budget_action,
+    _transform_budgets,
+    check_budget_warn_thresholds,
     push_all_org_configs_activity,
     push_org_config,
     validate_org_config,
@@ -173,22 +178,129 @@ def _normalize_budget_level_key(level):
     return _BUDGET_LEVEL_KEY_ALIASES.get(level, level)
 
 
-def _warn_threshold_from_alert(budget_config):
-    """The budget dialog's alert threshold (a percentage) as the gateway's
-    warn_threshold (a fraction of the limit), or None when unset or not
-    strictly between 0 and 100."""
-    if not isinstance(budget_config, dict):
-        return None
-    value = budget_config.get("alert_threshold", budget_config.get("alertThreshold"))
+def _alert_percent(value):
+    """An alert threshold percentage as a float, or None when it is not a
+    finite number strictly between 0 and 100."""
     if isinstance(value, bool):
         return None
     try:
         value = float(value)
     except (TypeError, ValueError):
         return None
-    if not 0 < value < 100:
+    if not math.isfinite(value) or not 0 < value < 100:
         return None
-    return value / 100
+    return value
+
+
+def _warn_thresholds_from_alert(budget_config):
+    """The budget dialog's alert thresholds (percentages) as the gateway's
+    warning thresholds (fractions of the limit), ascending and without
+    repeats, or None when the dialog sent none.
+
+    The list (alert_thresholds) is checked strictly: an entry outside
+    (0, 100), or more than MAX_BUDGET_WARN_THRESHOLDS distinct entries, is
+    refused with a ValueError, so a save never drops a threshold silently.
+    The legacy single alert_threshold is still read, and ignored when it is
+    out of range, as before.
+    """
+    if not isinstance(budget_config, dict):
+        return None
+    percents = []
+    raw_list = budget_config.get(
+        "alert_thresholds", budget_config.get("alertThresholds")
+    )
+    if raw_list is not None:
+        if not isinstance(raw_list, list):
+            raise ValueError("alert_thresholds must be a list of percentages")
+        for raw in raw_list:
+            # A list entry must be a JSON number; "80" is refused rather than
+            # read as 80.
+            value = _alert_percent(raw) if isinstance(raw, (int, float)) else None
+            if value is None:
+                raise ValueError(
+                    "Each alert threshold must be a number between 0 and 100 "
+                    "(exclusive)"
+                )
+            percents.append(value)
+    single = _alert_percent(
+        budget_config.get("alert_threshold", budget_config.get("alertThreshold"))
+    )
+    if single is not None:
+        percents.append(single)
+
+    unique = sorted(set(percents))
+    if not unique:
+        return None
+    if len(unique) > MAX_BUDGET_WARN_THRESHOLDS:
+        raise ValueError(
+            f"At most {MAX_BUDGET_WARN_THRESHOLDS} alert thresholds can be set"
+        )
+    return [value / 100 for value in unique]
+
+
+_HIERARCHY_BUDGET_KEYS = ("teams", "users", "keys", "tags")
+
+
+def _has_positive_limit(value):
+    if isinstance(value, dict):
+        value = value.get("limit")
+    if isinstance(value, bool):
+        return False
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(value) and value > 0
+
+
+def _budgets_set_outside_the_dialog(budgets):
+    """Whether turning budgets on would enforce a budget the dialog did not
+    save: a team, user, key or tag budget, an organization/org entry, or the
+    flat org_limit number the Settings tab writes (the dialog stores org_limit
+    as an object)."""
+    for key in _HIERARCHY_BUDGET_KEYS:
+        entries = budgets.get(key)
+        if isinstance(entries, dict) and any(
+            _has_positive_limit(entry) for entry in entries.values()
+        ):
+            return True
+    for key in ("organization", "org"):
+        if isinstance(budgets.get(key), dict) and _has_positive_limit(budgets[key]):
+            return True
+    for key in ("org_limit", "orgLimit"):
+        value = budgets.get(key)
+        if not isinstance(value, dict) and _has_positive_limit(value):
+            return True
+    return False
+
+
+BUDGETS_OFF_WITH_OTHER_BUDGETS_MESSAGE = (
+    "Budgets are turned off in gateway Settings, and other budgets are set "
+    "there. Saving here would turn budgets on and start enforcing those too, "
+    "so turn budgets on in gateway Settings first."
+)
+
+BUDGETS_OFF_WOULD_BLOCK_MESSAGE = (
+    "Budgets are turned off in gateway Settings. Saving this budget would turn "
+    "them on, and another stored budget setting (a budget set to Block, or the "
+    "Settings hard limit) would then block requests. Remove or change that "
+    "budget, or turn budgets on in gateway Settings first."
+)
+
+
+def _turning_budgets_on_would_block(budgets, budget_config):
+    """Whether the gateway would block requests once budgets are on, although
+    the budget being saved does not ask to block.
+
+    Decided on what the gateway receives (_transform_budgets), not on the raw
+    keys: another dialog budget set to Block, a stored hard_limit switch or a
+    top-level "block" action can make the pushed hard_limit true, and that
+    budget, dormant while budgets were off, would start blocking requests.
+    """
+    if _extract_budget_action(budget_config) == "block":
+        return False
+    pushed = _transform_budgets(budgets)
+    return isinstance(pushed, dict) and pushed.get("hard_limit") is True
 
 
 def _set_budget_level_config(budgets, level, budget_config):
@@ -202,12 +314,31 @@ def _set_budget_level_config(budgets, level, budget_config):
         budgets.pop(level, None)
     budgets[normalized_level] = budget_config
 
-    # The gateway warns at one org-wide warn_threshold, the value the Settings
-    # tab shows and edits and the budget dialog starts from. Saving the
-    # dialog's alert threshold sets it, so both screens share one stored value.
-    warn_threshold = _warn_threshold_from_alert(budget_config)
-    if warn_threshold is not None:
-        budgets["warn_threshold"] = warn_threshold
+    # The gateway warns at org-wide thresholds that apply to every budget
+    # level: warn_threshold, the value the Settings tab shows and edits and
+    # the dialog starts from, plus warn_thresholds when the dialog saves more
+    # than one. A save replaces both, so a removed threshold stops firing; one
+    # threshold is stored exactly as before, without the list.
+    warn_thresholds = _warn_thresholds_from_alert(budget_config)
+    if warn_thresholds:
+        budgets["warn_threshold"] = warn_thresholds[0]
+        if len(warn_thresholds) > 1:
+            budgets["warn_thresholds"] = warn_thresholds
+        else:
+            budgets.pop("warn_thresholds", None)
+            budgets.pop("warnThresholds", None)
+
+        # The gateway applies no per-org budget, and so sends no warning,
+        # while budgets are off. A budget saved here with an alert threshold
+        # turns them on, unless that would also start enforcing budgets set
+        # in Settings that the user is not looking at here, or start blocking
+        # requests although this budget is not set to Block.
+        if not budgets.get("enabled"):
+            if _budgets_set_outside_the_dialog(budgets):
+                raise ValueError(BUDGETS_OFF_WITH_OTHER_BUDGETS_MESSAGE)
+            if _turning_budgets_on_would_block(budgets, budget_config):
+                raise ValueError(BUDGETS_OFF_WOULD_BLOCK_MESSAGE)
+            budgets["enabled"] = True
     return budgets
 
 
@@ -679,6 +810,8 @@ class AgentccGatewayViewSet(ViewSet):
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
+                    if field == "budgets":
+                        check_budget_warn_thresholds(existing, value)
                     setattr(cfg, field, value)
 
             new_config, synced = self._update_org_config(

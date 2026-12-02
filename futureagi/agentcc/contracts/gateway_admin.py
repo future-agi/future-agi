@@ -315,6 +315,7 @@ class BudgetsConfig(GatewayAdminContractModel):
     enabled: bool | None = None
     default_period: str | None = Field(None, validation_alias=AliasChoices('default_period', 'defaultPeriod'))
     warn_threshold: float | None = Field(None, validation_alias=AliasChoices('warn_threshold', 'warnThreshold'))
+    warn_thresholds: list[float] | None = Field(None, validation_alias=AliasChoices('warn_thresholds', 'warnThresholds'))
     org_limit: float | None = Field(None, validation_alias=AliasChoices('org_limit', 'orgLimit'))
     org_period: str | None = Field(None, validation_alias=AliasChoices('org_period', 'orgPeriod'))
     hard_limit: bool | None = Field(None, validation_alias=AliasChoices('hard_limit', 'hardLimit'))

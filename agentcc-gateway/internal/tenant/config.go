@@ -351,12 +351,13 @@ type RateLimitConfig struct {
 
 // BudgetsConfig holds per-org spend budget settings with hierarchical levels.
 type BudgetsConfig struct {
-	Enabled       bool    `json:"enabled"`
-	DefaultPeriod string  `json:"default_period,omitempty"` // "daily", "weekly", "monthly", "total"
-	WarnThreshold float64 `json:"warn_threshold,omitempty"` // 0-1, e.g. 0.8 = 80%
-	OrgLimit      float64 `json:"org_limit,omitempty"`      // org-wide spend limit in USD (flat, backward compat)
-	OrgPeriod     string  `json:"org_period,omitempty"`     // overrides default_period for org
-	HardLimit     bool    `json:"hard_limit,omitempty"`     // block when exceeded vs warn
+	Enabled        bool      `json:"enabled"`
+	DefaultPeriod  string    `json:"default_period,omitempty"`  // "daily", "weekly", "monthly", "total"
+	WarnThreshold  float64   `json:"warn_threshold,omitempty"`  // 0-1, e.g. 0.8 = 80%
+	WarnThresholds []float64 `json:"warn_thresholds,omitempty"` // more 0-1 thresholds, e.g. [0.8, 0.95]; see NormalizedWarnThresholds
+	OrgLimit       float64   `json:"org_limit,omitempty"`       // org-wide spend limit in USD (flat, backward compat)
+	OrgPeriod      string    `json:"org_period,omitempty"`      // overrides default_period for org
+	HardLimit      bool      `json:"hard_limit,omitempty"`      // block when exceeded vs warn
 
 	// Hierarchical budget levels.
 	Teams map[string]*BudgetLevelConfig `json:"teams,omitempty"`

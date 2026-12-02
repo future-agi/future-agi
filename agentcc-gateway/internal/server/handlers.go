@@ -786,8 +786,9 @@ func (h *Handlers) applyOrgBudgetOverrides(orgCfg *tenant.OrgConfig, rc *models.
 	} else if b.DefaultPeriod != "" {
 		rc.Metadata["org_budget_period"] = b.DefaultPeriod
 	}
-	if b.WarnThreshold > 0 {
-		rc.Metadata["org_budget_warn_threshold"] = fmt.Sprintf("%.2f", b.WarnThreshold)
+	if b.WarnThreshold > 0 || len(b.WarnThresholds) > 0 {
+		// The lowest threshold: the one a request is first flagged at.
+		rc.Metadata["org_budget_warn_threshold"] = fmt.Sprintf("%.2f", b.NormalizedWarnThresholds()[0])
 	}
 	if b.HardLimit {
 		rc.Metadata["org_budget_hard"] = "true"

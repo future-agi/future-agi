@@ -35,6 +35,8 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
     isLoading: false,
     data: {
       budgets: {
+        warn_threshold: 0.8,
+        warn_thresholds: [0.8, 0.95],
         hard_limit: {
           limit: 1000,
           spent: 125,
@@ -134,5 +136,15 @@ describe("BudgetRBACSection", () => {
     expect(screen.getByText("Budget levels")).toBeInTheDocument();
     expect(screen.getByText("Hard Limit")).toBeInTheDocument();
     expect(screen.getByText("$125.00 / $1.0K")).toBeInTheDocument();
+  });
+
+  it("shows the org-wide alert thresholds, not a level's older copy", () => {
+    // The level stored 75% when it was saved; a later save at another level
+    // set the org's thresholds to 80% and 95%, which apply to every level.
+    mockBudgetTab = "config";
+    render(<BudgetRBACSection />);
+
+    expect(screen.getByText("80%, 95%")).toBeInTheDocument();
+    expect(screen.queryByText("75%")).toBeNull();
   });
 });

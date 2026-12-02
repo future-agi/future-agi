@@ -20,6 +20,7 @@ import {
 import Section from "src/components/section";
 import { Icon } from "@iconify/react";
 import { useAvailableModels } from "../hooks/useAvailableModels";
+import { gatewayHardLimit } from "../budgets/budgetThresholds";
 
 const PERIODS = [
   { value: "daily", label: "Daily" },
@@ -27,6 +28,60 @@ const PERIODS = [
   { value: "monthly", label: "Monthly" },
   { value: "total", label: "Total (no reset)" },
 ];
+
+// The Budgets dialog can set more than one warning threshold; the gateway
+// warns at this one and at each of those.
+function warnThresholdHelperText(budgetConfig) {
+  const list = budgetConfig.warn_thresholds || budgetConfig.warnThresholds;
+  const current = Number(
+    budgetConfig.warn_threshold || budgetConfig.warnThreshold,
+  );
+  const others = Array.isArray(list)
+    ? list
+        .map(Number)
+        .filter((t) => Number.isFinite(t) && t > 0 && t < 1 && t !== current)
+    : [];
+  if (!others.length) return "0-1 (e.g. 0.8 = 80%)";
+  const percents = others.map((t) => `${Math.round(t * 100)}%`).join(", ");
+  return `0-1 (e.g. 0.8 = 80%). Also warns at ${percents}, set in the Budgets dialog`;
+}
+
+// The Budgets dialog stores its lowest threshold as warn_threshold and every
+// threshold in warn_thresholds. Editing warn_threshold here replaces that
+// value in the list too, so the old value stops firing instead of staying
+// on as an extra threshold; clearing it (0) removes it from the list.
+function withWarnThreshold(budgetConfig, value) {
+  const next = { ...budgetConfig, warn_threshold: value };
+  const current = Number(
+    budgetConfig.warn_threshold ?? budgetConfig.warnThreshold,
+  );
+  ["warn_thresholds", "warnThresholds"].forEach((key) => {
+    const list = budgetConfig[key];
+    if (!Array.isArray(list)) return;
+    const index = list.findIndex((t) => Number(t) === current);
+    if (index === -1) return;
+    next[key] = value
+      ? list.map((t, i) => (i === index ? value : t))
+      : list.filter((_, i) => i !== index);
+  });
+  return next;
+}
+
+// The dialog stores an organization budget as an object; Settings edits its
+// limit in place, so the dialog's action and thresholds are kept.
+function orgLimitValue(budgetConfig) {
+  const value = budgetConfig.org_limit ?? budgetConfig.orgLimit;
+  if (value && typeof value === "object") return value.limit ?? "";
+  return value || "";
+}
+
+function withOrgLimit(budgetConfig, limit) {
+  const current = budgetConfig.org_limit;
+  if (current && typeof current === "object") {
+    return { ...budgetConfig, org_limit: { ...current, limit } };
+  }
+  return { ...budgetConfig, org_limit: limit };
+}
 
 // ---------------------------------------------------------------------------
 // Per-model sub-budgets within a hierarchy level entry
@@ -337,6 +392,10 @@ const BudgetsConfigTab = ({
     onBudgetsChange({ ...budgetConfig, [key]: value });
   };
 
+  // The hard limit the gateway gets: off when unset, and decided by the
+  // Budgets dialog's actions when it saved any.
+  const hardLimitOn = gatewayHardLimit(budgetConfig);
+
   const updateCost = (key, value) => {
     onCostTrackingChange({ ...costConfig, [key]: value });
   };
@@ -400,9 +459,11 @@ const BudgetsConfigTab = ({
                 label="Spend Limit (USD)"
                 type="number"
                 size="small"
-                value={budgetConfig.org_limit || budgetConfig.orgLimit || ""}
+                value={orgLimitValue(budgetConfig)}
                 onChange={(e) =>
-                  updateBudget("org_limit", Number(e.target.value) || 0)
+                  onBudgetsChange(
+                    withOrgLimit(budgetConfig, Number(e.target.value) || 0),
+                  )
                 }
                 helperText="0 = unlimited"
                 sx={{ width: 160 }}
@@ -438,9 +499,14 @@ const BudgetsConfigTab = ({
                   0.8
                 }
                 onChange={(e) =>
-                  updateBudget("warn_threshold", Number(e.target.value) || 0)
+                  onBudgetsChange(
+                    withWarnThreshold(
+                      budgetConfig,
+                      Number(e.target.value) || 0,
+                    ),
+                  )
                 }
-                helperText="0-1 (e.g. 0.8 = 80%)"
+                helperText={warnThresholdHelperText(budgetConfig)}
                 sx={{ width: 160 }}
                 inputProps={{ step: 0.05, min: 0, max: 1 }}
               />
@@ -449,9 +515,7 @@ const BudgetsConfigTab = ({
               control={
                 <Switch
                   size="small"
-                  checked={
-                    budgetConfig.hard_limit ?? budgetConfig.hardLimit ?? true
-                  }
+                  checked={hardLimitOn}
                   onChange={(e) => updateBudget("hard_limit", e.target.checked)}
                 />
               }

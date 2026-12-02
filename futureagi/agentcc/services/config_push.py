@@ -611,6 +611,77 @@ def _transform_budget_levels(levels):
     }
 
 
+# The gateway uses at most this many warning thresholds per org (the lowest
+# ones); see tenant.MaxWarnThresholds.
+MAX_BUDGET_WARN_THRESHOLDS = 5
+
+_WARN_THRESHOLD_KEYS = (
+    "warn_threshold",
+    "warnThreshold",
+    "warn_thresholds",
+    "warnThresholds",
+)
+
+BUDGET_WARN_THRESHOLD_MESSAGE = (
+    "Warning thresholds must be numbers between 0 and 1 (exclusive)"
+)
+
+
+def _is_warn_fraction(value):
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and 0 < value < 1
+    )
+
+
+def check_budget_warn_thresholds(existing, budgets):
+    """Raise ValueError for warning thresholds a budgets save sets that the
+    gateway would not use as saved.
+
+    Each must be a fraction strictly between 0 and 1 (a warn_threshold of 0
+    still means "not set"), and warn_threshold and warn_thresholds together
+    may hold at most MAX_BUDGET_WARN_THRESHOLDS distinct values: the gateway
+    keeps only the lowest ones, so a higher one would never fire. Checked only
+    when the save changes them, so an older stored value does not block an
+    unrelated edit.
+    """
+    if not isinstance(budgets, dict):
+        return
+    if not isinstance(existing, dict):
+        existing = {}
+    if all(existing.get(key) == budgets.get(key) for key in _WARN_THRESHOLD_KEYS):
+        return
+
+    values = []
+    for key in ("warn_threshold", "warnThreshold"):
+        value = budgets.get(key)
+        if value is None or (not isinstance(value, bool) and value == 0):
+            continue
+        if not _is_warn_fraction(value):
+            raise ValueError(BUDGET_WARN_THRESHOLD_MESSAGE)
+        values.append(value)
+    for key in ("warn_thresholds", "warnThresholds"):
+        entries = budgets.get(key)
+        if entries is None:
+            continue
+        if not isinstance(entries, list) or not all(
+            _is_warn_fraction(value) for value in entries
+        ):
+            raise ValueError(BUDGET_WARN_THRESHOLD_MESSAGE)
+        values.extend(entries)
+
+    # The gateway counts 0.8 and 0.8000001 as one threshold.
+    distinct = {round(value * 1_000_000) for value in values}
+    if len(distinct) > MAX_BUDGET_WARN_THRESHOLDS:
+        raise ValueError(
+            f"At most {MAX_BUDGET_WARN_THRESHOLDS} warning thresholds can be "
+            "set, counting the Settings threshold and those set in the "
+            "Budgets dialog"
+        )
+
+
 def _transform_budgets(budgets):
     """Normalize control-plane budget action modes into gateway hard flags."""
     if not budgets or not isinstance(budgets, dict):
