@@ -86,9 +86,9 @@ func Split(
 			}
 		case pcommon.ValueTypeDouble:
 			f := v.Double()
-			// math.IsFinite isn't in the std library — it's a Plan9 builtin.
-			// Reproduce: finite iff neither NaN nor ±Inf.
-			if !math.IsNaN(f) && !math.IsInf(f, 0) {
+			// Finite iff neither NaN nor ±Inf (the std library has no
+			// math.IsFinite).
+			if isFinite(f) {
 				attrsNumber[k] = f
 			} else {
 				// NaN / +Inf / -Inf survive into overflow as their JSON-encoded
@@ -105,6 +105,7 @@ func Split(
 		}
 		return true
 	})
+	deriveMetadataScalars(attrsString, attrsNumber, attrsBool, overflow)
 }
 
 // OverflowToJSON serialises the overflow map as JSON text suitable for the
@@ -237,9 +238,17 @@ func DeriveHotKeys(
 	// cost.total wins; else input+output when either side present. An explicit
 	// user 0 is respected (CostUserSet gates the token-pricing fallback later).
 	//
+	// Only when no Django cost key is present, a sender's billed cost
+	// (gen_ai.usage.*_cost, e.g. OpenRouter Broadcast) is read with the same
+	// rule: total, else input+output. It is user-provided too, so it also wins
+	// over token pricing, and an explicit 0 (a free model) stays 0.
+	//
 	// Three precise deviations from Django here, all a consequence of
 	// firstNumber returning ok=false on an unparseable string instead of
-	// Django's int()/float() coercion (which raised and was caught to 0):
+	// Django's int()/float() coercion (which raised and was caught to 0).
+	// A string that parses to NaN/±Inf also counts as unparseable (see
+	// firstNumber), so it takes the same paths, and so does an input + output
+	// sum of finite sides that overflows to ±Inf (see userCost):
 	//
 	//  1. Unparseable cost string on BOTH sides, or on the only side present
 	//     (e.g. cost.total alone is garbage): we fall through to token-based
@@ -256,18 +265,47 @@ func DeriveHotKeys(
 	//     never derived this — Django-backfilled rows have TotalTokens 0/NULL
 	//     in cases where a live (fi-collector-written) row for the same
 	//     shape has the derived sum.
-	if v, ok := firstNumber(attrsString, attrsNumber, costTotalKeys); ok {
-		hk.Cost = v
-		hk.CostUserSet = true
-	} else {
-		in, okIn := firstNumber(attrsString, attrsNumber, costInputKeys)
-		out, okOut := firstNumber(attrsString, attrsNumber, costOutputKeys)
-		if okIn || okOut {
-			hk.Cost = in + out
-			hk.CostUserSet = true
-		}
+	if v, ok := userCost(attrsString, attrsNumber, costTotalKeys, costInputKeys, costOutputKeys); ok {
+		hk.Cost, hk.CostUserSet = v, true
+	} else if v, ok := userCost(attrsString, attrsNumber, senderCostTotalKeys, senderCostInputKeys, senderCostOutputKeys); ok {
+		hk.Cost, hk.CostUserSet = v, true
 	}
 	return hk
+}
+
+// ProviderIs reports whether any provider alias (providerKeys, which include
+// gen_ai.system) names provider, ignoring case. Unlike HotKeys.Provider it
+// looks past the first non-empty alias.
+func ProviderIs(attrsString map[string]string, provider string) bool {
+	for _, k := range providerKeys {
+		if v := attrsString[k]; v != "" && strings.EqualFold(v, provider) {
+			return true
+		}
+	}
+	return false
+}
+
+// userCost applies the cost rule to one set of keys: the first total key
+// present wins; else input + output when either side is present. Each side is
+// finite (firstNumber), but their sum can still overflow to ±Inf (1e308 +
+// 1e308): a non-finite sum counts as absent too, so the caller falls through
+// to the next set of keys, then to token pricing.
+func userCost(
+	attrsString map[string]string,
+	attrsNumber map[string]float64,
+	totalKeys, inputKeys, outputKeys []string,
+) (float64, bool) {
+	if v, ok := firstNumber(attrsString, attrsNumber, totalKeys); ok {
+		return v, true
+	}
+	in, okIn := firstNumber(attrsString, attrsNumber, inputKeys)
+	out, okOut := firstNumber(attrsString, attrsNumber, outputKeys)
+	if okIn || okOut {
+		if sum := in + out; isFinite(sum) {
+			return sum, true
+		}
+	}
+	return 0, false
 }
 
 // Attribute alias tables — mirror (priority order preserved; providerKeys
@@ -293,15 +331,23 @@ var (
 		"llm.vendor",           // OpenLLMetry
 		"llm.provider",         // legacy fi-collector
 	}
+	// The token lists end with keys Django's AttributeRegistry doesn't have.
+	// They come last, so a span carrying a Django key resolves exactly as
+	// before.
 	inputTokenKeys = []string{
 		"llm.token_count.prompt",    // FI / OpenInference
 		"gen_ai.usage.input_tokens", // OTel GenAI
 		"llm.usage.prompt_tokens",   // OpenLLMetry
+		// Deprecated OTel GenAI name, renamed to gen_ai.usage.input_tokens.
+		// OpenRouter Broadcast's webhook example and older OpenLLMetry still
+		// send it; Django's otel_genai / openllmetry adapters read it.
+		"gen_ai.usage.prompt_tokens",
 	}
 	outputTokenKeys = []string{
 		"llm.token_count.completion",
 		"gen_ai.usage.output_tokens",
 		"llm.usage.completion_tokens",
+		"gen_ai.usage.completion_tokens", // deprecated OTel GenAI name, as above
 	}
 	totalTokenKeys = []string{
 		"llm.token_count.total",
@@ -311,6 +357,13 @@ var (
 	costTotalKeys  = []string{"gen_ai.cost.total", "llm.cost.total"}
 	costInputKeys  = []string{"gen_ai.cost.input", "llm.cost.prompt"}
 	costOutputKeys = []string{"gen_ai.cost.output", "llm.cost.completion"}
+	// The cost the sender charged, in USD (OpenRouter Broadcast). Not a Django
+	// alias; DeriveHotKeys reads these only when no key above is present.
+	// OpenRouter's total includes its fees, so it can exceed input + output,
+	// and the total-first rule keeps it.
+	senderCostTotalKeys  = []string{"gen_ai.usage.total_cost"}
+	senderCostInputKeys  = []string{"gen_ai.usage.input_cost"}
+	senderCostOutputKeys = []string{"gen_ai.usage.output_cost"}
 )
 
 // firstString returns the value of the first alias present in attrsString.
@@ -327,6 +380,14 @@ func firstString(attrsString map[string]string, keys []string) string {
 // typed-number map first, then falls back to parsing a string-typed value —
 // Django's get_attribute read the raw attribute dict and int()/float()-coerced,
 // so numeric-as-string payloads must not be dropped here.
+//
+// A string that parses to NaN or ±Inf ("nan", "Inf", "-infinity", any case)
+// counts as absent, exactly like a typed non-finite double, which Split keeps
+// out of attrsNumber: the next alias is used, or the caller sees no value
+// (cost then falls through to token pricing; tokens stay 0). Django's float()
+// accepted these strings; here they take the unparseable-string paths that
+// DeriveHotKeys describes, since a non-finite cost or token count cannot be
+// stored, summed or JSON-encoded.
 func firstNumber(
 	attrsString map[string]string,
 	attrsNumber map[string]float64,
@@ -337,10 +398,15 @@ func firstNumber(
 			return v, true
 		}
 		if s, ok := attrsString[k]; ok {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+			if v, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && isFinite(v) {
 				return v, true
 			}
 		}
 	}
 	return 0, false
+}
+
+// isFinite reports whether f is neither NaN nor ±Inf.
+func isFinite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }

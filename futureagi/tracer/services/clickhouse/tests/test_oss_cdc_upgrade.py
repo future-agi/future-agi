@@ -156,6 +156,7 @@ def test_exact_three_adds_have_a_unique_explicit_filename_outside_default_discov
     assert {p.name for p in upgrade.MIGRATION_DIR.glob("*.sql")} == {
         "cdc_001_catalog_target_fields.sql",
         "cdc_002_usage_eval_fields.sql",
+        "cdc_003_agent_definition_fields.sql",
     }
     default_names = {
         sf.path.name for sf in apply_schema.discover_files(default_dir, None)

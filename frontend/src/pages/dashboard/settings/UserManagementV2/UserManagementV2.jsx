@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
-import { Box, Button, Typography } from "@mui/material";
+import PageHeader from "src/components/page-header";
+import { Box, Button } from "@mui/material";
 import React, {
   useCallback,
   useEffect,
@@ -33,7 +34,7 @@ import BackButton from "src/sections/develop-detail/Common/BackButton";
 import { LEVELS } from "./constant";
 import { useUserManagementStore } from "./UserManagementStore";
 import { endpoints } from "src/utils/axios";
-import { gridSortModelToMemberListSort } from "./memberListGridQuery";
+import { safeGridSortModelToMemberListSort } from "./memberListGridQuery";
 
 const UserManagementV2 = ({ workspaceScope = false }) => {
   const { workspaceId: workspaceIdParam } = useParams();
@@ -83,6 +84,8 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         colId: "org_level",
         flex: 1,
         cellRenderer: OrgRoleCell,
+        // The workspace member endpoint cannot sort by organisation role.
+        ...(workspaceScope ? { sortable: false } : {}),
       },
       // Org-level view: show workspace chips; workspace-scoped view: show single role
       ...(workspaceScope
@@ -172,7 +175,7 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
       getRows: async (params) => {
         const { request } = params;
         const pageNumber = Math.floor(request.startRow / 20);
-        const sort = gridSortModelToMemberListSort(request?.sortModel, {
+        const sort = safeGridSortModelToMemberListSort(request?.sortModel, {
           workspaceScope,
         });
         const search = searchQuery || "";
@@ -274,29 +277,15 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             <BackButton onBack={() => navigate(-1)} />
           </Box>
         )}
-        <Box>
-          <Typography
-            sx={{
-              typography: "m2",
-              fontWeight: "fontWeightSemiBold",
-              color: "text.primary",
-            }}
-          >
-            {pageTitle}
-          </Typography>
-          <Typography
-            sx={{
-              typography: "s1",
-              fontWeight: "fontWeightRegular",
-              color: "text.primary",
-              marginTop: (theme) => theme.spacing(0.5),
-            }}
-          >
-            {workspaceScope
+        <PageHeader
+          title={pageTitle}
+          description={
+            workspaceScope
               ? "Manage workspace members and their roles"
-              : "Manage who has access to workspace"}
-          </Typography>
-        </Box>
+              : "Manage who has access to workspace"
+          }
+          sx={{ mb: 0 }}
+        />
         <Box
           sx={{
             paddingX: 0,

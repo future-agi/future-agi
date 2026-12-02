@@ -20,6 +20,7 @@ import (
 type confirmationRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f confirmationRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	defer r.Body.Close() // this synchronous fixture owns the body, like a real RoundTripper
 	return f(r)
 }
 
@@ -459,9 +460,9 @@ func TestInsertBestEffort_FailureNoRetryNoDeadLetter(t *testing.T) {
 func TestEncodeBatchEscapesUnescapedHTML(t *testing.T) {
 	// CH treats &, <, > literally; we must NOT use the json package's default
 	// HTML-escape which would turn "a&b" into "a&b" and bloat payloads.
-	b, err := encodeBatch([]map[string]any{{"k": "<a&b>"}})
-	if err != nil {
-		t.Fatal(err)
+	b, skipped := encodeBatch([]map[string]any{{"k": "<a&b>"}})
+	if len(skipped) != 0 {
+		t.Fatalf("rows left out: %v", skipped)
 	}
 	if !strings.Contains(string(b), "<a&b>") {
 		t.Errorf("HTML should not be escaped: %q", string(b))

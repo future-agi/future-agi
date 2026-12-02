@@ -2,45 +2,24 @@ import json
 import math
 import traceback
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from math import ceil
-from typing import Optional  # Import ceil to use for rounding up
+from typing import Any
 
-from tfc.utils.lazy_extras import av
 import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 from PIL import Image
 
-from accounts.models.aws_marketplace import (
-    AWSMarketplaceCustomer,
-    SubscriptionStatus,
-)
 from accounts.models.organization import Organization
-from accounts.services.aws_marketplace_metering import (
-    aws_marketplace_metering,
-)
 from agentic_eval.core.utils.functions import detect_input_type
 from ee.usage.deployment import DeploymentMode
-from tfc.utils.api_errors import ApiErrorCode
-
-logger = structlog.get_logger(__name__)
-from model_hub.utils import call_websocket
-from tfc.settings.settings import (
-    BUSINESS_MONTHLY_STRIPE_PRICE_ID,
-    BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL,
-    BUSINESS_YEARLY_STRIPE_PRICE_ID,
-    BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
-)
-from tfc.utils.error_codes import get_error_message
-from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
-from tracer.models.project import ProjectSourceChoices
 from ee.usage.models.usage import (
     APICallLog,
     APICallStatusChoices,
@@ -56,7 +35,20 @@ from ee.usage.models.usage import (
     SubscriptionTier,
     SubscriptionTierChoices,
 )
+from model_hub.utils import call_websocket, dataset_limit
+from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
+from tfc.settings.settings import (
+    BUSINESS_MONTHLY_STRIPE_PRICE_ID,
+    BUSINESS_MONTHLY_STRIPE_PRICE_IDS_ALL,
+    BUSINESS_YEARLY_STRIPE_PRICE_ID,
+    BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
+)
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.lazy_extras import av
+from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
+from tracer.models.project import ProjectSourceChoices
 
+logger = structlog.get_logger(__name__)
 User = get_user_model()
 
 DATASET_LIMIT_REACHED_MESSAGE = "Dataset limit reached. \
@@ -78,6 +70,13 @@ EVALUATOR_CALLS = [
     APICallTypeChoices.TURING_FLASH_EVALUATOR.value,
     APICallTypeChoices.PROTECT_EVALUATOR.value,
     APICallTypeChoices.PROTECT_FLASH_EVALUATOR.value,
+]
+
+# Evaluators that run on the org's own provider key. The provider enforces its
+# own limits on that key, so these get no per-call rate limit on any plan; free
+# plans are still capped by credits (ee.usage.services.metering.check_usage).
+BYOK_EVALUATOR_CALLS = [
+    APICallTypeChoices.JEV_EVALUATOR.value,
 ]
 
 subscription_tier_entries = [
@@ -218,6 +217,10 @@ api_call_type_entries = [
     {
         "name": APICallTypeChoices.TURING_LARGE_EVALUATOR.value,
         "description": "This is the API for turing large evaluator",
+    },
+    {
+        "name": APICallTypeChoices.JEV_EVALUATOR.value,
+        "description": "This is the API for Jev evaluators on the org's own TypeSafe key",
     },
     {
         "name": APICallTypeChoices.TURING_SMALL_EVALUATOR.value,
@@ -1083,15 +1086,36 @@ def create_organization_subscription_if_not_exists(organization):
     return organization_subscription
 
 
-def check_if_api_call_is_rate_limited(organization, api_call_type):
-    # get the subscription tier of the organization
+@dataclass(frozen=True)
+class _BlockedWindow:
+    """One rolling window that refuses the next call, and when it admits one."""
+
+    window: str
+    legacy_time: str
+    limit: int
+    reset_at: datetime | None
+
+
+def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
+    """Return whether a call is blocked and, when possible, when it can retry.
+
+    The counters are rolling windows.  A reset is therefore the timestamp at
+    which the oldest counted call that must age out leaves its window, not the
+    start of the current wall-clock minute/hour.  When more than one window is
+    exceeded, the latest such timestamp is the first time all windows admit a
+    call.
+    """
+    if api_call_type in BYOK_EVALUATOR_CALLS or source == FIX_CHECK_RUN_EVAL_SOURCE:
+        return False, {}
+
     try:
         create_organization_subscription_if_not_exists(organization)
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
 
-        # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be stored — bypass for plans billing.yaml grants -1.
+        # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be
+        # stored — bypass for plans billing.yaml grants -1.
         if organization_subscription.plan in (
             PlanChoices.ENTERPRISE.value,
             PlanChoices.CUSTOM.value,
@@ -1106,29 +1130,20 @@ def check_if_api_call_is_rate_limited(organization, api_call_type):
             APICallTypeChoices.EXPERIMENT_EVALUATION.value,
             APICallTypeChoices.OPTIMISATION_EVALUATION.value,
             APICallTypeChoices.PROMPT_BENCH.value,
-            # For synthetic data generation
             APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
-            # For error localizer
             APICallTypeChoices.ERROR_LOCALIZER.value,
         ]
 
-        # get the rate limit for the api call type and subscription tier
-        # note that for evals, we constraint rate limit on all 3 evals combined
-        # be it for stand alone evals, experiment evals or optimisation evals
-        # so whichever api call we get in these 3, we will constraint rate limit on all 3
-        # so we reset api_call_type to dataset_evaluation, if it is any of the 3
+        # Evals share one budget, but retain the originally requested type in
+        # the response metadata and rate-limit log.
         call_type = api_call_type
-        if api_call_type in eval_calls:
-            api_call_type = APICallTypeChoices.DATASET_EVALUATION.value
-
-        api_call_type_instance = APICallType.objects.get(name=api_call_type)
-
-        is_custom_tier = (
-            organization_subscription.subscription_tier.name
-            == SubscriptionTierChoices.CUSTOM.value
+        limited_type = (
+            APICallTypeChoices.DATASET_EVALUATION.value
+            if api_call_type in eval_calls
+            else api_call_type
         )
-
-        # get org-specific OR tier default, ordered so org-specific comes first
+        api_call_type_instance = APICallType.objects.get(name=limited_type)
+        is_custom_tier = subscription_tier.name == SubscriptionTierChoices.CUSTOM.value
         rate_limit_query = Q(
             api_call_type=api_call_type_instance,
             subscription_tier=subscription_tier,
@@ -1139,141 +1154,108 @@ def check_if_api_call_is_rate_limited(organization, api_call_type):
                 api_call_type=api_call_type_instance,
                 organization=organization,
             )
-
         rate_limit = (
             RateLimit.objects.filter(rate_limit_query)
             .order_by(F("organization").asc(nulls_last=True))
             .first()
         )
-
         if rate_limit is None:
             logger.warning(
                 "no_rate_limit_found",
-                api_call_type=api_call_type,
+                api_call_type=limited_type,
                 subscription_tier=subscription_tier.name,
                 organization_id=str(organization.id),
             )
             return False, {}
 
-        minute_limit = rate_limit.minute_limit
-        hour_limit = rate_limit.hour_limit
-        day_limit = rate_limit.day_limit
-        month_limit = rate_limit.month_limit
-
         logger.info(
-            f"API CALL LIMITS FOUND: {minute_limit} {hour_limit} {day_limit} {month_limit}"
+            "api_call_limits_found",
+            minute_limit=rate_limit.minute_limit,
+            hour_limit=rate_limit.hour_limit,
+            day_limit=rate_limit.day_limit,
+            month_limit=rate_limit.month_limit,
         )
-        if api_call_type not in eval_calls:
-            # get the number of api calls made in the last minute, hour, day, month
-            api_calls_made_in_last_minute = APICallLog.objects.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(minutes=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_hour = APICallLog.objects.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(hours=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_day = APICallLog.objects.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_month = APICallLog.objects.filter(
-                api_call_type=api_call_type_instance,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=30),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
+        windows = (
+            ("minute", "minutely", timedelta(minutes=1), rate_limit.minute_limit),
+            ("hour", "hourly", timedelta(hours=1), rate_limit.hour_limit),
+            ("day", "daily", timedelta(days=1), rate_limit.day_limit),
+            ("month", "monthly", timedelta(days=30), rate_limit.month_limit),
+        )
+        now = timezone.now()
+        counted_calls = APICallLog.objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
+        type_filter: dict[str, Any]
+        if api_call_type in eval_calls:
+            type_filter = {"api_call_type__name__in": eval_calls}
         else:
-            # api_call made in last miniute is all api call s whose instance are any of the 3
-            api_calls_made_in_last_minute = APICallLog.objects.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(minutes=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_hour = APICallLog.objects.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(hours=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_day = APICallLog.objects.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=1),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
-            api_calls_made_in_last_month = APICallLog.objects.filter(
-                api_call_type__name__in=eval_calls,
-                organization=organization,
-                created_at__gte=timezone.now() - timedelta(days=30),
-                status__in=[
-                    APICallStatusChoices.SUCCESS.value,
-                    APICallStatusChoices.PROCESSING.value,
-                ],
-            ).count()
+            type_filter = {"api_call_type": api_call_type_instance}
 
-        config = {}
-        config["api_call_type"] = api_call_type
-        # check if the number of api calls made in the last minute, hour, day,
-        # month is greater than the limit
+        blocked: list[_BlockedWindow] = []
+        for window, legacy_time, duration, limit in windows:
+            if limit is None:
+                continue
+            calls = counted_calls.filter(
+                **type_filter,
+                organization=organization,
+                created_at__gte=now - duration,
+                status__in=[
+                    APICallStatusChoices.SUCCESS.value,
+                    APICallStatusChoices.PROCESSING.value,
+                ],
+            )
+            count = calls.count()
+            if count < limit:
+                continue
 
-        if api_calls_made_in_last_minute >= minute_limit:
-            config["time"] = "minutely"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "minute"
-            return True, config
-        if api_calls_made_in_last_hour >= hour_limit:
-            config["time"] = "hourly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "hour"
-            config["limit"] = hour_limit
-            return True, config
-        if api_calls_made_in_last_day >= day_limit:
-            config["time"] = "daily"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "day"
-            config["limit"] = day_limit
-            return True, config
-        if api_calls_made_in_last_month >= month_limit:
-            config["time"] = "monthly"
-            config["title"] = " ".join(call_type.split("_"))
-            config["duration"] = "month"
-            config["limit"] = month_limit
-            return True, config
+            reset_at: datetime | None = None
+            # The (count - limit)-th oldest call is the one that must leave
+            # before one new call is admitted.  A missing row means a race or
+            # database inconsistency; keep the denial but do not guess.
+            try:
+                oldest_required = list(
+                    calls.order_by("created_at").values_list("created_at", flat=True)[
+                        count - limit : count - limit + 1
+                    ]
+                )
+            except DatabaseError:
+                # Counting already established the denial. A failed timestamp
+                # lookup must not turn it into an allowed call or a guessed
+                # retry time.
+                logger.warning("api_rate_limit_reset_unavailable", window=window)
+                oldest_required = []
+            if oldest_required:
+                reset_at = oldest_required[0] + duration
+            blocked.append(
+                _BlockedWindow(
+                    window=window,
+                    legacy_time=legacy_time,
+                    limit=limit,
+                    reset_at=reset_at,
+                )
+            )
 
-        return False, {}
+        if not blocked:
+            return False, {}
+
+        # The latest window is the one that determines when all blocking
+        # windows admit a call.  Keep the legacy keys for existing consumers.
+        unknown_reset = datetime.max.replace(tzinfo=UTC)
+        chosen = max(blocked, key=lambda item: item.reset_at or unknown_reset)
+        config: dict[str, Any] = {
+            "api_call_type": limited_type,
+            "time": chosen.legacy_time,
+            "title": " ".join(call_type.split("_")),
+            "duration": chosen.window,
+            "window": chosen.window,
+            "limit": chosen.limit,
+        }
+        if chosen.reset_at is not None and all(
+            item.reset_at is not None for item in blocked
+        ):
+            reset_time = chosen.reset_at.astimezone(UTC)
+            config["reset_at"] = reset_time.isoformat()
+        return True, config
     except Exception as e:
         logger.exception(f"Error checking if api call is rate limited: {str(e)}")
-        # print the error traceback
-
         return False, {}
 
 
@@ -1331,7 +1313,7 @@ def log_api_call(
         input_tokens = config.get("input_tokens", 0)
 
         is_api_call_rate_limited, detail = check_if_api_call_is_rate_limited(
-            organization, api_call_type
+            organization, api_call_type, source
         )
         if is_api_call_rate_limited:
             config.update(detail)
@@ -1397,6 +1379,8 @@ def log_and_deduct_cost_for_api_request(
     source_id=None,
     workspace=None,
 ):
+    from tfc.utils.evaluation_denials import EvaluationDenied
+
     if config is None:
         config = {}
 
@@ -1416,7 +1400,7 @@ def log_and_deduct_cost_for_api_request(
             input_tokens = config.get("input_tokens", 0)
 
         is_api_call_rate_limited, detail = check_if_api_call_is_rate_limited(
-            organization, api_call_type
+            organization, api_call_type, source
         )
 
         if is_api_call_rate_limited:
@@ -1483,10 +1467,48 @@ def log_and_deduct_cost_for_api_request(
             source_id,
             workspace,
         )
+    except EvaluationDenied:
+        raise
     except Exception as e:
         traceback.print_exc()
         logger.exception(f"Error logging and deducting cost for api call: {str(e)}")
         return None
+
+
+def send_resource_limit_alert(organization, config):
+    """Push the plan-limit upgrade alert to the org's open sessions.
+
+    ``config`` carries the ``resource_name`` and ``limit`` of the refusal. The
+    frontend shows a resource-limit 429 only through this alert, so a route
+    that answers 429 for a reached limit sends it. Never raises: the refusal
+    stands whether or not the alert is delivered.
+    """
+    try:
+        message = WebSocketMessage(
+            alert_title=get_error_message("RESOURCE_ALERT_TITLE").format(
+                config.get("resource_name", "").capitalize()
+            ),
+            alert_description=get_error_message("RESOURCE_ALERT_TEMPLATE").format(
+                config.get("limit", 0), config.get("resource_name", "")
+            ),
+            subscription_title=get_error_message("RESOURCE_SUBS_TITLE").format(
+                config.get("resource_name", "")
+            ),
+            subscription_description=get_error_message("RESOURCE_SUBS_TEMPLATE").format(
+                config.get("resource_name", "")
+            ),
+        )
+        call_websocket(str(organization.id), message=asdict(message))
+    except Exception as e:
+        logger.error(f"Failed to send websocket message: {str(e)}")
+
+
+def send_dataset_limit_alert(organization, limit):
+    """The upgrade alert for a reached dataset limit (see above)."""
+    send_resource_limit_alert(
+        organization,
+        {"resource_name": ResourceTypeChoices.DATASET.value, "limit": limit},
+    )
 
 
 # Function to log resource addition in APICallLog table
@@ -1541,9 +1563,24 @@ def log_and_deduct_cost_for_resource_request(
                         organization, config.get("existing", False)
                     )
                 case APICallTypeChoices.DATASET_ADD.value:
-                    request_status, detail = check_if_dataset_creation_is_allowed(
-                        organization, config
-                    )
+                    check = check_if_dataset_creation_is_allowed(organization, config)
+                    if check.outcome == dataset_limit.DatasetLimitOutcome.UNVERIFIED:
+                        if dataset_limit.dataset_limit_binds(sdk_source):
+                            # The limit was never verified: refuse without
+                            # recording a resource-limit hit or sending the
+                            # upgrade alert.
+                            return None
+                        # A creation the limit does not bind is not stopped
+                        # by a limit that could not be verified either.
+                        request_status, detail = True, {}
+                    elif (
+                        check.outcome == dataset_limit.DatasetLimitOutcome.LIMIT_REACHED
+                    ):
+                        request_status = False
+                        detail = {
+                            "resource_name": ResourceTypeChoices.DATASET.value,
+                            "limit": check.limit,
+                        }
                 case APICallTypeChoices.ROW_ADD.value:
                     request_status, detail = check_if_row_limit_reached(
                         organization, config.get("total_rows")
@@ -1555,15 +1592,6 @@ def log_and_deduct_cost_for_resource_request(
                 case _:
                     logger.error(f"Unhandled api_call_type: {api_call_type}")
                     return None
-
-            if detail.get("error_code") == ApiErrorCode.DATASET_LIMIT_CHECK_FAILED:
-                if not sdk_source:
-                    # The limit was never verified: refuse without recording a
-                    # resource-limit hit or sending the upgrade alert.
-                    return None
-                # SDK uploads are not held to the dataset limit, so a limit
-                # that could not be verified does not stop them either.
-                request_status, detail = True, {}
 
             is_billing_api_call = check_if_api_call_is_billing_api_call(
                 api_call_type, config
@@ -1584,28 +1612,8 @@ def log_and_deduct_cost_for_resource_request(
                     workspace=workspace,
                 )
 
-                # Send websocket message about resource limit
-                try:
-                    message = WebSocketMessage(
-                        alert_title=get_error_message("RESOURCE_ALERT_TITLE").format(
-                            config.get("resource_name", "").capitalize()
-                        ),
-                        alert_description=get_error_message(
-                            "RESOURCE_ALERT_TEMPLATE"
-                        ).format(
-                            config.get("limit", 0), config.get("resource_name", "")
-                        ),
-                        subscription_title=get_error_message(
-                            "RESOURCE_SUBS_TITLE"
-                        ).format(config.get("resource_name", "")),
-                        subscription_description=get_error_message(
-                            "RESOURCE_SUBS_TEMPLATE"
-                        ).format(config.get("resource_name", "")),
-                    )
-                    if not sdk_source:
-                        call_websocket(str(organization.id), message=asdict(message))
-                except Exception as e:
-                    logger.error(f"Failed to send websocket message: {str(e)}")
+                if not sdk_source:
+                    send_resource_limit_alert(organization, config)
 
                 return api_call_log_row
 
@@ -1700,7 +1708,6 @@ def deduct_cost_for_request(
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
-        wallet_balance = organization_subscription.wallet_balance
 
         if api_call_type == "voice_call":
             # Always compute the duration-based cost from the Pricing table
@@ -2181,6 +2188,7 @@ def check_if_user_creation_is_allowed(organization, config):
 
 
 def check_if_dataset_creation_is_allowed(organization, config=None):
+    """Check the plan's dataset limit; see ``DatasetLimitOutcome``."""
     from model_hub.models.develop_dataset import Dataset
 
     try:
@@ -2193,12 +2201,13 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
             str(organization.id), "datasets", dataset_count
         )
         if not result.allowed:
-            detail = {
-                "resource_name": ResourceTypeChoices.DATASET.value,
-                "limit": int(result.limit) if result.limit else 0,
-            }
-            return False, detail
-        return True, {}
+            return dataset_limit.DatasetLimitCheck(
+                dataset_limit.DatasetLimitOutcome.LIMIT_REACHED,
+                limit=int(result.limit) if result.limit else 0,
+            )
+        return dataset_limit.DatasetLimitCheck(
+            dataset_limit.DatasetLimitOutcome.ALLOWED
+        )
     except Exception:
         logger.exception(
             "dataset_limit_check_failed", organization_id=str(organization.id)
@@ -2206,8 +2215,12 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
         # Self-hosted has no dataset count limit (Entitlements.can_create
         # allows off-cloud); on cloud the quota is billing, so fail closed.
         if not DeploymentMode.is_cloud():
-            return True, {}
-        return False, {"error_code": ApiErrorCode.DATASET_LIMIT_CHECK_FAILED}
+            return dataset_limit.DatasetLimitCheck(
+                dataset_limit.DatasetLimitOutcome.ALLOWED
+            )
+        return dataset_limit.DatasetLimitCheck(
+            dataset_limit.DatasetLimitOutcome.UNVERIFIED
+        )
 
 
 def check_if_row_limit_reached(organization, row_count):
@@ -3003,8 +3016,8 @@ def get_plan_details():
 
 
 def fetch_pricing_details_for_api_call_type(
-    api_call_type: APICallType, organization: Optional[Organization] = None
-) -> Optional[Pricing]:
+    api_call_type: APICallType, organization: Organization | None = None
+) -> Pricing | None:
     try:
         if not api_call_type:
             return None
@@ -3031,7 +3044,7 @@ def fetch_pricing_details_for_api_call_type(
 
         return pricing_obj
 
-    except Exception as e:
+    except Exception:
         logger.exception(
             f"Error fetching pricing details for api call type: {api_call_type}"
         )

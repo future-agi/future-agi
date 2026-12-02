@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHooks";
+import { selectableRowIds } from "./scenarios.constants";
 
 /**
  * The server-pagination seam.
@@ -23,6 +24,7 @@ import { useHarnessScenarios } from "src/api/simulate-environments/scenariosHook
  */
 export const PAGE_SIZE = 25;
 const EMPTY_LABELS = {};
+const EMPTY_FIELDS = [];
 
 export default function useScenarioPage({
   jobId,
@@ -68,7 +70,9 @@ export default function useScenarioPage({
     return out.map((g) => ({ ...g, totalInGroup: groupCounts[g.name] ?? g.rows.length }));
   }, [rows, appliedGroupBy, groupCounts, levelLabels]);
 
-  const pageIds = useMemo(() => rows.map((r) => r.id).filter(Boolean), [rows]);
+  // Rows only the unsaved changes add can't be selected, so the page's
+  // header checkbox leaves them out.
+  const pageIds = useMemo(() => selectableRowIds(rows), [rows]);
 
   return {
     rows,
@@ -87,5 +91,8 @@ export default function useScenarioPage({
     groupBy: appliedGroupBy,
     scenarioEditing,
     levelLabels,
+    // Lifecycle counts over the whole suite; null on an environment that is not versioned.
+    proofCounts: data?.proofCounts ?? null,
+    privateFields: data?.privateFields ?? EMPTY_FIELDS,
   };
 }
