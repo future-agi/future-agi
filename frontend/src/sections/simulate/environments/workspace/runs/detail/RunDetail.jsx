@@ -173,11 +173,14 @@ export default function RunDetail({
     const was = previous.current;
     previous.current = { executionId, executionStatus, scoringPending };
     if (!executionStatus || was?.executionId !== executionId) return;
-    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+    const finished =
+      ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
       !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
     if (finished || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
-      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
+      queryClient.invalidateQueries({
+        queryKey: kpisQueryOptions(executionId).queryKey,
+      });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
@@ -690,10 +693,18 @@ export default function RunDetail({
               initialFilters={tableHandoff.filters}
               // Ticked calls re-run either inside this run (their rows are
               // refilled in place) or as a new simulation, through the same
-              // start as any run: that one opens the new run.
+              // start as any run: that one opens the new run. It opens on All
+              // scenarios with the ticked ones, as a split runs whole.
               onRerunScenarios={
                 onStartRun && !fixRun
-                  ? (keys, trials) => onStartRun(keys, trials, rerunOptions)
+                  ? (keys, trials) =>
+                      onStartRun(keys, trials, {
+                        ...rerunOptions,
+                        initialPicks: {
+                          ...rerunOptions.initialPicks,
+                          split: undefined,
+                        },
+                      })
                   : null
               }
               onRerunInRun={fixRun ? null : rerunInRun.mutate}

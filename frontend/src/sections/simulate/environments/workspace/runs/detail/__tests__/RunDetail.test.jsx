@@ -1207,63 +1207,73 @@ describe("RunDetail", () => {
     ).toBeInTheDocument();
   });
 
-  it.each([["evaluating", "completed", false], ["running", "completed", false], ["cancelling", "cancelled", false], ["completed", "completed", true]])("refreshes result caches after %s → %s (grading pending: %s)", (from, to, pending) => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    const invalidate = vi.spyOn(client, "invalidateQueries");
-    // Build a fresh element each call so RunDetail re-renders.
-    const tree = () => (
-      <ThemeProvider theme={theme}>
-        <QueryClientProvider client={client}>
-          <MemoryRouter>
-            <RunDetail
-              env={ENV}
-              envState={{ evals: [] }}
-              backed
-              testId="rt1"
-              executionId="ex1"
-            />
-          </MemoryRouter>
-        </QueryClientProvider>
-      </ThemeProvider>
-    );
+  it.each([
+    ["evaluating", "completed", false],
+    ["running", "completed", false],
+    ["cancelling", "cancelled", false],
+    ["completed", "completed", true],
+  ])(
+    "refreshes result caches after %s → %s (grading pending: %s)",
+    (from, to, pending) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      // Build a fresh element each call so RunDetail re-renders.
+      const tree = () => (
+        <ThemeProvider theme={theme}>
+          <QueryClientProvider client={client}>
+            <MemoryRouter>
+              <RunDetail
+                env={ENV}
+                envState={{ evals: [] }}
+                backed
+                testId="rt1"
+                executionId="ex1"
+              />
+            </MemoryRouter>
+          </QueryClientProvider>
+        </ThemeProvider>
+      );
 
-    useRunDetail.mockReturnValue({
-      identity: {
-        ...IDENTITY,
-        status: "running",
-        executionStatus: from,
-        scoringPending: pending,
-      },
-      stats: STATS,
-      isLoading: false,
-    });
-    const { rerender } = render(tree());
-    expect(invalidate).not.toHaveBeenCalledWith({
-      queryKey: ["simulation-run-analytics-v3", "ex1"],
-    });
-    expect(invalidate).not.toHaveBeenCalledWith({
-      queryKey: ["simulation-call-detail-v3"],
-    });
+      useRunDetail.mockReturnValue({
+        identity: {
+          ...IDENTITY,
+          status: "running",
+          executionStatus: from,
+          scoringPending: pending,
+        },
+        stats: STATS,
+        isLoading: false,
+      });
+      const { rerender } = render(tree());
+      expect(invalidate).not.toHaveBeenCalledWith({
+        queryKey: ["simulation-run-analytics-v3", "ex1"],
+      });
+      expect(invalidate).not.toHaveBeenCalledWith({
+        queryKey: ["simulation-call-detail-v3"],
+      });
 
-    useRunDetail.mockReturnValue({
-      identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
-      stats: STATS,
-      isLoading: false,
-    });
-    rerender(tree());
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["test-execution-detail", "KPIS", "ex1"] });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["simulation-run-analytics-v3", "ex1"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["harness-run-compare"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["simulation-call-detail-v3"],
-    });
-  });
+      useRunDetail.mockReturnValue({
+        identity: { ...IDENTITY, executionStatus: to, scoringPending: false },
+        stats: STATS,
+        isLoading: false,
+      });
+      rerender(tree());
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["test-execution-detail", "KPIS", "ex1"],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["simulation-run-analytics-v3", "ex1"],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["harness-run-compare"],
+      });
+      expect(invalidate).toHaveBeenCalledWith({
+        queryKey: ["simulation-call-detail-v3"],
+      });
+    },
+  );
 
   it("falls back to the store-only picker for a non-backed environment reached via ?mockRuns=1", async () => {
     useRunDetail.mockReturnValue({
@@ -1407,6 +1417,21 @@ describe("RunDetail", () => {
       split: "test",
     });
     stubTickable = true;
+  });
+
+  it("opens ticked calls of a split run on All scenarios, the split still offered", async () => {
+    const user = userEvent.setup();
+    const onStartRun = vi.fn();
+    useRunDetail.mockReturnValue({
+      identity: { ...IDENTITY, split: "test" },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun });
+
+    await user.click(screen.getByRole("button", { name: "rerun ticked" }));
+    expect(onStartRun.mock.calls[0][0]).toEqual(["scenario-a"]);
+    expect(onStartRun.mock.calls[0][2].initialPicks.split).toBeUndefined();
   });
 
   it("names the run's locked version and split in the sub-line's hover card", async () => {
