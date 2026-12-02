@@ -50,11 +50,13 @@ def _managed_keys(organization):
     """The keys a member manages from any workspace: those the workspace sees, and
     every coding agent key of the organization, which is bound to its environment's
     workspace but must stay revocable from anywhere."""
-    return OrgApiKey.objects.filter(
+    keys = OrgApiKey.objects.filter(
         organization=organization
     ) | OrgApiKey.no_workspace_objects.filter(
         organization=organization, type="coding_agent"
     )
+    # The platform's own per-workspace export key is not the member's to manage.
+    return keys.exclude(type="platform_emit")
 
 
 KEY_SWITCH_DENIED = (
@@ -191,11 +193,12 @@ class SecretKeyAPIViewSet(ViewSet):
             order_by = f"{order_prefix}{db_sort_field}"
 
             # Build base queryset with select_related to avoid N+1 queries
-            # Sandbox ingest keys belong to the platform, not to the user.
+            # Sandbox ingest keys and the platform's own emit keys belong to
+            # the platform, not to the user.
             apiKeys = (
                 _managed_keys(user_organization)
                 .filter(deleted=False)
-                .exclude(type="ingest")
+                .exclude(type__in=("ingest", "platform_emit"))
                 .select_related("user", "minted_by")
                 .order_by(order_by)
             )

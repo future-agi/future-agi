@@ -116,6 +116,12 @@ def _authenticate_and_set_context(
     if org_api_key.type == "ingest":
         logger.warning("mcp_auth_ingest_key_refused", org=str(org_api_key.organization))
         return None
+    # The platform's own per-workspace key only sends spans to the collector.
+    if org_api_key.type == "platform_emit":
+        logger.warning(
+            "mcp_auth_platform_emit_key_refused", org=str(org_api_key.organization)
+        )
+        return None
     # A coding agent's key may make only the simulate calls its loop needs, and no
     # MCP tool is one of them.
     if org_api_key.type == "coding_agent":

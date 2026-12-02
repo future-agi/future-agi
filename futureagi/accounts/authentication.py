@@ -413,6 +413,10 @@ class APIKeyAuthentication(BaseAuthentication):
             # so it can never act as the organisation's system user.
             if org_api_key.type == "ingest":
                 raise AuthenticationFailed("ingest keys cannot call the API")
+            # The platform's own per-workspace key only sends spans to the
+            # collector.
+            if org_api_key.type == "platform_emit":
+                raise AuthenticationFailed("platform emit keys cannot call the API")
             # A coding agent's key runs on the developer's machine beside the
             # agent being fixed; it may make only its loop's calls, on its own
             # environment.
@@ -918,6 +922,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
         # to the collector, even if a user was attached to it.
         if org_api_key.type == "ingest":
             raise AuthenticationFailed("ingest keys cannot call the API")
+        if org_api_key.type == "platform_emit":
+            raise AuthenticationFailed("platform emit keys cannot call the API")
         if org_api_key.type == "coding_agent":
             from simulate.authentication import refuse_coding_agent_request
 
