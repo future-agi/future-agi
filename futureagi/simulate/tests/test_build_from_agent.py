@@ -283,6 +283,87 @@ def test_build_preflight_counts_credential_names_in_plain_words(
     assert credentials["message"] == message
 
 
+def _lacking(version, required=("KEY", "OTHER"), **fields):
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        required_variable_names=None if required is None else list(required), **fields
+    )
+
+
+def test_build_preflight_warns_of_the_values_a_version_lacks_and_is_still_ok(
+    auth_client, agent, production
+):
+    _lacking(production)
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+
+    body = auth_client.get(url).json()
+
+    assert body["ok"] is True
+    [warning] = [one for one in body["checks"] if one["status"] == "warning"]
+    assert warning == {
+        "name": "values",
+        "status": "warning",
+        "message": (
+            "This version has no value for KEY, OTHER. You can ignore this if the "
+            "agent's Compose file or the test environment supplies them."
+        ),
+    }
+    assert {one["status"] for one in body["checks"]} == {"ok", "warning"}
+
+    _lacking(production, ["KEY"])
+    [warning] = [
+        one
+        for one in auth_client.get(url).json()["checks"]
+        if one["status"] == "warning"
+    ]
+    assert warning["message"].endswith("supplies it.")
+
+
+def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
+    auth_client, agent, production
+):
+    draft = _connect(agent, parent=production, commit="b")
+    _lacking(draft)
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(draft.id)},
+    ).json()
+
+    assert body["ok"] is False
+    assert {one["status"] for one in body["checks"]} == {"ok", "warning", "blocked"}
+
+
+@pytest.mark.parametrize("case", ["no_list", "none_missing", "legacy"])
+def test_build_preflight_warns_of_nothing(auth_client, agent, production, case):
+    if case == "no_list":
+        _lacking(production, None)
+    elif case == "none_missing":
+        _lacking(production, ["KEY"], credential_names=["KEY"])
+    else:
+        _lacking(production, preflight_status="legacy")
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["ok"] is True
+    assert [one["name"] for one in body["checks"]] == ["version", "code", "credentials"]
+
+
+def test_a_build_missing_a_required_value_makes_its_job(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    _lacking(production)
+
+    job = _job(_post(client, workspace, _creation(agent)))
+
+    assert job.agent_version_id == production.id
+
+
 def test_build_preflight_on_an_agent_with_no_version(auth_client, agent):
     body = auth_client.get(
         f"/simulate/agent-definitions/{agent.id}/build-preflight/"

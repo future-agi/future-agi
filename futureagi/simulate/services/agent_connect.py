@@ -24,6 +24,7 @@ from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
     advisory_xact_lock,
     create_agent_version,
+    uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -299,6 +300,7 @@ def connect_checked_source(
     secret_values: Mapping[str, str] | None = None,
     secret_files: list | None = None,
     queue_check: bool = True,
+    source_fingerprint: str | None = None,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -333,6 +335,7 @@ def connect_checked_source(
             trigger=Trigger.CONNECT,
             user=user if getattr(user, "pk", None) else None,
             activate=queue_check,
+            source_fingerprint=source_fingerprint,
         )
     logger.info(
         "agent_connect_created",
@@ -381,6 +384,7 @@ def connect_agent(
         source=cleaned,
         name=name,
         secret_values=env_values,
+        source_fingerprint=uploaded_fingerprint(organization.id, cleaned),
     )
 
 

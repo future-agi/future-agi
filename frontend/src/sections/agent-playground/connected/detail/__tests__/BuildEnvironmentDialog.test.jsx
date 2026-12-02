@@ -204,6 +204,70 @@ describe("BuildEnvironmentDialog", () => {
     ]);
   });
 
+  const WARNING = {
+    name: "values",
+    status: "warning",
+    message: "This version has no value for DB_URL.",
+  };
+  const anywayButton = () =>
+    screen.getByRole("button", { name: "Build anyway" });
+
+  it("builds anyway past a warning, on the click alone", async () => {
+    preflight.current = { data: { ok: true, checks: [WARNING] } };
+    mockCreateJob.mockResolvedValue({ job: { job_id: "job-9" } });
+    renderDialog();
+
+    expect(screen.getByText(WARNING.message)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(screen.queryByTestId("build-env-reason")).toBeNull();
+    expect(mockCreateJob).not.toHaveBeenCalled();
+
+    fireEvent.click(anywayButton());
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(1));
+    const [payload] = mockCreateJob.mock.calls[0];
+    expect(payload.metadata.agent_version_id).toBe("v1");
+  });
+
+  it("builds nothing when a warned build is cancelled", () => {
+    preflight.current = { data: { ok: true, checks: [WARNING] } };
+    const onClose = renderDialog();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockCreateJob).not.toHaveBeenCalled();
+  });
+
+  it("stays disabled when a warning comes with a blocked check", () => {
+    preflight.current = {
+      data: {
+        ok: false,
+        checks: [
+          WARNING,
+          { name: "version", status: "blocked", message: "v2 is pending" },
+        ],
+      },
+    };
+    renderDialog();
+
+    expect(screen.queryByRole("button", { name: "Build anyway" })).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("keeps the plain label with nothing to warn of", () => {
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: [{ name: "version", status: "ok", message: "v1 is ready" }],
+      },
+    };
+    renderDialog();
+    expect(buildButton()).toBeEnabled();
+  });
+
   it("a refused build shows the backend message in the dialog", async () => {
     preflight.current = { data: { ok: true, checks: [] } };
     mockCreateJob.mockRejectedValue({

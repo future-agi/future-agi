@@ -5984,11 +5984,13 @@ def _authoring_document(monkeypatch, events=None):
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
 
 
-def _chat_document(monkeypatch, events=None):
+def _chat_document(monkeypatch, events=None, source=None):
     job = _unbound_job()
     monkeypatch.setattr(
         "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
     )
+    if source is not None:
+        job.payload["source"] = source
     client = _Daytona() if events is None else _OrderedDaytona(events)
     client.sandbox.fs = _StoppingFilesystem()
     gateway = object.__new__(HostedHarnessGateway)
@@ -6010,6 +6012,39 @@ def _chat_document(monkeypatch, events=None):
             endpoint_base_url="https://platform.example.com",
         )
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
+
+
+@pytest.mark.parametrize(
+    "source, reaches",
+    [
+        ({"kind": "archive", "archive_artifact_id": "a", "visibility": "public"}, True),
+        (
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "visibility": "public",
+            },
+            True,
+        ),
+        (None, False),  # a remote agent
+        ({"kind": "provider", "visibility": "public"}, False),
+    ],
+)
+def test_a_chat_sandbox_with_code_reaches_the_package_indexes_the_builder_installs_from(
+    monkeypatch, source, reaches
+):
+    """The builder installs and starts the agent's own code in its chat sandbox to check the
+    environment, so a job with code reaches PyPI and GitHub as the build does: without them an
+    agent's `pip install` fails when the sandbox drops the connection. A provider or remote
+    agent's chat keeps its own list."""
+    document, _job = _chat_document(monkeypatch, source=source)
+    reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+        document["metadata"]["egress_allowed_hosts"]
+    )
+    assert reached == (
+        {"pypi.org", "files.pythonhosted.org", "github.com"} if reaches else set()
+    )
 
 
 def test_a_build_and_a_chat_send_every_key_the_environment_gave(monkeypatch):
@@ -7554,7 +7589,8 @@ def test_an_upload_keeps_the_name_of_its_folder(named_uploads, name):
     )
 
     key = _source_object_key(organization.id, stored["source_id"])
-    assert named_uploads.metadata[key] == {"folder-name": quote(name)}
+    assert set(named_uploads.metadata[key]) == {"folder-name", "source-fingerprint"}
+    assert named_uploads.metadata[key]["folder-name"] == quote(name)
     assert named_uploads.metadata[key]["folder-name"].isascii()
     assert stored_upload_name(organization.id, stored["source_id"]) == name
 

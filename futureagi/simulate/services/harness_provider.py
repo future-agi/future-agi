@@ -1724,6 +1724,7 @@ def _environment_agent_maker(
     workspace=None,
     version_bound=False,
     agent_reused=False,
+    source_fingerprint=None,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -1747,13 +1748,12 @@ def _environment_agent_maker(
     secret_submitted = submitted_credentials(
         organization, secret_refs, secret_values, workspace
     )
+    bound = version_bound or _builds_connected_agent(organization, workspace, payload)
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if version_bound
-        or agent_reused
-        or _builds_connected_agent(organization, workspace, payload)
+        if bound or agent_reused
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -1769,6 +1769,7 @@ def _environment_agent_maker(
             check=check,
             user=user,
             repository_id=repository_id,
+            source_fingerprint=source_fingerprint,
         )
 
     return make
@@ -1874,6 +1875,10 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
+        from simulate.services.harness_code_agents import (
+            code_agent_connection,
+            is_code_agent,
+        )
         from simulate.services.harness_fit import agent_of, resolved_pairing
         from simulate.services.harness_releases import (
             adaptation_payload,
@@ -1918,7 +1923,20 @@ class HostedHarnessProvider:
             )
             suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
-            if agent:
+            source: dict[str, Any] | None = None
+            code_agent: dict[str, Any] | None = None
+            if is_code_agent(agent_version):
+                # A code agent is reached through its own code, never a given connection.
+                if agent:
+                    raise HostedHarnessError(
+                        "agent_connection_mismatch",
+                        "a code agent runs from its own code; leave the connection out",
+                        status_code=409,
+                    )
+                agent, secret_values, source, code_agent = code_agent_connection(
+                    organization, agent_version
+                )
+            elif agent:
                 # A given connection must reach the selected version's own provider agent:
                 # the adaptation inspects what it reaches, and results are the version's.
                 check_agent_connection(agent_version, agent)
@@ -1950,6 +1968,8 @@ class HostedHarnessProvider:
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
+                source=source,
+                code_agent=code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -2322,7 +2342,10 @@ class HostedHarnessProvider:
         """Admit one validated hosted job payload and start its gateway workflow.
         `request_digest` is of the client's request, when the payload resolves more than it."""
         from simulate.serializers.harness_job import names_agent_version
-        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_agent_versions import (
+            advisory_xact_lock,
+            uploaded_fingerprint,
+        )
         from simulate.services.harness_design_review import (
             design_review_pending,
             review_contract_for,
@@ -2446,6 +2469,11 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and connected_build:
+                from simulate.services.harness_agent_versions import values_gate
+
+                # Before anything is spent; a replay answers with its job.
+                values_gate(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -2500,6 +2528,19 @@ class HostedHarnessProvider:
             design_runtime = refreshed_agent(connected_runtime)
         design_moved = design_runtime is not connected_runtime
         try:
+            # Asked of storage, so before the transaction and its lock. Only a creation
+            # that makes an agent version of its own has a use for it.
+            source_fingerprint = None
+            if (
+                replayed is None
+                and versioning_enabled()
+                and not version_bound
+                and not (payload.get("metadata") or {}).get("adaptation")
+                and not _builds_connected_agent(organization, workspace, payload)
+            ):
+                source_fingerprint = uploaded_fingerprint(
+                    organization.id, payload.get("source") or {}
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -2537,6 +2578,7 @@ class HostedHarnessProvider:
                         workspace=workspace,
                         version_bound=version_bound,
                         agent_reused=agent_reused,
+                        source_fingerprint=source_fingerprint,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
@@ -4465,13 +4507,15 @@ class HostedHarnessProvider:
                 {"detail": "Organization not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        def store(files, paths, name):
+            stored = store_source_archive(organization, files, paths, name)
+            # Not for the client.
+            stored.pop("source_fingerprint")
+            return stored
+
         if "archive" in request.FILES:
-            return _receive_source_zip(
-                request,
-                lambda files, paths, name: store_source_archive(
-                    organization, files, paths, name
-                ),
-            )
+            return _receive_source_zip(request, store)
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
         if not files or len(files) != len(paths):
@@ -4490,11 +4534,8 @@ class HostedHarnessProvider:
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
-            result = store_source_archive(
-                organization,
-                files,
-                paths,
-                str(request.data.get("name") or "uploaded-agent"),
+            result = store(
+                files, paths, str(request.data.get("name") or "uploaded-agent")
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

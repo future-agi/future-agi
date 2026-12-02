@@ -349,7 +349,14 @@ export function useRunCalls(executionId, opts = {}) {
     if (current != null && current >= data.requestedAt) return;
     queryClient.setQueryData(
       key,
-      { execution: data.execution, requestedAt: data.requestedAt },
+      {
+        execution: data.execution,
+        // The calls table owns this cache entry on the default tab. Preserve
+        // the server's run-level scoring summary so the header can observe
+        // pending verdicts and invalidate dependent data when they settle.
+        summary: data.summary,
+        requestedAt: data.requestedAt,
+      },
       { updatedAt: dataUpdatedAt },
     );
   }, [data, dataUpdatedAt, executionId, queryClient]);
