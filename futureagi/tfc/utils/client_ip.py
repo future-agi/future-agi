@@ -12,12 +12,18 @@ X-Forwarded-For on the way.
   entry is used, otherwise REMOTE_ADDR.
 """
 
+import contextvars
 import ipaddress
 import os
 import re
+import threading
+import time
 from functools import lru_cache
 
+import structlog
 from django.conf import settings
+
+logger = structlog.get_logger("tfc.client_ip")
 
 SETTING_NAME = "AUTH_TRUSTED_PROXY_CIDRS"
 
@@ -33,6 +39,21 @@ _PRIVATE_IPV4_NETWORKS = (
 _MAX_FORWARDED_HOPS = 20
 
 _IPV4_MAPPED_NETWORK = ipaddress.IPv6Network("::ffff:0:0/96")
+
+# Per-process summary of resolved addresses, logged once a window. Counts are
+# resolver calls, not requests: one request calls the resolver several times.
+# Addresses are counted in memory only and never logged.
+_SUMMARY_WINDOW = 300.0
+_SUMMARY_MAX_DISTINCT = 4096
+_summary_lock = threading.Lock()
+_monotonic = time.monotonic
+
+
+def _new_window(start=None):
+    return {"start": start, "counts": {}, "calls": 0, "proxy": 0, "at_cap": False}
+
+
+_window = _new_window()
 
 
 def _parse_client_ip(value):
@@ -187,9 +208,47 @@ def _forwarded_address(value):
     return _address(host)
 
 
+def _record_resolution(address, is_proxy):
+    """Count one resolution; log the summary of a window that has ended.
+
+    ``is_proxy`` marks a private or listed result: the list likely misses a proxy.
+    """
+    global _window
+    now = _monotonic()
+    ended = None
+    with _summary_lock:
+        if _window["start"] is None:
+            _window["start"] = now
+        elif now - _window["start"] >= _SUMMARY_WINDOW:
+            ended, _window = _window, _new_window(now)
+        counts = _window["counts"]
+        _window["calls"] += 1
+        _window["proxy"] += is_proxy
+        if address in counts or len(counts) < _SUMMARY_MAX_DISTINCT:
+            counts[address] = counts.get(address, 0) + 1
+        else:
+            _window["at_cap"] = True
+    if ended is None:
+        return
+    calls, counts = ended["calls"], ended["counts"]
+    fields = {
+        "calls": calls,
+        "distinct": len(counts),
+        "distinct_at_cap": ended["at_cap"],
+        "top_share": round(max(counts.values(), default=0) / calls, 2),
+        "proxy_share": round(ended["proxy"] / calls, 2),
+    }
+    log, event = logger.info, "client_ip_resolution_summary"
+    if calls >= 200 and (fields["distinct"] <= 3 or fields["top_share"] >= 0.8):
+        log, event = logger.warning, "client_ip_resolution_concentrated"
+    # Run in an empty context so request-bound fields (ip, user_email, ...)
+    # are not merged into a per-process summary.
+    contextvars.Context().run(log, event, **fields)
+
+
 def _trusted_client_address(request):
     try:
-        peer = _address(request.META.get("REMOTE_ADDR", ""))
+        remote = peer = _address(request.META.get("REMOTE_ADDR", ""))
     except ValueError:
         return None
     trusted = trusted_proxy_networks()
@@ -213,7 +272,10 @@ def _trusted_client_address(request):
                 peer = _forwarded_address(value)
         except ValueError:
             # A malformed chain cannot replace the connection's known peer.
-            peer = _address(request.META["REMOTE_ADDR"])
+            peer = remote
+    if forwarded.strip():
+        is_proxy = not _is_routable(peer) or peer.is_loopback or is_trusted(peer)
+        _record_resolution(peer, is_proxy)
     return peer
 
 
