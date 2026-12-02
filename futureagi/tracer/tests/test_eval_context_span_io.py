@@ -401,6 +401,23 @@ def test_span_context_carries_clipped_input_and_output():
     assert "input" not in build_span_context(SimpleNamespace(id="span-1"))
 
 
+def test_span_context_clip_marker_survives_the_explorer_get_cap():
+    # explore_trace ``get`` shows at most 4,000 characters of one value; the
+    # span recipe tells the judge to look for "[clipped", so a clipped value
+    # with its marker must fit inside that, even for a very long original.
+    explorer_get_cap = 4_000
+    long_input = "x" * 1_000_000
+    context = build_span_context(
+        SimpleNamespace(id="span-1", input=long_input), include_io=True
+    )
+    value = context["input"]
+    assert len(value) <= explorer_get_cap
+    assert value.endswith(" [clipped, 1000000 chars total]")
+    # Room is left for markers of far longer values too.
+    longest_marker = " [clipped, 9999999999 chars total]"
+    assert SPAN_CONTEXT_IO_MAX_CHARS + len(longest_marker) <= explorer_get_cap
+
+
 # ── Session for span- and trace-level evals without the Postgres FK ─────────
 
 

@@ -16,6 +16,7 @@ from unittest.mock import create_autospec
 from uuid import uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 import model_hub.tasks  # noqa: F401 -- break the existing eval/task import cycle
 from tracer.models.trace import Trace
@@ -300,6 +301,166 @@ def test_failed_builds_are_not_cached(reader, digest_on):
     assert "session_context" not in first
     assert second["session_context"]["id"] == SESSION
     assert reader.list_by_session_bounded.call_count == 2
+
+
+TRACE_ONLY = {"run_config": {"data_injection": {"trace_context": True}}}
+
+
+def _trace_rows(trace_id):
+    return [r for r in _session_rows() if r.trace_id == trace_id]
+
+
+def test_failed_span_level_trace_read_is_omitted_and_not_cached(reader, digest_on):
+    # A failed read must not become an empty digest ("no span recorded an
+    # input or output"), and must not be served to the next eval of the run.
+    reader.list_by_trace.side_effect = [
+        TimeoutError("synthetic"),
+        _trace_rows(TRACES[0]),
+    ]
+    first_span, second_span = _eval_span(0), _eval_span(2)
+    assert first_span.trace_id == second_span.trace_id == TRACES[0]
+
+    with eval_context_cache():
+        first = span_eval_contexts(first_span, _template(), TRACE_ONLY)
+        second = span_eval_contexts(second_span, _template(), TRACE_ONLY)
+
+    assert "trace_context" not in first
+    trace_ctx = second["trace_context"]
+    assert trace_ctx["span_id"] == second_span.id
+    assert trace_ctx["span_count"] == 2
+    assert {e["span_id"] for e in trace_ctx["span_io"]["entries"]} == {
+        "tool-0",
+        "reply-0",
+    }
+    assert reader.list_by_trace.call_count == 2
+
+
+def test_failed_trace_level_read_is_omitted_and_not_cached(reader, digest_on):
+    reader.list_by_trace.side_effect = [
+        TimeoutError("synthetic"),
+        _trace_rows(TRACES[0]),
+    ]
+    trace = SimpleNamespace(
+        id=TRACES[0], project_id=PROJECT, project=_project(), session=None
+    )
+
+    with eval_context_cache():
+        first = trace_eval_contexts(trace, None, _template(), TRACE_ONLY)
+        second = trace_eval_contexts(trace, None, _template(), TRACE_ONLY)
+
+    assert "trace_context" not in first
+    assert second["trace_context"]["span_io"]["entries"]
+    assert reader.list_by_trace.call_count == 2
+
+
+def test_unscoped_span_level_trace_is_omitted(reader, digest_on):
+    span = _eval_span(0)
+    span.project_id = None
+
+    with eval_context_cache():
+        contexts = span_eval_contexts(span, _template(), TRACE_ONLY)
+
+    assert "trace_context" not in contexts
+    reader.list_by_trace.assert_not_called()
+
+
+def test_unscoped_trace_level_trace_is_omitted(reader, digest_on):
+    trace = SimpleNamespace(
+        id=TRACES[0], project_id=None, project=_project(), session=None
+    )
+
+    with eval_context_cache():
+        contexts = trace_eval_contexts(trace, None, _template(), TRACE_ONLY)
+
+    assert "trace_context" not in contexts
+    reader.list_by_trace.assert_not_called()
+
+
+def test_digest_trace_context_is_none_when_unscoped_or_failed(reader):
+    unscoped = SimpleNamespace(id=TRACES[0], project_id=None)
+    assert eval_module.build_trace_context(unscoped, digest=True) is None
+    reader.list_by_trace.assert_not_called()
+
+    reader.list_by_trace.side_effect = TimeoutError("synthetic")
+    scoped = SimpleNamespace(id=TRACES[0], project_id=PROJECT)
+    with capture_logs() as logs:
+        assert eval_module.build_trace_context(scoped, digest=True) is None
+    # The read error's type is logged, not dropped.
+    events = [
+        e for e in logs if e.get("event") == "agent_eval_trace_context_unavailable"
+    ]
+    assert [(e["error_type"], e["scoped"]) for e in events] == [("TimeoutError", True)]
+
+
+def _unscoped_session(**overrides):
+    fields = {
+        "id": SESSION,
+        "project_id": None,
+        "name": "synthetic",
+        "bookmarked": False,
+        "created_at": START,
+    }
+    fields.update(overrides)
+    return SimpleNamespace(**fields)
+
+
+@pytest.mark.parametrize("missing", ["project_id", "id"])
+def test_digest_session_context_is_none_when_unscoped(reader, missing):
+    # Without a session id or project there is nothing to read in; with the
+    # digest an empty ``span_io`` would read as "no span recorded anything".
+    session = _unscoped_session(
+        **({"project_id": PROJECT, "id": None} if missing == "id" else {})
+    )
+    assert build_session_context(session, digest=True) is None
+    reader.session_trace_ids.assert_not_called()
+    reader.list_by_session_bounded.assert_not_called()
+    reader.list_by_session.assert_not_called()
+
+
+def test_unscoped_session_level_eval_is_omitted(reader, digest_on):
+    with eval_context_cache():
+        contexts = session_eval_contexts(
+            _unscoped_session(project=_project()), _template(), ALL_FLAGS
+        )
+    assert "session_context" not in contexts
+    reader.list_by_session_bounded.assert_not_called()
+
+
+def test_without_digest_unscoped_session_keeps_the_empty_payload(reader):
+    # The original (task setting off) behaviour is unchanged.
+    context = build_session_context(_unscoped_session())
+    assert context is not None
+    assert context["trace_count"] == 0
+    assert context["total_spans"] == 0
+    assert "span_io" not in context
+
+
+def test_digest_trace_context_with_no_spans_is_still_built(reader):
+    # A read that succeeds with no spans is real data, not a failure.
+    reader.list_by_trace.side_effect = None
+    reader.list_by_trace.return_value = []
+    context = eval_module.build_trace_context(
+        SimpleNamespace(id=TRACES[0], project_id=PROJECT), digest=True
+    )
+    assert context["span_count"] == 0
+    assert context["span_io"]["entries"] == []
+
+
+def test_without_digest_failed_or_unscoped_reads_keep_the_empty_payload(reader):
+    # The original (task setting off) behaviour is unchanged.
+    unscoped = eval_module.build_trace_context(
+        SimpleNamespace(id=TRACES[0], project_id=None, created_at=None)
+    )
+    assert unscoped["span_count"] == 0
+    assert unscoped["spans"] == []
+    assert "span_io" not in unscoped
+
+    reader.list_by_trace.side_effect = TimeoutError("synthetic")
+    failed = eval_module.build_trace_context(
+        SimpleNamespace(id=TRACES[0], project_id=PROJECT, created_at=None)
+    )
+    assert failed["span_count"] == 0
+    assert "span_io" not in failed
 
 
 def _scope_wrapper_layers(func):

@@ -84,6 +84,33 @@ EXPLORE_TRACE_ACTIONS_MENU: str = (
 )
 
 
+# The action menu used with AgentEvaluator.context_evidence (the menu above
+# stays verbatim for the path without it). It promises no more than the
+# per-root recipes below: a span context already holds its (clipped) input
+# and output, and `span_detail` on a span whose input/output is loaded shows
+# that loaded copy rather than reading the stored span.
+EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE: str = (
+    "**Use the `explore_trace` tool to read content.** "
+    "The summaries above are metadata only. Read content with `get` "
+    "on the loaded context or `span_detail` on a span_id, as the "
+    "recipe for each loaded root below says; do not judge content "
+    "from metadata alone.\n"
+    "\n"
+    "**Actions:**\n"
+    "- `keys` — top-level fields\n"
+    '- `get` query="path.to.field" — read a specific value\n'
+    '- `search` query="text" — substring search\n'
+    "- `summary` — counts, errors, latencies\n"
+    '- `list_trace_spans` query="<trace_id>" — span metadata (no input/output)\n'
+    '- `span_detail` query="<span_id>" — one span\'s stored input, output and '
+    "span_attributes; for a span whose input/output is already in the loaded "
+    "context, that loaded copy\n"
+    "- `errors` / `slow_spans` / `span_tree` — trace-level only\n"
+    "\n"
+    "**Recommended traversal:**\n"
+)
+
+
 # Per-root traversal recipe. Appended after the action menu, one per loaded root.
 # Paths are relative to the loaded root (what `get` expects), e.g. `spans[0]`.
 TRAVERSAL_BY_ROOT: dict[str, str] = {
@@ -111,9 +138,11 @@ TRAVERSAL_BY_ROOT: dict[str, str] = {
         "without calling `span_detail` on the span IDs already provided.\n"
     ),
     "span": (
-        '- Span: `keys` → `get` query="input" or "output" (clipped values '
-        "carry a '[clipped' marker; `span_detail` on the span id reads them "
-        "in full) → `search` for specific text patterns.\n"
+        '- Span: `keys` → `get` query="input" or "output" → `search` for '
+        "specific text patterns. `keys` lists the fields this context holds "
+        "(span_attributes only when listed). A value marked '[clipped' is "
+        "the longest copy available here; `span_detail` on this span does "
+        "not return more of it.\n"
     ),
     "call": (
         '- Call: `keys` → `get` query="transcript" / '
@@ -182,9 +211,10 @@ def traversal_for_root(root: str, context) -> str:
 EXPLICIT_PATH_BY_ROOT: dict[str, str] = {
     "span": (
         '  Path: `keys` → `get` query="input" / '
-        '"output" → `search` for specific phrases. Values may be '
-        "clipped (marked '[clipped'); call `span_detail` with the "
-        "span's `id` for the full span, including span_attributes.\n"
+        '"output" → `search` for specific phrases. `keys` lists the '
+        "fields this context holds (span_attributes only when listed). "
+        "A value marked '[clipped' is the longest copy available here; "
+        "`span_detail` on this span's `id` does not return more of it.\n"
     ),
     "call": (
         '  Path: `keys` → `get` query="transcript" / '

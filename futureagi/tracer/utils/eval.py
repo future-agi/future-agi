@@ -444,8 +444,10 @@ SPAN_IO_DIGEST_NOTE = (
     "'[clipped' and spans listed in omitted_span_ids are incomplete; read "
     "them in full with explore_trace span_detail."
 )
-# Cap for the input/output carried inside ``span_context`` itself.
-SPAN_CONTEXT_IO_MAX_CHARS = 4_000
+# Cap for the input/output carried inside ``span_context`` itself. Below the
+# 4,000 characters explore_trace ``get`` shows of one value, so a clipped
+# value still ends with its "[clipped, N chars total]" marker when read.
+SPAN_CONTEXT_IO_MAX_CHARS = 3_900
 
 # Session read behind a digest-carrying ``session_context``
 # (``CHSpanReader.list_by_session_bounded``). At most this many span rows are
@@ -678,7 +680,7 @@ def build_span_context(
 
 def build_trace_context(
     trace, *, anchor_span_id: str | None = None, digest: bool = False
-) -> dict:
+) -> dict | None:
     """Build the ``trace_context`` payload that AgentEvaluator receives.
 
     Includes span aggregates (count, error count, tokens, latency) AND an
@@ -695,7 +697,16 @@ def build_trace_context(
     ``digest`` adds ``span_io`` (see build_span_io_digest) and reads the
     spans lean (no heavy JSON columns; nothing here uses them). Without it
     the read and the payload are the ones from before the digest existed.
+
+    With ``digest``, a span read that failed or could not be scoped (no
+    trace id or project) returns None instead of an empty payload: an empty
+    ``span_io`` would tell the judge that no span recorded anything. The
+    caller then omits the context (the judge is told it is missing) and the
+    run cache does not keep the failure. A read that succeeds with no spans
+    still returns the payload.
     """
+    _read_failed = False
+    _read_error: str | None = None
     try:
         # Read from CH 25.3 (was ObservationSpan.objects.filter(trace=trace,
         # deleted=False).aggregate(...) + .order_by("start_time").values(...)).
@@ -711,11 +722,12 @@ def build_trace_context(
 
         trace_id = getattr(trace, "id", None)
         project_id = getattr(trace, "project_id", None)
-        _ch_spans = []
+        _ch_spans: list = []
         if trace_id is None or not project_id:
             # Without the trace's project there is no tenant to read in: the
             # same trace id can exist in another project or organization.
             _agg, _spans = {}, []
+            _read_failed = True
         else:
             with get_reader() as reader:
                 if digest:
@@ -752,8 +764,19 @@ def build_trace_context(
                 }
                 for s in _ch_spans[:200]
             ]
-    except Exception:
+    except Exception as e:
         _agg, _spans, _ch_spans = {}, [], []
+        _read_failed = True
+        _read_error = type(e).__name__
+
+    if digest and _read_failed:
+        logger.warning(
+            "agent_eval_trace_context_unavailable",
+            trace_id=str(getattr(trace, "id", "") or ""),
+            scoped=bool(getattr(trace, "project_id", None)),
+            error_type=_read_error,
+        )
+        return None
 
     _created_at = getattr(trace, "created_at", None)
     payload = {
@@ -887,6 +910,8 @@ def build_session_context(
     carries ``span_read_truncated`` and the totals cover the spans read.
     ``digest`` adds ``span_io`` (see build_span_io_digest). With neither,
     the read and the payload are the ones from before the digest existed.
+    With ``digest``, a session with no id or project returns None (no read):
+    an empty ``span_io`` would read as "no span recorded anything".
     """
     if capped is None:
         capped = digest
@@ -913,6 +938,16 @@ def build_session_context(
         # re-keyed; only the session surrogate).
         session_id = getattr(session, "id", None)
         project_id = getattr(session, "project_id", None)
+        if digest and (session_id is None or project_id is None):
+            # No session or project to read in: with the digest an empty
+            # ``span_io`` would tell the judge no span recorded anything, so
+            # the context is left out instead (as for a failed read).
+            logger.warning(
+                "build_session_context_unscoped",
+                session_id=str(session_id),
+                scoped=project_id is not None,
+            )
+            return None
         if session_id is None or project_id is None:
             _session_trace_ids: list[str] = []
         else:
@@ -1469,6 +1504,8 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
         # the span pinned as ``span_id``.
         # Own cache kind: this build has no trace row (name and created_at
         # are None), so it must not be served to a trace-level eval.
+        # A failed or unscoped read builds None: not cached, and the kwarg
+        # is skipped so the judge is told the trace context is missing.
         trace_ctx = _cached_context(
             "span_trace",
             trace_id,
@@ -1478,8 +1515,9 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
                 _TraceRef(id=trace_id, project_id=project_id), digest=True
             ),
         )
-        trace_ctx["span_id"] = str(observation_span.id)
-        contexts["trace_context"] = trace_ctx
+        if trace_ctx is not None:
+            trace_ctx["span_id"] = str(observation_span.id)
+            contexts["trace_context"] = trace_ctx
     if _di["session_context"]:
         # Sessions are resolved from ClickHouse when the Postgres
         # ``Trace.session`` FK is absent (always, post-flip; collector traces
@@ -1542,13 +1580,16 @@ def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> di
         _org_id_of(trace) if _di["trace_context"] or _di["session_context"] else None
     )
     if _di["trace_context"]:
-        contexts["trace_context"] = _cached_context(
+        # None (failed or unscoped read) skips the kwarg, as for sessions.
+        _trace_ctx = _cached_context(
             "trace",
             trace_id,
             project_id,
             org_id,
             lambda: build_trace_context(trace, digest=True),
         )
+        if _trace_ctx is not None:
+            contexts["trace_context"] = _trace_ctx
     if _di["session_context"]:
         # ClickHouse-resolved when the Postgres ``Trace.session`` FK is absent
         # (always, post-flip); see eval_session_for_trace.

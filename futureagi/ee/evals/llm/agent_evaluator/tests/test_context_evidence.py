@@ -15,6 +15,9 @@ from structlog.testing import capture_logs
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 from ee.evals.llm.agent_evaluator.prompts import (
     EXPLICIT_PATH_BY_ROOT,
+    EXPLORE_TRACE_ACTIONS_MENU,
+    EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE,
+    TRAVERSAL_BY_ROOT,
     render_span_io_section,
 )
 
@@ -419,6 +422,170 @@ def test_digest_from_the_tracer_builder_reaches_the_prompt():
     assert "- [tool] get_cancel_state (span_id=state-2" in prompt
 
 
-def test_span_path_hint_does_not_claim_full_content():
-    assert "right here" not in EXPLICIT_PATH_BY_ROOT["span"]
-    assert "span_detail" in EXPLICIT_PATH_BY_ROOT["span"]
+@pytest.mark.parametrize(
+    "hint",
+    [EXPLICIT_PATH_BY_ROOT["span"], TRAVERSAL_BY_ROOT["span"]],
+    ids=["explicit", "traversal"],
+)
+def test_span_path_hint_does_not_claim_full_content(hint):
+    # An eval task's span context holds clipped input/output and no
+    # span_attributes, and `span_detail` on that span answers from the same
+    # context; the hints must not promise the full span through it.
+    assert "right here" not in hint
+    assert "span_detail" in hint
+    assert "including span_attributes" not in hint
+    assert "for the full span" not in hint
+    assert "in full" not in hint
+    assert "does not return more" in hint
+    assert "span_attributes only when listed" in hint
+
+
+def test_missing_trace_context_is_noted_not_shown_as_empty():
+    """A trace context that could not be read is left out by the task
+    builder; the judge is told it is missing, not shown an empty digest."""
+    with capture_logs() as logs:
+        result, call = _run(data_injection={"trace_context": True})
+
+    prompt = call.args[0]
+    assert "trace context was requested" in prompt
+    assert "## Span inputs/outputs from the" not in prompt
+    assert "No span in this context recorded" not in prompt
+    events = [e for e in logs if e.get("event") == "agent_eval_context_missing"]
+    assert [e["missing_roots"] for e in events] == [["trace"]]
+    assert json.loads(result["metadata"])["context_warnings"] == [
+        "trace_context was requested but not provided"
+    ]
+
+
+def test_failed_trace_read_is_reported_missing_then_recovers(monkeypatch, settings):
+    """Within one eval run the first trace read fails and the second
+    succeeds: the first eval is told the context is missing, the second
+    gets the real digest (the failure was not cached)."""
+    from unittest.mock import create_autospec
+
+    import model_hub.tasks  # noqa: F401 -- break the eval/task import cycle
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.tests.test_eval_task_context_digest import (
+        TRACES,
+        _eval_span,
+        _session_rows,
+        _template,
+    )
+    from tracer.utils.eval import eval_context_cache, span_eval_contexts
+
+    settings.AGENT_EVAL_CONTEXT_DIGEST_TASKS = True
+    reader = create_autospec(CHSpanReader, instance=True)
+    reader.__enter__.return_value = reader
+    reader.list_by_trace.side_effect = [
+        TimeoutError("synthetic"),
+        [r for r in _session_rows() if r.trace_id == TRACES[0]],
+    ]
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
+    flags = {"run_config": {"data_injection": {"trace_context": True}}}
+
+    with eval_context_cache():
+        first = span_eval_contexts(_eval_span(0), _template(), flags)
+        second = span_eval_contexts(_eval_span(2), _template(), flags)
+
+    _, first_call = _run(data_injection={"trace_context": True}, **first)
+    _, second_call = _run(data_injection={"trace_context": True}, **second)
+
+    first_prompt = first_call.args[0]
+    assert "trace context was requested" in first_prompt
+    assert "## Span inputs/outputs from the" not in first_prompt
+    assert "No span in this context recorded" not in first_prompt
+    assert "Spans: 0" not in first_call.kwargs["tool_scaffolding"]
+
+    second_prompt = second_call.args[0]
+    assert "trace context was requested" not in second_prompt
+    assert "## Span inputs/outputs from the trace context" in second_prompt
+    assert "awaiting_review" in second_prompt
+    assert "  Spans: 2, Errors: 0\n" in second_call.kwargs["tool_scaffolding"]
+    assert reader.list_by_trace.call_count == 2
+
+
+# Composite children of eval tasks get id-only contexts.
+ID_ONLY_CONTEXTS = {
+    "trace": {"trace_id": "trace-turn-2", "anchor_span_id": "compose-2"},
+    "session": {"session_id": "session-1"},
+}
+
+
+@pytest.mark.parametrize("root", sorted(ID_ONLY_CONTEXTS))
+def test_id_only_context_prints_no_zero_counts(root):
+    _, call = _run(
+        data_injection={f"{root}_context": True},
+        **{f"{root}_context": dict(ID_ONLY_CONTEXTS[root])},
+    )
+    scaffolding = call.kwargs["tool_scaffolding"]
+    assert f"**{root}**:\n" in scaffolding
+    assert "Spans: " not in scaffolding
+    assert "Errors: " not in scaffolding
+    assert "Traces: " not in scaffolding
+
+
+@pytest.mark.parametrize(
+    "root,line",
+    [("trace", "  Spans: 2, Errors: 0\n"), ("session", "  Traces: 3, Spans: 7\n")],
+)
+def test_built_context_still_prints_its_counts(root, line):
+    context = {"trace": _trace_context, "session": _session_context}[root]()
+    _, call = _run(
+        data_injection={f"{root}_context": True}, **{f"{root}_context": context}
+    )
+    assert f"**{root}**:\n{line}" in call.kwargs["tool_scaffolding"]
+
+
+def test_built_trace_with_no_spans_still_says_so():
+    context = dict(_trace_context(), span_count=0, spans=[])
+    _, call = _run(data_injection={"trace_context": True}, trace_context=context)
+    assert "**trace**:\n  Spans: 0, Errors: 0\n" in call.kwargs["tool_scaffolding"]
+
+
+def test_evidence_menu_does_not_contradict_the_span_recipe():
+    # The span recipe says `span_detail` on the loaded span returns no more
+    # than the clipped copy; the menu next to it must not promise the full
+    # span or demand `span_detail` regardless of what is loaded.
+    menu = EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE
+    assert "FULL span" not in menu
+    assert "MUST call" not in menu
+    assert "loaded copy" in menu
+    # It is a drop-in for the earlier menu: the recipes follow it.
+    assert menu.endswith("**Recommended traversal:**\n")
+    assert "span_detail" in menu
+
+
+@pytest.mark.parametrize(
+    "rule,data_injection",
+    [
+        (RULE, {"span_context": True, "session_context": True}),
+        ("Does {{span.output}} agree with what the tools returned?", None),
+        (
+            "Does {{span.output}} agree with what the tools returned?",
+            {"session_context": True},
+        ),
+    ],
+    ids=["explicit", "auto", "auto+explicit"],
+)
+def test_evidence_menu_is_shown_once(rule, data_injection):
+    _, call = _run(
+        rule=rule,
+        data_injection=data_injection,
+        span_context={"id": "compose-2", "output": REPLY},
+        session_context=_session_context(),
+    )
+    scaffolding = call.kwargs["tool_scaffolding"]
+    assert scaffolding.count(EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE) == 1
+    assert EXPLORE_TRACE_ACTIONS_MENU not in scaffolding
+    assert scaffolding.count("**Actions:**") == 1
+
+
+def test_without_context_evidence_the_earlier_menu_is_kept():
+    _, call = _run(
+        rule="Does {{span.output}} agree with what the tools returned?",
+        context_evidence=False,
+        span_context={"id": "compose-2", "output": REPLY},
+    )
+    scaffolding = call.kwargs["tool_scaffolding"]
+    assert scaffolding.count(EXPLORE_TRACE_ACTIONS_MENU) == 1
+    assert EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE not in scaffolding

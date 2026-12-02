@@ -161,6 +161,13 @@ _MAX_CONTEXT_CHARS = 200000
 # left out: its flags also mean "inject the row when there is one".
 _WARN_IF_MISSING_ROOTS = ("span", "trace", "session", "call")
 
+# Count lines of the explicit-flag scaffolding (with ``context_evidence``):
+# label and context key per root, printed only for keys the context carries.
+_EXPLICIT_COUNT_KEYS = {
+    "trace": (("Spans", "span_count"), ("Errors", "error_count")),
+    "session": (("Traces", "trace_count"), ("Spans", "total_spans")),
+}
+
 
 def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
     """Return the set of auto-context roots referenced in the prompt.
@@ -238,6 +245,7 @@ from ee.evals.llm.agent_evaluator.prompts import (
     EXPLICIT_TOOL_INTRO_LEGACY,
     EXPLICIT_TRACE_PATH_LEGACY,
     EXPLORE_TRACE_ACTIONS_MENU,
+    EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE,
     LARGE_DATA_EXPLORATION_TEMPLATE,
     MISSING_CONTEXT_NOTE,
     TRAVERSAL_BY_ROOT_LEGACY,
@@ -1209,12 +1217,17 @@ class AgentEvaluator:
                             )
 
                 # Action menu + per-root traversal recipes. Strings live in
-                # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT
+                # module-level EXPLORE_TRACE_ACTIONS_MENU[_EVIDENCE] and
+                # TRAVERSAL_BY_ROOT
                 # (traversal_for_root drops the digest claim for a trace /
                 # session context without ``span_io``; without
-                # ``context_evidence`` the earlier recipes, verbatim).
+                # ``context_evidence`` the earlier menu and recipes, verbatim).
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
-                tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
+                tool_scaffolding += "\n" + (
+                    EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE
+                    if self.context_evidence
+                    else EXPLORE_TRACE_ACTIONS_MENU
+                )
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
                         if self.context_evidence:
@@ -1315,24 +1328,26 @@ class AgentEvaluator:
                     _rd = kwargs.get(_kwarg, {})
                     tool_scaffolding += f"**{_root}**:\n"
                     if isinstance(_rd, dict):
-                        if _root == "trace":
-                            tool_scaffolding += (
-                                f"  Spans: {_rd.get('span_count', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
-                            )
-                        elif _root == "session":
-                            tool_scaffolding += (
-                                f"  Traces: {_rd.get('trace_count', 0)}, "
-                                f"Spans: {_rd.get('total_spans', 0)}\n"
-                            )
+                        # Counts only when the context carries them: an
+                        # id-only context (composite children get one) would
+                        # otherwise read as an empty trace or session.
+                        if _root in _EXPLICIT_COUNT_KEYS:
+                            _counts = [
+                                f"{_label}: {_rd[_key]}"
+                                for _label, _key in _EXPLICIT_COUNT_KEYS[_root]
+                                if _key in _rd
+                            ]
+                            if _counts:
+                                tool_scaffolding += f"  {', '.join(_counts)}\n"
                         elif _root in EXPLICIT_PATH_BY_ROOT:
                             tool_scaffolding += EXPLICIT_PATH_BY_ROOT[_root]
 
                 # Same action menu and per-root traversal recipes as the
                 # auto-context branch, so both paths guide the agent alike
-                # (the menu once, when auto-context already listed it).
-                if EXPLORE_TRACE_ACTIONS_MENU not in tool_scaffolding:
-                    tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
+                # (the menu once, when auto-context already listed it). This
+                # branch runs only with ``context_evidence``, so its menu.
+                if EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE not in tool_scaffolding:
+                    tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU_EVIDENCE
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _explicit_root_names:
                         tool_scaffolding += traversal_for_root(
