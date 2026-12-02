@@ -51,7 +51,7 @@ test('SKILLS-E2E-010: retain all supported members and recover one lost import r
   }
   entries[`${unsupported}/assets/example.bin`] = new Uint8Array([0, 255, 0, 1]);
   const read = async <T>(path: string): Promise<T> => (await actor.api.get<Envelope<T>>(path)).result;
-  // TH-11764: classify the combobox (missing/hidden/disabled/multiple/ready, or error if the probe threw)
+  // Classify the combobox (missing/hidden/disabled/multiple/ready, or error if the probe threw)
   // within the same 60s budget before clicking, and record one allowlisted step line per call when it was
   // not ready at once or failed. A `.ready` failure line means the click was blocked; `.option` means the
   // option click failed. Recovered waits of 1s or more are capped at 4 lines per run; failures always record.
