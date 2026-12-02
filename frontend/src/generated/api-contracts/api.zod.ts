@@ -62383,11 +62383,12 @@ export const simulateApiAlkSimulateCallExecutionsResultBodyArtifactManifestDiges
   new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemSpeakerNameMax = 255;
 
-export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsDefault = 0;
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsMin = 0;
+export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsMax = 9223372036854776000;
 
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsDefault = 0;
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsMin = 0;
+export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsMax = 9223372036854776000;
 
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemConfidenceScoreMin = 0;
 export const simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemConfidenceScoreMax = 1;
@@ -62451,13 +62452,17 @@ export const SimulateApiAlkSimulateCallExecutionsResultBody = zod.object({
           .min(
             simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsMin,
           )
-          .default(
-            simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsDefault,
-          ),
+          .max(
+            simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemStartTimeMsMax,
+          )
+          .optional(),
         end_time_ms: zod
           .number()
           .min(
             simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsMin,
+          )
+          .max(
+            simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsMax,
           )
           .default(
             simulateApiAlkSimulateCallExecutionsResultBodyTranscriptItemEndTimeMsDefault,
@@ -88404,6 +88409,8 @@ export const SimulateCallExecutionsReadResponse = zod.object({
     .max(simulateCallExecutionsReadResponseDurationSecondsMax)
     .optional()
     .describe("Duration of the call in seconds"),
+  reported_duration_ms: zod.union([zod.number(), zod.null()]).optional(),
+  text_timeline_source: zod.union([zod.string(), zod.null()]).optional(),
   start_time: zod.string().optional(),
   transcript: zod.string().optional(),
   scenario: zod.string().min(1).optional(),
@@ -94779,6 +94786,8 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .max(simulateV3CallExecutionDetailResponseDurationSecondsMax)
     .optional()
     .describe("Duration of the call in seconds"),
+  reported_duration_ms: zod.union([zod.number(), zod.null()]).optional(),
+  text_timeline_source: zod.union([zod.string(), zod.null()]).optional(),
   start_time: zod.string().optional(),
   transcript: zod.string().optional(),
   scenario: zod.string().min(1).optional(),
@@ -95037,6 +95046,10 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
       output: zod.object({}).passthrough().optional(),
       duration_ms: zod.number().optional(),
       start_time_ms: zod.number().optional(),
+      observed_start_time_ms: zod
+        .number()
+        .optional()
+        .describe("Delivery offset before display clamping."),
       ok: zod.boolean().optional(),
       error: zod.string().optional(),
       refused: zod.boolean().optional(),

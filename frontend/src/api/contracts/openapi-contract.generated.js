@@ -69839,6 +69839,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minimum: -2147483648,
           "x-nullable": true,
         },
+        reported_duration_ms: {
+          title: "Reported duration ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        text_timeline_source: {
+          title: "Text timeline source",
+          type: "string",
+          readOnly: true,
+          "x-nullable": true,
+        },
         start_time: {
           title: "Start time",
           type: "string",
@@ -70451,6 +70463,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 2147483647,
           minimum: -2147483648,
+          "x-nullable": true,
+        },
+        reported_duration_ms: {
+          title: "Reported duration ms",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        text_timeline_source: {
+          title: "Text timeline source",
+          type: "string",
+          readOnly: true,
           "x-nullable": true,
         },
         start_time: {
@@ -116228,13 +116252,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         start_time_ms: {
           title: "Start time ms",
           type: "integer",
-          default: 0,
+          maximum: 9223372036854776000,
           minimum: 0,
         },
         end_time_ms: {
           title: "End time ms",
           type: "integer",
           default: 0,
+          maximum: 9223372036854776000,
           minimum: 0,
         },
         confidence_score: {
@@ -121186,6 +121211,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         start_time_ms: {
           title: "Start time ms",
+          type: "integer",
+        },
+        observed_start_time_ms: {
+          title: "Observed start time ms",
+          description: "Delivery offset before display clamping.",
           type: "integer",
         },
         ok: {
