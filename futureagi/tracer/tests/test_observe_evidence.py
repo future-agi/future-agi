@@ -521,6 +521,20 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
     assert found[call].transcript_unreadable is True
 
 
+def _lc(cls: str, kind: str | None, content: str) -> dict:
+    """A LangChain message serialised as a constructor object, as ``dumpd``
+    writes it, with its ``type`` in ``kwargs``; None leaves the type out."""
+    kwargs = {"content": content}
+    if kind is not None:
+        kwargs["type"] = kind
+    return {
+        "lc": 1,
+        "type": "constructor",
+        "id": ["langchain", "schema", "messages", cls],
+        "kwargs": kwargs,
+    }
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("output", "reply"),
@@ -544,6 +558,46 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
             None,
         ),
         ({"content": "plain reply"}, "plain reply"),
+        (
+            {
+                "messages": [
+                    {"type": "human", "content": "What is our refund policy?"},
+                    {"type": "ai", "content": "Refunds take 7 days."},
+                    {"type": "human", "content": "And for gift cards?"},
+                    {"type": "ai", "content": "14 days."},
+                ]
+            },
+            "14 days.",
+        ),
+        ([{"type": "human", "content": "What is our refund policy?"}], None),
+        (
+            [
+                {"type": "human", "content": "hi"},
+                {"type": "AIMessageChunk", "content": "hey"},
+            ],
+            "hey",
+        ),
+        (
+            {
+                "messages": [
+                    _lc("HumanMessage", "human", "hi"),
+                    _lc("AIMessageChunk", "AIMessageChunk", "hey"),
+                ]
+            },
+            "hey",
+        ),
+        (
+            [_lc("HumanMessage", "human", "hi"), _lc("AIMessage", "ai", "hello")],
+            "hello",
+        ),
+        (
+            [
+                _lc("SystemMessage", "system", "be brief"),
+                _lc("HumanMessage", "human", "hi"),
+            ],
+            None,
+        ),
+        ([_lc("HumanMessage", None, "hi"), _lc("AIMessageChunk", None, "hey")], "hey"),
     ],
     ids=[
         "messages-object",
@@ -551,6 +605,13 @@ def test_an_unparseable_transcript_reads_as_unreadable(project):
         "no-agent-message",
         "null-content",
         "content-key",
+        "langchain-typed",
+        "langchain-typed-no-agent-message",
+        "langchain-typed-chunk",
+        "langgraph-constructor-messages",
+        "langchain-constructor-array",
+        "langchain-constructor-no-agent-message",
+        "langchain-constructor-id-fallback",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
@@ -585,6 +646,7 @@ def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
         (["doc one", "doc two"], None),
         ([{"type": "text", "text": "Refund issued"}], None),
         ({"messages": ["doc one", "doc two"]}, None),
+        ([{"type": "function", "name": "lookup"}], None),
     ],
     ids=[
         "input-answer",
@@ -596,11 +658,13 @@ def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
         "role-less-array",
         "content-parts",
         "role-less-messages",
+        "typed-items-without-content",
     ],
 )
-def test_an_object_output_reads_as_the_session_view_reads_it(project, output, reply):
-    """An object gives the agent's field, never ``input`` or ``query``; an
-    array is a chat only when an item has a role. None: the raw output."""
+def test_an_output_gives_an_agent_field_or_its_raw_text(project, output, reply):
+    """An object that is not a chat gives its first agent field (content, text,
+    message, output, answer, result, response), never ``input`` or ``query``;
+    an array is a chat only when an item is a message. None: the raw output."""
     session, raw = _id(), json.dumps(output)
     roots = [_root(_id(), session=session, input="Q", output=raw)]
 
