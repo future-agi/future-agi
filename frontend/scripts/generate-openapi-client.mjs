@@ -290,13 +290,20 @@ function hasNullableFields(name) {
 // Orval reads readOnly from the property itself: it sets the readonly modifier and
 // keeps the field out of request bodies. The null union carries readOnly (as
 // normalizeSwaggerSchema does) and writeOnly, so wrapping a field keeps its direction.
+// Orval also reads readOnly from an array or inline object schema to make its
+// elements or properties readonly, so an array or inline object branch keeps it too.
 function nullUnion(property) {
   const annotations = {};
   const branch = { ...property };
+  const keepsReadOnly =
+    !Object.hasOwn(branch, "$ref") &&
+    (branch.type === "array" ||
+      branch.type === "object" ||
+      Object.hasOwn(branch, "properties"));
   for (const key of ["readOnly", "writeOnly"]) {
     if (Object.hasOwn(branch, key)) {
       annotations[key] = branch[key];
-      delete branch[key];
+      if (!(key === "readOnly" && keepsReadOnly)) delete branch[key];
     }
   }
   return { ...annotations, anyOf: [branch, { type: "null" }] };

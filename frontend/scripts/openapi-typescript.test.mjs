@@ -138,6 +138,18 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
         "x-nullable": true,
       },
       note: { type: "string", writeOnly: true, "x-nullable": true },
+      tags: {
+        type: "array",
+        items: { type: "string" },
+        readOnly: true,
+        "x-nullable": true,
+      },
+      details: {
+        type: "object",
+        properties: { reason: { type: "string" } },
+        readOnly: true,
+        "x-nullable": true,
+      },
       locked_by: { ...person, readOnly: true },
       unlocked_by: person,
     },
@@ -156,6 +168,26 @@ test("a nullable field's null union keeps its readOnly and writeOnly", () => {
         anyOf: [{ type: "string", format: "date-time" }, nullType],
       },
       note: { writeOnly: true, anyOf: [{ type: "string" }, nullType] },
+      // An array or inline object keeps readOnly on the branch as well, so its
+      // elements or properties stay readonly.
+      tags: {
+        readOnly: true,
+        anyOf: [
+          { type: "array", items: { type: "string" }, readOnly: true },
+          nullType,
+        ],
+      },
+      details: {
+        readOnly: true,
+        anyOf: [
+          {
+            type: "object",
+            properties: { reason: { type: "string" } },
+            readOnly: true,
+          },
+          nullType,
+        ],
+      },
       locked_by: { readOnly: true, anyOf: [person, nullType] },
       unlocked_by: { anyOf: [person, nullType] },
     },
