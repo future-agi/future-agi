@@ -129,6 +129,7 @@ export default function ReviewSources({
   canEdit,
   waiting,
   choosable,
+  listOnly = false,
   onAcceptable,
 }) {
   const { data: review } = useEnvironmentSourceReview(reviewId);
@@ -141,7 +142,9 @@ export default function ReviewSources({
   const showError = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
   const panelShown =
-    Boolean(review) && !["reading", "cancelled"].includes(review.state);
+    !listOnly &&
+    Boolean(review) &&
+    !["reading", "cancelled"].includes(review.state);
 
   return (
     <Box sx={{ mt: 2 }}>
@@ -234,5 +237,6 @@ ReviewSources.propTypes = {
   canEdit: PropTypes.bool,
   waiting: PropTypes.bool,
   choosable: PropTypes.bool,
+  listOnly: PropTypes.bool,
   onAcceptable: PropTypes.func,
 };

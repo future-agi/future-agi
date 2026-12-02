@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { REVIEW_COPY } from "./designReview.constants";
-import { ReadingValue } from "./ReadingParts";
 
 export function ReviewBanner({ text, cta, onClick }) {
   return (
@@ -53,43 +52,25 @@ ReviewBanner.propTypes = {
   onClick: PropTypes.func,
 };
 
-export default function ReviewBrief({
-  brief,
-  sources = null,
-  reading = false,
-}) {
+export default function ReviewBrief({ brief }) {
   const agent = brief?.agent;
-  const allRows = [
+  const rows = [
     [
       REVIEW_COPY.briefRows.description,
-      reading ? (
-        <ReadingValue />
-      ) : (
-        brief?.description || REVIEW_COPY.descriptionFallback
-      ),
+      brief?.description || REVIEW_COPY.descriptionFallback,
     ],
-    [
-      REVIEW_COPY.briefRows.sources,
-      sources?.length ? sources.join(", ") : REVIEW_COPY.sourcesValue,
-    ],
+    [REVIEW_COPY.briefRows.sources, REVIEW_COPY.sourcesValue],
     [
       REVIEW_COPY.briefRows.channel,
-      reading && !REVIEW_COPY.channel[brief?.channel] ? (
-        <ReadingValue />
-      ) : (
-        REVIEW_COPY.channel[brief?.channel] || REVIEW_COPY.channel.chat
-      ),
+      REVIEW_COPY.channel[brief?.channel] || REVIEW_COPY.channel.chat,
     ],
-    reading && !agent?.name
-      ? null
-      : [
-          REVIEW_COPY.briefRows.agent,
-          agent
-            ? [agent.name, agent.version].filter(Boolean).join(" · ")
-            : REVIEW_COPY.noAgent,
-        ],
+    [
+      REVIEW_COPY.briefRows.agent,
+      agent
+        ? [agent.name, agent.version].filter(Boolean).join(" · ")
+        : REVIEW_COPY.noAgent,
+    ],
   ];
-  const rows = allRows.filter(Boolean);
   return (
     <Box
       sx={{
@@ -165,6 +146,4 @@ ReviewBrief.propTypes = {
       version: PropTypes.string,
     }),
   }),
-  sources: PropTypes.arrayOf(PropTypes.string),
-  reading: PropTypes.bool,
 };

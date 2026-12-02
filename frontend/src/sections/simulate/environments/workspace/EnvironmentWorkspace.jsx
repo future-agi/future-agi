@@ -26,7 +26,6 @@ import {
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
-import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import {
@@ -51,7 +50,6 @@ import { useEnvState } from "../store/envState";
 import {
   BUILD_STATUS,
   DESIGN_STATE,
-  ENV_STATUS,
   STATUS_META,
 } from "../myEnvironments.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
@@ -65,6 +63,7 @@ import ReviewTheDesign from "./adaptation/ReviewTheDesign";
 import CustomizeTheCopy from "./customize/CustomizeTheCopy";
 import WorkspaceHeader from "./WorkspaceHeader";
 import DesignReviewStage from "./designReview/DesignReviewStage";
+import ReviewSources from "./designReview/ReviewSources";
 import BuildStrip from "./designReview/BuildStrip";
 import { REVIEW_COPY } from "./designReview/designReview.constants";
 import AgentMoveBanner from "./AgentMoveBanner";
@@ -213,9 +212,7 @@ export default function EnvironmentWorkspace() {
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
         SOURCE_REVIEW_STAGES.includes(jobStage)));
-  const { data: sourcedSources } = useEnvironmentSourceReview(
-    sourcedReview ? reviewId : undefined,
-  );
+  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
   const reviewStage =
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
@@ -606,20 +603,8 @@ export default function EnvironmentWorkspace() {
 
   if (
     (env?.awaitingApproval && !metadata.design && !reviewStage) ||
-    sourcedReview
+    sourcedReady
   ) {
-    const readingSources =
-      sourcedReview &&
-      designReviewStatus === "awaiting_approval" &&
-      (sourcedSources?.state ?? metadata.source_review?.state) === "reading";
-    const headerEnv = readingSources
-      ? {
-          ...env,
-          awaitingApproval: false,
-          status: ENV_STATUS.READING,
-          readingLabel: REVIEW_COPY.readingSourcesLabel,
-        }
-      : env;
     return (
       <Box
         sx={{
@@ -630,7 +615,7 @@ export default function EnvironmentWorkspace() {
         }}
       >
         <WorkspaceHeader
-          env={headerEnv}
+          env={env}
           envState={envState}
           canRun={false}
           runBlockedReason={REVIEW_COPY.runBlocked}
@@ -659,18 +644,8 @@ export default function EnvironmentWorkspace() {
             <DesignReviewStage
               key={env.id}
               envId={env.id}
-              designReading={designReviewStatus === "reading"}
-              readingSince={metadata.design_review?.created_at}
-              readingName={metadata.name || env.name}
-              readingBrief={{
-                channel: metadata.channel,
-                agent: {
-                  name: metadata.agent_name || metadata.name || env.name,
-                  version: metadata.agent_version,
-                },
-              }}
               sources={
-                sourcedReview
+                sourcedReady
                   ? { reviewId, items: reviewSources }
                   : null
               }
@@ -1082,6 +1057,18 @@ export default function EnvironmentWorkspace() {
           startedAt={buildStartedAt}
           readsAgent={readsAgent}
         />
+      )}
+      {building && sourcedReview && (
+        <Box sx={{ px: 2 }}>
+          <ReviewSources
+            envId={env.id}
+            reviewId={reviewId}
+            items={reviewSources}
+            canEdit={canEdit}
+            waiting
+            listOnly
+          />
+        </Box>
       )}
       {stopStep && (
         <BuildStoppedStrip

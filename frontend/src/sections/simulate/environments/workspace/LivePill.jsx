@@ -67,7 +67,7 @@ export default function LivePill({ env, building }) {
           : isFinalizing
             ? WORKSPACE_COPY.finalizingLabel
             : isReading
-              ? env?.readingLabel || WORKSPACE_COPY.readingLabel
+              ? WORKSPACE_COPY.readingLabel
               : isBuilding
                 ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
                 : isRunning
@@ -114,7 +114,6 @@ LivePill.propTypes = {
     buildStatus: PropTypes.string,
     status: PropTypes.string,
     buildingLabel: PropTypes.string,
-    readingLabel: PropTypes.string,
     buildingTooltip: PropTypes.string,
     designBuild: PropTypes.shape({ status: PropTypes.string }),
   }),

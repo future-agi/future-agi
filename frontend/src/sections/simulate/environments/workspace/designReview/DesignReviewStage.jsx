@@ -39,7 +39,6 @@ import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
-import { ReadingSections, ReadingSubtitle } from "./ReadingParts";
 import ToolChip from "./ToolChip";
 import {
   AGENT_TOOL_SOURCES,
@@ -58,7 +57,6 @@ import {
   tableUsage,
   plannedScenarios,
   removedItems,
-  sourcesStep,
   sourceLabel,
 } from "./designReview.utils";
 
@@ -190,10 +188,6 @@ ApproveButton.propTypes = {
 export default function DesignReviewStage({
   envId,
   sources = null,
-  designReading = false,
-  readingBrief = null,
-  readingSince = null,
-  readingName = null,
 }) {
   const { canEdit } = useSimulationAccess();
   const {
@@ -201,7 +195,7 @@ export default function DesignReviewStage({
     isLoading,
     isError,
     refetch,
-  } = useDesignReview(envId, { enabled: !designReading });
+  } = useDesignReview(envId);
   const { data: sourceReview } = useEnvironmentSourceReview(sources?.reviewId);
   const [reported, setAcceptable] = useState(null);
   const onAcceptable = useCallback((next) => setAcceptable(next), []);
@@ -236,60 +230,6 @@ export default function DesignReviewStage({
       />
     );
 
-  const sourcesRead = sourcesStep(sources?.items, sourceReview);
-  if (designReading || (sources && isLoading)) {
-    const pendingBlock = approveBlockedBy({
-      designReading,
-      sourceReview,
-      acceptable,
-    });
-    const filesReading = sourcesRead?.state === "now" ? sourcesRead.count : 0;
-    return (
-      <Box sx={{ height: "100%", overflow: "auto", px: 3, py: 2.5 }}>
-        <Stack direction="row" alignItems="flex-start" spacing={2}>
-          <Box flex={1} minWidth={0}>
-            <Typography sx={{ typography: "m2", fontWeight: 600 }}>
-              {REVIEW_COPY.title}
-            </Typography>
-            {designReading || filesReading > 0 ? (
-              <ReadingSubtitle
-                since={readingSince}
-                agent={designReading}
-                files={filesReading}
-              />
-            ) : (
-              <Typography
-                role="status"
-                sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
-              >
-                {REVIEW_COPY.loadingSubtitle}
-              </Typography>
-            )}
-          </Box>
-          <Box sx={{ flexShrink: 0 }}>
-            <ApproveButton
-              disabled
-              tip={REVIEW_COPY.approveBlocked[pendingBlock] || ""}
-            />
-          </Box>
-        </Stack>
-        <ReviewBrief
-          reading
-          brief={readingBrief}
-          sources={sources?.items?.map((item) => item.name)}
-        />
-        {sourcesSection(true, canEdit)}
-        <ReadingSections
-          text={
-            designReading
-              ? REVIEW_COPY.readingSection(readingName)
-              : REVIEW_COPY.loadingSection
-          }
-        />
-      </Box>
-    );
-  }
-
   if (isLoading)
     return <ContentSkeleton variant="page" sx={{ px: 3, py: 2.5 }} />;
   if (isError || !review) {
@@ -313,7 +253,7 @@ export default function DesignReviewStage({
     review.status === REVIEW_STATUS.APPROVED &&
     sourceReview?.state !== "accepted";
   const sourcesBlock = sources
-    ? approveBlockedBy({ designReading, sourceReview, acceptable })
+    ? approveBlockedBy({ sourceReview, acceptable })
     : null;
   const busy =
     addEdit.isPending ||
@@ -692,30 +632,22 @@ export default function DesignReviewStage({
           <Typography sx={{ typography: "m2", fontWeight: 600 }}>
             {REVIEW_COPY.title}
           </Typography>
-          {waiting && sourcesRead?.state === "now" ? (
-            <ReadingSubtitle
-              since={review.created_at}
-              agent={false}
-              files={sourcesRead.count}
-            />
-          ) : (
-            <Typography
-              sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
-            >
-              {waiting
-                ? REVIEW_COPY.summary({
-                    tables: tables.length,
-                    tools: tools.length,
-                    rules: rules.length,
-                    useCases: useCases.length,
-                  })
-                : review.status === REVIEW_STATUS.DISCARDED
-                  ? REVIEW_COPY.discarded
-                  : addingSources
-                    ? REVIEW_COPY.approvedAddingSources
-                    : REVIEW_COPY.approved}
-            </Typography>
-          )}
+          <Typography
+            sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
+          >
+            {waiting
+              ? REVIEW_COPY.summary({
+                  tables: tables.length,
+                  tools: tools.length,
+                  rules: rules.length,
+                  useCases: useCases.length,
+                })
+              : review.status === REVIEW_STATUS.DISCARDED
+                ? REVIEW_COPY.discarded
+                : addingSources
+                  ? REVIEW_COPY.approvedAddingSources
+                  : REVIEW_COPY.approved}
+          </Typography>
           {waiting && !emptyWorld && scenarioTotal > 0 && (
             <Typography
               sx={{ typography: "s1", color: "text.secondary", mt: 0.25 }}
@@ -729,10 +661,7 @@ export default function DesignReviewStage({
 
       {blocker && <ReviewBanner {...blocker} />}
 
-      <ReviewBrief
-        brief={review.brief}
-        sources={sources?.items?.map((item) => item.name)}
-      />
+      <ReviewBrief brief={review.brief} />
 
       {sourcesSection(waiting, canEdit && (waiting || retryAccept))}
 
@@ -985,14 +914,4 @@ DesignReviewStage.propTypes = {
       }),
     ).isRequired,
   }),
-  designReading: PropTypes.bool,
-  readingBrief: PropTypes.shape({
-    channel: PropTypes.string,
-    agent: PropTypes.shape({
-      name: PropTypes.string,
-      version: PropTypes.string,
-    }),
-  }),
-  readingSince: PropTypes.string,
-  readingName: PropTypes.string,
 };
