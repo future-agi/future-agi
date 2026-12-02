@@ -2061,11 +2061,13 @@ SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
 # and derives the rest: the uncompressed import bound is twice the ZIP bound,
 # the multipart bound adds 1 MiB of framing to it and loose files per import
 # follow SKILLS_MAX_FILES. A download stays fixed at 50 skills and 100 MiB.
-# Writes, imports and publishing check these bounds; downloads, file paging,
-# test runs, checkpoints and context compiles of stored skills and drafts check
-# the larger of each bound and its default, so lowering one keeps content
-# stored under the defaults readable. A skill stored under a raised bound stops
-# downloading if that bound is lowered below it again.
+# Writes, imports, publishing and test runs of drafts check these bounds;
+# downloads, file paging, test runs of published versions, checkpoints and
+# context compiles of stored skills and drafts check the larger of each bound
+# and its default, so lowering one keeps content stored under the defaults
+# readable and lets authors shrink a draft stored under them. A skill stored
+# under a raised bound stops downloading, and a draft stored under one can no
+# longer be edited and must be discarded, if that bound is lowered below it.
 # Files stay within Django's 1000-file upload cap (DATA_UPLOAD_MAX_NUMBER_FILES)
 # and a version stays well below the 16 MiB test-snapshot ceiling.
 SKILLS_MAX_FILES = env_int("SKILLS_MAX_FILES", 200, minimum=1, maximum=1000)

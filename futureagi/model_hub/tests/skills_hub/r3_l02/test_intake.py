@@ -339,6 +339,13 @@ def test_langfuse_export_packages_are_not_held_to_the_uploaded_zip_bound(
     from model_hub.services.skills_hub import limits
 
     files = make_skill_files(extra=[{"path": "policy.md", "content": "x" * 4096}])
+    identity = {
+        "origin": "langfuse.example.test",
+        "project": "source-project",
+        "resource": "source",
+        "revision": "1",
+        "digest": manifest_digest(files),
+    }
     # The package plus its ZIP framing exceeds this bound, as a full-size version
     # would exceed SKILLS_MAX_ZIP_BYTES once packed.
     monkeypatch.setattr(limits, "MAX_ZIP_BYTES", 4096)
@@ -360,6 +367,8 @@ def test_langfuse_export_packages_are_not_held_to_the_uploaded_zip_bound(
     )
     assert plan.inventory["rejected"] == []
     assert len(plan.inventory["items"]) == 1
+    # Only the server-built parse keeps the package keyed to its source identity.
+    assert plan.inventory["items"][0]["source"] == identity
     # An uploaded ZIP of the same bytes is still held to the bound.
     assert parse_upload(archive(uploads(files)))["rejected"] == [
         {"path": "library.zip", "reason": "compressed_too_large"}

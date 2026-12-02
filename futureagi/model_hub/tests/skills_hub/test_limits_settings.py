@@ -27,8 +27,10 @@ from model_hub.services.skills_hub.v12.testing import (
     HARNESS_VERSION,
     prepare_context_test_plan,
 )
+from model_hub.tests.skills_hub import test_i2_integration as auth
 from model_hub.tests.skills_hub.r3_l03 import conftest as context_fixtures
 
+admin = auth.admin
 principal = context_fixtures.principal
 context_factory = context_fixtures.context_factory
 publish_context = context_fixtures.publish_context
@@ -227,17 +229,29 @@ def test_configured_settings_reach_the_request_serializers():
             "-c",
             "import django; django.setup(); "
             "from model_hub.serializers import skills_context_authoring as a, "
-            "skills_hub_v12 as c, skills_migration as m; "
+            "skills_hub_r3 as r, skills_hub_v12 as c, skills_migration as m, "
+            "skills_workflows as w; "
             "files = [{'path': f'{i}.md', 'content': 'x'} for i in range(250)]; "
             "save = c.DraftSave(data={'revision': 1, 'base_version': None, "
             "'files': files, 'description': 'Purpose', 'note': ''}); "
             "create = a.Create(data={'name': 'support', 'description': 'Purpose', "
             "'tags': [f't{i}' for i in range(25)], 'files': files}); "
+            "source = {'origin': 'origin', 'project': 'project', "
+            "'resource': 'source', 'revision': '1', 'digest': 'sha256:' + '0' * 64}; "
+            "held = w.IntakePreviewInput(data={'source_identities': "
+            "{str(i): source for i in range(55)}}); "
+            "over = w.IntakePreviewInput(data={'source_identities': "
+            "{str(i): source for i in range(61)}}); "
+            "held.is_valid(); over.is_valid(); "
             "print(save.is_valid(), create.is_valid(), "
             "c.DraftSave().fields['files'].max_length, "
             "a.Create().fields['files'].max_length, "
             "a.Create().fields['tags'].max_length, "
-            "m.LangfuseExport().fields['skills'].max_length)",
+            "m.LangfuseExport().fields['skills'].max_length, "
+            "r.RetainedPlanAcceptance().fields['tags'].max_length, "
+            "w.IntakeDecision().fields['tags'].max_length, "
+            "'source_identities' in held.errors, "
+            "over.errors['source_identities'][0])",
         ],
         env={
             **os.environ,
@@ -251,7 +265,10 @@ def test_configured_settings_reach_the_request_serializers():
         timeout=120,
     )
     assert loaded.returncode == 0, loaded.stderr
-    assert loaded.stdout.splitlines()[-1] == "True True 300 300 30 60"
+    assert loaded.stdout.splitlines()[-1] == (
+        "True True 300 300 30 60 30 30 False "
+        "Supply at most 60 source identities keyed by package."
+    )
 
 
 @pytest.mark.django_db
@@ -363,6 +380,34 @@ def test_a_lowered_bound_reads_then_shrinks_an_over_limit_context_draft(
     assert checkpoint.payload["files"] == files
     result = publish_context(context)
     assert result.version.number == 1
+
+
+@pytest.mark.django_db
+def test_the_draft_route_reports_an_over_limit_context_draft(
+    monkeypatch, admin, context_factory
+):
+    files = [
+        {"path": "AGENTS.md", "content": "# Standing policy\n"},
+        {"path": "notes.md", "content": "Notes\n"},
+        {"path": "extra.md", "content": "Extra\n"},
+    ]
+    context = context_factory(files=files)
+    # The operator lowers SKILLS_MAX_FILES below the stored draft's 3 files.
+    monkeypatch.setattr(drafts, "MAX_FILES", 2)
+    monkeypatch.setattr(checks, "MAX_FILES", 2)
+    blocker = {
+        "code": "too_many_files",
+        "severity": "error",
+        "message": "Keep each skill to 2 files or fewer.",
+    }
+    response = admin.get(f"/model-hub/skills/contexts/{context.pk}/draft/")
+    assert response.status_code == 200, response.data
+    read = response.data["result"]
+    assert sorted(file["path"] for file in read["files"]) == sorted(
+        file["path"] for file in files
+    )
+    assert blocker in read["checks"]["items"]
+    assert read["checks"]["summary"]["errors"] >= 1
 
 
 @pytest.mark.django_db
