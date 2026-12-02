@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useCallback, useMemo, useRef } from "react";
-import { Box, Stack, Typography } from "@mui/material";
+import { Alert, Box, Stack, Typography } from "@mui/material";
 import ChatSplitPane from "../components/ChatSplitPane";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
 import DesignReview from "./DesignReview";
@@ -183,42 +183,49 @@ function ProposedPlan({
       />
     ) : null;
   return (
-    <DesignReview
-      live
-      disabled={busy || !canEdit || edits.pending || edits.approved}
-      viewerLocked={!canEdit}
-      approveHint={edits.editingRule !== null ? REVIEW_COPY.finishEditing : ""}
-      draft={{ description: requirements, files: [] }}
-      summary={summary}
-      rowActions={rowActions}
-      rowEditor={rowEditor}
-      afterParts={
-        <>
-          <RemovedList
-            items={edits.removedItems}
-            editable={edits.editable}
-            busy={edits.pending}
-            onUndo={edits.undo}
-          />
-          <RemoveImpactDialog
-            pending={edits.confirmRemove}
-            busy={edits.pending}
-            onClose={edits.closeConfirm}
-            onConfirm={edits.confirm}
-          />
-        </>
-      }
-      onApprove={edits.approve}
-      onDepChoice={(dependency, choice) =>
-        send(
-          "Revise the design. " +
-            (choice === "simulate"
-              ? "Simulate this dependency: "
-              : "Leave out this dependency: ") +
-            dependency,
-        )
-      }
-    />
+    <>
+      {edits.editsNotApplied && (
+        <Alert severity="info">{SCRATCH_COPY.editsNotApplied}</Alert>
+      )}
+      <DesignReview
+        live
+        disabled={busy || !canEdit || edits.pending || edits.approved}
+        viewerLocked={!canEdit}
+        approveHint={
+          edits.editingRule !== null ? REVIEW_COPY.finishEditing : ""
+        }
+        draft={{ description: requirements, files: [] }}
+        summary={summary}
+        rowActions={rowActions}
+        rowEditor={rowEditor}
+        afterParts={
+          <>
+            <RemovedList
+              items={edits.removedItems}
+              editable={edits.editable}
+              busy={edits.pending}
+              onUndo={edits.undo}
+            />
+            <RemoveImpactDialog
+              pending={edits.confirmRemove}
+              busy={edits.pending}
+              onClose={edits.closeConfirm}
+              onConfirm={edits.confirm}
+            />
+          </>
+        }
+        onApprove={edits.approve}
+        onDepChoice={(dependency, choice) =>
+          send(
+            "Revise the design. " +
+              (choice === "simulate"
+                ? "Simulate this dependency: "
+                : "Leave out this dependency: ") +
+              dependency,
+          )
+        }
+      />
+    </>
   );
 }
 ProposedPlan.propTypes = {

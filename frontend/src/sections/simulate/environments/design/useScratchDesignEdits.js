@@ -15,6 +15,8 @@ export const SCRATCH_COPY = {
   keepOneUseCase: "Keep at least one use case",
   designChanged:
     "This design changed since you opened it. Look it over again, then approve.",
+  editsNotApplied:
+    "The builder couldn't apply your changes and is proposing the design again. Make them again here, then approve.",
   kind: {
     records: "Record",
     tools: "Tool",
@@ -80,6 +82,7 @@ export default function useScratchDesignEdits({
   const [editingRule, setEditingRule] = useState(null);
   const [checking, setChecking] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(null);
+  const [sentEditsFor, setSentEditsFor] = useState(null);
   const approving = useRef(false);
 
   const data =
@@ -146,6 +149,7 @@ export default function useScratchDesignEdits({
     approving.current = true;
     try {
       await approveEdits.mutateAsync(data.revision);
+      if (edits.length) setSentEditsFor(questionId);
     } catch (error) {
       if (!isDesignEditsClosed(error)) showError(error);
     } finally {
@@ -156,6 +160,12 @@ export default function useScratchDesignEdits({
   return {
     offered,
     canApprove: Boolean(approveWith),
+    editsNotApplied: Boolean(
+      sentEditsFor &&
+        proposal &&
+        questionId !== sentEditsFor &&
+        edits.length === 0,
+    ),
     editable,
     pending,
     removed,

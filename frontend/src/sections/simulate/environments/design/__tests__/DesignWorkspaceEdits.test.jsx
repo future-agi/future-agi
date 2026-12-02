@@ -322,6 +322,49 @@ describe("Inline edits on a scratch design", () => {
     expect(change).toHaveBeenCalledWith(["Change something"]);
   });
 
+  it.each([
+    ["with changes", true],
+    ["without changes", false],
+  ])(
+    "says the changes weren't applied when the builder proposes again after an approval %s",
+    async (_label, withChanges) => {
+      const removal = {
+        edit_id: "e1",
+        op: "remove",
+        section: "people",
+        index: 1,
+        by: "",
+        at: "",
+      };
+      api.data = edits(withChanges ? [removal] : []);
+      const send = vi.fn();
+      const page = (shown) => (
+        <DesignWorkspace
+          envId="env-1"
+          canEdit
+          chat={{ send, turns: [] }}
+          question={shown}
+        />
+      );
+      const { rerender } = render(page(question));
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Approve and build" }),
+      );
+      await waitFor(() => expect(api.approve).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText(SCRATCH_COPY.editsNotApplied)).toBeNull();
+
+      api.data = { ...edits(), question_id: "question-2" };
+      rerender(page({ ...question, message_id: "question-2" }));
+
+      if (withChanges)
+        expect(
+          await screen.findByText(SCRATCH_COPY.editsNotApplied),
+        ).toBeInTheDocument();
+      else expect(screen.queryByText(SCRATCH_COPY.editsNotApplied)).toBeNull();
+    },
+  );
+
   it("gives a viewer no actions", () => {
     renderPage({ canEdit: false });
 
