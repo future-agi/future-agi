@@ -82,6 +82,7 @@ from simulate.services import agent_fix_github
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     launch_fix_run,
+    locked_test_keys,
     make_candidate_default,
     request_stop,
     require_shippable,
@@ -817,6 +818,73 @@ class TestALockedVersion:
             None,
         )
 
+    # An earlier lock put a case in test; the run's own pair has no lock now (an edit,
+    # rebuild or import moved the default pair, or it was unlocked). A scenario keeps
+    # the split it got at its first lock, and the next lock tests it again.
+
+    def test_a_case_an_earlier_lock_tested_cannot_be_must_pass(self, source_run, user):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_failing_case_an_earlier_lock_tested_is_held_back(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        # Held back however few cases there are; no locked version is named.
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        assert fix_run.request["locked_version_id"] is None
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+
+    def test_every_failing_case_an_earlier_lock_tested_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS, unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 2}
+
+    def test_the_launch_form_reads_a_case_an_earlier_lock_tested_as_test(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: None,
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but a later lock tests it.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
+
+    def test_an_issue_epoch_never_protects_a_case_an_earlier_lock_tested(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        assert locked_test_keys(source_run) == frozenset({KEYS[1]})
+
 
 def _open_suite_draft(environment):
     """Unsaved scenario changes on the environment's default suite."""
@@ -903,7 +971,7 @@ class TestLaunch:
 
     def test_the_split_reaches_the_request_and_the_engine(self, source_run, user):
         with patch(
-            "simulate.services.agent_fix_runs.split_held_back", return_value=[KEYS[0]]
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[0]]
         ) as split:
             fix_run = _launch(source_run, user)
 

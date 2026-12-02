@@ -1542,12 +1542,7 @@ class TestUserApi:
         def split(seed, failing, parents=None):
             return [f"{seed}|{','.join(sorted(failing))}"]
 
-        with (
-            patch("simulate.selectors.agent_fix.split_held_back", side_effect=split),
-            patch(
-                "simulate.services.agent_fix_runs.split_held_back", side_effect=split
-            ),
-        ):
+        with patch("simulate.selectors.agent_fix.split_held_back", side_effect=split):
             options = browser_client.get(
                 f"{BASE}/launch-options/",
                 {"source_run_id": str(source_run.test_execution_id)},

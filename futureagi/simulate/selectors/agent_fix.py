@@ -1881,16 +1881,45 @@ def split_held_back(
     return held
 
 
+def unlocked_held_back(
+    seed: str,
+    failing: Mapping[str, list[str]],
+    tested: Collection[str],
+    parents: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Off a locked version: every failing case in ``tested`` (those an earlier lock
+    tested, which a later lock tests again), with its variations (keys of ``parents``),
+    however few, then split_held_back's sample of the rest."""
+    parents = parents or {}
+    held = [
+        key
+        for key, names in failing.items()
+        if names and parents.get(key, key) in tested
+    ]
+    rest = {key: names for key, names in failing.items() if key not in held}
+    if not parents:
+        return held + split_held_back(seed, rest)
+    return held + split_held_back(
+        seed, rest, {key: parent for key, parent in parents.items() if key in rest}
+    )
+
+
 def held_back_keys(
     source_run: HostedHarnessJob,
     failing: Mapping[str, list[str]],
     locked_version: "LockedVersionSplits | None",
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
-    failing cases of its test split, however few. On any other run, split_held_back
-    samples them."""
+    failing cases of its test split, however few. On any other run, the failing cases
+    an earlier lock tested, and a sample of the rest by split_held_back."""
     if locked_version is None:
-        return split_held_back(str(source_run.id), failing)
+        from simulate.services.harness_versioning.locked_versions import (
+            earlier_test_keys,
+        )
+
+        return unlocked_held_back(
+            str(source_run.id), failing, earlier_test_keys(source_run)
+        )
     return [
         key
         for key, names in failing.items()
@@ -2229,7 +2258,10 @@ def _kind_or_none(environment: HostedHarnessJob) -> AgentKind | None:
 def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     """Everything the launch form shows and prefills for a finished run of an environment."""
     # Imported here, as drafts is above.
-    from simulate.services.harness_versioning.locked_versions import run_locked_version
+    from simulate.services.harness_versioning.locked_versions import (
+        earlier_test_keys,
+        run_locked_version,
+    )
 
     environment = source_run.environment
     kind = _kind_or_none(environment)
@@ -2257,7 +2289,13 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         key: origin.import_id for origin in origins for key in origin.scenario_keys
     }
     locked_version = run_locked_version(source_run)
-    splits = locked_version.splits if locked_version else {}
+    # Off a locked version, a case an earlier lock tested still reads as test: a later
+    # lock tests it again, so it is never suggested as must-pass.
+    splits = (
+        locked_version.splits
+        if locked_version
+        else {key: TaskSplit.TEST.value for key in earlier_test_keys(source_run)}
+    )
     scenarios = [
         one.model_copy(
             update={

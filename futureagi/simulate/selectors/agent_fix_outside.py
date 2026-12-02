@@ -58,6 +58,7 @@ from simulate.selectors.agent_fix import (
     scenario_results,
     source_failures,
     source_run_usage,
+    split_held_back,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -68,7 +69,6 @@ from simulate.services.agent_fix_engine import (
     archive_files,
     run_source_archive,
 )
-from simulate.services.agent_fix_runs import split_held_back
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import read_held_back, require_held_back
 from simulate.services.hosted_harness import HostedHarnessError
