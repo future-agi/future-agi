@@ -1067,11 +1067,10 @@ These power Future AGI's own cloud service. Leave them empty when you self-host:
 empty means the feature is skipped and nothing is sent.
 '''
   after = '''
-Browser-side analytics (Mixpanel, PostHog, Sentry, ad pixels) are build-time
-settings of the UI image. The published images are built without them, so the
-UI sends nothing to those services. `VITE_MIXPANEL_SESSION_REPLAY_PERCENT` and
-`VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only matter in an image built with
-a Mixpanel token.
+Browser-side analytics (PostHog, Sentry, ad pixels) are build-time settings of
+the UI image. The published images are built without them, so the UI sends
+nothing to those services. `VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only
+matters in an image built with a PostHog key.
 '''
 
     [[part.section.row]]

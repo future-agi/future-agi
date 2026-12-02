@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1390,
+  endpointCount: 1396,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -896,7 +896,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
       "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
       "/model-hub/skills/intake/{plan_id}/review/": ["post"],
-      "/model-hub/skills/limits/": ["get"],
       "/model-hub/skills/loads/": ["get"],
       "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
       "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -1182,8 +1181,21 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/add/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
+        ["get"],
       "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
         ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
+        ["get"],
+      "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
+        ["post"],
+      "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
       "/simulate/api/harness-environments/{id}/files/": ["post"],
       "/simulate/api/harness-environments/{id}/files/role/": ["post"],
       "/simulate/api/harness-environments/{id}/nudges/": ["get"],
@@ -2616,7 +2628,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/intake/{plan_id}/receipts/": ["get"],
   "/model-hub/skills/intake/{plan_id}/reconcile/": ["post"],
   "/model-hub/skills/intake/{plan_id}/review/": ["post"],
-  "/model-hub/skills/limits/": ["get"],
   "/model-hub/skills/loads/": ["get"],
   "/model-hub/skills/native/attempts/{attempt_id}/failure/": ["post"],
   "/model-hub/skills/native/attempts/{attempt_id}/health/": ["post"],
@@ -2891,8 +2902,21 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/add/": [
     "post",
   ],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/cases/{case_id}/":
+    ["get"],
   "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/":
     ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/draft/stop/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/merge/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/reject/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/review/":
+    ["get"],
+  "/simulate/api/harness-environments/{id}/evidence-imports/{import_id}/run-epoch/":
+    ["post"],
+  "/simulate/api/harness-environments/{id}/evidence-sources/peek/": ["get"],
   "/simulate/api/harness-environments/{id}/files/": ["post"],
   "/simulate/api/harness-environments/{id}/files/role/": ["post"],
   "/simulate/api/harness-environments/{id}/nudges/": ["get"],
