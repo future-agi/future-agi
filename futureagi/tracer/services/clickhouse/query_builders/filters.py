@@ -380,7 +380,8 @@ def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
     from accounts.models.workspace import Workspace
     from tracer.models.project import Project
 
-    projects = list(
+    # workspace_id is nullable: a project may have no workspace of its own.
+    projects: list[tuple[Any, Any, Any]] = list(
         Project.with_simulation.filter(id__in=identifiers).values_list(
             "id", "workspace_id", "organization_id"
         )
