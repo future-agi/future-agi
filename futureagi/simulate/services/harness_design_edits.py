@@ -173,9 +173,9 @@ def edits_document(job: HostedHarnessJob) -> dict[str, Any]:
     question = _open_question(job)
     stored = _stored(job)
     if question is None:
-        approved = stored is not None and stored.get("status") == APPROVED
-        record = stored if approved else _fresh(None)
-        return _document(job, record, APPROVED if approved else CLOSED, None)
+        if stored is not None and stored.get("status") == APPROVED:
+            return _document(job, stored, APPROVED, None)
+        return _document(job, _fresh(None), CLOSED, None)
     record = _current(stored, question)
     return _document(job, record, AWAITING_APPROVAL, question)
 

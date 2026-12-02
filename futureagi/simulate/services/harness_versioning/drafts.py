@@ -1995,7 +1995,8 @@ def draft_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
     """Which of ``keys`` the suite draft's scenarios hold, without loading its rows."""
     if not drafts_apply(environment):
         return set()
-    draft = fresh_draft(environment_head(environment), "suite")
+    head = environment_head(environment)
+    draft = fresh_draft(head, "suite") if head is not None else None
     if draft is None:
         return set()
     documents = draft.documents or {}

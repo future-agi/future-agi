@@ -138,12 +138,14 @@ def _locked_waiting(job: HostedHarnessJob) -> HostedHarnessJob:
 
 def _current_review(job: HostedHarnessJob) -> HarnessSourceReview | None:
     review_id = ((job.payload or {}).get("metadata") or {}).get(REVIEW_ID_KEY)
+    if review_id is None:
+        return None
     return HarnessSourceReview.objects.filter(
         pk=review_id, owner=job, owner_kind=HarnessSourceReview.Owner.BUILD_JOB
     ).first()
 
 
-def _create(request: Any, job: HostedHarnessJob, idempotency_key: str) -> str:
+def _create(request: Any, job: HostedHarnessJob, idempotency_key: str | None) -> str:
     from simulate.services.harness_source_reviews import create_review
 
     selection = _selection(job) or {}
