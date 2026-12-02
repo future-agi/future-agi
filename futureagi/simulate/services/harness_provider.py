@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from django.conf import settings
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import (
+    RequestDataTooBig,
+    TooManyFieldsSent,
+    TooManyFilesSent,
+    ValidationError,
+)
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -150,6 +155,36 @@ def _oversized_upload(request) -> Response | None:
     ):
         return Response(
             {"detail": "source may not exceed 200 MiB"},
+            status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    return None
+
+
+# The code the frontend matches to name the file-count limit.
+_SOURCE_FILE_LIMIT_CODE = "source_file_limit_exceeded"
+
+
+def _unparsable_upload(request) -> Response | None:
+    """Parse the multipart body here, so a request over Django's part limits gets
+    the API's JSON error instead of Django's HTML 400."""
+    try:
+        _ = request.FILES  # parses the whole body, its fields included
+    except (TooManyFilesSent, TooManyFieldsSent):
+        return Response(
+            build_error_envelope(
+                f"uploads support at most {settings.DATA_UPLOAD_MAX_NUMBER_FILES} "
+                "files; trim the folder to the agent's own source",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=_SOURCE_FILE_LIMIT_CODE,
+            ),
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    except RequestDataTooBig:
+        return Response(
+            build_error_envelope(
+                "source may not exceed 200 MiB",
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            ),
             status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
         )
     return None
@@ -371,23 +406,20 @@ def listed_environments(request):
 
 
 def _scoped_job(request, pk):
-    """One job, or None, resolved under the caller's organization and workspace. An id that is not a UUID names no
-    job, so it answers as a missing one rather than an error."""
+    """One job, or None, resolved under the caller's organization and workspace."""
+    try:
+        job_id = uuid.UUID(str(pk))
+    except ValueError:
+        return None
     organization = request_organization(request)
     if organization is None:
         return None
-    try:
-        uuid.UUID(str(pk))
-    except ValueError:
-        return None
-    return (
-        scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(organization=organization),
-            request,
-        )
-        .filter(id=pk)
-        .first()
-    )
+    return scope_jobs(
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization=organization
+        ),
+        request,
+    ).first()
 
 
 def _per_case_readable(job):
@@ -619,28 +651,11 @@ def serialize_job(
             )
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=job)
-        .select_related("scenario")
-        .order_by("created_at")[: job.scenario_count]
+        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
+            "created_at"
+        )[: job.scenario_count]
     )
-    scenarios = [
-        {
-            "scenario_key": reg.scenario_key,
-            "scenario_id": str(reg.scenario_id),
-            "name": getattr(reg.scenario, "name", "") if reg.scenario else "",
-            "instruction": (getattr(reg.scenario, "prompt", None) or "")
-            if reg.scenario
-            else None,
-            "use_case": (getattr(reg.scenario, "use_case", None) or "")
-            if reg.scenario
-            else None,
-            "call_execution_id": str(reg.call_execution_id)
-            if reg.call_execution_id
-            else None,
-            "status": _scenario_status(reg),
-        }
-        for reg in scenario_regs
-    ]
+    scenarios = [_scenario_row(reg) for reg in scenario_regs]
     # Receipts — bounded.
     receipt_qs = HostedHarnessReceipt.no_workspace_objects.filter(job=job).order_by(
         "created_at"
@@ -1074,6 +1089,7 @@ _SOURCE_FIX_HINTS = {
         "Use the owner/repository form, for example acme/support-agent"
     ),
     "github_ref_invalid": "Use a branch, tag or commit SHA for ref",
+    "github_ref_not_found": "Use a branch, tag or commit SHA the repository has",
     "github_repository_not_found": (
         "Check the owner/repository spelling; for a private repository, choose "
         "Private and install the GitHub App on it"
@@ -1512,19 +1528,14 @@ def scenarios_meant(
     return found
 
 
-def _scenario_row(reg, number: int | None = None) -> dict:
-    """One registered scenario; ``number`` is its one-based place in its own suite."""
+def _scenario_row(reg: HostedHarnessScenario) -> dict[str, Any]:
+    """The authored case; its optional scenario binding may be shared across cases."""
     return {
-        "number": number,
         "scenario_key": reg.scenario_key,
-        "scenario_id": str(reg.scenario_id),
-        "name": getattr(reg.scenario, "name", "") if reg.scenario else "",
-        "instruction": (getattr(reg.scenario, "prompt", None) or "")
-        if reg.scenario
-        else None,
-        "use_case": (getattr(reg.scenario, "use_case", None) or "")
-        if reg.scenario
-        else None,
+        "scenario_id": str(reg.scenario_id) if reg.scenario_id else None,
+        "name": reg.name or reg.scenario_key,
+        "instruction": reg.instruction,
+        "use_case": reg.use_case,
         "call_execution_id": str(reg.call_execution_id)
         if reg.call_execution_id
         else None,
@@ -3444,6 +3455,7 @@ class HostedHarnessProvider:
             group_counts,
             grouped,
             index_scenarios,
+            scenario_labels,
             scenario_row,
         )
         from simulate.services.harness_versioning.drafts import draft_rows
@@ -3516,6 +3528,7 @@ class HostedHarnessProvider:
         contract = working_contract(job)[0]
         targets = fault_targets(contract, rules, actor_cast)
         door = targets if door_reach(contract) else None
+        labels = scenario_labels(job)
 
         from simulate.services.harness_source_citations import visible_citations
 
@@ -3523,7 +3536,11 @@ class HostedHarnessProvider:
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
-                one, targets=door, fault_targets=targets, actor_cast=actor_cast
+                one,
+                targets=door,
+                fault_targets=targets,
+                actor_cast=actor_cast,
+                label=labels.get(one.scenario_key),
             )
             row["source_citations"] = citations.get(one.scenario_key, [])
             return _with_lifecycle(
@@ -3536,7 +3553,7 @@ class HostedHarnessProvider:
         response = paginator.get_paginated_response(rows)
         if drafted is not None:
             response.data["draft"] = drafted.draft
-        response.data["groups"] = group_counts(rows, queryset, group_by)
+        response.data["groups"] = group_counts(rows, queryset, group_by, labels)
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 
@@ -4357,6 +4374,8 @@ class HostedHarnessProvider:
 
         if (oversized := _oversized_upload(request)) is not None:
             return oversized
+        if (unparsable := _unparsable_upload(request)) is not None:
+            return unparsable
         organization = request_organization(request)
         if organization is None:
             return Response(
@@ -4382,7 +4401,7 @@ class HostedHarnessProvider:
         rejected = _rejected_archive_upload(files)
         if rejected is not None:
             return rejected
-        # Django refuses more than DATA_UPLOAD_MAX_NUMBER_FILES files before this view runs.
+        # _unparsable_upload refused more than DATA_UPLOAD_MAX_NUMBER_FILES files.
         total = sum(int(getattr(uploaded, "size", 0) or 0) for uploaded in files)
         if total > _SOURCE_UPLOAD_MAX_BYTES:
             return Response(
@@ -4424,17 +4443,7 @@ class HostedHarnessProvider:
         }
 
     def _job(self, request, pk):
-        try:
-            job_id = uuid.UUID(str(pk))
-        except ValueError:
-            return None
-        organization = request_organization(request)
-        return scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                id=job_id, organization=organization
-            ),
-            request,
-        ).first()
+        return _scoped_job(request, pk)
 
 
 class SandboxHarnessProvider:
@@ -4810,6 +4819,8 @@ class SandboxHarnessProvider:
 
         if (oversized := _oversized_upload(request)) is not None:
             return oversized
+        if (unparsable := _unparsable_upload(request)) is not None:
+            return unparsable
         if "archive" in request.FILES:
             try:
                 return _receive_source_zip(request, self._client().upload_source)
