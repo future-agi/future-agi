@@ -48,8 +48,15 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
     storage as storage,
 )
 from simulate.tests.test_harness_versioning_record import _authoring
+from tfc.ee_gating import EEFeature, FeatureUnavailable
 
 pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture(autouse=True)
+def environments_entitled():
+    with patch("simulate.views.harness_environment.check_ee_feature") as gate:
+        yield gate
 
 
 def _reviewed(environment, project, *, statuses=("pending",)):
@@ -154,7 +161,12 @@ def test_unsaved_changes_are_what_the_review_says_blocks_run_epoch(
 
 
 def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
-    environment, project, auth_client, boundaries, django_capture_on_commit_callbacks
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
 ):
     made, case = _reviewed(environment, project)
     route = _route(environment, made, "run-epoch/")
@@ -165,6 +177,8 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     again = auth_client.post(route, body, format="json")
 
     assert response.status_code == 200, response.content
+    # The plan gate was asked about Epoch and allowed it.
+    assert environments_entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
     [only] = AgentFixIssueJob.no_workspace_objects.all()
     assert (only.evidence_import_id, only.sample) == (made.id, [])
     epoch = response.json()["epoch"]
@@ -172,6 +186,37 @@ def test_run_epoch_over_http_makes_one_job_of_the_import_and_no_second(
     boundaries.workflow.assert_called_once_with(str(only.id))
     assert again.status_code == 409, again.content
     assert AgentFixIssueJob.no_workspace_objects.count() == 1
+
+
+def test_run_epoch_over_http_without_the_plan_feature_starts_nothing(
+    environment,
+    project,
+    auth_client,
+    boundaries,
+    environments_entitled,
+    django_capture_on_commit_callbacks,
+):
+    environments_entitled.side_effect = FeatureUnavailable(EEFeature.FIX_MY_AGENT)
+    made, case = _reviewed(environment, project)
+    runs_before = HostedHarnessJob.no_workspace_objects.count()
+    body = {"case_ids": [str(case.id)], "surfaces": ["prompt"], "budget_credits": 500}
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(
+            _route(environment, made, "run-epoch/"), body, format="json"
+        )
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error"]["code"] == "ENTITLEMENT_DENIED"
+    assert environments_entitled.call_args.args == (EEFeature.FIX_MY_AGENT,)
+    assert environments_entitled.call_args.kwargs == {
+        "org_id": str(environment.organization_id)
+    }
+    assert not AgentFixIssueJob.no_workspace_objects.exists()
+    assert HostedHarnessJob.no_workspace_objects.count() == runs_before
+    assert EvidenceImportCase.objects.get(id=case.id).status == "drafted"
+    boundaries.dispatch.assert_not_called()
+    boundaries.workflow.assert_not_called()
 
 
 @pytest.mark.parametrize(
