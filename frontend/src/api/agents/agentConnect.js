@@ -27,6 +27,7 @@ export const mapScan = (raw) => ({
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
     estimates: a.estimates ?? null,
+    connectedAgentId: a.connected_agent_id ?? null,
   })),
   truncated: !!raw.truncated,
   error: raw.error ?? null,
@@ -58,6 +59,32 @@ export function useAgentScan(scanId) {
     select: mapScan,
     enabled: !!scanId,
     refetchInterval: scanPollInterval,
+  });
+}
+
+// The connected agent a Vapi, Retell or LiveKit build would run on, with its key
+// names as references; null when there is none.
+export function useConnectedAgent(query) {
+  return useQuery({
+    queryKey: ["agents", "connected-lookup", query],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(endpoints.agentDefinitions.connected, {
+            params: query,
+          })
+        ).data,
+      ),
+    select: (raw) =>
+      raw?.agent_id
+        ? {
+            id: raw.agent_id,
+            name: raw.agent_name || "",
+            secretRefs: raw.secret_refs || {},
+          }
+        : null,
+    enabled: !!query,
+    staleTime: 30_000,
   });
 }
 

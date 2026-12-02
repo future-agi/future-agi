@@ -72,6 +72,8 @@ from simulate.services.harness_agent_versions import (
     connected_agent,
     create_agent_version,
     environment_owned,
+    provider_agent,
+    provider_agent_key,
     resnapshot_version,
 )
 from simulate.services.harness_provider import request_workspace
@@ -160,6 +162,34 @@ def _connected_kind(validated) -> str | None:
     ):
         return "phone"
     return None
+
+
+def _provider_key(validated):
+    if _connected_kind(validated) == "livekit":
+        return provider_agent_key(
+            "livekit",
+            _text(validated.get("livekit_agent_name")),
+            _text(validated.get("agent_type")),
+            _text(validated.get("contact_number")),
+            _text(validated.get("livekit_url")),
+        )
+    return provider_agent_key(
+        _text(validated.get("provider")),
+        _text(validated.get("assistant_id")),
+        _text(validated.get("agent_type")),
+        _text(validated.get("contact_number")),
+    )
+
+
+def _already_connected(agent) -> Response:
+    return Response(
+        {
+            "message": "This agent is already connected",
+            "agent": AgentDefinitionResponseSerializer(agent).data,
+            "exists": True,
+        },
+        status=status.HTTP_200_OK,
+    )
 
 
 def _connect_secrets(connector: str, validated) -> dict[str, str]:
@@ -405,6 +435,7 @@ class CreateAgentDefinitionView(APIView):
     @validated_request(
         request_serializer=AgentDefinitionCreateRequestSerializer,
         responses={
+            200: AgentDefinitionCreateResponseSerializer,
             201: AgentDefinitionCreateResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
@@ -416,7 +447,9 @@ class CreateAgentDefinitionView(APIView):
     )
     def post(self, request, *args, **kwargs):
         """
-        Create a new agent definition with its first version.
+        Create a new agent definition with its first version. A Vapi or Retell
+        assistant, or a LiveKit agent name and URL, already connected in the
+        workspace answers its agent instead.
         """
         try:
             validated = request.validated_data
@@ -456,6 +489,22 @@ class CreateAgentDefinitionView(APIView):
                     document=document,
                 )
 
+            key = _provider_key(validated)
+            workspace_id = getattr(workspace, "id", None)
+            found = (
+                provider_agent(organization.id, workspace_id, key, lock=False)
+                if key is not None
+                else None
+            )
+            if found is not None:
+                if replay_session_id:
+                    link_agent_to_replay_session(
+                        replay_session_id=replay_session_id,
+                        agent=found,
+                        organization=organization,
+                    )
+                return _already_connected(found)
+
             document = None
             if reads_at_connect(provider or "", assistant_id or "", api_key or ""):
                 try:
@@ -472,7 +521,21 @@ class CreateAgentDefinitionView(APIView):
                 )
 
             with transaction.atomic():
-                agent, version = create(document)
+                found = (
+                    provider_agent(organization.id, workspace_id, key)
+                    if key is not None
+                    else None
+                )
+                if found is None:
+                    agent, version = create(document)
+            if found is not None:
+                if replay_session_id:
+                    link_agent_to_replay_session(
+                        replay_session_id=replay_session_id,
+                        agent=found,
+                        organization=organization,
+                    )
+                return _already_connected(found)
 
             if document is not None:
                 try:
@@ -499,6 +562,7 @@ class CreateAgentDefinitionView(APIView):
             response_data = {
                 "message": "Agent definition created successfully",
                 "agent": AgentDefinitionResponseSerializer(agent).data,
+                "exists": False,
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 

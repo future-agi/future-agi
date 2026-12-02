@@ -501,6 +501,7 @@ export default function GitHubConnectFlow({
         entry: chosenEntry,
         ...(manual ? {} : { scannedEntry }),
         envNames,
+        connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(manual ? null : picked, scanSource),
       });
       return;

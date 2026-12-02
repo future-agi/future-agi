@@ -259,6 +259,31 @@ def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, 
     return {**(payload.get("source") or {}), **version_source(runtime)}
 
 
+def _with_reused_agent_names(
+    organization_id: Any, workspace_id: Any, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """A preflight of a creation that builds an agent connected already reads the
+    names that agent's version holds as given: its keys are the ones built with."""
+    from simulate.services.harness_agent_versions import (
+        agent_version_secret_ref,
+        reused_agent_runtime,
+        version_credential_names,
+    )
+
+    runtime = reused_agent_runtime(organization_id, workspace_id, payload)
+    if runtime is None:
+        return payload
+    agent = payload["agent"]
+    refs = {
+        **{
+            name: agent_version_secret_ref(name)
+            for name in version_credential_names(runtime)
+        },
+        **(agent.get("secret_refs") or {}),
+    }
+    return {**payload, "agent": {**agent, "secret_refs": refs}}
+
+
 def _environment_build_runtime(
     organization_id: Any, workspace_id: Any, payload: dict[str, Any]
 ) -> Any:
@@ -1698,10 +1723,12 @@ def _environment_agent_maker(
     repository_id=None,
     workspace=None,
     version_bound=False,
+    agent_reused=False,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
-    composition reads the same stored secrets: it is checked, but gets no agent of its own."""
+    composition reads the same stored secrets: it is checked, but gets no agent of its own.
+    A creation ``agent_reused`` builds an agent connected already, on its keys: unchecked."""
     from simulate.services.harness_agent_versions import (
         CreationCheck,
         check_creation_credentials,
@@ -1711,7 +1738,7 @@ def _environment_agent_maker(
     from simulate.services.harness_credentials import is_names_only_ref
 
     secret_refs = payload["agent"]["secret_refs"]
-    if version_bound:
+    if version_bound or agent_reused:
         secret_refs = {
             alias: ref
             for alias, ref in secret_refs.items()
@@ -1724,7 +1751,9 @@ def _environment_agent_maker(
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if version_bound or _builds_connected_agent(organization, workspace, payload)
+        if version_bound
+        or agent_reused
+        or _builds_connected_agent(organization, workspace, payload)
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -2327,10 +2356,20 @@ class HostedHarnessProvider:
         # Definitive launch validation runs again after vault resolution.
         workspace = request_workspace(request)
         version_bound = False
+        agent_reused = False
         try:
             connected_runtime = _connected_build_runtime(
                 organization.id, getattr(workspace, "id", None), payload
             )
+            if connected_runtime is None:
+                from simulate.services.harness_agent_versions import (
+                    reused_agent_runtime,
+                )
+
+                connected_runtime = reused_agent_runtime(
+                    organization.id, getattr(workspace, "id", None), payload
+                )
+                agent_reused = connected_runtime is not None
             if connected_runtime is not None:
                 payload["source"] = _connected_build_source(connected_runtime, payload)
             else:
@@ -2347,6 +2386,7 @@ class HostedHarnessProvider:
         except (ValueError, ValidationError):
             connected_runtime = None
             version_bound = False
+            agent_reused = False
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
         if (
@@ -2485,6 +2525,7 @@ class HostedHarnessProvider:
                         repository_id,
                         workspace=workspace,
                         version_bound=version_bound,
+                        agent_reused=agent_reused,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
@@ -2654,6 +2695,11 @@ class HostedHarnessProvider:
             return Response(exc.as_dict(), status=exc.status_code)
         from simulate.services.hosted_harness import clamp_parallelism
 
+        payload = _with_reused_agent_names(
+            getattr(request_organization(request), "id", None),
+            getattr(request_workspace(request), "id", None),
+            payload,
+        )
         runtime = payload["runtime"]
         checks, credentials, _probe, source_error, _analysis = run_preflight_checks(
             request_organization(request),
@@ -3191,25 +3237,38 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         try:
-            conversation, _message, _created = enqueue_message(
-                job,
-                content=data["content"],
-                client_request_id=data["client_request_id"],
-                kind=data["kind"],
-                reply_to=data.get("reply_to"),
-                payload={
-                    **{
-                        key: value
-                        for key, value in (data.get("payload") or {}).items()
-                        if key not in {"from_platform", "source_review_id"}
+            with transaction.atomic():
+                content = data["content"]
+                if is_design((job.payload or {}).get("metadata") or {}):
+                    from simulate.services.harness_design_edits import (
+                        fold_into_reply,
+                    )
+
+                    content = fold_into_reply(
+                        job,
+                        content=content,
+                        reply_to=data.get("reply_to"),
+                        client_request_id=data["client_request_id"],
+                    )
+                conversation, _message, _created = enqueue_message(
+                    job,
+                    content=content,
+                    client_request_id=data["client_request_id"],
+                    kind=data["kind"],
+                    reply_to=data.get("reply_to"),
+                    payload={
+                        **{
+                            key: value
+                            for key, value in (data.get("payload") or {}).items()
+                            if key not in {"from_platform", "source_review_id"}
+                        },
+                        **attachment,
                     },
-                    **attachment,
-                },
-                server_payload={"_author_id": str(request.user.id)},
-                admit_authoring=(
-                    job.state in terminal_states and data["kind"] == "user_message"
-                ),
-            )
+                    server_payload={"_author_id": str(request.user.id)},
+                    admit_authoring=(
+                        job.state in terminal_states and data["kind"] == "user_message"
+                    ),
+                )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         except Exception as exc:

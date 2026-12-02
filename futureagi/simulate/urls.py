@@ -111,6 +111,7 @@ from .views.agent_connect import (
     AgentFoundCheckView,
     AgentScanDetailView,
     AgentScanView,
+    ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
 from .views.agent_version import (
@@ -437,6 +438,7 @@ urlpatterns = [
         name="agents-scan-detail",
     ),
     path("agents/connect/", AgentConnectView.as_view(), name="agents-connect"),
+    path("agents/connected/", ConnectedAgentView.as_view(), name="agents-connected"),
     path(
         "agents/connect/availability/",
         AgentConnectAvailabilityView.as_view(),
