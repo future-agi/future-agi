@@ -493,7 +493,15 @@ def scrub_pii_in_span_batch(
         attrs = span_data.get("attributes")
         if isinstance(attrs, dict):
             span_data["attributes"] = scrub_span_attributes(attrs, strict=True)
-        # Scrub resource attributes (may also contain content)
+        # Scrub resource attributes (may also contain content). The OTLP parser
+        # keeps them under "resource"; the flat key is scrubbed for other callers.
+        resource = span_data.get("resource")
+        nested = resource.get("attributes") if isinstance(resource, dict) else None
+        if isinstance(nested, dict):
+            span_data["resource"] = {
+                **resource,
+                "attributes": scrub_span_attributes(nested, strict=True),
+            }
         res_attrs = span_data.get("resource_attributes")
         if isinstance(res_attrs, dict):
             span_data["resource_attributes"] = scrub_span_attributes(
