@@ -1919,6 +1919,23 @@ jobs:
           docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint python \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
             -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
+      - name: Prefetch vendor images
+        # The same retried vendor pulls as the other stack boots, one service at a
+        # time, so one registry rate limit or transient error cannot fail the boot.
+        # .github/scripts/registry-retry.sh retries rate limits (30, 60, 120 s) and
+        # transient errors, and fails at once on auth, tag and configuration errors.
+        # The entitled profile reads the generated licence file, so this runs after it.
+        shell: bash
+        run: |
+          command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
+          services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
+            peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
+            peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            property-catalog-kafka property-catalog-topic-init
+            property-catalog-runtime-volume-init)
+          for service in "${services[@]}"; do
+            bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
+          done
       - name: Boot the entitled stack and verify its images and one-shot services
         run: |
           command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
