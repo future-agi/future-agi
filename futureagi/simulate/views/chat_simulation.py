@@ -503,8 +503,10 @@ class ChatSendMessageView(APIView):
         abandoned once CHAT_START_CLAIM_TIMEOUT passes."""
         try:
             CallExecution.objects.filter(
-                id=call_execution_id, started_at__gte=claimed_at
-            ).filter(~Exists(_messages_since(claimed_at))).update(started_at=None)
+                ~Exists(_messages_since(claimed_at)),
+                id=call_execution_id,
+                started_at__gte=claimed_at,
+            ).update(started_at=None)
         except DatabaseError:
             logger.exception(
                 "chat_start_claim_release_failed",
@@ -624,15 +626,13 @@ class ChatSendMessageView(APIView):
                 # message is stored since it. initiate_chat then writes its own
                 # start before its first message, as on the prompt path.
                 claimed_at = timezone.now()
-                if (
-                    not CallExecution.objects.filter(
-                        id=call_execution.id,
-                        status=call_execution.status,
-                        started_at=started_at,
-                    )
-                    .filter(~Exists(_messages_since(OuterRef("started_at"))))
-                    .update(started_at=claimed_at)
-                ):
+                claimed = CallExecution.objects.filter(
+                    ~Exists(_messages_since(OuterRef("started_at"))),
+                    id=call_execution.id,
+                    status=call_execution.status,
+                    started_at=started_at,
+                ).update(started_at=claimed_at)
+                if not claimed:
                     return self.gm.custom_error_response(
                         409, "This chat has already started."
                     )
