@@ -124,11 +124,10 @@ describe("executionToRun", () => {
   });
 
   // The worked example (2 passes, 1 world error on the linked hosted run, 1
-  // unlinked error) plus one failed trial that did not start from the seeded
-  // records, as the server serves it. Both errors sit outside both bases, so on
-  // their own the two rates agree; the not-comparable failed trial is what
-  // tells them apart: the run page counts it (2 of 3), the trial reliability
-  // leaves it out (2 of 2).
+  // unlinked error), as the server serves it. The linked world error sits
+  // outside both bases; the unlinked error is what tells the two rates apart:
+  // the run page counts it as failed (2 of 3), the trial reliability leaves it
+  // out (2 of 2).
   it("reads the run page's pass rate, never the trial reliability", () => {
     const run = executionToRun({
       id: "ex-worked",
@@ -140,7 +139,7 @@ describe("executionToRun", () => {
       trials_passed: 2,
       trials_evaluated: 2,
       trials_inconclusive: 2,
-      trials_excluded_not_comparable: 1,
+      trials_excluded_not_comparable: 0,
       trial_pass_rate: 100,
     });
     expect([run.passRate, run.passPassed, run.passMeasured]).toEqual([

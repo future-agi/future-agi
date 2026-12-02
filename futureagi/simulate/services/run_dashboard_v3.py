@@ -681,7 +681,9 @@ def build_run_dashboard(
         summary["measured"],
         # pass^1's range belongs to the run header: this rate pools trials, so
         # the range need not bracket it.
-        f"Passed every eval, out of evaluated {noun}s. Errored {noun}s are excluded."
+        f"Passed every eval, out of {noun}s that passed or failed. An errored"
+        f" {noun} counts as failed, except an environment error on its linked"
+        " hosted run, which is excluded."
         + (
             f" {outcomes['no_score']} with no score are excluded too."
             if outcomes["no_score"]
@@ -704,7 +706,8 @@ def build_run_dashboard(
             trials["trials_evaluated"],
             "Passed, out of trials that passed or failed."
             + (
-                f" {trials['trials_inconclusive']} errored or inconclusive and"
+                f" {trials['trials_inconclusive']} inconclusive or errored by"
+                " something other than the agent, and"
                 f" {trials['trials_excluded_not_comparable']} not started from the seeded records are left out."
                 if left_out
                 else ""
@@ -718,7 +721,7 @@ def build_run_dashboard(
         round((total - outcomes["error"]) * 100 / total, 2) if total else None,
         "percent",
         total,
-        f"{noun.capitalize()}s that did not error; errors are infrastructure, not the agent",
+        f"{noun.capitalize()}s that did not error",
     )
     metric(
         "connected_rate",

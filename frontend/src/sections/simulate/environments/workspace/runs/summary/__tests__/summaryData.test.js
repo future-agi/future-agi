@@ -63,10 +63,9 @@ describe("buildSummaryRow", () => {
   });
 
   // The worked example (2 passes, 1 world error on the linked hosted run, 1
-  // unlinked error) plus one failed trial that did not start from the seeded
-  // records, as `executionToRun` maps it (runs.test.jsx composes the two from
-  // the raw row). The Pass column shows the run page's 2 of 3, not the trial
-  // reliability's 2 of 2.
+  // unlinked error), as `executionToRun` maps it (runs.test.jsx composes the
+  // two from the raw row). The Pass column shows the run page's 2 of 3, with
+  // the unlinked error counted as failed, not the trial reliability's 2 of 2.
   it("shows the run page's pass rate in the Pass column, never the trial reliability", () => {
     const row = buildSummaryRow(
       {

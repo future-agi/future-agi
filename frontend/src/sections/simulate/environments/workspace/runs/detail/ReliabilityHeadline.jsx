@@ -113,7 +113,7 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
         <Stat
           label="Inconclusive"
           value={`${reliability.inconclusive} trial${reliability.inconclusive === 1 ? "" : "s"}`}
-          help="Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of every rate."
+          help="Infra, simulator or missing-evidence results. They say nothing about the agent, so they are left out of the reliability rates."
         />
       )}
       {reliability.excluded_not_comparable > 0 && (

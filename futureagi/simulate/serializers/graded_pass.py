@@ -6,8 +6,8 @@ from rest_framework import serializers
 class GradedPassFieldsSerializer(serializers.Serializer):
     graded_passed = serializers.IntegerField(help_text="Calls that passed.")
     graded_measured = serializers.IntegerField(
-        help_text="Calls that passed or failed: the pass rate's base. Errored, inconclusive and unscored calls are "
-        "counted apart."
+        help_text="Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is "
+        "an environment error on its linked hosted run; inconclusive and unscored calls are counted apart."
     )
     graded_pass_rate = serializers.FloatField(
         allow_null=True,
