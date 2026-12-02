@@ -54939,7 +54939,7 @@ export const SimulateAgentDefinitionsBuildPreflightListResponse = zod.object({
     .array(
       zod.object({
         name: zod.string().min(1).optional(),
-        status: zod.enum(["ok", "blocked"]).optional(),
+        status: zod.enum(["ok", "warning", "blocked"]).optional(),
         message: zod.string().min(1).optional(),
       }),
     )
@@ -55396,6 +55396,12 @@ export const simulateAgentDefinitionsVersionsChangeCreateBodySettingsAgentNameMa
 
 export const simulateAgentDefinitionsVersionsChangeCreateBodySecretValuesMaxOne = 65536;
 
+export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemMax = 128;
+
+export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemRegExp =
+  new RegExp("^[A-Za-z_][A-Za-z0-9_]*$");
+export const simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax = 200;
+
 export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
   kind: zod.enum(["sync", "upload", "credentials", "manual"]),
   archive_artifact_id: zod.string().uuid().optional(),
@@ -55433,6 +55439,18 @@ export const SimulateAgentDefinitionsVersionsChangeCreateBody = zod.object({
           simulateAgentDefinitionsVersionsChangeCreateBodySecretValuesMaxOne,
         ),
     )
+    .optional(),
+  remove_names: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemMax)
+        .regex(
+          simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesItemRegExp,
+        ),
+    )
+    .max(simulateAgentDefinitionsVersionsChangeCreateBodyRemoveNamesMax)
     .optional(),
 });
 
@@ -55561,6 +55579,8 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
     .optional(),
   created: zod.boolean().optional(),
   up_to_date: zod.boolean().optional(),
+  missing_required_names: zod.array(zod.string().min(1)).optional(),
+  followers_to_rebuild: zod.number().optional(),
 });
 
 /**
@@ -56933,6 +56953,29 @@ export const SimulateAgentDefinitionsVersionsRetryCreateParams = zod.object({
 });
 
 export const SimulateAgentDefinitionsVersionsRetryCreateBody = zod.object({});
+
+/**
+ * GET /agent-definitions/{id}/versions/{vid}/values/: the version's value names.
+ */
+export const SimulateAgentDefinitionsVersionsValuesListParams = zod.object({
+  agent_id: zod.string(),
+  version_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsVersionsValuesListResponse = zod.object({
+  names: zod
+    .array(
+      zod.object({
+        name: zod.string().min(1).optional(),
+        required: zod.boolean().optional(),
+        made_by_environment: zod.boolean().optional(),
+        provider_key: zod.boolean().optional(),
+      }),
+    )
+    .optional(),
+  missing_required_names: zod.array(zod.string().min(1)).optional(),
+  made_by_environment: zod.array(zod.string().min(1)).optional(),
+});
 
 /**
  * POST /agents/connect/: the agent and its first version, read on their own.
@@ -63024,6 +63067,7 @@ export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -77199,6 +77243,12 @@ export const SimulateApiHarnessEnvironmentsNudgesResponseItem = zod.object({
     environment_summary: zod.string().optional(),
     from_environment_version_id: zod.string().uuid().nullable().optional(),
   }),
+  missing_values: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe(
+      "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+    ),
   trigger_agent_version: zod
     .object({
       id: zod.string().uuid().optional(),
@@ -77383,6 +77433,12 @@ export const SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse =
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
     }),
+    missing_values: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+      ),
     trigger_agent_version: zod
       .object({
         id: zod.string().uuid().optional(),
@@ -77560,6 +77616,12 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
       environment_summary: zod.string().optional(),
       from_environment_version_id: zod.string().uuid().nullable().optional(),
     }),
+    missing_values: zod
+      .array(zod.string().min(1))
+      .optional()
+      .describe(
+        "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+      ),
     trigger_agent_version: zod
       .object({
         id: zod.string().uuid().optional(),
@@ -81787,6 +81849,7 @@ export const SimulateApiHarnessJobsCreateBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
@@ -82216,6 +82279,7 @@ export const SimulateApiHarnessJobsPreflightBody = zod.object({
         "phone",
         "auto",
         "hosted_agent",
+        "mcp_client",
       ]),
       mode: zod
         .enum(["connect_only", "environment_backed", "provider_import"])
