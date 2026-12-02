@@ -1593,6 +1593,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 dataset=dataset,
                 columns=body["columns"],
                 row_ids=[str(row_id) for row_id in body.get("ids") or []],
+                production=body.get("production", False),
                 all_rows=body["selected_all_rows"],
                 user=request.user,
                 settings=settings,

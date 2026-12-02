@@ -97,9 +97,6 @@ class Dataset(BaseModel):
         validators=[validate_dataset_source_choice],
         default=DatasetSourceChoices.BUILD.value,
     )
-    # A person tagged its rows as production traffic: evidence imports of it make
-    # regression tests.
-    is_production = models.BooleanField(default=False, db_default=False)
     name = models.CharField(max_length=2000)
     column_order = ArrayField(
         models.CharField(max_length=100),  # Specify the max length for each tag

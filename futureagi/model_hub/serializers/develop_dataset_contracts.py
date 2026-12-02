@@ -52,9 +52,6 @@ class DatasetListItemSerializer(serializers.Serializer):
     derived_datasets = serializers.IntegerField()
     created_at = serializers.CharField()
     dataset_type = serializers.CharField()
-    is_production = serializers.BooleanField(
-        help_text="A person tagged its rows as production traffic."
-    )
     updated_at = serializers.DateTimeField()
 
     def get_fields(self) -> dict[str, serializers.Field]:
@@ -62,7 +59,7 @@ class DatasetListItemSerializer(serializers.Serializer):
         # field is added here, after dataset_type.
         fields: dict[str, serializers.Field] = {}
         for name, field in super().get_fields().items():
-            if name == "is_production":
+            if name == "updated_at":
                 fields["source"] = serializers.CharField(
                     help_text="Where the dataset came from: build, sdk, observe, "
                     "demo, experiment_snapshot, scenario, knowledge_base or graph."

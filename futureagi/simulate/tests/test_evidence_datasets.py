@@ -230,17 +230,22 @@ class TestCreate:
         assert [case.transcript for case in cases] == [None, None]
         assert all(len(case.digest) == 64 for case in cases)
 
-    @pytest.mark.parametrize("tagged", [True, False])
-    def test_production_is_the_datasets_tag_not_the_request(
-        self, client, environment, dataset, rows, columns, tagged
+    def test_production_is_what_the_person_says_for_each_import(
+        self, client, environment, dataset, rows, columns
     ):
-        Dataset.objects.filter(id=dataset.id).update(is_production=tagged)
-
-        body = _create(
-            client, environment, dataset, rows, columns, production=not tagged
+        said = _create(
+            client, environment, dataset, rows, columns, production=True
         ).json()
+        # Another import of the same rows, not said to be production, changes
+        # nothing of the first.
+        unsaid = _create(client, environment, dataset, rows, columns).json()
 
-        assert (body["simulated"], body["production"]) == (False, tagged)
+        assert (said["simulated"], said["production"]) == (False, True)
+        assert unsaid["production"] is False
+        assert _read(client, environment, said)["production"] is True
+        assert EvidenceImport.no_workspace_objects.get(
+            id=said["id"]
+        ).declared_production
 
     def test_without_an_expected_column_none_is_read(
         self, client, environment, dataset, rows, columns
@@ -708,8 +713,9 @@ class TestStored:
     def test_the_builders_document_reads_the_rows_redacted(
         self, client, environment, dataset, rows, columns, production, says
     ):
-        Dataset.objects.filter(id=dataset.id).update(is_production=production)
-        made = _create(client, environment, dataset, rows, columns).json()
+        made = _create(
+            client, environment, dataset, rows, columns, production=production
+        ).json()
         stored = EvidenceImport.no_workspace_objects.get(id=made["id"])
 
         text = evidence_document(stored, [made["cases"][0]["id"]])

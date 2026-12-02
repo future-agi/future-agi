@@ -18,7 +18,6 @@ from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from model_hub.models.develop_dataset import Dataset
 from simulate.models import (
     AgentDefinition,
     AgentFixIssueJob,
@@ -1184,8 +1183,6 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
     from simulate.pydantic_schemas.evidence_import import DatasetColumns
     from simulate.services.evidence_import import create_dataset_import
 
-    # Whether rows are production is the dataset's tag.
-    Dataset.objects.filter(id=dataset.id).update(is_production=production)
     made, _ = create_dataset_import(
         environment=environment,
         dataset=dataset,
@@ -1195,6 +1192,7 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
             expected=columns["expected"].id,
         ),
         row_ids=[str(rows[0].id)],
+        production=production,
         user=user,
     )
     [case] = made.cases.all()

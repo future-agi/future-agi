@@ -9980,6 +9980,11 @@
             "type": "string",
             "format": "uuid"
           },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project."
+          },
           "search": {
             "type": "string",
             "maxLength": 255
@@ -10019,6 +10024,7 @@
             "page",
             "limit",
             "agent_definition_id",
+            "project_id",
             "search",
             "status",
             "agent_type"
@@ -14062,7 +14068,7 @@
           },
           "production": {
             "title": "Production",
-            "description": "Transcript imports: the person says they come from production. Unsaid, they are not called production evidence. A dataset import reads its dataset's Production tag instead and ignores this.",
+            "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
             "type": "boolean"
           },
           "goal": {

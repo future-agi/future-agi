@@ -22040,9 +22040,6 @@ export const ModelHubDevelopsGetDatasetsListResponse = zod.object({
           .describe(
             "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
           ),
-        is_production: zod
-          .boolean()
-          .describe("A person tagged its rows as production traffic."),
         updated_at: zod.string().datetime({ offset: true }),
       }),
     ),
@@ -22834,12 +22831,6 @@ export const ModelHubDevelopsEditDatasetBehaviorUpdateBody = zod.object({
     .object({})
     .passthrough()
     .default(modelHubDevelopsEditDatasetBehaviorUpdateBodyDatasetConfigDefault),
-  is_production: zod
-    .boolean()
-    .optional()
-    .describe(
-      "Tag the rows as production traffic: evidence imports of the dataset make regression tests.",
-    ),
 });
 
 export const ModelHubDevelopsEditDatasetBehaviorUpdateResponse = zod.object({
@@ -75391,7 +75382,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .boolean()
     .optional()
     .describe(
-      "Transcript imports: the person says they come from production. Unsaid, they are not called production evidence. A dataset import reads its dataset's Production tag instead and ignores this.",
+      "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
     ),
   goal: zod
     .enum(["reproduce", "preserve", "variants"])

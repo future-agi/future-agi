@@ -303,10 +303,6 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     """Whether the import is production evidence: an Observe project's that is
     not a simulation agent's, or transcripts or dataset rows the person said
     come from production."""
-    if is_dataset(evidence_import):
-        # The dataset's Production tag as it is now, for every import of it.
-        dataset = evidence_import.dataset
-        return dataset.is_production if dataset is not None else False
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)

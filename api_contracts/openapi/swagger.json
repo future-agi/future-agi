@@ -144247,7 +144247,6 @@
                 "created_at",
                 "dataset_type",
                 "source",
-                "is_production",
                 "updated_at"
             ],
             "type": "object",
@@ -144293,11 +144292,6 @@
                     "description": "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
                     "type": "string",
                     "minLength": 1
-                },
-                "is_production": {
-                    "title": "Is production",
-                    "description": "A person tagged its rows as production traffic.",
-                    "type": "boolean"
                 },
                 "updated_at": {
                     "title": "Updated at",
@@ -145400,11 +145394,6 @@
                     "title": "Dataset config",
                     "type": "object",
                     "default": {}
-                },
-                "is_production": {
-                    "title": "Is production",
-                    "description": "Tag the rows as production traffic: evidence imports of the dataset make regression tests.",
-                    "type": "boolean"
                 }
             }
         },
@@ -202553,7 +202542,7 @@
                 },
                 "production": {
                     "title": "Production",
-                    "description": "Transcript imports: the person says they come from production. Unsaid, they are not called production evidence. A dataset import reads its dataset's Production tag instead and ignores this.",
+                    "description": "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
                     "type": "boolean"
                 },
                 "goal": {

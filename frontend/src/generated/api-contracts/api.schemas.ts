@@ -10428,8 +10428,6 @@ export interface DatasetListItemApi {
    * @minLength 1
    */
   source: string;
-  /** A person tagged its rows as production traffic. */
-  is_production: boolean;
   updated_at: string;
 }
 
@@ -10866,8 +10864,6 @@ export interface DatasetBehaviorRequestApi {
   column_order?: string[];
   column_config?: DatasetBehaviorRequestApiColumnConfig;
   dataset_config?: DatasetBehaviorRequestApiDatasetConfig;
-  /** Tag the rows as production traffic: evidence imports of the dataset make regression tests. */
-  is_production?: boolean;
 }
 
 export interface ExtractJsonColumnRequestApi {
@@ -33856,7 +33852,7 @@ export interface EvidenceImportCreateApi {
    * @maxItems 20
    */
   transcripts?: EvidenceTranscriptInputApi[];
-  /** Transcript imports: the person says they come from production. Unsaid, they are not called production evidence. A dataset import reads its dataset's Production tag instead and ignores this. */
+  /** Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence. */
   production?: boolean;
   /** What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal. */
   goal?: EvidenceImportCreateApiGoal;
