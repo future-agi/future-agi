@@ -34,6 +34,7 @@ from simulate.services.hosted_harness_gateway import (
     authoring_content_digest,
     rewrite_authoring_scenarios,
 )
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_harness_amend_archive import NAMES, _key, _run_environment
 from simulate.tests.test_harness_provider import _v1_payload
 from simulate.tests.test_hosted_harness_conversation import (
@@ -923,9 +924,7 @@ class TestFreezeHook:
 
         return SimpleNamespace(
             fs=SimpleNamespace(download_file=download),
-            process=SimpleNamespace(
-                exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-            ),
+            process=SimpleNamespace(exec=reading_exec(files)),
         )
 
     def _freeze(self, environment, body, monkeypatch, sandbox=None, **attempt_fields):

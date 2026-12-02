@@ -18,7 +18,7 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.services.hosted_harness_gateway import _read_harness_spend
-from simulate.services.hosted_sandbox import SandboxFileNotFoundError
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_channels import BASE, _headers, _payload
 from tfc.ee_loader import has_ee
 
@@ -329,14 +329,9 @@ def test_a_build_run_as_a_chat_turn_bills_the_chats_ledger_at_cleanup(
     }
     files = {"/work/builder-cost.json": json.dumps(ledger).encode()}
 
-    def download_file(path, timeout=None):
-        if path not in files:
-            raise SandboxFileNotFoundError(path)
-        return files[path]
-
     # A build runs as a chat turn: its sandbox holds the chat's ledger and no cost.json.
     _read_harness_spend(
-        attempt, SimpleNamespace(fs=SimpleNamespace(download_file=download_file))
+        attempt, SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
     )
     with django_capture_on_commit_callbacks(execute=True):
         record_cleanup(attempt.id, provider_ref="", verified_absent=True)
