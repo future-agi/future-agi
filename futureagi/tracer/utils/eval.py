@@ -1461,9 +1461,7 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
         else None
     )
     if _di["span_context"]:
-        contexts["span_context"] = build_span_context(
-            observation_span, include_io=True
-        )
+        contexts["span_context"] = build_span_context(observation_span, include_io=True)
     if _di["trace_context"]:
         # The originating span's trace, read from ClickHouse in the span's
         # project: span list plus the clipped span input/output digest, with

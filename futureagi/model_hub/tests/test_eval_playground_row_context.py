@@ -302,9 +302,7 @@ def test_span_row_with_trace_context_builds_the_trace(preview):
     ]
     assert TOOL_OUTPUT in _tool_outputs(trace)
     assert kwargs["session_context"] is None
-    preview.reader.newest_trace_project.assert_called_once_with(
-        TRACE_ID, [PROJECT_ID]
-    )
+    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
 
 
 def test_derived_trace_is_pinned_to_the_span_project(preview):
@@ -316,9 +314,7 @@ def test_derived_trace_is_pinned_to_the_span_project(preview):
 
     assert kwargs["trace_context"] is not None
     preview.reader.get.assert_called_once_with(REPLY_SPAN_ID, project_ids=[PROJECT_ID])
-    preview.reader.newest_trace_project.assert_called_once_with(
-        TRACE_ID, [PROJECT_ID]
-    )
+    preview.reader.newest_trace_project.assert_called_once_with(TRACE_ID, [PROJECT_ID])
     preview.reader.list_by_trace.assert_called_once_with(
         TRACE_ID, project_id=PROJECT_ID
     )

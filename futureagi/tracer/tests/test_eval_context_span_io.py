@@ -395,8 +395,7 @@ def test_span_context_carries_clipped_input_and_output():
     assert context["output"].startswith("y" * SPAN_CONTEXT_IO_MAX_CHARS)
     assert "[clipped," in context["output"]
     assert (
-        build_span_context(SimpleNamespace(cost=None), include_io=True)["input"]
-        is None
+        build_span_context(SimpleNamespace(cost=None), include_io=True)["input"] is None
     )
     # Without the digest the span context has no input/output keys at all.
     assert "input" not in build_span_context(SimpleNamespace(id="span-1"))

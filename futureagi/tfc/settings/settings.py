@@ -85,8 +85,7 @@ AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
     in _TRUTHY_ENV
 )
 AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
-    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower()
-    in _TRUTHY_ENV
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
 )
 
 
