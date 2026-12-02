@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { useMemo } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 
-import ContentSkeleton from "src/components/content-skeleton";
 import {
   callTranscript,
   useCallExecutionV3Detail,
@@ -11,6 +10,7 @@ import CallAnalyticsView from "src/components/VoiceDetailDrawerV2/CallAnalyticsV
 import VoiceLeftPanel from "src/components/VoiceDetailDrawerV2/VoiceLeftPanel";
 import { simulateAnalyticsProps } from "src/components/VoiceDetailDrawerV2/formatters";
 import { VoiceAudioScope } from "src/components/VoiceDetailDrawerV2/voiceAudioStore";
+import CompareColumnSkeleton from "./CompareColumnSkeleton";
 
 const chipSx = {
   display: "inline-flex",
@@ -72,12 +72,7 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
         : null,
     [data],
   );
-  if (isPending)
-    return (
-      <Box sx={{ p: 2 }}>
-        <ContentSkeleton />
-      </Box>
-    );
+  if (isPending) return <CompareColumnSkeleton />;
   if (isError || !call)
     return (
       <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>

@@ -9,7 +9,9 @@ import {
   Box,
   Button,
   ButtonBase,
+  Fade,
   FormControlLabel,
+  LinearProgress,
   Menu,
   MenuItem,
   Pagination,
@@ -464,12 +466,22 @@ export function RunCompare({ env, envState }) {
   } else {
     body = (
       <Box
+        aria-busy={isPlaceholderData}
         sx={{
+          position: "relative",
           minHeight: 0,
           overflow: "auto",
           opacity: isPlaceholderData ? 0.6 : 1,
+          transition: (theme) => theme.transitions.create("opacity"),
         }}
       >
+        {/* A new grouping or filter is loading: the old rows stay, dimmed, under a moving line. */}
+        <Fade in={isPlaceholderData} unmountOnExit>
+          <LinearProgress
+            aria-label={COMPARE_COPY.updating}
+            sx={{ position: "sticky", top: 0, left: 0, zIndex: 4, height: 2 }}
+          />
+        </Fade>
         <CompareGrid
           runs={runs}
           rows={rows}

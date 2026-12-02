@@ -291,6 +291,84 @@ describe("RunCompare", () => {
     );
   });
 
+  it("sends what the panel applies, from Basic or Query alike: is, is not, text and several fields", async () => {
+    renderCompare();
+    await loaded();
+    // Both tabs hand back the same shape; "is not" arrives as `<field>_not`.
+    filterPanel.mock.calls.at(-1)[0].onApply({
+      goal: ["Refund a double charge"],
+      persona_not: ["Arjun Mehta"],
+      scenario: ["refund"],
+      status: ["failed", "error"],
+    });
+    await waitFor(() =>
+      expect(JSON.parse(lastParams().filters)).toEqual({
+        goal: ["Refund a double charge"],
+        persona_not: ["Arjun Mehta"],
+        scenario: ["refund"],
+        status: ["failed", "error"],
+      }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Filter · 5/ }),
+    ).toBeInTheDocument();
+
+    // Clearing the panel drops every filter (the unfiltered page is cached).
+    filterPanel.mock.calls.at(-1)[0].onApply(null);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Filter · / })).toBeNull(),
+    );
+  });
+
+  it("asks the server for each grouping the picker offers", async () => {
+    renderCompare();
+    await loaded();
+    for (const [label, groupBy] of [
+      ["Status", "status"],
+      ["Task", "task"],
+    ]) {
+      fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+      await waitFor(() => expect(lastParams().group_by).toBe(groupBy));
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "No grouping" }),
+    );
+    await waitFor(() => expect(lastParams()).not.toHaveProperty("group_by"));
+  });
+
+  it("filters by scenario result from the chips once the server counts scenarios", async () => {
+    const response = compareRunsResponse();
+    response.scenario_status_counts = {
+      all: 3,
+      passed: 1,
+      flaky: 1,
+      failed: 1,
+      running: 0,
+      not_scored: 0,
+    };
+    renderCompare({ response });
+    await loaded();
+    const flaky = screen.getByRole("button", { name: "Flaky" });
+    expect(within(flaky).getByText("1")).toBeInTheDocument();
+
+    fireEvent.click(flaky);
+    await waitFor(() =>
+      expect(lastParams().filters).toBe('{"scenario_result":["flaky"]}'),
+    );
+    expect(flaky).toHaveAttribute("aria-pressed", "true");
+    // All drops it again (the unfiltered page is cached).
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "All" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+  });
+
   it("goes back to the first page on a new grouping", async () => {
     const response = compareRunsResponse();
     response.total_pages = 3;

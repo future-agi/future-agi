@@ -775,6 +775,7 @@ export const COMPARE_COPY = {
   hide: "Hide",
   comparingRuns: (n) => `Comparing ${n} runs`,
   callId: "Call ID",
+  updating: "Updating the comparison",
   simulatorTag: "Simulator",
   simulatorTitle: "Simulated caller · not scored",
   simulatorFix:

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -7,6 +7,7 @@ import {
   Stack,
   Tooltip,
   Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -604,15 +605,40 @@ CostBreakdown.propTypes = { costBreakdown: PropTypes.object };
 
 const AiSummaryCard = ({ summary }) => {
   const [open, setOpen] = useState(false);
+  // Cut to one line until opened; the line clamp comes back once closing ends.
+  const [clamped, setClamped] = useState(true);
+  const [cut, setCut] = useState(false);
+  const textRef = useRef(null);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el || open) return undefined;
+    // Opening only promises more when the line is actually cut off.
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : null;
+    ro?.observe(el);
+    return () => ro?.disconnect();
+  }, [summary, open]);
   if (!summary) return null;
+  const toggle = () => {
+    if (!cut && !open) return;
+    if (!open) setClamped(false);
+    setOpen((o) => !o);
+  };
   return (
     <Stack gap={0.75}>
       <SectionLabel>AI summary</SectionLabel>
       <ButtonBase
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
+        disabled={!cut && !open}
+        aria-expanded={cut || open ? open : undefined}
         sx={{
           display: "flex",
-          alignItems: "center",
+          alignItems: "flex-start",
           gap: 0.75,
           px: 1,
           py: 0.75,
@@ -623,43 +649,54 @@ const AiSummaryCard = ({ summary }) => {
           width: "100%",
           justifyContent: "flex-start",
           textAlign: "left",
-          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-disabled": { color: "inherit" },
+          ...((cut || open) && { "&:hover": { bgcolor: "action.hover" } }),
         }}
       >
         <Iconify
           icon="solar:stars-minimalistic-linear"
           width={14}
-          sx={{ color: "primary.main", flexShrink: 0 }}
+          sx={{ color: "primary.main", flexShrink: 0, mt: "2px" }}
         />
-        <Typography
-          sx={{
-            flex: 1,
-            minWidth: 0,
-            fontSize: 12,
-            color: "text.primary",
-            lineHeight: 1.4,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: open ? "normal" : "nowrap",
-          }}
+        <Collapse
+          in={open}
+          collapsedSize={17}
+          timeout={reduceMotion ? 0 : "auto"}
+          onExited={() => setClamped(true)}
+          sx={{ flex: 1, minWidth: 0 }}
         >
-          {open ? summary : summary.slice(0, 140)}
-          {!open && summary.length > 140 ? "…" : null}
-        </Typography>
-        <Iconify
-          icon="solar:alt-arrow-down-linear"
-          width={14}
-          sx={{
-            color: "text.disabled",
-            flexShrink: 0,
-            transform: open ? "rotate(180deg)" : "rotate(0deg)",
-            transition: "transform 120ms",
-          }}
-        />
+          <Typography
+            ref={textRef}
+            sx={{
+              fontSize: 12,
+              color: "text.primary",
+              lineHeight: "17px",
+              overflow: "hidden",
+              ...(clamped && {
+                display: "-webkit-box",
+                WebkitLineClamp: 1,
+                WebkitBoxOrient: "vertical",
+              }),
+            }}
+          >
+            {summary}
+          </Typography>
+        </Collapse>
+        {(cut || open) && (
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={14}
+            sx={{
+              color: "text.disabled",
+              flexShrink: 0,
+              mt: "2px",
+              transform: open ? "rotate(180deg)" : "rotate(0deg)",
+              transition: (theme) => theme.transitions.create("transform"),
+              "@media (prefers-reduced-motion: reduce)": { transition: "none" },
+            }}
+          />
+        )}
       </ButtonBase>
-      <Collapse in={open} unmountOnExit>
-        <Box sx={{ height: 2 }} />
-      </Collapse>
     </Stack>
   );
 };

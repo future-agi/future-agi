@@ -1,13 +1,6 @@
 import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Button,
-  CircularProgress,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -18,17 +11,13 @@ import { NavArrow } from "../detail/ChatCallDrawer";
 import TrialPicker from "../detail/TrialPicker";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { RunBadge } from "./compareCells";
+import { TranscriptSkeleton } from "./CompareColumnSkeleton";
 import CompareVoiceColumn from "./CompareVoiceColumn";
 import { isVoiceCall } from "../detail/callRouting";
 
 function CallTranscript({ callId }) {
   const { callDetail, isLoading } = useCallDetail(callId);
-  if (isLoading)
-    return (
-      <Stack alignItems="center" sx={{ py: 4 }}>
-        <CircularProgress size={18} />
-      </Stack>
-    );
+  if (isLoading) return <TranscriptSkeleton />;
   return (
     <ChatTranscriptPane
       turns={callDetail?.turns ?? []}
@@ -129,7 +118,9 @@ function CallColumn({
         spacing={1}
         sx={{
           px: 2,
-          py: 1.25,
+          // Every column's header is as tall, so the lines under them meet.
+          height: 52,
+          flexShrink: 0,
           borderBottom: "1px solid",
           borderColor: "divider",
         }}
@@ -223,7 +214,12 @@ function CallColumn({
         ) : task ? (
           <CompareVoiceColumn
             callId={task.id}
-            transcript={<CallTranscript callId={task.id} />}
+            transcript={
+              // The pane pads its own sides; the column already does.
+              <Box sx={{ mx: -2 }}>
+                <CallTranscript callId={task.id} />
+              </Box>
+            }
           />
         ) : (
           <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>
