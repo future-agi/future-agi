@@ -31,11 +31,13 @@ export function packetToSources(packet) {
   return { sources, proposal: contextProposalFromPacket(packet) };
 }
 
+// FileReader works everywhere a user can choose a file (Blob.text may not).
+export const readFileText = (file) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsText(file); });
+
 export async function packetSources(file) {
   if (!file || file.size > MAX_PACKET_BYTES) throw new Error('Choose one migration packet, at most 40 MiB.');
   let packet;
-  // FileReader works everywhere a user can choose a file (Blob.text may not).
-  const text = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsText(file); });
+  const text = await readFileText(file);
   try { packet = JSON.parse(text); } catch { throw new Error('Choose a migration packet written by the local inventory.'); }
   return packetToSources(packet);
 }

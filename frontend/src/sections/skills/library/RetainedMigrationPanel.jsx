@@ -15,7 +15,7 @@ import ContentSkeleton from 'src/components/content-skeleton';
 import MigrationPlanPanel from './MigrationPlanPanel';
 import MigrationBatchReview from './MigrationBatchReview';
 import { retainPlan } from './migration-batch';
-import { packetSources } from './migration-packet';
+import { packetSources, readFileText } from './migration-packet';
 
 
 const kindOfSource = (input) => (input.exportData ? 'langfuse' : 'folder');
@@ -77,7 +77,7 @@ export default function RetainedMigrationPanel({ onBusyChange, onClose, initialP
       let input;
       if (kind === 'langfuse') {
         if (files.length !== 1 || files[0].size > limits.MAX_UNZIPPED_BYTES) throw new Error(`Choose one versioned exchange JSON file, at most ${formatBytes(limits.MAX_UNZIPPED_BYTES)}.`);
-        input = { exportData: JSON.parse(await files[0].text()) };
+        input = { exportData: JSON.parse(await readFileText(files[0])) };
       } else {
         const form = new FormData();
         files.forEach((file) => form.append('files', file, file.webkitRelativePath || file.name));
