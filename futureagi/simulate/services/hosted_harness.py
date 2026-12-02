@@ -506,6 +506,11 @@ def create_selected_harness_run(
             f"selected scenarios × trials must not exceed {max_executions}",
             status_code=400,
         )
+    from simulate.services.harness_agent_versions import (
+        generated_value_names,
+        values_gate,
+    )
+
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
     unreadable: HostedHarnessError | None = None
@@ -526,7 +531,11 @@ def create_selected_harness_run(
     # Before the lock as well: the validation job it starts, and its dispatch, must commit
     # although the 409 it raises would roll the run's transaction back.
     released: set[str] = set()
-    if planned is not None and repeat is None:
+    # Of the version the run resolves to: the names the test environment makes for it,
+    # read from storage before the environment is locked.
+    gated: Any = None
+    generated: set[str] | None = None
+    if repeat is None:
         early = resolve_run_pins(
             environment, rerun_of=rerun_of, picks=picks, fix_run=fix_run
         )
@@ -535,9 +544,18 @@ def create_selected_harness_run(
                 require_pair_runnable,
             )
 
-            # A failed or validating pairing is refused before any validation starts.
-            require_pair_runnable(environment, early)
-        released = _validate_unproved_pair(environment, planned, early, scenario_keys)
+            if early.runtime is not None:
+                gated = early.runtime.agent_version_id
+                generated = generated_value_names(gated)
+            # Refused before any validation starts, as a failed or validating
+            # pairing is.
+            values_gate(early.runtime, generated=generated)
+            if planned is not None:
+                require_pair_runnable(environment, early)
+        if planned is not None:
+            released = _validate_unproved_pair(
+                environment, planned, early, scenario_keys
+            )
 
     with transaction.atomic():
         try:
@@ -606,6 +624,15 @@ def create_selected_harness_run(
             )
             if replayed is not None:
                 return replayed, False
+            runtime = resolved.runtime
+            if runtime is not None and runtime.agent_version_id != gated:
+                # Its names were not read, and are not read under the lock.
+                raise HostedHarnessError(
+                    "environment_not_ready",
+                    "environment changed while submitting this Run",
+                    status_code=409,
+                )
+            values_gate(runtime, generated=generated)
         if unreadable is not None:
             raise unreadable
         if resolved is not None:
@@ -2120,6 +2147,8 @@ def rerun_calls_in_run(
         PREALLOCATED_CALL_METADATA_KEYS,
     )
     from simulate.services.call_rerun import clear_call_for_rerun
+    from simulate.services.harness_agent_versions import _side_row, values_gate
+    from simulate.services.harness_versioning.backfill import effective_runtime
     from simulate.temporal.client import (
         hosted_harness_gateway_workflow_running,
         start_hosted_harness_gateway_workflow,
@@ -2166,6 +2195,14 @@ def rerun_calls_in_run(
             "this run is still running or grading; re-run its calls once it finishes",
             status_code=409,
         )
+    pinned = HostedHarnessJob.no_workspace_objects.filter(
+        id=job_id,
+        environment_version_id__isnull=False,
+        agent_version_id__isnull=False,
+    ).first()
+    if pinned is not None:
+        # The re-run keeps its run's versions, so this needs no lock.
+        values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         execution = TestExecution.no_workspace_objects.select_for_update().get(
@@ -3129,6 +3166,25 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
             HostedHarnessJob.State.CANCELED,
         }:
             return locked
+        if locked.state == HostedHarnessJob.State.PARKED:
+            # A parked copy has no sandbox or workflow left to stop: it ends here.
+            now = timezone.now()
+            locked.cancel_requested_at = now
+            locked.cancel_reason = reason
+            locked.state = HostedHarnessJob.State.CANCELED
+            locked.current_stage = HostedHarnessJob.State.CANCELED
+            locked.terminal_at = now
+            locked.save(
+                update_fields=[
+                    "cancel_requested_at",
+                    "cancel_reason",
+                    "state",
+                    "current_stage",
+                    "terminal_at",
+                    "updated_at",
+                ]
+            )
+            return locked
         locked.cancel_requested_at = timezone.now()
         locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
@@ -4000,7 +4056,10 @@ def record_cleanup(
     retry_pending: bool = False,
     details: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
-    from simulate.services.harness_releases import adaptation_settled
+    from simulate.services.harness_releases import (
+        adaptation_settled,
+        customization_settled,
+    )
 
     if not verified_absent:
         raise HostedHarnessError(
@@ -4046,7 +4105,8 @@ def record_cleanup(
         )
         if attempt.attempt_number < job.current_attempt_number:
             return job
-        if adaptation_settled(job):
+        # An adaptation or a copy is settled from its own result, not by its sandbox's end.
+        if adaptation_settled(job) or customization_settled(job):
             if hidden := finish_deferred_delete(job):
                 job.save(update_fields=[*hidden, "updated_at"])
             return job
@@ -4102,9 +4162,10 @@ def _settle_job(
         job.environment_id is None
         and job.test_execution_id is None
         and attempt.terminal_stage == "completed"
-        # An adaptation or design job is completed by its own flow, not by an authoring archive.
+        # An adaptation, a design or a copy is completed by its own flow, not by an authoring archive.
         and not metadata.get("adaptation")
         and not metadata.get("design")
+        and not metadata.get("customization")
         and (
             (not job.run_test_id and not _scenario_only_source_build(job))
             or not metadata.get("authoring_object_key")

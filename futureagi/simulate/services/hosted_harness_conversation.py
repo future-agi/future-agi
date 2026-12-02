@@ -72,6 +72,8 @@ _TERMINAL_JOB_STATES = frozenset(
         HostedHarnessJob.State.COMPLETED,
         HostedHarnessJob.State.FAILED,
         HostedHarnessJob.State.CANCELED,
+        # A parked copy's chat waits for Continue: nothing runs it until then.
+        HostedHarnessJob.State.PARKED,
     }
 )
 _ACTIVE_CONVERSATION_STATES = (
@@ -131,13 +133,15 @@ def serialize_conversation(
     lease = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation=conversation
     ).first()
+    from simulate.services.harness_designs import is_design
+
     # A live job always accepts messages: they wait in order until its sandbox can run chat.
     terminal = conversation.job.state in _TERMINAL_JOB_STATES
     chat_available = (
         conversation.state != HostedHarnessConversation.State.RETIRED
         # Only a design's own process answers it: a finished design is continued or started
         # again, never chatted with.
-        and not (terminal and job_metadata.get("design"))
+        and not (terminal and is_design(job_metadata))
         and bool(
             not terminal
             or conversation.latest_workspace_object_key
@@ -2565,8 +2569,10 @@ def promote_conversation_checkpoint(
     environment = job.environment or job
     if environment.state != HostedHarnessJob.State.COMPLETED:
         return None
+    from simulate.services.harness_designs import is_design
+
     # A design's checkpoints are for continuing it; what it made is the releases it sealed.
-    if ((environment.payload or {}).get("metadata") or {}).get("design"):
+    if is_design((environment.payload or {}).get("metadata") or {}):
         return None
     checkpoint = _read_object(object_key)
     if checkpoint is None:
@@ -2955,7 +2961,7 @@ def store_workspace_archive(
             "workspace archive digest did not match",
             status_code=422,
         )
-    _validate_workspace_archive(body)
+    validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
     client = get_storage_client()
@@ -3004,7 +3010,7 @@ def _read_object(object_key: str) -> bytes | None:
         response.release_conn()
 
 
-def _validate_workspace_archive(body: bytes) -> None:
+def validate_workspace_archive(body: bytes) -> None:
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
             for member in archive.getmembers():

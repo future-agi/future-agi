@@ -252,11 +252,13 @@ def _data_type(sql_type: str) -> str:
 def _owner_basis(
     owner: HostedHarnessJob, kind: str, scope: dict, *, records=True
 ) -> tuple[dict, dict | None]:
+    from simulate.services.harness_designs import is_design
+
     metadata = (owner.payload or {}).get("metadata") or {}
     if kind == Owner.ENVIRONMENT:
         version_reads.require_versioning()
         if (
-            metadata.get("design")
+            is_design(metadata)
             or metadata.get("adaptation")
             or not owner.environment_version_id
         ):
@@ -267,9 +269,7 @@ def _owner_basis(
         return _environment_basis(
             owner, current, scope.get("target_table"), records=records
         )
-    if bool(metadata.get("design")) != (kind == Owner.DESIGN) or metadata.get(
-        "adaptation"
-    ):
+    if is_design(metadata) != (kind == Owner.DESIGN) or metadata.get("adaptation"):
         raise _not_found()
     raw = metadata.get("source_review_basis")
     if (

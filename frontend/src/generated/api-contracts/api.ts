@@ -99,6 +99,7 @@ import type {
   AgentFixCheckRunCreatedApi,
   AgentFixCheckRunRequestApi,
   AgentFixCodingAgentBriefApi,
+  AgentFixCodingAgentChangesApi,
   AgentFixEngineReportApi,
   AgentFixEngineStateApi,
   AgentFixIssueCreateApi,
@@ -149,6 +150,7 @@ import type {
   AgentVersionListResponseApi,
   AgentVersionProductionResponseApi,
   AgentVersionRestoreResponseApi,
+  AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
   AgentccAnalyticsCostBreakdown200,
   AgentccAnalyticsCostBreakdownParams,
@@ -733,6 +735,7 @@ import type {
   HarnessReadinessFixResponseApi,
   HarnessReadinessFixStartApi,
   HarnessReleaseAgentRequestApi,
+  HarnessReleaseCustomizeRequestApi,
   HarnessReleaseFitRequestApi,
   HarnessReleaseFitResponseApi,
   HarnessReleaseListResponseApi,
@@ -1442,6 +1445,7 @@ import type {
   SimulateApiHarnessEnvironmentsVersionsVersionDiffParams,
   SimulateApiHarnessJobsConversationConversationHistoryParams,
   SimulateApiHarnessJobsReadParams,
+  SimulateApiHarnessJobsScenariosParams,
   SimulateApiHarnessJobsSecretFileUploadBody,
   SimulateApiHarnessJobsSourceUploadBody,
   SimulateApiLivekitWebhookCreateBody,
@@ -79453,6 +79457,60 @@ export const simulateAgentDefinitionsVersionsRetryCreate = async (
   );
 };
 
+export type simulateAgentDefinitionsVersionsValuesListResponse200 = {
+  data: AgentVersionValuesResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsValuesListResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsValuesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateAgentDefinitionsVersionsValuesListResponseSuccess =
+  simulateAgentDefinitionsVersionsValuesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsValuesListResponseError = (
+  | simulateAgentDefinitionsVersionsValuesListResponse404
+  | simulateAgentDefinitionsVersionsValuesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsValuesListResponse =
+  | simulateAgentDefinitionsVersionsValuesListResponseSuccess
+  | simulateAgentDefinitionsVersionsValuesListResponseError;
+
+export const getSimulateAgentDefinitionsVersionsValuesListUrl = (
+  agentId: string,
+  versionId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/versions/${versionId}/values/`;
+};
+
+/**
+ * GET /agent-definitions/{id}/versions/{vid}/values/: the version's value names.
+ */
+export const simulateAgentDefinitionsVersionsValuesList = async (
+  agentId: string,
+  versionId: string,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsValuesListResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsValuesListResponse>(
+    getSimulateAgentDefinitionsVersionsValuesListUrl(agentId, versionId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateAgentsConnectCreateResponse200 = {
   data: AgentConnectResponseApi;
   status: 200;
@@ -80967,9 +81025,6 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       simulateApiAgentFixRunsSubmitAttemptBody.source_run_id,
     );
   }
-  if (simulateApiAgentFixRunsSubmitAttemptBody?.tree !== undefined) {
-    formData.append(`tree`, simulateApiAgentFixRunsSubmitAttemptBody.tree);
-  }
   if (simulateApiAgentFixRunsSubmitAttemptBody?.summary !== undefined) {
     formData.append(
       `summary`,
@@ -80993,6 +81048,9 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       simulateApiAgentFixRunsSubmitAttemptBody.budget_credits.toString(),
     );
   }
+  if (simulateApiAgentFixRunsSubmitAttemptBody?.tree !== undefined) {
+    formData.append(`tree`, simulateApiAgentFixRunsSubmitAttemptBody.tree);
+  }
 
   return apiMutator<simulateApiAgentFixRunsSubmitAttemptResponse>(
     getSimulateApiAgentFixRunsSubmitAttemptUrl(),
@@ -81000,6 +81058,54 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       ...options,
       method: "POST",
       body: formData,
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse201 =
+  {
+    data: AgentFixRunApi;
+    status: 201;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 201>;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseSuccess =
+  simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseError =
+  simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse =
+  | simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseSuccess
+  | simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseError;
+
+export const getSimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesUrl =
+  () => {
+    return `/simulate/api/agent-fix-runs/coding-agent-attempts/changes/`;
+  };
+
+/**
+ * Submit a coding agent's fix for a finished run as its changes on the run's
+ */
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChanges = async (
+  agentFixCodingAgentChangesApi: AgentFixCodingAgentChangesApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse> => {
+  return apiMutator<simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse>(
+    getSimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixCodingAgentChangesApi),
     },
   );
 };
@@ -88159,8 +88265,27 @@ export type simulateApiHarnessJobsScenariosResponse =
   | simulateApiHarnessJobsScenariosResponseSuccess
   | simulateApiHarnessJobsScenariosResponseError;
 
-export const getSimulateApiHarnessJobsScenariosUrl = (id: string) => {
-  return `/simulate/api/harness-jobs/${id}/scenarios/`;
+export const getSimulateApiHarnessJobsScenariosUrl = (
+  id: string,
+  params?: SimulateApiHarnessJobsScenariosParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-jobs/${id}/scenarios/?${stringifiedParams}`
+    : `/simulate/api/harness-jobs/${id}/scenarios/`;
 };
 
 /**
@@ -88171,10 +88296,11 @@ selects its managed sandbox runtime.
  */
 export const simulateApiHarnessJobsScenarios = async (
   id: string,
+  params?: SimulateApiHarnessJobsScenariosParams,
   options?: RequestInit,
 ): Promise<simulateApiHarnessJobsScenariosResponse> => {
   return apiMutator<simulateApiHarnessJobsScenariosResponse>(
-    getSimulateApiHarnessJobsScenariosUrl(id),
+    getSimulateApiHarnessJobsScenariosUrl(id, params),
     {
       ...options,
       method: "GET",
@@ -88323,6 +88449,146 @@ export const simulateApiHarnessReleasesList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCustomizeResponse202 = {
+  data: HarnessJobReadApi;
+  status: 202;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404>;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponseSuccess =
+  simulateApiHarnessReleasesCustomizeResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCustomizeResponseError = (
+  | simulateApiHarnessReleasesCustomizeResponse400
+  | simulateApiHarnessReleasesCustomizeResponse403
+  | simulateApiHarnessReleasesCustomizeResponse404
+  | simulateApiHarnessReleasesCustomizeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessReleasesCustomizeResponse =
+  | simulateApiHarnessReleasesCustomizeResponseSuccess
+  | simulateApiHarnessReleasesCustomizeResponseError;
+
+export const getSimulateApiHarnessReleasesCustomizeUrl = () => {
+  return `/simulate/api/harness-releases/customize/`;
+};
+
+/**
+ * Build a private copy of a ready environment with the person's change. The builder
+starts from the ready world; the copy is sealed as this organization's own release and
+the original stays as it was. The job is followed like any harness job.
+ */
+export const simulateApiHarnessReleasesCustomize = async (
+  harnessReleaseCustomizeRequestApi: HarnessReleaseCustomizeRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCustomizeResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCustomizeResponse>(
+    getSimulateApiHarnessReleasesCustomizeUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessReleaseCustomizeRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponse202 =
+  {
+    data: HarnessJobReadApi;
+    status: 202;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponse404 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 404;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponse409 =
+  {
+    data: ApiTextErrorResponseApi;
+    status: 409;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 202 | 403 | 404 | 409>;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponseSuccess =
+  simulateApiHarnessReleasesCustomizeContinueCustomizationResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponseError =
+  (
+    | simulateApiHarnessReleasesCustomizeContinueCustomizationResponse403
+    | simulateApiHarnessReleasesCustomizeContinueCustomizationResponse404
+    | simulateApiHarnessReleasesCustomizeContinueCustomizationResponse409
+    | simulateApiHarnessReleasesCustomizeContinueCustomizationResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessReleasesCustomizeContinueCustomizationResponse =
+  | simulateApiHarnessReleasesCustomizeContinueCustomizationResponseSuccess
+  | simulateApiHarnessReleasesCustomizeContinueCustomizationResponseError;
+
+export const getSimulateApiHarnessReleasesCustomizeContinueCustomizationUrl = (
+  jobId: string,
+) => {
+  return `/simulate/api/harness-releases/customize/${jobId}/continue/`;
+};
+
+/**
+ * Continue a copy whose design paused on an unanswered question: it starts again from
+the workspace it paused in and asks that question again.
+ */
+export const simulateApiHarnessReleasesCustomizeContinueCustomization = async (
+  jobId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessReleasesCustomizeContinueCustomizationResponse> => {
+  return apiMutator<simulateApiHarnessReleasesCustomizeContinueCustomizationResponse>(
+    getSimulateApiHarnessReleasesCustomizeContinueCustomizationUrl(jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };

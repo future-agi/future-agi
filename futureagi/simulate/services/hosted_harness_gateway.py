@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote, urlparse
+from xml.etree.ElementTree import ParseError
 
 import structlog
 from django.conf import settings
@@ -35,7 +36,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, InterfaceError, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
-from minio.error import S3Error
+from minio.error import MinioException, S3Error
 from urllib3.exceptions import HTTPError
 
 from agentcc.services.url_safety import ensure_public_http_url
@@ -123,6 +124,7 @@ from simulate.services.hosted_sandbox import (
     SandboxProviderUnavailableError,
     get_sandbox_provider,
 )
+from simulate.services.source_fingerprint import SourceFingerprint, path_order
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -398,6 +400,37 @@ def _ask_harness_to_build(
         client_request_id=f"build-{attempt.id}",
         endpoint_base_url=endpoint_base_url,
     )
+
+
+def _ask_harness_to_customize(
+    job: HostedHarnessJob, attempt: HostedHarnessAttempt, endpoint_base_url: str
+) -> None:
+    """Put the person's change into the job's conversation; its harness designs the copy from
+    the ready world the design's control process laid out."""
+    from simulate.services.hosted_harness_conversation import enqueue_message
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    metadata = (job.payload or {}).get("metadata") or {}
+    if (metadata.get("design") or {}).get("resume_from"):
+        # A continued copy: the design picks up from its checkpoint and asks its open
+        # question again. A new message would be answered before it.
+        from simulate.models import HostedHarnessConversation
+
+        conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+        schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+        return
+    customization = metadata.get("customization") or {}
+    source = (customization.get("source") or {}).get("environment_name") or "it"
+    conversation, _message, _created = enqueue_message(
+        job,
+        content=(
+            f"Make a private copy of the ready environment {source}, with this change: "
+            f"{customization.get('change') or ''}\n\nStart from the ready world's records, "
+            "tools and rules, add the change, show me the design, and seal it once I approve."
+        ),
+        client_request_id=f"customize-{attempt.id}",
+    )
+    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
 
 
 def _ask_harness_to_adapt(
@@ -2542,6 +2575,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 )
 
 
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+
+
 def _authoring_egress_domains(
     simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
 ) -> list[str]:
@@ -3128,9 +3166,11 @@ class HostedHarnessGateway:
         authoring_archive = None if reviewed else _authoring_archive_for(job)
         from simulate.services.harness_designs import design_launch_for
         from simulate.services.harness_releases import (
+            CODE_AGENT,
             adaptation_launch_for,
             adaptation_of,
             apply_frozen_simulator,
+            customization_launch_for,
             release_launch_for,
         )
 
@@ -3140,8 +3180,10 @@ class HostedHarnessGateway:
         release = release_launch_for(job)
         adaptation = adaptation_launch_for(job)
         design = design_launch_for(job)
+        # A copy of a ready environment receives the releases its builder starts from.
+        customization = customization_launch_for(job)
         # What is staged in the sandbox: a job carries one of these at most.
-        staged = release or adaptation or design
+        staged = release or adaptation or design or customization
         payload = dict(job.payload)
         if authoring_archive is not None:
             # Resolve cached authoring created before connector resolution shipped as well as
@@ -3168,6 +3210,7 @@ class HostedHarnessGateway:
         seed_contract = (
             _seed_contract_for(job)
             if authoring_archive is None
+            and customization is None
             and not (payload.get("metadata") or {}).get("simulation_only")
             and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             else None
@@ -3193,6 +3236,7 @@ class HostedHarnessGateway:
             and release is None
             and adaptation is None
             and design is None
+            and customization is None
             else ({}, "")
         )
         from simulate.services.harness_capacity import configured_capacity
@@ -3217,6 +3261,19 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        ):
+            # A code agent's run installs and starts its own code beside the world, so it
+            # reaches the package indexes and source hosts a build does.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -3549,13 +3606,14 @@ class HostedHarnessGateway:
                 (dispatch_payload.get("metadata") or {}).get("simulation_only")
             )
             # A fresh build is the conversation's harness's work; this command waits for it.
-            # Release, adaptation and design jobs never ask it to build.
+            # Release, adaptation, design and copy jobs author nothing, so they never ask it to build.
             harness_builds = (
                 authoring_archive is None
                 and not simulation_only
                 and release is None
                 and adaptation is None
                 and design is None
+                and customization is None
                 and getattr(settings, "ALK_HOSTED_BUILDER_SESSION", True)
             )
             bundle_command = (
@@ -3634,6 +3692,9 @@ class HostedHarnessGateway:
                 steps = [SandboxCommandStep(adaptation.command)]
             elif design is not None:
                 steps = [SandboxCommandStep(design.command, harness=True)]
+            elif customization is not None:
+                # A copy is designed by the builder; the design's control process waits for it.
+                steps = [SandboxCommandStep(customization.command)]
             elif release is not None:
                 # A release run composes its bundle from the staged releases, then runs it.
                 steps = [SandboxCommandStep(release.bundle_command), entrypoint]
@@ -3693,6 +3754,8 @@ class HostedHarnessGateway:
                 _ask_harness_to_adapt(job, attempt, endpoint_base_url)
             elif design is not None:
                 _ask_harness_to_design(job, attempt, endpoint_base_url)
+            elif customization is not None:
+                _ask_harness_to_customize(job, attempt, endpoint_base_url)
             return attempt
         except Exception as exc:
             provider_status_code = getattr(exc, "status_code", None)
@@ -4271,6 +4334,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
@@ -5561,11 +5636,16 @@ class HostedHarnessGateway:
             adaptation_of,
             adaptation_settled,
             complete_adaptation,
+            complete_customization,
+            customization_of,
+            customization_settled,
         )
 
         if adaptation_settled(job):
             # A worker died after recording it: only its run and its sandbox's end are left.
             return self._end_adaptation(attempt, complete_adaptation(job, None))
+        if customization_settled(job):
+            return self._end_adaptation(attempt, complete_customization(job, None))
 
         try:
             observation = self.inspect(attempt)
@@ -5663,6 +5743,8 @@ class HostedHarnessGateway:
             return self._finish_adaptation(attempt)
         if exit_code in {0, 2} and design_of(job) is not None:
             return self._finish_design(attempt)
+        if exit_code in {0, 2} and customization_of(job) is not None:
+            return self._finish_customization(attempt)
         if exit_code == 0 and reviewed_builds.sourced(job):
             sandbox = self.client.get(
                 str(attempt.provider_ref),
@@ -5966,12 +6048,93 @@ class HostedHarnessGateway:
             job = complete_adaptation(attempt.job, output, verified)
         return self._end_adaptation(attempt, job)
 
+    def _finish_customization(self, attempt: HostedHarnessAttempt) -> HostedHarnessJob:
+        """Settle a copy whose design process exited 0 or 2 from the releases it sealed in
+        `design-output`, then clean up through the normal attempt protocol."""
+        from simulate.services.harness_releases import (
+            AUTHORING_WORKSPACE,
+            DESIGN_OUTPUT,
+            complete_customization,
+            design_waiting,
+            fail_customization,
+            park_customization,
+        )
+
+        sandbox = self.client.get(
+            str(attempt.provider_ref), request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
+        )
+        packed = sandbox.process.exec(
+            f"mkdir -p {DESIGN_OUTPUT} && "
+            f"tar -czf /tmp/design.tar.gz -C {DESIGN_OUTPUT} . && "
+            '{ test "$(stat -c %s /tmp/design.tar.gz)" '
+            f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+            timeout=180,
+        )
+        if packed.exit_code and packed.exit_code != _ADAPTATION_TOO_LARGE_EXIT:
+            raise HostedHarnessError(
+                "design_pack_failed",
+                str(packed.result or "")[-500:],
+                status_code=502,
+                retryable=True,
+            )
+        with tempfile.TemporaryDirectory() as directory:
+            output: Path | None = None
+            if not packed.exit_code:
+                body = sandbox.fs.download_file("/tmp/design.tar.gz", 300)
+                if _extract_adaptation(body, directory):
+                    output = Path(directory)
+            if design_waiting(output):
+                # Paused on an unanswered question: keep the workspace so Continue resumes it.
+                # Its spend file stays behind, so the next attempt doesn't count it again.
+                checkpoint = sandbox.process.exec(
+                    f"cd {AUTHORING_WORKSPACE} && umask 077 && "
+                    "tar -czf /tmp/design-checkpoint.tar.gz --exclude=__pycache__ "
+                    f"--exclude=./cost.json --exclude=./{DESIGN_OUTPUT.rsplit('/', 1)[-1]} . && "
+                    '{ test "$(stat -c %s /tmp/design-checkpoint.tar.gz)" '
+                    f"-le {_ADAPTATION_MAX_BYTES} || (exit {_ADAPTATION_TOO_LARGE_EXIT}); }}",
+                    timeout=180,
+                )
+                if checkpoint.exit_code == _ADAPTATION_TOO_LARGE_EXIT:
+                    # Packing again would find it as large, and starting over loses the
+                    # pause: the copy ends with the reason.
+                    job = fail_customization(
+                        attempt.job,
+                        "design_checkpoint_too_large",
+                        "the paused design is over "
+                        f"{_ADAPTATION_MAX_BYTES // (1024 * 1024)} MiB, so it can't be kept",
+                    )
+                elif checkpoint.exit_code:
+                    raise HostedHarnessError(
+                        "design_checkpoint_failed",
+                        str(checkpoint.result or "")[-500:],
+                        status_code=502,
+                        retryable=True,
+                    )
+                else:
+                    try:
+                        job = park_customization(
+                            attempt.job,
+                            sandbox.fs.download_file(
+                                "/tmp/design-checkpoint.tar.gz", 300
+                            ),
+                        )
+                    except HostedHarnessError as exc:
+                        if exc.retryable:
+                            raise
+                        # A checkpoint that can't be kept never will be.
+                        job = fail_customization(attempt.job, exc.code, exc.message)
+            else:
+                job = complete_customization(attempt.job, output)
+        return self._end_adaptation(attempt, job)
+
     def _end_adaptation(
         self, attempt: HostedHarnessAttempt, job: HostedHarnessJob
     ) -> HostedHarnessJob:
-        """End the attempt of a settled adaptation as its job ended, and clean up."""
-        attempt.terminal_stage = job.state
-        attempt.terminal_failure = job.failure
+        """End the attempt of a settled adaptation as its job ended, and clean up. A parked
+        copy's attempt ended cleanly: the job waits for Continue."""
+        parked = job.state == HostedHarnessJob.State.PARKED
+        attempt.terminal_stage = "completed" if parked else job.state
+        attempt.terminal_failure = None if parked else job.failure
         attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
         return self._delete_and_record(attempt)
 
@@ -6689,8 +6852,10 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
             for key, value in document["metadata"].items()
             if key not in _SERVER_ONLY_METADATA
         }
-        if isinstance(design := document["metadata"].get("design"), dict):
-            design = dict(design)
+        from simulate.services.harness_designs import is_design
+
+        if is_design(document["metadata"]):
+            design = dict(document["metadata"]["design"])
             if payload["metadata"].get("design_source_selection"):
                 design.pop("documents", None)
             if template := design.get("template"):
@@ -8169,28 +8334,38 @@ def store_authoring_archive(
     return object_key
 
 
+# Storage takes 2048 bytes of metadata on an object, names and values together.
+_FOLDER_NAME_BYTES = 1900
+_FINGERPRINT_METADATA = "source-fingerprint"
+_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+
+
 def store_source_archive(organization, files, paths, name: str) -> dict[str, Any]:
     """Pack an uploaded folder into a `source/`-rooted tar.gz in object storage.
 
-    Returns the descriptor the caller echoes to the client. The resulting
+    Returns the descriptor the caller echoes to the client, all but its
+    `source_fingerprint`, which a new version is given. The resulting
     `source_id` is used later as `source.archive_artifact_id` and resolved by
     `HostedSourceAcquirer` for `source.kind == "archive"`.
     """
     source_id = str(uuid.uuid4())
     archive = io.BytesIO()
     total = 0
-    seen: set[str] = set()
+    members: dict[str, Any] = {}
+    for uploaded, raw_path in zip(files, paths, strict=True):
+        relative = _safe_source_member(raw_path)
+        if relative in members:
+            raise HostedHarnessError(
+                "source_path_duplicate",
+                f"duplicate source path: {relative}",
+                status_code=400,
+            )
+        members[relative] = uploaded
+    fingerprint = SourceFingerprint()
     with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-        for uploaded, raw_path in zip(files, paths, strict=True):
-            relative = _safe_source_member(raw_path)
-            if relative in seen:
-                raise HostedHarnessError(
-                    "source_path_duplicate",
-                    f"duplicate source path: {relative}",
-                    status_code=400,
-                )
-            seen.add(relative)
-            data = uploaded.read()
+        for relative in sorted(members, key=path_order):
+            data = members[relative].read()
+            fingerprint.add(relative, data)
             total += len(data)
             info = tarfile.TarInfo(f"source/{relative}")
             info.size = len(data)
@@ -8204,6 +8379,13 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
             "compressed source exceeds the hosted source limit",
             status_code=413,
         )
+    folder = (name or "uploaded-agent")[:255]
+    while len(quote(folder)) > _FOLDER_NAME_BYTES:
+        folder = folder[:-1]
+    metadata: dict[str, str | list[str] | tuple[str]] = {"folder-name": quote(folder)}
+    digest = fingerprint.hexdigest()
+    if digest:
+        metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
     ensure_bucket(client, UPLOAD_BUCKET_NAME)
     client.put_object(
@@ -8212,29 +8394,49 @@ def store_source_archive(organization, files, paths, name: str) -> dict[str, Any
         data=io.BytesIO(body),
         length=len(body),
         content_type="application/gzip",
-        metadata={"folder-name": quote((name or "uploaded-agent")[:255])},
+        metadata=metadata,
     )
     return {
         "source_id": source_id,
         "name": (name or "uploaded-agent")[:255],
         "file_count": len(files),
         "total_bytes": total,
+        "source_fingerprint": digest,
     }
+
+
+def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
+    try:
+        stat = get_storage_client().stat_object(
+            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
+        )
+    except (MinioException, HTTPError, ValueError, ParseError) as exc:
+        # minio raises the last two for some answers without a body it can read.
+        logger.warning(
+            "source_upload_metadata_unread source_id=%s metadata=%s error=%s",
+            source_id,
+            name,
+            type(exc).__name__,
+        )
+        return None
+    for key, value in (getattr(stat, "metadata", None) or {}).items():
+        if str(key).lower() in (f"x-amz-meta-{name}", name):
+            return str(value) or None
+    return None
 
 
 def stored_upload_name(organization_id: Any, source_id: Any) -> str | None:
     """The folder name an upload was stored with; None for an older upload or one
     that can't be read."""
-    try:
-        stat = get_storage_client().stat_object(
-            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
-        )
-    except (S3Error, HTTPError):
-        return None
-    for key, value in (getattr(stat, "metadata", None) or {}).items():
-        if str(key).lower() in ("x-amz-meta-folder-name", "folder-name"):
-            return unquote(str(value)) or None
-    return None
+    name = _upload_metadata(organization_id, source_id, "folder-name")
+    return unquote(name) if name else None
+
+
+def stored_upload_fingerprint(organization_id: Any, source_id: Any) -> str | None:
+    """The fingerprint an upload was stored with, the kit's of its unpacked files;
+    None for an older upload, one without one or one that can't be read."""
+    value = _upload_metadata(organization_id, source_id, _FINGERPRINT_METADATA)
+    return value if value and _FINGERPRINT.fullmatch(value) else None
 
 
 def _load_source_archive(job: HostedHarnessJob) -> bytes:

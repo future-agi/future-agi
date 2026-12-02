@@ -71203,6 +71203,51 @@
                 }
             ]
         },
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": {
+            "get": {
+                "operationId": "simulate_agent-definitions_versions_values_list",
+                "description": "GET /agent-definitions/{id}/versions/{vid}/values/: the version's value names.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentVersionValuesResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/agents/connect/": {
             "post": {
                 "operationId": "simulate_agents_connect_create",
@@ -72415,13 +72460,6 @@
                         "format": "uuid"
                     },
                     {
-                        "name": "tree",
-                        "in": "formData",
-                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
-                        "required": true,
-                        "type": "file"
-                    },
-                    {
                         "name": "summary",
                         "in": "formData",
                         "required": false,
@@ -72457,6 +72495,13 @@
                         "type": "integer",
                         "maximum": 50000,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tree",
+                        "in": "formData",
+                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
+                        "required": true,
+                        "type": "file"
                     }
                 ],
                 "responses": {
@@ -72476,6 +72521,42 @@
                 "consumes": [
                     "multipart/form-data"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+                "description": "Submit a coding agent's fix for a finished run as its changes on the run's",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixCodingAgentChanges"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -78515,7 +78596,453 @@
                 "operationId": "simulate_api_harness-jobs_scenarios",
                 "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
                 "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number from 1, or last for the last page.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Scenarios per page; any other value takes the default.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "description": "Every word must match.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "ordering",
+                        "in": "query",
+                        "description": "number, name or use_case; prefix - to reverse.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "group_by",
+                        "in": "query",
+                        "description": "goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "lifecycle",
+                        "in": "query",
+                        "description": "Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "agent_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "environment_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "suite_version_id",
+                        "in": "query",
+                        "description": "Absent or empty: the environment's default.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Scenario is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "use_case_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Use case is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "instruction_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Situation is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.name_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Name is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.accent_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Accent is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.languages_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Language is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.age_group_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Age is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.gender_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Gender is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.location_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Location is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.personality_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Personality is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "persona.communication_style_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Style is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "background_noise_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Background is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "actors_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Actors is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.overlay_intensity_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Attack intensity is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "coverage.task_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Task is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "sub_goals_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Sub-goal is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "keywords_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Keywords is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "name": "status_not",
+                        "in": "query",
+                        "description": "Only scenarios whose Status is not one of these values.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -78533,6 +79060,7 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": [
@@ -78648,6 +79176,121 @@
                 ]
             },
             "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize",
+                "description": "Build a private copy of a ready environment with the person's change. The builder\nstarts from the ready world; the copy is sealed as this organization's own release and\nthe original stays as it was. The job is followed like any harness job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseCustomizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/customize/{job_id}/continue/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_customize_continue_customization",
+                "description": "Continue a copy whose design paused on an unanswered question: it starts again from\nthe workspace it paused in and asks that question again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessJobRead"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/simulate/api/harness-releases/fit/": {
             "post": {
@@ -85957,6 +86600,14 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "description": "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way.",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
                     }
                 ],
                 "responses": {
@@ -180220,6 +180871,7 @@
                     "type": "string",
                     "enum": [
                         "ok",
+                        "warning",
                         "blocked"
                     ],
                     "readOnly": true
@@ -180931,7 +181583,8 @@
                 "prompt": {
                     "title": "Prompt",
                     "type": "string",
-                    "maxLength": 65536
+                    "maxLength": 65536,
+                    "minLength": 1
                 },
                 "settings": {
                     "$ref": "#/definitions/HarnessAgentConfigChange"
@@ -180944,6 +181597,16 @@
                         "maxLength": 65536,
                         "minLength": 1
                     }
+                },
+                "remove_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "maxItems": 200
                 }
             }
         },
@@ -181154,6 +181817,19 @@
                 "up_to_date": {
                     "title": "Up to date",
                     "type": "boolean",
+                    "readOnly": true
+                },
+                "missing_required_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "followers_to_rebuild": {
+                    "title": "Followers to rebuild",
+                    "type": "integer",
                     "readOnly": true
                 }
             }
@@ -183067,6 +183743,60 @@
                 },
                 "version": {
                     "$ref": "#/definitions/AgentVersionResponse"
+                }
+            }
+        },
+        "AgentValueName": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "required": {
+                    "title": "Required",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "made_by_environment": {
+                    "title": "Made by environment",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "provider_key": {
+                    "title": "Provider key",
+                    "type": "boolean",
+                    "readOnly": true
+                }
+            }
+        },
+        "AgentVersionValuesResponse": {
+            "type": "object",
+            "properties": {
+                "names": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentValueName"
+                    },
+                    "readOnly": true
+                },
+                "missing_required_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "made_by_environment": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
                 }
             }
         },
@@ -185697,6 +186427,31 @@
                 }
             }
         },
+        "AgentFixChangedFile": {
+            "required": [
+                "path",
+                "added",
+                "removed"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "added": {
+                    "title": "Added",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "AgentFixOutsideCandidate": {
             "required": [
                 "summary",
@@ -185713,6 +186468,12 @@
                     "type": "integer",
                     "maximum": 4,
                     "minimum": 1
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             },
             "x-nullable": true
@@ -186433,6 +187194,85 @@
                     "title": "Cost limit usd",
                     "type": "number",
                     "x-nullable": true
+                }
+            }
+        },
+        "AgentFixSentFile": {
+            "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+            "required": [
+                "path",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentFixCodingAgentChanges": {
+            "required": [
+                "source_run_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                },
+                "base_commit": {
+                    "title": "Base commit",
+                    "description": "A GitHub agent's change is refused unless this is the brief's base_commit.",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    }
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "files": {
+                    "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixSentFile"
+                    },
+                    "default": []
+                },
+                "deleted_paths": {
+                    "description": "Each file of the brief the change deletes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "minLength": 1
+                    },
+                    "default": []
                 }
             }
         },
@@ -187394,7 +188234,8 @@
                 "counted",
                 "must_pass_regressions",
                 "patch_available",
-                "pull_request_url"
+                "pull_request_url",
+                "changed_files"
             ],
             "type": "object",
             "properties": {
@@ -187478,6 +188319,12 @@
                 "pull_request_url": {
                     "title": "Pull request url",
                     "type": "string"
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             }
         },
@@ -189249,7 +190096,8 @@
                         "retell_chat",
                         "phone",
                         "auto",
-                        "hosted_agent"
+                        "hosted_agent",
+                        "mcp_client"
                     ]
                 },
                 "mode": {
@@ -197091,7 +197939,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -197837,7 +198685,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -198467,6 +199315,31 @@
                 }
             }
         },
+        "HarnessCompareRunComparability": {
+            "description": "Against the baseline; the baseline's own is always comparable.",
+            "required": [
+                "comparable",
+                "reasons"
+            ],
+            "type": "object",
+            "properties": {
+                "comparable": {
+                    "title": "Comparable",
+                    "description": "False when the run or the baseline ran a split and the two differ in environment version, suite version or split.",
+                    "type": "boolean"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "different_versions",
+                            "different_split"
+                        ]
+                    }
+                }
+            }
+        },
         "SimulateRunV3ScoringCounts": {
             "required": [
                 "not_applicable",
@@ -198555,6 +199428,7 @@
             "required": [
                 "execution",
                 "is_baseline",
+                "comparability",
                 "summary",
                 "status_counts",
                 "histograms"
@@ -198567,6 +199441,9 @@
                 "is_baseline": {
                     "title": "Is baseline",
                     "type": "boolean"
+                },
+                "comparability": {
+                    "$ref": "#/definitions/HarnessCompareRunComparability"
                 },
                 "summary": {
                     "$ref": "#/definitions/SimulateRunV3CallsSummary"
@@ -201843,6 +202720,14 @@
                 "facts": {
                     "$ref": "#/definitions/HarnessNudgeFacts"
                 },
+                "missing_values": {
+                    "description": "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
                 "trigger_agent_version": {
                     "$ref": "#/definitions/RunVersionLabel"
                 },
@@ -202407,6 +203292,7 @@
         "HarnessRunReportComparability": {
             "required": [
                 "baseline_run_id",
+                "baseline_trials",
                 "comparable",
                 "differing"
             ],
@@ -202416,6 +203302,10 @@
                     "title": "Baseline run id",
                     "type": "string",
                     "minLength": 1
+                },
+                "baseline_trials": {
+                    "title": "Baseline trials",
+                    "type": "integer"
                 },
                 "comparable": {
                     "title": "Comparable",
@@ -203940,6 +204830,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -203957,7 +204848,8 @@
                 "held_back_pass_rate",
                 "limited_validation",
                 "held_back_by",
-                "locked_version"
+                "locked_version",
+                "read_cases_left_out"
             ],
             "type": "object",
             "properties": {
@@ -203973,6 +204865,7 @@
                         "finalizing",
                         "cleaning_up",
                         "retry_wait",
+                        "parked",
                         "completed",
                         "failed",
                         "canceled"
@@ -204027,6 +204920,12 @@
                 },
                 "locked_version": {
                     "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "read_cases_left_out": {
+                    "title": "Read cases left out",
+                    "description": "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
@@ -206379,29 +207278,6 @@
             },
             "x-nullable": true
         },
-        "HarnessReleaseDerivedFrom": {
-            "description": "The template a designed release was customized from.",
-            "required": [
-                "digest",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "digest": {
-                    "title": "Digest",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "name": {
-                    "title": "Name",
-                    "description": "Null when the template is not visible to you.",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
-                }
-            },
-            "x-nullable": true
-        },
         "HarnessReleaseProvenance": {
             "required": [
                 "target",
@@ -206669,6 +207545,34 @@
             },
             "x-nullable": true
         },
+        "HarnessReleaseSource": {
+            "description": "For a private copy, the ready environment it was customized from.",
+            "required": [
+                "digest",
+                "name",
+                "title"
+            ],
+            "type": "object",
+            "properties": {
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "title": {
+                    "title": "Title",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessRelease": {
             "required": [
                 "id",
@@ -206676,12 +207580,12 @@
                 "name",
                 "system",
                 "parent",
-                "derived_from",
                 "provenance",
                 "tools",
                 "policy",
                 "suites",
-                "catalogue"
+                "catalogue",
+                "derived_from"
             ],
             "type": "object",
             "properties": {
@@ -206707,9 +207611,6 @@
                 "parent": {
                     "$ref": "#/definitions/HarnessReleaseParent"
                 },
-                "derived_from": {
-                    "$ref": "#/definitions/HarnessReleaseDerivedFrom"
-                },
                 "provenance": {
                     "type": "array",
                     "items": {
@@ -206733,6 +207634,9 @@
                 },
                 "catalogue": {
                     "$ref": "#/definitions/HarnessReleaseCatalogue"
+                },
+                "derived_from": {
+                    "$ref": "#/definitions/HarnessReleaseSource"
                 }
             }
         },
@@ -206747,6 +207651,41 @@
                     "items": {
                         "$ref": "#/definitions/HarnessRelease"
                     }
+                }
+            }
+        },
+        "HarnessReleaseCustomizeRequest": {
+            "required": [
+                "suite_id",
+                "name",
+                "change",
+                "idempotency_key"
+            ],
+            "type": "object",
+            "properties": {
+                "suite_id": {
+                    "title": "Suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "change": {
+                    "title": "Change",
+                    "description": "What should change in the copy, in the person's words.",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
                 }
             }
         },
@@ -221611,7 +222550,8 @@
                 "step",
                 "steps",
                 "count",
-                "states"
+                "states",
+                "inputs"
             ],
             "type": "object",
             "properties": {
@@ -221621,6 +222561,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -221652,11 +222593,21 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
                             "absent"
                         ]
+                    }
+                },
+                "inputs": {
+                    "description": "Each occurrence's tool input as a digest, in order (equal digests, equal input); null on a hand-off or when the input was not kept.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "x-nullable": true
                     }
                 }
             },
@@ -221733,7 +222684,9 @@
                     "type": "string",
                     "enum": [
                         "handoff",
-                        "tool_call"
+                        "tool_call",
+                        "said",
+                        "reply"
                     ]
                 },
                 "from_kind": {
@@ -221743,7 +222696,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ]
                 },
                 "from_id": {
@@ -221767,7 +222721,8 @@
                     "enum": [
                         "worker",
                         "coordinator",
-                        "unknown"
+                        "unknown",
+                        "caller"
                     ],
                     "x-nullable": true
                 },
@@ -221806,6 +222761,7 @@
                     "enum": [
                         "step",
                         "failed",
+                        "refused",
                         "no_answer",
                         "cut_off",
                         "repeated",
@@ -221824,6 +222780,7 @@
                         "enum": [
                             "step",
                             "failed",
+                            "refused",
                             "no_answer",
                             "cut_off",
                             "repeated",
@@ -221866,6 +222823,62 @@
             },
             "x-nullable": true
         },
+        "RouteComparisonRow": {
+            "description": "Every column either trial took, in column order.",
+            "required": [
+                "column",
+                "same",
+                "differs"
+            ],
+            "type": "object",
+            "properties": {
+                "column": {
+                    "title": "Column",
+                    "description": "The column's index in `columns`.",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "description": "Both trials ended each occurrence the same way and called a tool with the same input; null when it can't be told, as a tool input was not kept.",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "differs": {
+                    "title": "Differs",
+                    "description": "What went differently when `same` is false: how it ended (`end`) or only the tool input (`input`).",
+                    "type": "string",
+                    "enum": [
+                        "end",
+                        "input"
+                    ],
+                    "x-nullable": true
+                }
+            }
+        },
+        "RouteComparison": {
+            "description": "Null unless `compare` was sent.",
+            "required": [
+                "trials",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "rows": {
+                    "description": "Every column either trial took, in column order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RouteComparisonRow"
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "TrialRoutesResponse": {
             "required": [
                 "scenario_key",
@@ -221873,7 +222886,8 @@
                 "trials",
                 "columns",
                 "split",
-                "same_route"
+                "same_route",
+                "comparison"
             ],
             "type": "object",
             "properties": {
@@ -221904,6 +222918,9 @@
                 "same_route": {
                     "title": "Same route",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/RouteComparison"
                 }
             }
         },
@@ -229251,6 +230268,14 @@
             ],
             "type": "object",
             "properties": {
+                "attribute_semantics": {
+                    "title": "Attribute semantics",
+                    "description": "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+                    "type": "string",
+                    "enum": [
+                        "overflow-v1"
+                    ]
+                },
                 "version": {
                     "title": "Version",
                     "type": "integer",
@@ -229818,6 +230843,14 @@
             ],
             "type": "object",
             "properties": {
+                "attribute_semantics": {
+                    "title": "Attribute semantics",
+                    "description": "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+                    "type": "string",
+                    "enum": [
+                        "overflow-v1"
+                    ]
+                },
                 "version": {
                     "title": "Version",
                     "type": "integer",
@@ -231180,7 +232213,7 @@
             "properties": {
                 "value": {
                     "title": "Value",
-                    "description": "The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty.",
+                    "description": "The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true).",
                     "type": "string",
                     "x-nullable": true
                 },
@@ -231397,6 +232430,12 @@
             ],
             "type": "object",
             "properties": {
+                "task": {
+                    "title": "Task",
+                    "description": "Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them.",
+                    "type": "string",
+                    "format": "uuid"
+                },
                 "project": {
                     "title": "Project",
                     "type": "string",
@@ -231743,6 +232782,7 @@
         },
         "SamplingPreviewResult": {
             "required": [
+                "attribute_semantics",
                 "policy_version",
                 "sampling_unit",
                 "mode",
@@ -231760,6 +232800,14 @@
             ],
             "type": "object",
             "properties": {
+                "attribute_semantics": {
+                    "title": "Attribute semantics",
+                    "type": "string",
+                    "enum": [
+                        "legacy",
+                        "overflow-v1"
+                    ]
+                },
                 "policy_version": {
                     "title": "Policy version",
                     "type": "string",

@@ -287,6 +287,29 @@ def get_harness_provider():
     return HostedHarnessProvider()
 
 
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse to continue a parked copy while its paused gateway workflow is still exiting:
+    starting that workflow id again would attach to it instead of launching the copy."""
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "Hosted harness scheduler is unavailable",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "customization_still_stopping",
+            "This copy is still stopping. Try again in a moment.",
+            status_code=409,
+        )
+
+
 def _usage_limit_response(exc: Exception) -> Response | None:
     """Translate EE metering refusals into the standard structured 402 response."""
     try:
@@ -348,9 +371,14 @@ def listed_environments(request):
 
 
 def _scoped_job(request, pk):
-    """One job, or None, resolved under the caller's organization and workspace."""
+    """One job, or None, resolved under the caller's organization and workspace. An id that is not a UUID names no
+    job, so it answers as a missing one rather than an error."""
     organization = request_organization(request)
     if organization is None:
+        return None
+    try:
+        uuid.UUID(str(pk))
+    except ValueError:
         return None
     return (
         scope_jobs(
@@ -1643,6 +1671,7 @@ def _environment_agent_maker(
     repository_id=None,
     workspace=None,
     version_bound=False,
+    source_fingerprint=None,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -1665,11 +1694,12 @@ def _environment_agent_maker(
     secret_submitted = submitted_credentials(
         organization, secret_refs, secret_values, workspace
     )
+    bound = version_bound or _builds_connected_agent(organization, workspace, payload)
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if version_bound or _builds_connected_agent(organization, workspace, payload)
+        if bound
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -1685,6 +1715,7 @@ def _environment_agent_maker(
             check=check,
             user=user,
             repository_id=repository_id,
+            source_fingerprint=source_fingerprint,
         )
 
     return make
@@ -1774,6 +1805,10 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
+        from simulate.services.harness_code_agents import (
+            code_agent_connection,
+            is_code_agent,
+        )
         from simulate.services.harness_fit import agent_of, resolved_pairing
         from simulate.services.harness_releases import (
             adaptation_payload,
@@ -1814,11 +1849,24 @@ class HostedHarnessProvider:
             if replayed is not None:
                 return self._dispatch(request, replayed)
             agent_version = organization_agent_version(
-                organization, workspace, data["agent_version_id"]
+                organization, workspace, data["agent_version_id"], for_adaptation=True
             )
             suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
-            if agent:
+            source: dict[str, Any] | None = None
+            code_agent: dict[str, Any] | None = None
+            if is_code_agent(agent_version):
+                # A code agent is reached through its own code, never a given connection.
+                if agent:
+                    raise HostedHarnessError(
+                        "agent_connection_mismatch",
+                        "a code agent runs from its own code; leave the connection out",
+                        status_code=409,
+                    )
+                agent, secret_values, source, code_agent = code_agent_connection(
+                    organization, agent_version
+                )
+            elif agent:
                 # A given connection must reach the selected version's own provider agent:
                 # the adaptation inspects what it reaches, and results are the version's.
                 check_agent_connection(agent_version, agent)
@@ -1850,6 +1898,8 @@ class HostedHarnessProvider:
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
+                source=source,
+                code_agent=code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -1860,6 +1910,129 @@ class HostedHarnessProvider:
             data["idempotency_key"],
             request_digest=request_digest,
         )
+
+    def create_customization(self, request) -> Response:
+        """Build a private copy of a ready environment with the person's change: a hosted job
+        whose builder starts from the ready world (`metadata.design.template`). It needs no
+        customer agent, so none of a build's agent, credential, source or egress checks apply."""
+        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_releases import (
+            customization_payload,
+            visible_suite,
+        )
+        from simulate.services.harness_usage import require_harness_authoring
+        from simulate.services.hosted_harness import (
+            HostedHarnessError,
+            create_hosted_job,
+            find_replayed_job,
+            idempotency_lock_name,
+        )
+
+        organization = request_organization(request)
+        if organization is None:
+            return Response(
+                build_error_envelope(
+                    "Organization not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        data = request.validated_data
+        workspace = request_workspace(request)
+        idempotency_key = data["idempotency_key"]
+        request_digest = canonical_digest(json.loads(json.dumps(data, default=str)))
+        try:
+            replayed = find_replayed_job(
+                organization,
+                {},
+                idempotency_key=idempotency_key,
+                workspace=workspace,
+                request_digest=request_digest,
+            )
+            if replayed is not None:
+                return self._dispatch(request, replayed)
+            payload = customization_payload(
+                organization,
+                suite=visible_suite(organization, data["suite_id"]),
+                name=data["name"],
+                change=data["change"],
+                idempotency_key=idempotency_key,
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        try:
+            require_harness_authoring(str(organization.id))
+        except Exception as exc:
+            response = _usage_limit_response(exc)
+            if response is not None:
+                return response
+            raise
+        try:
+            with transaction.atomic():
+                # A same-key create waits here and then replays the first's job.
+                advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+                job, _ = create_hosted_job(
+                    organization,
+                    payload,
+                    idempotency_key=idempotency_key,
+                    workspace=workspace,
+                    on_create=None,
+                    request_digest=request_digest,
+                )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        except DatabaseError as exc:
+            logger.warning(
+                "harness_customize_failed org=%s error=%s",
+                organization.id,
+                type(exc).__name__,
+            )
+            return Response(
+                build_error_envelope(
+                    "Hosted harness scheduler is unavailable",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ),
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return self._dispatch(request, job)
+
+    def continue_customization(self, request, job_id) -> Response:
+        """Start a parked copy again from its stored workspace; one already continuing is
+        answered as it is."""
+        from simulate.services.harness_releases import (
+            continue_customization,
+            customization_of,
+            resuming_customization,
+        )
+        from simulate.services.harness_usage import require_harness_authoring
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        job = self._job(request, job_id)
+        if job is None or job.deleted or customization_of(job) is None:
+            return Response(
+                build_error_envelope(
+                    "copy not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if job.state == HostedHarnessJob.State.PARKED:
+            try:
+                require_harness_authoring(str(job.organization_id))
+            except Exception as exc:
+                response = _usage_limit_response(exc)
+                if response is not None:
+                    return response
+                raise
+        try:
+            if job.state == HostedHarnessJob.State.PARKED:
+                _refuse_while_workflow_exits(job)
+            job, queued = continue_customization(job)
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        if not queued and not resuming_customization(job):
+            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
+        # Starting again is idempotent, so pressing Continue on a copy already queued to resume
+        # starts it if an earlier start found nothing to run it.
+        return self._dispatch(request, job)
 
     def create_design(self, request) -> Response:
         """Start designing an environment (contract §7.9): a hosted job whose payload carries
@@ -2099,7 +2272,10 @@ class HostedHarnessProvider:
         """Admit one validated hosted job payload and start its gateway workflow.
         `request_digest` is of the client's request, when the payload resolves more than it."""
         from simulate.serializers.harness_job import names_agent_version
-        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_agent_versions import (
+            advisory_xact_lock,
+            uploaded_fingerprint,
+        )
         from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
             HostedHarnessError,
@@ -2205,6 +2381,11 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and connected_build:
+                from simulate.services.harness_agent_versions import values_gate
+
+                # Before anything is spent; a replay answers with its job.
+                values_gate(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -2253,6 +2434,19 @@ class HostedHarnessProvider:
                 return response
             raise
         try:
+            # Asked of storage, so before the transaction and its lock. Only a creation
+            # that makes an agent version of its own has a use for it.
+            source_fingerprint = None
+            if (
+                replayed is None
+                and versioning_enabled()
+                and not version_bound
+                and not (payload.get("metadata") or {}).get("adaptation")
+                and not _builds_connected_agent(organization, workspace, payload)
+            ):
+                source_fingerprint = uploaded_fingerprint(
+                    organization.id, payload.get("source") or {}
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -2289,6 +2483,7 @@ class HostedHarnessProvider:
                         repository_id,
                         workspace=workspace,
                         version_bound=version_bound,
+                        source_fingerprint=source_fingerprint,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
@@ -2795,7 +2990,10 @@ class HostedHarnessProvider:
                 status=status.HTTP_404_NOT_FOUND,
             )
         reason = request.validated_data["reason"]
-        request_cancellation(job, reason)
+        if request_cancellation(job, reason).state == HostedHarnessJob.State.CANCELED:
+            # Ended at once (a parked copy): no workflow or sandbox is left to stop.
+            job.refresh_from_db()
+            return Response(serialize_job(job))
         try:
             cancel_hosted_harness_gateway_workflow(str(job.id))
         except Exception:
@@ -2876,9 +3074,11 @@ class HostedHarnessProvider:
                 ),
                 status=status.HTTP_409_CONFLICT,
             )
-        if job.state in terminal_states and (
+        from simulate.services.harness_designs import is_design
+
+        if job.state in terminal_states and is_design(
             (job.payload or {}).get("metadata") or {}
-        ).get("design"):
+        ):
             # Only the design process answers its conversation, and it has exited.
             waiting = (job.failure or {}).get("code") in {
                 "design_waiting",
@@ -4163,13 +4363,15 @@ class HostedHarnessProvider:
                 {"detail": "Organization not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        def store(files, paths, name):
+            stored = store_source_archive(organization, files, paths, name)
+            # Not for the client.
+            stored.pop("source_fingerprint")
+            return stored
+
         if "archive" in request.FILES:
-            return _receive_source_zip(
-                request,
-                lambda files, paths, name: store_source_archive(
-                    organization, files, paths, name
-                ),
-            )
+            return _receive_source_zip(request, store)
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
         if not files or len(files) != len(paths):
@@ -4188,11 +4390,8 @@ class HostedHarnessProvider:
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
-            result = store_source_archive(
-                organization,
-                files,
-                paths,
-                str(request.data.get("name") or "uploaded-agent"),
+            result = store(
+                files, paths, str(request.data.get("name") or "uploaded-agent")
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

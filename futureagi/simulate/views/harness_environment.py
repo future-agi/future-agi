@@ -23,6 +23,7 @@ from simulate.selectors.agent_environments import (
     owned_by,
 )
 from simulate.selectors.agent_fix_issue import issue_scenarios
+from simulate.selectors.agent_fix_outside import cases_readable, import_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -32,6 +33,7 @@ from simulate.selectors.evidence_import import (
 )
 from simulate.selectors.held_back import (
     coding_agent_key,
+    coding_agent_reader,
     detail_without,
     members_without,
     refusal_body,
@@ -190,7 +192,11 @@ from simulate.services.harness_provider import (
     request_workspace,
     scope_jobs,
 )
-from simulate.services.harness_verify import require_default_suite, start_verify
+from simulate.services.harness_verify import (
+    require_default_suite,
+    require_held_back,
+    start_verify,
+)
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -330,6 +336,16 @@ def _uuid_or_none(value):
         return None
 
 
+def _bundle(request, job, evidence_import, evidence=None):
+    """An import as its caller reads it: a coding agent's read leaves out the cases its
+    environment holds back from it, and keeps the ones it reads shown (import_readable)."""
+    return import_bundle(
+        evidence_import,
+        evidence,
+        readable=import_readable(request, job, evidence_import),
+    )
+
+
 def _editable_import(job, identifier):
     """An import this page may draft, add or discard. An Error Feed issue's import
     belongs to its epoch, whose page finishes it."""
@@ -380,7 +396,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             else listed_environments(request)
         )
         if not designs:
-            jobs = jobs.exclude(payload__metadata__has_key="design")
+            from simulate.services.harness_designs import DESIGN_JOBS
+
+            jobs = jobs.exclude(DESIGN_JOBS)
         return jobs
 
     def _queryset(self, request, *, designs: bool = False, adaptations: bool = False):
@@ -1508,6 +1526,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        if coding_agent_reader(request) is not None:
+            # Its cases must join the cases shown to it (import_readable), which
+            # needs a suite version: refused before anything is imported.
+            require_held_back(job)
         body = request.validated_data
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
             evidence_import = create_transcript_import(
@@ -1520,7 +1542,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import)).data,
+                EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
                 status=status.HTTP_201_CREATED,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
@@ -1540,7 +1562,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 user=request.user,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+                EvidenceImportSerializer(
+                    _bundle(request, job, evidence_import, evidence)
+                ).data,
                 status=status.HTTP_201_CREATED,
             )
         project = evidence_project(
@@ -1556,7 +1580,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
         )
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+            EvidenceImportSerializer(
+                _bundle(request, job, evidence_import, evidence)
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -1573,7 +1599,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(
-            EvidenceImportListItemSerializer(open_evidence_imports(job), many=True).data
+            EvidenceImportListItemSerializer(
+                open_evidence_imports(job, readable=cases_readable(request, job)),
+                many=True,
+            ).data
         )
 
     @validated_request(
@@ -1595,7 +1624,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(EvidenceImportSerializer(import_bundle(evidence_import)).data)
+        return Response(
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data
+        )
 
     @swagger_auto_schema(
         responses={204: "Discarded"},
@@ -1647,7 +1678,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # must say drafting has started, or the review never asks again.
         evidence_import.refresh_from_db()
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import)).data,
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -1688,7 +1719,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Evidence import not found")
         return Response(
             EvidenceImportAddResponseSerializer(
-                {"saved": saved, "evidence_import": import_bundle(evidence_import)}
+                {
+                    "saved": saved,
+                    "evidence_import": _bundle(request, job, evidence_import),
+                }
             ).data
         )
 
@@ -1969,6 +2003,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         from simulate.selectors.debug_failures import connected_call_counts
         from simulate.selectors.run_resume import resume_states
         from simulate.services.harness_versioning.read import run_version_labels
+        from simulate.services.run_compare import run_versions
         from simulate.services.run_compare_page import build_compare_page
         from simulate.views.run_results_v3 import _execution_payload
 
@@ -2019,7 +2054,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 "Compare this run once it finishes",
                 details=details,
             )
-        page = build_compare_page(runs, query)
+        pinned = run_version_labels(wanted, readiness=True)
+        page = build_compare_page(runs, query, run_versions(wanted, pinned))
         # The run detail's ordinal: its place among the run test's runs.
         ordinals = (
             user_executions()
@@ -2033,7 +2069,6 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
-        pinned = run_version_labels(wanted, readiness=True)
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
