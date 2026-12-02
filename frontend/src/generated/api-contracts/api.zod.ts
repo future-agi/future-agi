@@ -32306,6 +32306,12 @@ export const modelHubSkillsListQueryPageSizeMax = 100;
 
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
+export const modelHubSkillsListQueryFrontmatterKeyMax = 128;
+
+export const modelHubSkillsListQueryFrontmatterKeyRegExp = new RegExp(
+  "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+);
+export const modelHubSkillsListQueryFrontmatterValueMax = 200;
 
 export const ModelHubSkillsListQueryParams = zod.object({
   page: zod.number().min(1).default(modelHubSkillsListQueryPageDefault),
@@ -32321,6 +32327,34 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
   order: zod.enum(["asc", "desc"]).default(modelHubSkillsListQueryOrderDefault),
+  frontmatter_key: zod
+    .string()
+    .max(modelHubSkillsListQueryFrontmatterKeyMax)
+    .regex(modelHubSkillsListQueryFrontmatterKeyRegExp)
+    .optional()
+    .describe(
+      "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+    ),
+  frontmatter_op: zod
+    .enum([
+      "equals",
+      "contains",
+      "is_set",
+      "not_equals",
+      "not_contains",
+      "is_not_set",
+    ])
+    .optional()
+    .describe(
+      "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+    ),
+  frontmatter_value: zod
+    .string()
+    .max(modelHubSkillsListQueryFrontmatterValueMax)
+    .optional()
+    .describe(
+      "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+    ),
 });
 
 export const ModelHubSkillsListResponse = zod.object({
