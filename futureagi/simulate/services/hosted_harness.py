@@ -626,6 +626,9 @@ def create_selected_harness_run(
             )
             if replayed is not None:
                 return replayed, False
+        if resolved is not None:
+            # A split run of an environment started from a prebuilt one has no pins, so
+            # no agent version to gate, as the early check above.
             runtime = resolved.runtime
             if runtime is not None and runtime.agent_version_id != gated:
                 # Its names were not read, and are not read under the lock.
