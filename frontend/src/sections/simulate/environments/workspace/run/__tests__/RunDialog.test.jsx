@@ -1140,27 +1140,12 @@ describe("RunDialog", () => {
     expect(screen.queryByTestId("run-error")).toBeNull();
   });
 
-  it("keeps the seed in Limits, opened with the pencil, and names a typed seed on the Limits line", async () => {
-    const user = userEvent.setup();
-    renderDialog();
-    expect(screen.getByTestId("run-limits")).not.toHaveTextContent("seed");
-    expect(screen.getByTestId("run-seed")).not.toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Edit limits" }));
-    expect(screen.getByTestId("run-seed")).toBeVisible();
-    await user.type(screen.getByTestId("run-seed"), "42");
-    expect(screen.getByTestId("run-limits")).toHaveTextContent("seed 42");
-    await user.click(screen.getByRole("button", { name: "Done" }));
-    expect(
-      screen.getByRole("button", { name: "Edit limits" }),
-    ).toBeInTheDocument();
-  });
-
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    await user.click(screen.getByRole("button", { name: "Edit limits" }));
+    expect(screen.getByRole("textbox", { name: "Seed" })).toBeVisible();
     expect(
-      screen.getByText(
+      screen.getByLabelText(
         "The same seed draws the same personas and variations again",
       ),
     ).toBeInTheDocument();
@@ -1217,9 +1202,6 @@ describe("RunDialog", () => {
   it("starts a re-run from its run's seed, exactly, past what a JavaScript number holds", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ initialSeed: "7902065059689103066" });
-    expect(screen.getByTestId("run-limits")).toHaveTextContent(
-      "seed 7902065059689103066",
-    );
     expect(screen.getByTestId("run-seed")).toHaveValue("7902065059689103066");
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(

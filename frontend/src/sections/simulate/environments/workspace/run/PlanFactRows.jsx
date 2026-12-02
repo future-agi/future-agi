@@ -5,8 +5,6 @@ import {
   Button,
   ButtonBase,
   Chip,
-  Collapse,
-  IconButton,
   Stack,
   TextField,
   Tooltip,
@@ -150,158 +148,63 @@ ParticipantsRow.propTypes = {
   onView: PropTypes.func,
 };
 
-// One line of the limits editor: what it is, a note under it, its value or field on the right.
-function LimitLine({ label, detail, children }) {
-  return (
-    <Stack
-      direction="row"
-      alignItems="center"
-      gap={2}
-      sx={{
-        py: 0.75,
-        borderBottom: "1px solid",
-        borderColor: "divider",
-        "&:last-of-type": { borderBottom: 0 },
-      }}
-    >
-      <Box sx={{ minWidth: 0, flex: 1 }}>
-        <Typography noWrap sx={{ typography: "s2" }}>
-          {label}
-        </Typography>
-        {detail && (
-          <Typography noWrap sx={{ typography: "s3", color: "text.tertiary" }}>
-            {detail}
-          </Typography>
-        )}
-      </Box>
-      <Box sx={{ flexShrink: 0, typography: "s1", color: "text.secondary" }}>
-        {children}
-      </Box>
-    </Stack>
-  );
-}
-LimitLine.propTypes = {
-  label: PropTypes.string.isRequired,
-  detail: PropTypes.string,
-  children: PropTypes.node,
-};
-
-// The limits that end a trial, and the seed: the pencil opens them; only the seed is set per run.
-function LimitsRow({ env, seed }) {
-  const [editing, setEditing] = useState(false);
-  const open = editing || Boolean(seed?.error);
-  const voice = env?.surface === "voice";
-  const end = env?.endConditions;
-  const summary = COPY.limits(end, voice);
-  const time = COPY.limitTime(end?.max_duration_seconds);
+// The run's seed: empty draws a new one; the same seed draws the same personas and variations again.
+function SeedRow({ seed }) {
   return (
     <PlanRow
-      label={COPY.limitsLabel}
-      action={
-        seed && (
-          <Tooltip arrow title={open ? COPY.done : COPY.editLimits}>
-            <span>
-              <IconButton
-                size="small"
-                onClick={() => setEditing((shown) => !shown)}
-                disabled={Boolean(seed.error)}
-                aria-label={open ? COPY.done : COPY.editLimits}
-                aria-expanded={open}
-              >
-                <Iconify
-                  icon={open ? "solar:check-circle-linear" : "solar:pen-linear"}
-                  width={16}
-                />
-              </IconButton>
-            </span>
-          </Tooltip>
-        )
-      }
+      label={COPY.seedLabel}
+      htmlFor="run-seed"
       detail={
-        seed && (
-          <Collapse in={open}>
-            <Box sx={{ pt: 0.5, pb: 1 }}>
-              <LimitLine label={COPY.seedLabel} detail={COPY.seedDetail}>
-                <TextField
-                  size="small"
-                  value={seed.seed}
-                  placeholder={COPY.seedNew}
-                  // Only digits make a seed; its range is the server's to check.
-                  onChange={(event) =>
-                    seed.onChange(event.target.value.replace(/\D/g, ""))
-                  }
-                  error={Boolean(seed.error)}
-                  inputProps={{
-                    inputMode: "numeric",
-                    "aria-label": COPY.seedLabel,
-                    "aria-describedby": seed.error
-                      ? "run-seed-error"
-                      : undefined,
-                    "data-testid": "run-seed",
-                  }}
-                  sx={{
-                    // Wide enough for a 19-digit seed.
-                    width: 184,
-                    "& .MuiInputBase-root": { typography: "s1" },
-                    "& .MuiInputBase-input": { py: 0.5 },
-                  }}
-                />
-              </LimitLine>
-              {seed.error && (
-                <Typography
-                  id="run-seed-error"
-                  role="alert"
-                  sx={{ typography: "s3", color: "error.main", pb: 0.75 }}
-                >
-                  {seed.error}
-                </Typography>
-              )}
-              {time && (
-                <LimitLine
-                  label={voice ? COPY.longestCall : COPY.perTrial}
-                  detail={COPY.fromContract}
-                >
-                  {time}
-                </LimitLine>
-              )}
-              {end?.max_turns ? (
-                <LimitLine label={COPY.turnLimit} detail={COPY.fromContract}>
-                  {COPY.turns(end.max_turns)}
-                </LimitLine>
-              ) : null}
-            </Box>
-          </Collapse>
+        seed.error && (
+          <Typography
+            id="run-seed-error"
+            role="alert"
+            sx={{ typography: "s3", color: "error.main", pb: 0.75 }}
+          >
+            {seed.error}
+          </Typography>
         )
       }
     >
-      <Typography noWrap sx={{ typography: "s1" }} data-testid="run-limits">
-        {summary || (
-          <Box component="span" sx={{ color: "text.tertiary" }}>
-            {COPY.noLimits}
-          </Box>
-        )}
-        {seed?.value && (
-          <Box component="span" sx={{ color: "text.tertiary" }}>
-            {` · ${COPY.seedIs(seed.value)}`}
-          </Box>
-        )}
-      </Typography>
+      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+        <TextField
+          id="run-seed"
+          size="small"
+          value={seed.seed}
+          placeholder={COPY.seedNew}
+          // Only digits make a seed; its range is the server's to check.
+          onChange={(event) =>
+            seed.onChange(event.target.value.replace(/\D/g, ""))
+          }
+          error={Boolean(seed.error)}
+          inputProps={{
+            inputMode: "numeric",
+            "aria-describedby": seed.error ? "run-seed-error" : undefined,
+            "data-testid": "run-seed",
+          }}
+          sx={{
+            // Wide enough for a 19-digit seed.
+            width: 184,
+            "& .MuiInputBase-root": { typography: "s1" },
+            "& .MuiInputBase-input": { py: 0.5 },
+          }}
+        />
+        <InfoTip title={COPY.seedDetail} />
+      </Stack>
     </PlanRow>
   );
 }
-LimitsRow.propTypes = {
-  env: PropTypes.object,
+SeedRow.propTypes = {
   seed: PropTypes.shape({
     seed: PropTypes.string.isRequired,
-    value: PropTypes.string,
     error: PropTypes.string,
     onChange: PropTypes.func.isRequired,
-  }),
+  }).isRequired,
 };
 
 /**
- * What a run takes from the environment: its evaluations (more can be added), the agent's workers, and the limits
- * that end a call with the run's seed. A row with nothing to say is left out.
+ * What a run takes from the environment: its evaluations (more can be added) and the agent's workers, and the run's
+ * seed. A row with nothing to say is left out.
  */
 export default function PlanFactRows({
   env,
@@ -310,7 +213,6 @@ export default function PlanFactRows({
   onViewWorkers,
 }) {
   const workers = env?.workers || [];
-  const limits = COPY.limits(env?.endConditions, env?.surface === "voice");
   return (
     <>
       {evaluations && env?.id && (
@@ -323,7 +225,7 @@ export default function PlanFactRows({
           onView={onViewWorkers}
         />
       )}
-      {(limits || seed) && <LimitsRow env={env} seed={seed} />}
+      {seed && <SeedRow seed={seed} />}
     </>
   );
 }
@@ -331,21 +233,15 @@ export default function PlanFactRows({
 PlanFactRows.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
-    surface: PropTypes.string,
     testSubject: PropTypes.shape({ name: PropTypes.string }),
     // The workers the agent's source declares.
     workers: PropTypes.arrayOf(PropTypes.object),
-    endConditions: PropTypes.shape({
-      max_turns: PropTypes.number,
-      max_duration_seconds: PropTypes.number,
-    }),
   }),
   // The environment's selected evaluations; the row shows only when they are given.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
-  // The run's seed: typed text, the value sent (null for a new one), the server's refusal and the setter.
+  // The run's seed: typed text, the server's refusal and the setter.
   seed: PropTypes.shape({
     seed: PropTypes.string.isRequired,
-    value: PropTypes.string,
     error: PropTypes.string,
     onChange: PropTypes.func.isRequired,
   }),

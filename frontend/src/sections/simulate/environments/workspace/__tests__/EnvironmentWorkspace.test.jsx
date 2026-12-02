@@ -823,7 +823,7 @@ describe("EnvironmentWorkspace route shell", () => {
       await screen.findByRole("complementary", { name: "Run plan" }),
     );
     expect(await dialog.findByText("Runs 2 selected scenarios.")).toBeVisible();
-    await user.click(dialog.getByRole("button", { name: "Edit limits" }));
+    await user.click(dialog.getByTestId("run-seed"));
     // Browsers can commit Cancel's update at the portal (body) before the
     // same click reaches the document. jsdom otherwise batches past that point.
     document.body.addEventListener("click", () => flushSync(() => {}), {

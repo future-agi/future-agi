@@ -200,38 +200,11 @@ export const RUN_PLAN_COPY = {
   participants: (agent, n) =>
     `${agent || "The agent"} + ${n} ${n === 1 ? "worker" : "workers"}`,
   viewWorkers: "View workers",
-  limitsLabel: "Limits",
-  editLimits: "Edit limits",
-  done: "Done",
   seedLabel: "Seed",
   seedDetail: "The same seed draws the same personas and variations again",
   seedNew: "New",
   cantRunYet: "Can't be run yet",
   waiting: "Checking…",
-  seedIs: (seed) => `seed ${seed}`,
-  noLimits: "None set",
-  perTrial: "Per-trial timeout",
-  longestCall: "Longest call",
-  turnLimit: "Turn limit",
-  fromContract: "From the environment's contract",
-  turns: (n) => `${n} ${n === 1 ? "turn" : "turns"}`,
-  limitTime: (seconds) => {
-    if (!seconds) return null;
-    return seconds % 60 ? `${seconds} s` : `${seconds / 60} min`;
-  },
-  // The environment's end conditions as one line; null when it sets none.
-  limits: (end, voice) => {
-    const seconds = end?.max_duration_seconds;
-    const turns = end?.max_turns;
-    const per = voice ? "a call" : "a trial";
-    let time = null;
-    if (seconds) {
-      time =
-        seconds % 60 ? `${seconds} s ${per}` : `${seconds / 60} min ${per}`;
-    }
-    const parts = [time, turns && `${turns} ${turns === 1 ? "turn" : "turns"}`];
-    return parts.filter(Boolean).join(" · ") || null;
-  },
   trialsTotal: (scenarios, trials) =>
     `× ${scenarios} ${scenarios === 1 ? "scenario" : "scenarios"} = ${scenarios * trials} ${scenarios * trials === 1 ? "conversation" : "conversations"}`,
   // The version pickers' labels.
