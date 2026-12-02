@@ -284,7 +284,7 @@ TYPED_METADATA_FILTERS = {
 }
 
 
-def _validated_typed_metadata_filters() -> Dict[str, Any]:
+def _validated_typed_metadata_filters() -> dict[str, Any]:
     from tracer.serializers.monitor import UserAlertMonitorSerializer
 
     validated = UserAlertMonitorSerializer().validate_filters(
