@@ -9709,7 +9709,13 @@ class GetProviderStatusView(APIView):
             # own key wins over the organization-level key (no workspace), as it
             # does when a run resolves the provider key.
             existing_keys_dict = {
-                key.provider: {"id": str(key.id), "masked_key": key.masked_actual_key}
+                key.provider: {
+                    "id": str(key.id),
+                    "masked_key": key.masked_actual_key,
+                    # When the provider last rejected the saved key; None once
+                    # it is accepted again or replaced. No key material.
+                    "auth_failed_at": key.auth_failed_at,
+                }
                 for key in sorted(
                     existing_keys, key=lambda row: row.workspace_id is not None
                 )
@@ -9739,6 +9745,11 @@ class GetProviderStatusView(APIView):
                     ),
                     "id": (
                         existing_keys_dict.get(provider[0]).get("id")
+                        if existing_keys_dict.get(provider[0])
+                        else None
+                    ),
+                    "auth_failed_at": (
+                        existing_keys_dict.get(provider[0]).get("auth_failed_at")
                         if existing_keys_dict.get(provider[0])
                         else None
                     ),
