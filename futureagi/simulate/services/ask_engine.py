@@ -695,7 +695,6 @@ def launch_ask(
                     origin=SimulateEvalResult.Origin.ASK,
                     ask=ask,
                     call_execution_id=call_id,
-                    eval_config=None,
                     question_key=question["key"],
                     question_definition=question,
                     question_version=question["version"],
