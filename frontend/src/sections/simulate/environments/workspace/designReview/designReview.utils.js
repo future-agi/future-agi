@@ -109,7 +109,7 @@ export function sourceRows(items = [], review) {
     const status = !review
       ? "reading"
       : SOURCE_STATUS[state] || (failure ? "failed" : "read");
-    return { ...item, status, code: failure?.code || null, found };
+    return { ...item, status, found };
   });
 }
 

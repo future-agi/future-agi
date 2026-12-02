@@ -158,7 +158,7 @@ describe("DesignReviewStage with sources", () => {
     expect(approveButton()).toBeDisabled();
   });
 
-  it("shows a failed read with its reason, never a spinner, and offers try again and remove", () => {
+  it("shows a failed read once, in the source details, never a spinner, and offers try again and remove", () => {
     sourceReview = {
       state: "needs_repair",
       draft_digest: null,
@@ -175,11 +175,7 @@ describe("DesignReviewStage with sources", () => {
     acceptable = { state: "needs_repair", ready: false, body: null };
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.sources.failed)).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        REVIEW_COPY.sources.failure.source_processor_unavailable,
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Source details")).toBeInTheDocument();
     expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
     expect(approveButton()).toBeDisabled();
 
@@ -348,6 +344,5 @@ describe("sourceRows", () => {
       },
     );
     expect(rows.map((row) => row.status)).toEqual(["read", "failed"]);
-    expect(rows[1].code).toBe("source_no_extractable_text");
   });
 });

@@ -48,10 +48,7 @@ function foundWords(found) {
 
 function SourceRow({ row, editable, busy, onRemove }) {
   const badge = BADGE[row.status];
-  const detail =
-    row.status === "failed"
-      ? COPY.failure[row.code] || COPY.failureFallback
-      : foundWords(row.found);
+  const detail = row.status === "failed" ? "" : foundWords(row.found);
   return (
     <Stack
       direction="row"
@@ -81,13 +78,7 @@ function SourceRow({ row, editable, busy, onRemove }) {
           icon={row.status === "reading" ? <Spinner /> : undefined}
         />
         {detail && (
-          <Typography
-            sx={{
-              typography: "s3",
-              color:
-                row.status === "failed" ? "status.danger.fg" : "text.secondary",
-            }}
-          >
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {detail}
           </Typography>
         )}
@@ -114,7 +105,6 @@ SourceRow.propTypes = {
     kind: PropTypes.string,
     name: PropTypes.string.isRequired,
     status: PropTypes.string.isRequired,
-    code: PropTypes.string,
     found: PropTypes.array.isRequired,
   }).isRequired,
   editable: PropTypes.bool,

@@ -177,21 +177,6 @@ export const REVIEW_COPY = {
       knowledge_base: "Knowledge Base",
       knowledge_base_file: "Knowledge Base file",
     },
-    failure: {
-      source_processor_unavailable:
-        "The source reader is unavailable right now. Try again, or remove the file.",
-      source_prepare_dispatch_failed:
-        "Reading couldn't start. Try again, or remove the file.",
-      source_no_extractable_text:
-        "This file has no readable text. Remove it and upload a text-based copy.",
-      source_unsupported_type: "This file format is unsupported. Remove it.",
-      source_too_large: "This file exceeds the supported size. Remove it.",
-      source_parse_failed:
-        "Some data could not be read. Remove the file or fix it.",
-      source_content_flagged:
-        "Content review blocked this file. Remove it to continue.",
-    },
-    failureFallback: "This file couldn't be read. Try again, or remove it.",
   },
   approveBlocked: {
     readingSources: "Wait until the sources are read.",
