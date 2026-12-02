@@ -6,6 +6,7 @@ import { render } from "src/utils/test-utils";
 
 const selection = vi.hoisted(() => ({ selectAll: false, toggledNodes: [] }));
 const dialog = vi.hoisted(() => ({ props: null }));
+const auth = vi.hoisted(() => ({ role: "Owner" }));
 
 vi.mock("react-router", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -27,7 +28,7 @@ vi.mock("../states", () => ({
     pick({ ...selection, resetSelectedRows: vi.fn() }),
 }));
 vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Owner" }),
+  useAuthContext: () => ({ role: auth.role }),
 }));
 vi.mock("../DataTab/DataMenuList/DataMenuList", () => ({
   default: () => null,
@@ -60,10 +61,11 @@ beforeEach(() => {
   selection.selectAll = false;
   selection.toggledNodes = ["r1", "r2"];
   dialog.props = null;
+  auth.role = "Owner";
 });
 
 describe("DevelopDataSelectionActive: Create environment test", () => {
-  it("opens the import for the picked rows of this dataset", async () => {
+  it("opens the environment picker for the picked rows of this dataset", async () => {
     renderBar();
 
     await userEvent.click(action());
@@ -73,18 +75,29 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
       datasetId: "d1",
       sourceKind: "dataset",
       ids: ["r1", "r2"],
+      selectedAllRows: false,
     });
   });
 
-  it("is off under Select all, whose list names the rows left out", () => {
+  it("hands over Select all, with the rows left out", async () => {
     selection.selectAll = true;
+    selection.toggledNodes = ["r7"];
     renderBar();
 
-    expect(action()).toBeDisabled();
+    await userEvent.click(action());
+
+    expect(dialog.props).toMatchObject({ ids: ["r7"], selectedAllRows: true });
   });
 
-  it("is off above the backend's limit", () => {
+  it("takes more than 20 rows: the drawer applies the import's limit", () => {
     selection.toggledNodes = Array.from({ length: 21 }, (_, n) => `r${n}`);
+    renderBar();
+
+    expect(action()).toBeEnabled();
+  });
+
+  it("is off for someone who may not edit the dataset", () => {
+    auth.role = "Viewer";
     renderBar();
 
     expect(action()).toBeDisabled();

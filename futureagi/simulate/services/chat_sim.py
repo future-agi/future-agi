@@ -28,6 +28,26 @@ from simulate.utils.websocket_notifications import notify_simulation_update
 logger = structlog.get_logger(__name__)
 
 
+class ChatStartClaimLost(Exception):
+    """Another initiate took over this call's start claim."""
+
+
+def _write_call_fields(call_execution: CallExecution, fence, **fields) -> None:
+    """Write ``fields`` to the call. With a ``fence`` (the start this initiate
+    holds), the write lands only while the row still holds that start, and
+    ChatStartClaimLost is raised if another initiate took the claim. Without
+    one, a plain save of those fields."""
+    if fence is not None:
+        if not CallExecution.objects.filter(
+            id=call_execution.id, started_at=fence
+        ).update(**fields):
+            raise ChatStartClaimLost()
+    for name, value in fields.items():
+        setattr(call_execution, name, value)
+    if fence is None:
+        call_execution.save(update_fields=list(fields))
+
+
 def _get_chat_service(
     organization: Organization,
     workspace: Workspace | None = None,
@@ -100,11 +120,20 @@ def _get_session_id_from_metadata(call_execution: CallExecution) -> str:
 
 
 def initiate_chat(
-    call_execution: CallExecution, organization: Organization, workspace: Workspace
+    call_execution: CallExecution,
+    organization: Organization,
+    workspace: Workspace,
+    claimed_at=None,
 ) -> list[ChatMessage] | None:
     """
     Initiate a chat
+
+    ``claimed_at`` is the start claim the caller holds on the call. When
+    given, every write here is fenced on the start this initiate holds, so
+    an initiate whose claim was taken over writes nothing and raises
+    ChatStartClaimLost.
     """
+    fence = claimed_at
     try:
         # Step 1 : Check if balance is there to initiate the chat
         test_executor = TestExecutor()
@@ -118,10 +147,13 @@ def initiate_chat(
         )
 
         if not has_sufficient_balance:
-            call_execution.status = CallExecution.CallStatus.FAILED
-            call_execution.ended_reason = balance_error
-            call_execution.ended_at = timezone.now()
-            call_execution.save(update_fields=["status", "ended_reason", "ended_at"])
+            _write_call_fields(
+                call_execution,
+                fence,
+                status=CallExecution.CallStatus.FAILED,
+                ended_reason=balance_error,
+                ended_at=timezone.now(),
+            )
 
             raise ValueError(
                 f"Insufficient balance for call {call_execution.id}: {balance_error}"
@@ -204,24 +236,23 @@ def initiate_chat(
         chat_session_id = session_result.session_id
 
         # Step 4: Update call execution
-        call_execution.assistant_id = simulation_assistant_id
-        call_execution.call_metadata["chat_session_id"] = chat_session_id
-        call_execution.call_metadata["simulation_assistant_id"] = (
-            simulation_assistant_id
+        started_at = timezone.now()
+        _write_call_fields(
+            call_execution,
+            fence,
+            assistant_id=simulation_assistant_id,
+            call_metadata={
+                **(call_execution.call_metadata or {}),
+                "chat_session_id": chat_session_id,
+                "simulation_assistant_id": simulation_assistant_id,
+                "chat_provider": chat_service.provider.value,
+            },
+            status=CallExecution.CallStatus.ONGOING,
+            started_at=started_at,
+            simulation_call_type="text",  # Set to TEXT for chat simulations
         )
-        call_execution.call_metadata["chat_provider"] = chat_service.provider.value
-        call_execution.status = CallExecution.CallStatus.ONGOING
-        call_execution.started_at = timezone.now()
-        call_execution.simulation_call_type = "text"  # Set to TEXT for chat simulations
-        call_execution.save(
-            update_fields=[
-                "assistant_id",
-                "call_metadata",
-                "status",
-                "started_at",
-                "simulation_call_type",
-            ]
-        )
+        if fence is not None:
+            fence = started_at
 
         message = ChatMessage(role=ChatRole.USER, content=initial_message)
 
@@ -281,18 +312,27 @@ def initiate_chat(
 
         return [message]
 
+    except ChatStartClaimLost:
+        raise
+
     except ValueError as e:
-        call_execution.status = CallExecution.CallStatus.FAILED
-        call_execution.ended_reason = str(e)
-        call_execution.ended_at = timezone.now()
-        call_execution.save(update_fields=["status", "ended_reason", "ended_at"])
+        _write_call_fields(
+            call_execution,
+            fence,
+            status=CallExecution.CallStatus.FAILED,
+            ended_reason=str(e),
+            ended_at=timezone.now(),
+        )
         raise ValueError(f"Error initiating chat: {str(e)}") from e
 
     except Exception as e:
-        call_execution.status = CallExecution.CallStatus.FAILED
-        call_execution.ended_reason = str(e)
-        call_execution.ended_at = timezone.now()
-        call_execution.save(update_fields=["status", "ended_reason", "ended_at"])
+        _write_call_fields(
+            call_execution,
+            fence,
+            status=CallExecution.CallStatus.FAILED,
+            ended_reason=str(e),
+            ended_at=timezone.now(),
+        )
         logger.exception(f"Error initiating chat: {str(e)}")
         raise Exception(f"Error initiating chat: {str(e)}") from e
 
@@ -678,7 +718,7 @@ def finalize_chat_execution(call_execution: CallExecution):
 
     try:
         _aggregate_chat_metrics(call_execution)
-        TestExecutor._deduct_call_cost(call_execution)
+        TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
     except Exception:
         logger.exception(
             "finalize_chat_execution_metrics_error",
