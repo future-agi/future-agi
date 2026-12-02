@@ -1585,7 +1585,7 @@ class AgentEvaluator:
                 self._has_context_data = True
                 try:
                     _size = len(_json_explicit.dumps(_data, default=str))
-                except Exception:
+                except (TypeError, ValueError, RecursionError):
                     _size = len(str(_data))
                 _explicit_loaded.append((_root, _size))
 

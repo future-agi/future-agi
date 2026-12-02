@@ -7718,7 +7718,7 @@ class EvalPlayGroundAPIView(APIView):
                             need_session=_need_session,
                         )
                     )
-                except Exception as _e:
+                except Exception as _e:  # noqa: BLE001 - ClickHouse/Postgres read; the context is skipped on failure
                     logger.warning(
                         "eval_playground_row_context_ids_failed",
                         error_type=type(_e).__name__,
@@ -7731,7 +7731,7 @@ class EvalPlayGroundAPIView(APIView):
                         trace_context = _playground_trace_context(
                             _row_trace_id, org, project_id=_row_project_id
                         )
-                    except Exception as _e:
+                    except Exception as _e:  # noqa: BLE001 - ClickHouse/Postgres read; the context is skipped on failure
                         logger.warning(
                             "eval_playground_derived_trace_context_failed",
                             error_type=type(_e).__name__,
@@ -7742,7 +7742,7 @@ class EvalPlayGroundAPIView(APIView):
                         session_context = _playground_session_context(
                             _row_session_id, org, project_id=_row_project_id
                         )
-                    except Exception as _e:
+                    except Exception as _e:  # noqa: BLE001 - ClickHouse/Postgres read; the context is skipped on failure
                         logger.warning(
                             "eval_playground_derived_session_context_failed",
                             error_type=type(_e).__name__,

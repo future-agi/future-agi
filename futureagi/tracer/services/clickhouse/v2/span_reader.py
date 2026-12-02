@@ -632,7 +632,7 @@ def _row_to_chspan(row: tuple, keys: tuple[str, ...] | None = None) -> CHSpan:
 def _clip_span_io_fields(span: CHSpan, max_chars: int) -> CHSpan:
     """``span`` with string ``input`` / ``output`` cut to ``max_chars``
     characters, the Python twin of ``substringUTF8(col, 1, max_chars)``."""
-    updates = {}
+    updates: dict[str, Any] = {}
     for name in ("input", "output"):
         value = getattr(span, name, None)
         if isinstance(value, str) and len(value) > max_chars:

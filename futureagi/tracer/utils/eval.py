@@ -468,7 +468,7 @@ def _span_io_text(value) -> str:
         return value
     try:
         return json.dumps(value, default=str, ensure_ascii=False)
-    except Exception:
+    except (TypeError, ValueError, RecursionError):
         return str(value)
 
 
@@ -587,14 +587,14 @@ def build_span_io_digest(
         for limit in _SPAN_IO_FIELD_STEPS:
             total = 0
             for cand in tier_cands:
-                total += _size(_entry(*cand, limit))
+                total += _size(_entry(cand[0], cand[1], cand[2], limit))
                 if total > remaining:
                     break
             else:
                 tier_limit = limit
                 break
         for cand in tier_cands:
-            entry = _entry(*cand, tier_limit)
+            entry = _entry(cand[0], cand[1], cand[2], tier_limit)
             size = _size(entry)
             if used + size <= SPAN_IO_DIGEST_MAX_CHARS:
                 kept.append((cand[0], entry))
@@ -1251,7 +1251,8 @@ def _session_fk(obj):
     """``obj.session`` (a Postgres FK), or None when unset or unloadable."""
     try:
         return getattr(obj, "session", None)
-    except Exception:
+    except Exception as e:  # noqa: BLE001 - Postgres lazy load; falls back to the ClickHouse session lookup
+        logger.warning("eval_session_fk_load_failed", error_type=type(e).__name__)
         return None
 
 
@@ -1285,17 +1286,24 @@ def eval_session_for_trace(trace_id, project_id, *, fk_session=None):
         fields = resolve_session_fields(
             [str(session_id)], project_id=str(project_id)
         ).get(str(session_id))
-        owner = str(fields.get("project_id") or project_id) if fields else None
-        if owner != str(project_id):
+        if not fields:
             return None
-        return TraceSession(
+        if str(fields.get("project_id") or project_id) != str(project_id):
+            return None
+        session = TraceSession(
             id=str(session_id),
             project_id=project_id,
-            name=fields.get("display_name") or fields.get("external_session_id") or "",
+            name=str(
+                fields.get("display_name") or fields.get("external_session_id") or ""
+            ),
             bookmarked=bool(fields.get("bookmarked")),
-            created_at=fields.get("first_seen"),
         )
-    except Exception as e:
+        # Unsaved vehicle: created_at stays None unless CH has first_seen.
+        first_seen = fields.get("first_seen")
+        if isinstance(first_seen, datetime):
+            session.created_at = first_seen
+        return session
+    except Exception as e:  # noqa: BLE001 - ClickHouse and overlay reads; no session context on failure
         logger.warning(
             "eval_session_for_trace_failed",
             trace_id=str(trace_id),
