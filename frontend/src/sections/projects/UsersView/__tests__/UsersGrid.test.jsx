@@ -355,7 +355,9 @@ describe("UsersGrid deterministic pagination", () => {
             resolveStale = resolve;
           }),
       )
-      .mockResolvedValueOnce(usersResponse({ rows: [row(200)] }));
+      .mockResolvedValueOnce(
+        usersResponse({ rows: pageRows(200), totalCount: 50 }),
+      );
     const gridRef = React.createRef();
     renderGrid({ ref: gridRef });
 
@@ -391,8 +393,11 @@ describe("UsersGrid deterministic pagination", () => {
     expect(rerequestParams.current_page_index).toBe(1);
     expect(rerequestParams).not.toHaveProperty("cursor");
     expect(rerequestParams).not.toHaveProperty("cursor_mode");
-    expect(rerequestedPageTwo.success).toHaveBeenCalledWith(
-      expect.objectContaining({ rowData: [row(200)] }),
+    // A complete fresh page for the re-requested block reaches the grid.
+    await waitFor(() =>
+      expect(rerequestedPageTwo.success).toHaveBeenCalledWith(
+        expect.objectContaining({ rowData: pageRows(200) }),
+      ),
     );
     for (const [, options] of getMock.mock.calls.slice(3)) {
       expect(options.params.cursor).not.toBe("old-page-two");
