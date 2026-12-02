@@ -15,6 +15,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 const makeWavesurfer = () => {
   const handlers = {};
   return {
+    destroy: vi.fn(),
     on: (event, cb) => {
       (handlers[event] ||= []).push(cb);
     },
@@ -31,7 +32,13 @@ vi.mock("wavesurfer-multitrack", () => ({
       this.tracks = tracks;
       // Empty until canplay, exactly like the real one.
       this.wavesurfers = [];
+      // Also empty until every track's media has reported its metadata.
+      this.audios = [];
       this.handlers = {};
+      // Like the real one, destroy() only reaches the children that exist.
+      this.destroy = vi.fn(() => {
+        this.wavesurfers.forEach((wavesurfer) => wavesurfer.destroy());
+      });
       instances.push(this);
     }
     on(event, cb) {
@@ -40,6 +47,7 @@ vi.mock("wavesurfer-multitrack", () => ({
     /** The tracks' media loaded, so the wavesurfers now exist and canplay
      *  fires — but nothing has finished rendering a waveform yet. */
     arrive() {
+      this.audios = this.tracks.map((track) => track.options.media);
       this.wavesurfers = this.tracks.map(() => makeWavesurfer());
       (this.handlers.canplay || []).forEach((cb) => cb());
     }
@@ -49,7 +57,6 @@ vi.mock("wavesurfer-multitrack", () => ({
       this.wavesurfers.forEach((ws) => ws.emit("ready"));
     }
     initAllAudios() {}
-    destroy() {}
     play() {}
     pause() {}
     getCurrentTime() {
@@ -256,6 +263,74 @@ describe("MultiTrackAudioPlayer — audio failed to load", () => {
 });
 
 describe("MultiTrackAudioPlayer — stale instances after teardown", () => {
+  it("destroys children created by a canplay that arrives after teardown", () => {
+    const { unmount } = renderPlayer();
+    const stale = latest();
+
+    unmount();
+    expect(stale.destroy).toHaveBeenCalledTimes(1);
+
+    act(() => stale.arrive());
+
+    expect(stale.destroy).toHaveBeenCalledTimes(2);
+    stale.wavesurfers.forEach((wavesurfer) => {
+      expect(wavesurfer.destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("settles media still waiting for metadata so the pending init can finish", async () => {
+    const { unmount } = renderPlayer();
+    const stale = latest();
+    const pending = [...medias];
+    // Stand-in for the library's init: it waits for every track's metadata,
+    // then builds the wavesurfers and emits canplay on a later tick.
+    let remaining = pending.length;
+    const settled = pending.map((media) => {
+      // The library points each element at its recording.
+      media.src = "https://example.test/recording.wav";
+      const onLoaded = vi.fn(() => {
+        remaining -= 1;
+        if (remaining === 0) queueMicrotask(() => stale.arrive());
+      });
+      media.addEventListener("loadedmetadata", onLoaded);
+      return onLoaded;
+    });
+
+    unmount();
+    await act(() => Promise.resolve());
+
+    pending.forEach((media, index) => {
+      expect(media.getAttribute("src")).toBe("");
+      expect(settled[index]).toHaveBeenCalledTimes(1);
+    });
+    // The init finished after teardown, and what it built was destroyed.
+    expect(stale.destroy).toHaveBeenCalledTimes(2);
+    expect(stale.wavesurfers).toHaveLength(TRACKS.length);
+    stale.wavesurfers.forEach((wavesurfer) => {
+      expect(wavesurfer.destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("leaves media alone when the library already holds it", () => {
+    const { unmount } = renderPlayer();
+    const live = latest();
+    act(() => live.arrive());
+    const loaded = [...medias];
+    const settled = loaded.map((media) => {
+      const onLoaded = vi.fn();
+      media.addEventListener("loadedmetadata", onLoaded);
+      return onLoaded;
+    });
+
+    unmount();
+
+    settled.forEach((onLoaded) => expect(onLoaded).not.toHaveBeenCalled());
+    expect(live.destroy).toHaveBeenCalledTimes(1);
+    live.wavesurfers.forEach((wavesurfer) => {
+      expect(wavesurfer.destroy).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("ignores a stale instance that finishes loading after a rebuild", async () => {
     const { rerender } = renderPlayer({ height: 50 });
     const stale = latest();

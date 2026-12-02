@@ -170,7 +170,15 @@ const MultiTrackAudioPlayer = ({
     // teardown — so `cancelled` is checked in every handler this chain can
     // still reach, not just here.
     multitrack.on("canplay", () => {
-      if (cancelled) return;
+      // The library cannot cancel its async init. If teardown won the race,
+      // the first destroy() ran before the per-track WaveSurfers existed, so
+      // they are created afterwards and only show up here. Destroy them now;
+      // otherwise their ResizeObservers and media listeners keep the detached
+      // waveform tree (and the closed drawer around it) alive.
+      if (cancelled) {
+        multitrack.destroy();
+        return;
+      }
       playable.forEach((_, index) => {
         const currentWave = multitrack.wavesurfers?.[index];
         currentWave?.on("ready", () => {
@@ -191,6 +199,24 @@ const MultiTrackAudioPlayer = ({
         media.removeEventListener("error", mediaErrorHandlers[index]);
         media.removeEventListener("pause", onMediaPause);
       });
+
+      // While any element is still waiting for "loadedmetadata", the library
+      // has not assigned `multitrack.audios`, so destroy() cannot reach the
+      // media and the pending init holds the whole tree. Clear each source and
+      // settle that wait so the init can finish and the stale canplay handler
+      // above can destroy whatever it builds. Without this a refused or slow
+      // recording keeps the detached player in memory indefinitely.
+      const audios = multitrack.audios;
+      if (!Array.isArray(audios) || audios.length === 0) {
+        medias.forEach((media) => {
+          try {
+            media.src = "";
+            media.dispatchEvent(new Event("loadedmetadata"));
+          } catch {
+            /* ignore media teardown errors */
+          }
+        });
+      }
       multitrack.destroy();
       mtRef.current = null;
     };
