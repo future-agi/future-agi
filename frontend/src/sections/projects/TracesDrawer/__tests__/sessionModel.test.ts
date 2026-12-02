@@ -208,6 +208,20 @@ describe("agentText", () => {
     expect(agentText(output)).toBe("Gemini reply");
   });
 
+  it("reads a part that ingest parsed into an object or a number as JSON", () => {
+    const objectPart = JSON.stringify([
+      {
+        role: "assistant",
+        parts: [{ type: "text", content: { refund_days: 14 } }],
+      },
+    ]);
+    const numberPart = JSON.stringify([
+      { role: "model", parts: [{ text: 42 }] },
+    ]);
+    expect(agentText(objectPart)).toBe('{"refund_days":14}');
+    expect(agentText(numberPart)).toBe("42");
+  });
+
   it("reads the parts of the assistant after a user message", () => {
     const output = JSON.stringify([
       { role: "user", content: "q" },

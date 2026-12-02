@@ -241,10 +241,11 @@ function partsText(parts: unknown[]): string | null {
   const texts: string[] = [];
   for (const part of parts) {
     if (!isRecord(part)) continue;
-    if (part.type === "text" && typeof part.content === "string") {
-      texts.push(part.content);
-    } else if (typeof part.text === "string") {
-      texts.push(part.text);
+    // A value ingest parsed into an object or a number reads as its JSON.
+    if (part.type === "text" && part.content != null) {
+      texts.push(contentText(part.content));
+    } else if (part.text != null) {
+      texts.push(contentText(part.text));
     }
   }
   return texts.length > 0 ? texts.join(" ") : null;
