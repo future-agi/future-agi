@@ -3753,6 +3753,54 @@ class TestChatSendMessageViewInitiateOnce:
         assert call_execution.started_at == started_at
         chat_service.create_assistant.assert_not_called()
 
+    def test_an_initiate_whose_claim_was_taken_over_writes_no_start(
+        self, auth_client, chat_service, call_execution
+    ):
+        # A slow first initiate: while it builds the chat, another initiate
+        # takes over the claim. The first one's fenced start write lands nowhere.
+        taken_over_at = timezone.now() + timedelta(seconds=1)
+
+        def taken_over_meanwhile(*args, **kwargs):
+            CallExecution.objects.filter(id=call_execution.id).update(
+                started_at=taken_over_at
+            )
+            return CreateAssistantResult(success=True, assistant_id="asst-view-123")
+
+        chat_service.create_assistant.side_effect = taken_over_meanwhile
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == taken_over_at
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert "chat_session_id" not in call_execution.call_metadata
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
+
+    def test_a_failed_initiate_leaves_a_start_another_initiate_wrote(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The first initiate fails after another initiate wrote its own start:
+        # neither its fenced failure write nor its release touches that start.
+        other_start = timezone.now() + timedelta(seconds=1)
+
+        def taken_over_then_failed(*args, **kwargs):
+            CallExecution.objects.filter(id=call_execution.id).update(
+                started_at=other_start
+            )
+            return CreateAssistantResult(success=False, error="Service unavailable")
+
+        chat_service.create_assistant.side_effect = taken_over_then_failed
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == other_start
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+
     def test_an_old_start_with_messages_since_is_not_claimed_again(
         self, auth_client, chat_service, call_execution, organization, workspace
     ):

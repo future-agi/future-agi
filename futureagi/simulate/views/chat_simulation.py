@@ -30,7 +30,11 @@ from simulate.serializers.chat_simulation import (
     SendChatRequestSerializer,
     TestExecutionChatBatchResponseSerializer,
 )
-from simulate.services.chat_sim import initiate_chat, send_message_to_chat
+from simulate.services.chat_sim import (
+    ChatStartClaimLost,
+    initiate_chat,
+    send_message_to_chat,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -46,10 +50,11 @@ logger = structlog.get_logger(__name__)
 
 # How long a start claim may stand with no message stored under it before it
 # is taken as abandoned (the process holding it died or could not release it)
-# and a new initiate may claim the call. Above the slowest live initiate: its
-# first-message call may take 15 minutes through the gateway (300 s timeout,
-# 2 retries) and 20 more through the fallback (300 s timeout, 3 retries).
-CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=60)
+# and a new initiate may claim the call. Only a liveness bound: initiate_chat
+# fences every write on the start it holds, so a slow live initiate whose claim
+# was taken over writes nothing. Below the 30-minute chat-timeout sweep, so an
+# abandoned claim can be reclaimed before the sweep fails the call.
+CHAT_START_CLAIM_TIMEOUT = timedelta(minutes=15)
 
 
 def _messages_since(start):
@@ -651,6 +656,12 @@ class ChatSendMessageView(APIView):
                         organization=getattr(request, "organization", None)
                         or request.user.organization,
                         workspace=request.workspace,
+                        claimed_at=claimed_at,
+                    )
+                except ChatStartClaimLost:
+                    # Another initiate took over the claim and owns the start.
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
                     )
                 finally:
                     if message is None:
