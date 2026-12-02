@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { request as pwRequest, type Request, type Response } from '@playwright/test';
+import { request, type Request, type Response } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
@@ -81,7 +81,7 @@ test('OBS-E2E-072: a long session reads as one searchable conversation with a ti
   // seeding and I/O headroom = 630 s. No retries.
   test.setTimeout(630_000);
   page.setDefaultTimeout(UI_READY);
-  const req = await pwRequest.newContext();
+  const req = await request.newContext();
   try {
     const prefix = `e2e-obs72-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const projectName = `${prefix}-project`;
