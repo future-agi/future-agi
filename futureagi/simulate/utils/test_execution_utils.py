@@ -1168,7 +1168,11 @@ class TestExecutionUtils:
         # Group only the executions passed in: the caller's queryset holds
         # this test execution's calls, already filtered and searched.
         try:
-            ids_sql, ids_params = call_executions.values("id").query.sql_with_params()
+            # No ordering: with a search, the queryset is DISTINCT, and an
+            # ordered DISTINCT would add the order column to the subquery.
+            ids_sql, ids_params = (
+                call_executions.order_by().values("id").query.sql_with_params()
+            )
         except EmptyResultSet:
             # A filter that can match nothing (an empty "in" list) leaves no
             # calls to group.

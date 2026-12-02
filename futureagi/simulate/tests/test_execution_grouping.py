@@ -174,7 +174,7 @@ def other_runs(user, organization, workspace):
         5,
         row_id=row.id,
     )
-    return other_scenario, column
+    return other_scenario, column, row
 
 
 def _grouped(auth_client, execution, group, **params):
@@ -217,8 +217,11 @@ def test_dataset_grouping_shows_only_this_runs_scenario_names(
 def test_dataset_grouping_reads_no_cell_of_another_organizations_dataset(
     auth_client, execution_with_chat_metrics, other_runs
 ):
-    execution, _ = execution_with_chat_metrics
-    other_scenario, column = other_runs
+    execution, calls = execution_with_chat_metrics
+    other_scenario, column, row = other_runs
+    # Even a call of this run that names the other organization's row reads
+    # nothing from that organization's dataset.
+    CallExecution.objects.filter(id=calls[0].id).update(row_id=row.id)
     results = _grouped(
         auth_client, execution, f"scenario_{other_scenario.id}_dataset_{column.id}"
     )
