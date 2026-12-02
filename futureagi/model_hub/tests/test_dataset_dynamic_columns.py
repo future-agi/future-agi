@@ -48,8 +48,11 @@ from model_hub.utils.api_column_request import (
     SECRET_NOT_FOUND_MESSAGE,
     URL_CREDENTIALS_MESSAGE,
     ApiColumnError,
+    api_config_error,
+    api_url_error,
     check_client_address,
     redirect_message,
+    resolve_secret_value,
     send_api_request,
     vector_db_config_error,
 )
@@ -64,7 +67,10 @@ from model_hub.views.dynamic_columns import (
     add_vector_db_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
-from tfc.middleware.workspace_context import set_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 from tfc.utils.ssrf_guard import HostNotResolved, SsrfBlocked
 
 
@@ -1988,6 +1994,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         )
         other = self._other_organization_secret()
         url = "https://api.example.com/data"
+        # A worker runs with no workspace bound; only the dataset scope applies.
+        clear_workspace_context()
 
         with (
             patch(
@@ -2129,6 +2137,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         config = self._config(
             "https://api.example.com/data", headers=self._secret_header(other.id)
         )
+        clear_workspace_context()
 
         with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
             cells = self._run_cells(dataset, column, config)
@@ -2174,6 +2183,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         )
         other = self._other_organization_secret()
         url = "https://api.example.com/data"
+        clear_workspace_context()
 
         with (
             patch(
@@ -2236,6 +2246,8 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
             name="Own key", key="own-value", organization=self.organization
         )
         other = self._other_organization_secret()
+        # A worker runs with no workspace bound; only the dataset scope applies.
+        clear_workspace_context()
         views = (AddVectorDBColumnView, develop_dataset_views.AddVectorDBColumnView)
 
         for view in views:
@@ -2245,6 +2257,200 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                     view._secret_key(other.id, dataset)
                 with pytest.raises(SecretModel.DoesNotExist):
                     view._secret_key(own.id, None)
+
+    def _second_workspace(self):
+        return Workspace.objects.create(
+            name="Second Workspace",
+            organization=self.organization,
+            is_default=False,
+            created_by=self.user,
+        )
+
+    def _secret_in(self, name, workspace):
+        secret = SecretModel.no_workspace_objects.create(
+            name=name,
+            key=f"{name}-value",
+            organization=self.organization,
+            workspace=workspace,
+        )
+        if workspace is None:
+            # Saving with a bound workspace fills it in; set it back to none.
+            SecretModel.no_workspace_objects.filter(id=secret.id).update(workspace=None)
+        return secret
+
+    def _dataset_in(self, name, workspace):
+        dataset, _, _ = self.create_test_dataset(name=name, num_rows=1)
+        Dataset.no_workspace_objects.filter(id=dataset.id).update(workspace=workspace)
+        return Dataset.no_workspace_objects.get(id=dataset.id)
+
+    def test_secret_scope_follows_the_dataset_workspace(self):
+        """A dataset in the default workspace sees that workspace's secrets and
+        organization-wide ones; a dataset in another workspace sees only that
+        workspace's; a dataset with no workspace sees only organization-wide
+        ones. The lookup runs with no workspace bound, as in a worker."""
+        second = self._second_workspace()
+        secrets = [
+            self._secret_in("default", self.workspace),
+            self._secret_in("second", second),
+            self._secret_in("shared", None),
+        ]
+        expected = {
+            "Default": {"default-value", "shared-value"},
+            "Second": {"second-value"},
+            "No workspace": {"shared-value"},
+        }
+        datasets = [
+            self._dataset_in("Default", self.workspace),
+            self._dataset_in("Second", second),
+            self._dataset_in("No workspace", None),
+        ]
+        clear_workspace_context()
+
+        for dataset in datasets:
+            with self.subTest(dataset=dataset.name):
+                found = set()
+                for secret in secrets:
+                    try:
+                        found.add(resolve_secret_value(secret.id, dataset))
+                    except ApiColumnError as exc:
+                        assert str(exc) == SECRET_NOT_FOUND_MESSAGE
+                assert found == expected[dataset.name]
+
+    def test_other_workspace_secret_reads_as_missing_at_run_time(self):
+        second = self._second_workspace()
+        other = self._secret_in("second", second)
+        dataset = self._dataset_in("Default", self.workspace)
+        column = self._api_column(dataset)
+        config = self._config(
+            "https://api.example.com/data", headers=self._secret_header(other.id)
+        )
+        clear_workspace_context()
+
+        with patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool:
+            cells = self._run_cells(dataset, column, config)
+
+        open_pool.assert_not_called()
+        assert [cell.status for cell in cells] == [CellStatus.ERROR.value]
+        assert json.loads(cells[0].value_infos) == {"reason": SECRET_NOT_FOUND_MESSAGE}
+
+    @staticmethod
+    def _variable(column):
+        return "{{" + str(column.id) + "}}"
+
+    def _templated_urls(self, column):
+        """URLs whose address, or part of it, comes from ``column`` per row."""
+        variable = self._variable(column)
+        return [
+            variable,
+            f"{variable}/v1/items",
+            f"https://{variable}/v1/items",
+            "https://{{" + str(column.id) + "[0]}}/v1/items",
+            f"https://api.example.com/{variable}",
+        ]
+
+    @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
+    @patch("tfc.utils.ssrf_guard.socket.getaddrinfo")
+    def test_url_with_a_column_variable_is_saved(self, resolve, mock_task):
+        dataset, columns, _ = self.create_test_dataset()
+        targets = self._templated_urls(columns[0])
+
+        for index, target in enumerate(targets):
+            with self.subTest(target=target):
+                response = self._save(dataset, f"API {index}", self._config(target))
+                assert response.status_code == status.HTTP_200_OK
+
+        resolve.assert_not_called()
+        assert mock_task.call_count == len(targets)
+
+    def test_literal_part_of_a_url_with_a_variable_is_still_checked(self):
+        cases = [
+            ("http://10.0.0.5/{{x}}", ADDRESS_REFUSED_MESSAGE),
+            ("http://metadata.google.internal/{{x}}", ADDRESS_REFUSED_MESSAGE),
+            ("https://someone@{{x}}/data", URL_CREDENTIALS_MESSAGE),
+            ("ftp://{{x}}/data", INVALID_URL_MESSAGE),
+            ("api.example.com/{{x}}", INVALID_URL_MESSAGE),
+            ("https://api.example.com/{{x}}", None),
+            ("https://{{x}}.example.com/data", None),
+        ]
+
+        for target, message in cases:
+            with self.subTest(target=target):
+                assert api_url_error(target) == message
+
+    @patch("model_hub.views.dynamic_columns.add_api_column_async.delay")
+    def test_rerun_with_a_column_variable_url_is_queued(self, mock_task):
+        dataset, columns, _ = self.create_test_dataset()
+        column = self._api_column(dataset)
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+        targets = self._templated_urls(columns[0])
+
+        for target in targets:
+            with self.subTest(target=target):
+                column.metadata = self._config(target)
+                column.save(update_fields=["metadata"])
+                response = self.client.post(
+                    url, data={"operation_type": "api_call"}, format="json"
+                )
+                assert response.status_code == status.HTTP_200_OK
+
+        assert mock_task.call_count == len(targets)
+
+    @patch("model_hub.views.dynamic_columns.close_old_connections")
+    def test_preview_with_a_column_variable_url_calls_the_row_address(
+        self, mock_close_conn
+    ):
+        dataset, columns, _ = self.create_test_dataset(num_rows=1)
+        Cell.objects.filter(column=columns[0]).update(value="https://api.example.com")
+        url = reverse(
+            "preview-dataset-operation",
+            kwargs={"dataset_id": str(dataset.id), "operation_type": "api_call"},
+        )
+        target = f"{self._variable(columns[0])}/v1/items"
+
+        with (
+            patch(
+                "tfc.utils.ssrf_guard._resolve_pinned_ip",
+                return_value="203.0.113.10",
+            ) as resolve,
+            patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+        ):
+            open_pool.return_value.request.return_value = _upstream(200, b"ok")
+            response = self.client.post(
+                url, data={"config": self._config(target)}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        resolve.assert_called_once_with("api.example.com")
+        request = open_pool.return_value.request.call_args
+        assert request.args == ("GET", "/v1/items")
+
+    def test_column_variable_url_is_checked_after_substitution(self):
+        """A URL whose address comes from a column is saved, and each row's
+        request is refused once the cell's internal address is filled in."""
+        dataset, columns, rows = self.create_test_dataset(num_rows=2)
+        Cell.objects.filter(column=columns[0]).update(
+            value="https://internal.example.com"
+        )
+        column = self._api_column(dataset)
+        config = self._config(f"{self._variable(columns[0])}/v1/items")
+        assert api_config_error(config, dataset) is None
+        clear_workspace_context()
+
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo", side_effect=_getaddrinfo
+            ) as resolve,
+            patch("tfc.utils.ssrf_guard._open_pinned_pool") as open_pool,
+        ):
+            cells = self._run_cells(dataset, column, config)
+
+        resolve.assert_any_call("internal.example.com", None)
+        open_pool.assert_not_called()
+        assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * len(rows)
+        assert all(
+            json.loads(cell.value_infos) == {"reason": ADDRESS_REFUSED_MESSAGE}
+            for cell in cells
+        )
 
 
 # =============================================================================
@@ -2756,6 +2962,77 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                         vendor.connect_to_wcs.assert_called_once()
                         call = vendor.connect_to_wcs.call_args
                         assert call.kwargs["cluster_url"] == target
+
+    def test_non_ascii_host_is_looked_up_in_the_form_the_client_gets(self):
+        """A non-ASCII host name is encoded once: the lookup and the client
+        both use that ASCII name, so the client cannot reach a name other than
+        the one that was checked."""
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+        target = "https://faß.example:6333"
+        ascii_target = "https://xn--fa-hia.example:6333"
+
+        for view_class in self.views:
+            for sub_type in ("qdrant", "weaviate"):
+                config = self._config(sub_type, target, secret.id)
+                with (
+                    self.subTest(view=view_class.__module__, sub_type=sub_type),
+                    patch(
+                        "tfc.utils.ssrf_guard._resolve_pinned_ip",
+                        return_value="203.0.113.10",
+                    ) as resolve,
+                    patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                ):
+                    vendor = load_extra.return_value
+                    vendor.QdrantClient.return_value.search.return_value = []
+                    self._query(view_class(), sub_type, config, dataset)
+
+                    resolved = [entry.args for entry in resolve.call_args_list]
+                    assert resolved[0] == ("xn--fa-hia.example",)
+                    if sub_type == "qdrant":
+                        vendor.QdrantClient.assert_called_once_with(
+                            url=ascii_target, api_key="vector-value"
+                        )
+                    else:
+                        assert resolved[1:] == [("grpc-xn--fa-hia.example",)]
+                        call = vendor.connect_to_wcs.call_args
+                        assert call.kwargs["cluster_url"] == ascii_target
+
+    def test_non_ascii_host_naming_an_internal_address_is_refused(self):
+        """Some non-ASCII names encode to an IP literal (an ideographic full
+        stop reads as a dot); the encoded name is what gets checked."""
+        target = "http://" + "。".join(["127", "0", "0", "1"]) + ":6333"
+
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            for sub_type in ("qdrant", "weaviate"):
+                with self.subTest(sub_type=sub_type):
+                    config = {"sub_type": sub_type, "url": target}
+                    assert vector_db_config_error(config) == ADDRESS_REFUSED_MESSAGE
+
+        resolve.assert_not_called()
+
+
+@patch("model_hub.utils.api_column_request.safe_fetch")
+def test_url_is_sent_without_surrounding_whitespace(fetch):
+    send_api_request(method="GET", url="  https://api.example.com/data\n")
+
+    assert fetch.call_args.args == ("https://api.example.com/data",)
+
+
+@patch("model_hub.utils.api_column_request.safe_fetch")
+def test_non_ascii_host_is_sent_in_ascii_form(fetch):
+    send_api_request(method="GET", url="https://bücher.example:8443/api?q=1")
+
+    assert fetch.call_args.args == ("https://xn--bcher-kva.example:8443/api?q=1",)
+
+
+@patch("model_hub.utils.api_column_request.safe_fetch")
+def test_non_ascii_host_without_an_ascii_form_is_refused(fetch):
+    with pytest.raises(ApiColumnError) as refused:
+        send_api_request(method="GET", url="https://bücher..example/api")
+
+    assert str(refused.value) == INVALID_URL_MESSAGE
+    fetch.assert_not_called()
 
 
 @patch("model_hub.utils.api_column_request.safe_fetch")

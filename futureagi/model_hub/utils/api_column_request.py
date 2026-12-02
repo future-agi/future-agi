@@ -15,6 +15,7 @@ import socket
 import time
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
+import idna
 import structlog
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -43,6 +44,8 @@ INVALID_CONFIG_MESSAGE = "Invalid API call configuration."
 INVALID_URL_MESSAGE = "The API URL must be an http or https address with a host."
 INVALID_HEADER_MESSAGE = "A header name or value contains a line break."
 _BREAKS = re.compile(r"[\r\n\x00]")
+# A {{column}} variable in an API-call config, filled in per row.
+_VARIABLE = re.compile(r"\{\{.*?\}\}")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 # Vector-DB kinds whose client connects to a URL the user sets.
 VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
@@ -76,13 +79,15 @@ def dataset_for_cell(cell):
 def scoped_secrets(dataset):
     """Secrets ``dataset`` may use: its organization's, limited to its
     workspace when it has one (a default workspace also sees secrets of the
-    organization's default workspace and organization-wide ones)."""
+    organization's default workspace and organization-wide ones). A dataset
+    with no workspace sees only organization-wide secrets, those with no
+    workspace."""
     organization_id = getattr(dataset, "organization_id", None)
     if not organization_id:
         return SecretModel.no_workspace_objects.none()
     secrets = SecretModel.no_workspace_objects.filter(organization_id=organization_id)
     if not dataset.workspace_id:
-        return secrets
+        return secrets.filter(workspace__isnull=True)
     workspace = dataset.workspace
     if not workspace.is_default:
         return secrets.filter(workspace_id=workspace.id)
@@ -130,10 +135,34 @@ def refused_host(host):
     return address is not None and classify_ip(address) is not IPClass.PUBLIC
 
 
+def _ascii_host(host):
+    """``host`` in the ASCII form an HTTP client connects to. A non-ASCII name
+    is IDNA-encoded here once, so the address check and the connection use
+    the same name. Raises ``ValueError`` when the name has no such form."""
+    if host.isascii():
+        return host
+    return idna.encode(host, uts46=True).decode("ascii")
+
+
+def ascii_host_url(url):
+    """``url`` with its host name in ASCII form (``_ascii_host``); returned
+    unchanged when the host is already ASCII. Raises ``ValueError`` when the
+    URL cannot be parsed or the host name has no ASCII form."""
+    parts = urlsplit(url)
+    host = parts.hostname
+    if not host or host.isascii():
+        return url
+    userinfo, at, host_port = parts.netloc.rpartition("@")
+    _, colon, port = host_port.partition(":")
+    netloc = f"{userinfo}{at}{_ascii_host(host)}{colon}{port}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
 def url_address_error(url):
     """The 400 message for a URL a dataset column connects to, or None. Makes
     no DNS lookup: http or https with a host, no user name or password, and
-    not a metadata or localhost name or a non-public IP literal."""
+    not a metadata or localhost name or a non-public IP literal. A non-ASCII
+    host name is checked in the ASCII form the connection uses."""
     if not isinstance(url, str):
         return INVALID_URL_MESSAGE
     try:
@@ -144,8 +173,40 @@ def url_address_error(url):
         return INVALID_URL_MESSAGE
     if parsed.username is not None or parsed.password is not None:
         return URL_CREDENTIALS_MESSAGE
-    if refused_host(parsed.hostname):
+    try:
+        host = _ascii_host(parsed.hostname)
+    except ValueError:
+        return INVALID_URL_MESSAGE
+    if refused_host(host):
         return ADDRESS_REFUSED_MESSAGE
+    return None
+
+
+def api_url_error(url):
+    """``url_address_error`` for an API-call URL, which may hold ``{{column}}``
+    variables that are filled in per row. When a variable sits in the scheme
+    or host part, the address is only known per row and is checked when each
+    request is made, after the variables are filled in. Otherwise the literal
+    text before the first variable gets the checks of a whole URL."""
+    if not isinstance(url, str):
+        return INVALID_URL_MESSAGE
+    text = url.strip()
+    variable = _VARIABLE.search(text)
+    if variable is None:
+        return url_address_error(text)
+    literal = text[: variable.start()]
+    scheme, separator, rest = literal.partition("://")
+    if not separator:
+        # A path, query or fragment already started, so no scheme can follow.
+        if any(mark in literal for mark in "/?#"):
+            return INVALID_URL_MESSAGE
+        return None
+    if any(mark in rest for mark in "/?#"):
+        return url_address_error(literal)
+    if scheme.lower() not in ("http", "https"):
+        return INVALID_URL_MESSAGE
+    if "@" in rest:
+        return URL_CREDENTIALS_MESSAGE
     return None
 
 
@@ -154,7 +215,7 @@ def api_config_error(config, dataset):
     saved. Makes no DNS lookup; every connection is checked again when made."""
     if not isinstance(config, dict):
         return INVALID_CONFIG_MESSAGE
-    url_error = url_address_error(config.get("url"))
+    url_error = api_url_error(config.get("url"))
     if url_error:
         return url_error
     if str(config.get("method", "")).upper() not in METHODS:
@@ -264,11 +325,13 @@ def check_client_address(url, *, deadline=None):
     the host again when it connects, which narrows but does not fully close a
     change of DNS answer between this check and the connection. The lookup
     ends at ``deadline`` (``time.monotonic()``), by default
-    ``CLIENT_LOOKUP_TIMEOUT_SECONDS`` from now."""
+    ``CLIENT_LOOKUP_TIMEOUT_SECONDS`` from now. A non-ASCII host name is
+    looked up and returned in ASCII form, so the client connects to the name
+    that was checked rather than encoding it again its own way."""
     error = url_address_error(url)
     if error:
         raise ApiColumnError(error)
-    url = url.strip()
+    url = ascii_host_url(url.strip())
     if deadline is None:
         deadline = time.monotonic() + CLIENT_LOOKUP_TIMEOUT_SECONDS
     _check_resolved_host(url, deadline)
@@ -309,15 +372,17 @@ def send_api_request(*, method, url, params=None, headers=None, body=None):
     """Make one API-call column request and return the ``SsrfResponse``.
 
     A dict or list body is sent as JSON and a non-empty string as is, as
-    before. A 3xx is returned, not followed. Raises ``ApiColumnError`` when the
+    before. A 3xx is returned, not followed. Surrounding whitespace is
+    dropped from the URL and a non-ASCII host name is sent in ASCII form, as
+    the save-time check reads them. Raises ``ApiColumnError`` when the
     address is refused, the host does not resolve, or the URL carries a user
     name or password; only the error type is logged.
     """
     method = str(method).upper()
     if method not in METHODS:
         raise ApiColumnError(INVALID_METHOD_MESSAGE)
-    target = _with_params(url, params)
     try:
+        target = _with_params(ascii_host_url(str(url).strip()), params)
         parts = urlsplit(target)
     except ValueError:
         raise ApiColumnError(INVALID_URL_MESSAGE) from None

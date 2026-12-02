@@ -433,6 +433,9 @@ def safe_fetch(
         )
 
         path = parsed.path or "/"
+        # urlparse splits ";params" off the last path segment; send it as given.
+        if parsed.params:
+            path = f"{path};{parsed.params}"
         if parsed.query:
             path = f"{path}?{parsed.query}"
 
