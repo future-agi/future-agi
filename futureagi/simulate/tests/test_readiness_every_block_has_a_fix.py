@@ -435,6 +435,8 @@ class TestAnAnswerOfBlocked:
 
         assert self._fixes(report) == []
         assert {one["status"] for one in report["workers"]} == {"blocked"}
+        # What would change it is on the worker's own row.
+        assert all(one["fix"] and one["fix"]["action"] for one in report["workers"])
         assert report["blockers"] == len(blocked)
 
     def test_with_both_a_blocked_row_and_a_failed_check(self, user, workspace, storage):

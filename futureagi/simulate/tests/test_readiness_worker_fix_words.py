@@ -100,6 +100,13 @@ class TestAHeldCaseSaysWhatWouldChangeIt:
             " (a_newer_kits_cause)"
         )
 
+    def test_a_long_word_is_cut(self):
+        placed = _held_for("x" * 500)
+
+        assert placed.hold.reason == (
+            f"the environment's build gave a cause this version does not know ({'x' * 80})"
+        )
+
 
 def _row(door, worker="order_lookup"):
     rows = workers.worker_boundaries(_pairing(), _evidence(door_outcome=door), [])
