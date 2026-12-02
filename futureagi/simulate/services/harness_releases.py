@@ -1991,6 +1991,11 @@ def template_source_columns(
             connection.close()
 
 
+def _quoted_table(name: str) -> str:
+    """A table name from a world file as a quoted SQLite identifier."""
+    return '"' + name.replace('"', '""') + '"'
+
+
 def _world_tables(world: bytes) -> list[dict[str, Any]]:
     with tempfile.NamedTemporaryFile(suffix=".sqlite") as file:
         file.write(world)
@@ -2004,12 +2009,15 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
             ):
                 if name in _INTERNAL_TABLES:
                     continue
+                table = _quoted_table(name)
                 cursor = connection.execute(
-                    f'SELECT * FROM "{name}" LIMIT {_WORLD_SAMPLE_ROWS}'
+                    f"SELECT * FROM {table} LIMIT {_WORLD_SAMPLE_ROWS}"  # noqa: S608
                 )
                 types = {
                     row[1]: row[2] or "TEXT"
-                    for row in connection.execute(f'PRAGMA table_info("{name}")')
+                    for row in connection.execute(
+                        "SELECT * FROM pragma_table_info(?)", (name,)
+                    )
                 }
                 tables.append(
                     {
@@ -2017,7 +2025,7 @@ def _world_tables(world: bytes) -> list[dict[str, Any]]:
                         "columns": [column[0] for column in cursor.description],
                         "types": types,
                         "rows": connection.execute(
-                            f'SELECT count(*) FROM "{name}"'
+                            f"SELECT count(*) FROM {table}"  # noqa: S608
                         ).fetchone()[0],
                         "sample": [list(row) for row in cursor.fetchall()],
                     }
