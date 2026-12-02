@@ -34,19 +34,29 @@ const SKELETON_WIDTHS = ["52%", "44%", "48%", "38%"];
 const SKELETON_SX = { "& .MuiSkeleton-root": { bgcolor: "divider" } };
 const label = (member) => member.name || member.scenario_key;
 
-function ScenarioRow({ member, checked, onToggle, disabled, tag, tip }) {
+function ScenarioRow({
+  member,
+  checked,
+  onToggle,
+  disabled,
+  locked,
+  tag,
+  tip,
+}) {
+  // Locked keeps the tick and the words as they are; disabled is a scenario that can't run.
+  const still = disabled || locked;
   const row = (
     <Box
-      component={disabled ? "div" : "label"}
+      component={still ? "div" : "label"}
       sx={{
         ...ROW_SX,
-        cursor: disabled ? "default" : "pointer",
-        "&:hover": disabled ? undefined : { bgcolor: "action.hover" },
+        cursor: still ? "default" : "pointer",
+        "&:hover": still ? undefined : { bgcolor: "action.hover" },
       }}
     >
       <Checkbox
         size="small"
-        disabled={disabled}
+        disabled={still}
         checked={!disabled && checked}
         onChange={() => onToggle(member.scenario_key)}
         inputProps={{ "aria-label": label(member) }}
@@ -94,6 +104,7 @@ ScenarioRow.propTypes = {
   checked: PropTypes.bool,
   onToggle: PropTypes.func,
   disabled: PropTypes.bool,
+  locked: PropTypes.bool,
   tag: PropTypes.node,
   tip: PropTypes.string,
 };
@@ -198,6 +209,7 @@ export default function ScenarioChecklist({
   cantRun = {},
   envLabel,
   disabled = false,
+  locked = false,
   onToggle,
   onSet,
   onFixHeld,
@@ -286,7 +298,7 @@ export default function ScenarioChecklist({
             size="small"
             checked={allOn}
             indeterminate={someOn}
-            disabled={disabled || !runKeys.length}
+            disabled={disabled || locked || !runKeys.length}
             onChange={() => onSet(runKeys, !allOn)}
             inputProps={{ "aria-label": COPY.selectEvery }}
             sx={{ p: 0.5 }}
@@ -364,6 +376,7 @@ export default function ScenarioChecklist({
                   member={member}
                   checked={isPicked(member.scenario_key)}
                   disabled={disabled}
+                  locked={locked}
                   onToggle={onToggle}
                 />
               ))}
@@ -425,6 +438,8 @@ ScenarioChecklist.propTypes = {
   cantRun: PropTypes.objectOf(PropTypes.string),
   envLabel: PropTypes.string,
   disabled: PropTypes.bool,
+  // Shows the ticks without letting them change: a split runs whole.
+  locked: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
   // (keys, on) ticks or unticks every one of keys.
   onSet: PropTypes.func.isRequired,

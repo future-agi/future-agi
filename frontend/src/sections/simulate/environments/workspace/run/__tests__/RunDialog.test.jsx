@@ -1462,43 +1462,37 @@ describe("RunDialog split of a locked version", () => {
     );
   });
 
-  it("sends the selected scenarios with the split", async () => {
-    const user = userEvent.setup();
-    const { onSubmit } = renderDialog();
-    await pickOption(user, "Split", "Train split · 3 scenarios");
-    expect(planCalls.at(-1)).toMatchObject({
-      scenarioKeys: ["k1", "k2"],
-      split: "train",
-    });
-    await user.click(runButton());
-    expect(onSubmit).toHaveBeenLastCalledWith(
-      {},
-      ["k1", "k2"],
-      DEFAULTS,
-      null,
-      "train",
-    );
-  });
-
-  it("lists only the split's scenarios and leaves picks outside it out", async () => {
+  it("runs a split whole, its list locked, and sets aside the picks until All scenarios", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog({ scenarioIds: ["k1", "k3"] });
     await pickOption(user, "Split", "Test split · 2 scenarios");
     expect(screen.queryByRole("checkbox", { name: /k3/ })).toBeNull();
-    expect(
-      screen.getByText(
-        "1 picked scenario isn't in the test split and won't run.",
-      ),
-    ).toBeInTheDocument();
+    for (const key of ["k1", "k2"]) {
+      const row = screen.getByRole("checkbox", { name: key });
+      expect(row).toBeChecked();
+      expect(row).toBeDisabled();
+    }
+    expect(screen.getByTestId("run-split-picks")).toHaveTextContent(
+      "The test split runs all its scenarios, so your 2 picked scenarios aren't used. Pick All scenarios to choose them again.",
+    );
+    expect(planCalls.at(-1)).toMatchObject({
+      scenarioKeys: null,
+      split: "test",
+    });
     await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
       {},
-      ["k1"],
+      undefined,
       DEFAULTS,
       null,
       "test",
     );
+
+    await pickOption(user, "Split", "All scenarios");
+    expect(screen.getByRole("checkbox", { name: "k3" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "k2" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "k2" })).toBeEnabled();
   });
 
   it("offers a retry when the scenarios or the split's scenarios can't be read", async () => {
@@ -1531,10 +1525,11 @@ describe("RunDialog split of a locked version", () => {
     });
     expect(splitPicker()).toHaveTextContent("Test split · 2 scenarios");
     expect(screen.queryByTestId("rerun-split-fallback")).toBeNull();
+    await waitForRun();
     await user.click(runButton());
     expect(onSubmit).toHaveBeenLastCalledWith(
       {},
-      ["k1", "k2"],
+      undefined,
       DEFAULTS,
       null,
       "test",

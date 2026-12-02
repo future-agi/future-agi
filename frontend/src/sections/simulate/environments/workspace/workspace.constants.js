@@ -617,10 +617,8 @@ export const RUN_DIALOG_COPY = {
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
     loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
-    noneIn: (split) =>
-      `None of the picked scenarios are in the ${split} split.`,
-    outside: (n, split) =>
-      `${n} picked scenario${n === 1 ? " isn't" : "s aren't"} in the ${split} split and won't run.`,
+    picksSetAside: (n, split) =>
+      `The ${split} split runs all its scenarios, so your ${n} picked scenario${n === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`,
     rerunFallback:
       "That run's versions are unlocked now, so this run doesn't use its split.",
   },

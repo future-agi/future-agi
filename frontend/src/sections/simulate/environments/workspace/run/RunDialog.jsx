@@ -195,13 +195,16 @@ export default function RunDialog({
   // Scenarios picked elsewhere (the scenarios table) replace the list's own ticks.
   const idsSig = scenarioIds ? scenarioIds.join("\n") : null;
   useEffect(() => setChosen(null), [idsSig]);
-  const runAll = !chosen && scenarioIds === undefined;
   const lockedVersion = currentLockedVersion(
     data?.lockedVersions,
     selected.environment,
     selected.suite,
   );
   const runSplit = lockedVersion ? split : null;
+  // A split runs whole: its list is locked, and picks made here or in the scenarios table wait until All scenarios.
+  const ownPicks = chosen ? [...chosen] : scenarioIds;
+  const picksSetAside = runSplit && ownPicks ? ownPicks.length : 0;
+  const runAll = Boolean(runSplit) || (!chosen && scenarioIds === undefined);
   // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
   // versioning on that is a saved version, whose scenarios say how many run.
   const needsMembers =
@@ -214,8 +217,8 @@ export default function RunDialog({
     enabled: open && (membersWanted || (versioned && Boolean(selected.suite))),
   });
   const memberKeys = members.data?.map((member) => member.scenario_key);
-  // A split's scenarios, from its whole-split plan: the list shows only those and a pick keeps only those. The lock's,
-  // less those the run can't play now.
+  // A split's scenarios, from its whole-split plan: the list shows only those. The lock's, less those the run can't
+  // play now.
   const splitPlan = useRunPlan(env?.id, picks, {
     enabled: open && versionsReady && Boolean(runSplit),
     split: runSplit,
@@ -234,15 +237,10 @@ export default function RunDialog({
     !runAll && memberKeys
       ? picked.filter((key) => !memberKeys.includes(key))
       : [];
-  // Picked scenarios outside the split are left out too: the server refuses them.
-  const outside =
-    !runAll && splitSet
-      ? picked.filter((key) => !splitSet.has(key) && !missing.includes(key))
-      : [];
   // Selected scenarios the picked suite lacks are skipped.
   const runIds = runAll
     ? undefined
-    : picked.filter((key) => !missing.includes(key) && !outside.includes(key));
+    : picked.filter((key) => !missing.includes(key));
   // The list to tick shows once the suite's scenarios are read; it says what runs, so the one-line count steps aside.
   // A split whose scenarios couldn't be read lists none: its failure says why instead.
   const splitFailed = Boolean(runSplit) && splitPlan.isError;
@@ -269,25 +267,15 @@ export default function RunDialog({
     if (settledSig === "*") return null;
     return settledSig ? settledSig.split("\n") : [];
   }, [settledSig]);
-  const keysPending = settledSig !== keysSig;
+  const keysPending = !runSplit && settledSig !== keysSig;
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
-  // Keys that settled before the split changed can hold another split's: the server would refuse them.
-  const askKeys = useMemo(
-    () =>
-      lookupKeys && splitSet
-        ? lookupKeys.filter((key) => splitSet.has(key))
-        : lookupKeys,
-    [lookupKeys, splitSet],
-  );
+  // A split runs whole at once: picks still settling from before it don't apply.
+  const askKeys = runSplit ? null : lookupKeys;
 
   const plan = useRunPlan(env?.id, picks, {
     // None of the picks in the split: the blocked line says so, nothing to ask.
-    enabled:
-      open &&
-      versionsReady &&
-      splitSettled &&
-      !(runSplit && askKeys?.length === 0),
+    enabled: open && versionsReady && splitSettled,
     scenarioKeys: askKeys,
     split: runSplit,
     keepPrevious: true,
@@ -398,9 +386,7 @@ export default function RunDialog({
   } else if (!runAll && picked.length === 0) {
     blocked = RUN_PLAN_COPY.noneSelected;
   } else if (!runAll && runIds.length === 0) {
-    blocked = outside.length
-      ? COPY.split.noneIn(runSplit)
-      : COPY.noneInSuite(named(suite));
+    blocked = COPY.noneInSuite(named(suite));
   }
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
@@ -831,6 +817,8 @@ export default function RunDialog({
             cantRun={cantRunKeys}
             envLabel={environment && named(environment)}
             disabled={submitting}
+            // A split runs whole.
+            locked={Boolean(runSplit)}
             onToggle={tick}
             onSet={(keys, on) => {
               const next = new Set(runAll ? shownKeys : runIds);
@@ -945,9 +933,9 @@ export default function RunDialog({
             {COPY.notInSuite(missing, named(suite))}
           </RunPlanNote>
         )}
-        {outside.length > 0 && !blocked && (
-          <RunPlanNote severity="warning">
-            {COPY.split.outside(outside.length, runSplit)}
+        {picksSetAside > 0 && (
+          <RunPlanNote data-testid="run-split-picks">
+            {COPY.split.picksSetAside(picksSetAside, runSplit)}
           </RunPlanNote>
         )}
         {/* Kept rendered while empty so the live region is announced. */}
