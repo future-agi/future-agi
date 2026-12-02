@@ -1266,6 +1266,17 @@ def _json_array_membership_predicate(
     raise AssertionError(f"membership predicate received {operation!r}")
 
 
+def _refuse_promoted_json_attribute(key: str) -> None:
+    """A JSON-overflow filter on a promoted content key (or a sentinel) has
+    no logical SQL: on items_v1 rows the value lives in trajectory items.
+    Refuse while the store is readable instead of silently missing rows."""
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    refuse_promoted_attribute_sql(key, surface="json_attribute_filter")
+
+
 def _json_array_attribute_plan(
     *,
     key: str,
@@ -1275,6 +1286,7 @@ def _json_array_attribute_plan(
 ) -> LatestFilterPredicate:
     """Compile a latest-state array membership predicate over JSON overflow."""
 
+    _refuse_promoted_json_attribute(key)
     operation, values = _normalize_json_array_values(config)
     exists_alias = f"latest_json_array_exists_{index}"
     value_alias = f"latest_json_array_value_{index}"
@@ -1425,6 +1437,7 @@ def _json_map_attribute_plan(
     behaviour where a missing or differently typed attribute is not a match.
     """
 
+    _refuse_promoted_json_attribute(key)
     operation, members = _normalize_json_map_values(config)
     exists_alias = f"latest_json_map_exists_{index}"
     value_alias = f"latest_json_map_value_{index}"
@@ -1500,6 +1513,7 @@ def compile_span_attribute_row_predicate(
         plan = _attribute_plan(item, index=index, scope="span")
         return plan.seed_predicate, dict(plan.params)
 
+    _refuse_promoted_json_attribute(key)
     key_param = f"latest_filter_key_{index}"
     bound_key = f"%({key_param})s"
     source_exists = (

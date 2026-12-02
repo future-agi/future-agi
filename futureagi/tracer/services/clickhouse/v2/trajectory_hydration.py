@@ -161,13 +161,38 @@ class TrajectoryReadState(StrEnum):
 
 class TrajectoryHydrationUnavailable(RuntimeError):
     """Trajectory content cannot be read right now (probe or items query
-    failure, items not yet visible on this replica). Retryable: views answer
-    503 ``service_unavailable`` and background consumers retry. Never turned
-    into a preview."""
+    failure, items not yet visible on this replica), or cannot be answered
+    exactly at all (``retryable`` is False). Views answer 503, with
+    ``Retry-After`` only when retrying can help; background consumers retry.
+    Never turned into a preview."""
 
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+    @property
+    def retryable(self) -> bool:
+        """False for a deterministic refusal: the same request fails the
+        same way until the data or the code changes (a read with no exact
+        logical SQL, content that is gone, a request too large for one
+        items query). True for lag, transport failures and the kill switch.
+        """
+        return self.code not in _DETERMINISTIC_CODES and not (
+            self.code.startswith("logical_")
+            and self.code != "logical_content_not_yet_visible"
+        )
+
+    @property
+    def retry_after_s(self) -> int | None:
+        """The ``Retry-After`` a view sends, or None when retrying cannot help."""
+        if not self.retryable:
+            return None
+        if self.code in ("items_not_yet_visible", "logical_content_not_yet_visible"):
+            return 5
+        return 30
+
+
+_DETERMINISTIC_CODES = frozenset({"items_query_row_cap", "items_query_unrequested_row"})
 
 
 # Per-side content states recorded by the hydrators.
@@ -983,30 +1008,88 @@ def _restore_enabled(enabled: bool | None) -> bool:
         return False
 
 
+# The attributes a collector-written sentinel can name, per side: the
+# collector's content keys (fi-collector converter.go inputContentKeys /
+# outputContentKeys).
+PROMOTED_INPUT_KEYS = frozenset(
+    {"input.value", "span.input", "gen_ai.prompt", "gen_ai.input.messages"}
+)
+PROMOTED_OUTPUT_KEYS = frozenset(
+    {"output.value", "span.output", "gen_ai.completion", "gen_ai.output.messages"}
+)
+
+
+def _collector_sentinels(attrs: Mapping[str, Any]) -> bool:
+    """Whether every sentinel key present is shaped exactly as the collector
+    writes it: a key sentinel naming one of its side's content keys that the
+    row no longer carries, and a JSON sentinel only as ``true`` beside it.
+    A customer attribute that merely shares a sentinel's name fails this."""
+    for key_sentinel, json_sentinel, allowed in (
+        (
+            SENTINEL_PROMOTED_INPUT_KEY,
+            SENTINEL_PROMOTED_INPUT_JSON,
+            PROMOTED_INPUT_KEYS,
+        ),
+        (
+            SENTINEL_PROMOTED_OUTPUT_KEY,
+            SENTINEL_PROMOTED_OUTPUT_JSON,
+            PROMOTED_OUTPUT_KEYS,
+        ),
+    ):
+        named = attrs.get(key_sentinel)
+        if key_sentinel in attrs and (
+            not isinstance(named, str) or named not in allowed or named in attrs
+        ):
+            return False
+        if json_sentinel in attrs and (
+            attrs[json_sentinel] is not True or key_sentinel not in attrs
+        ):
+            return False
+    return True
+
+
 def restore_promoted_attributes(
     attrs: dict[str, Any],
     *,
     span_input: str | None = None,
     span_output: str | None = None,
     enabled: bool | None = None,
+    payload_encoding: str | None = None,
 ) -> dict[str, Any]:
-    """Pop Phase 0 compaction sentinels and re-inject original promoted attributes.
+    """Pop compaction sentinels and re-inject original promoted attributes.
 
     While the read state is NOT_READY the attributes are returned untouched:
     the collector writes no sentinels then, and a customer key that merely
     shares a sentinel name must keep its value. ``enabled`` overrides the
-    state (the hydrators pass True). A side passed as None is never restored:
-    its sentinel is still removed.
+    state (the hydrators pass True).
+
+    ``payload_encoding`` says which row the attributes came from:
+
+    - ``items_v1``: the exact four sentinel keys are removed, and a side
+      passed with its full content is restored (a side passed as None, such
+      as one whose items are missing, stays absent).
+    - any other encoding (an inline row): only sentinels shaped exactly as
+      the collector writes them (``_collector_sentinels``) are treated as
+      sentinels; the inline column is the full content, so the named
+      attribute is restored from it. Any other sentinel-named key is customer
+      data and is left as stored.
+    - None (the caller did not read the encoding): collector-shaped sentinels
+      are removed, but nothing is restored, since the column may be a
+      preview.
     """
     if not any(k in attrs for k in _SENTINEL_KEYS):
         # No sentinel: nothing to restore, and no read-state lookup.
         return attrs
     if not _restore_enabled(enabled):
         return attrs
+    if payload_encoding != ENCODING_ITEMS_V1 and not _collector_sentinels(attrs):
+        return attrs
+    if payload_encoding is None:
+        span_input = span_output = None
     in_key = attrs.pop(SENTINEL_PROMOTED_INPUT_KEY, None)
-    in_was_json = bool(attrs.pop(SENTINEL_PROMOTED_INPUT_JSON, False))
+    in_was_json = attrs.pop(SENTINEL_PROMOTED_INPUT_JSON, False) is True
     out_key = attrs.pop(SENTINEL_PROMOTED_OUTPUT_KEY, None)
-    out_was_json = bool(attrs.pop(SENTINEL_PROMOTED_OUTPUT_JSON, False))
+    out_was_json = attrs.pop(SENTINEL_PROMOTED_OUTPUT_JSON, False) is True
 
     if (
         isinstance(in_key, str)
@@ -1033,25 +1116,29 @@ def restore_promoted_in_attributes_extra(
     span_input: str | None = None,
     span_output: str | None = None,
     enabled: bool | None = None,
+    payload_encoding: str | None = None,
 ) -> str | dict[str, Any] | None:
-    """Restore Phase 0 promoted attributes inside a raw ``attributes_extra`` JSON string or dict.
+    """Restore promoted attributes inside a raw ``attributes_extra`` JSON
+    string or dict (see ``restore_promoted_attributes`` for the rules).
 
     Fast-paths in O(1) when no sentinel marker is present so legacy spans incur
-    zero JSON parsing overhead.
+    zero JSON parsing overhead. A string is re-serialised only when a
+    sentinel was actually removed.
     """
     if isinstance(raw_extra, dict):
-        if not any(
-            k in raw_extra
-            for k in (SENTINEL_PROMOTED_INPUT_KEY, SENTINEL_PROMOTED_OUTPUT_KEY)
-        ):
+        if not any(k in raw_extra for k in _SENTINEL_KEYS):
             return raw_extra
         if not _restore_enabled(enabled):
             return raw_extra
         copy = dict(raw_extra)
         restore_promoted_attributes(
-            copy, span_input=span_input, span_output=span_output, enabled=True
+            copy,
+            span_input=span_input,
+            span_output=span_output,
+            enabled=True,
+            payload_encoding=payload_encoding,
         )
-        return copy
+        return copy if copy != raw_extra else raw_extra
 
     if isinstance(raw_extra, str):
         if _SENTINEL_MARKER not in raw_extra:
@@ -1064,9 +1151,16 @@ def restore_promoted_in_attributes_extra(
             return raw_extra
         if not isinstance(parsed, dict):
             return raw_extra
+        before = dict(parsed)
         restore_promoted_attributes(
-            parsed, span_input=span_input, span_output=span_output, enabled=True
+            parsed,
+            span_input=span_input,
+            span_output=span_output,
+            enabled=True,
+            payload_encoding=payload_encoding,
         )
+        if parsed == before:
+            return raw_extra
         return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
 
     return raw_extra
@@ -1362,6 +1456,12 @@ def hydrate_span_dicts(
                 span_input=None if "in" in missing else row.get("input"),
                 span_output=None if "out" in missing else row.get("output"),
                 enabled=True,
+                # A row that does not carry its encoding restores nothing.
+                payload_encoding=(
+                    str(row.get("payload_encoding") or ENCODING_INLINE)
+                    if "payload_encoding" in row
+                    else None
+                ),
             )
 
     return rows
@@ -1441,6 +1541,9 @@ def hydrate_chspans(
                 span_input=eff_in,
                 span_output=eff_out,
                 enabled=True,
+                payload_encoding=str(
+                    getattr(span, "payload_encoding", "") or ENCODING_INLINE
+                ),
             )
             if restored_extra != raw_extra:
                 updates["attributes_extra"] = restored_extra

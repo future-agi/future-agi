@@ -2004,6 +2004,33 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.trajectory_sql": {
+        "_compacted_envelopes_sql": filed(
+            PROJECT_SET,
+            why=(
+                "the logical-content relation a content filter embeds reads the "
+                "compacted span templates of the filter compiler's own project "
+                "predicate (project_sql), which the list builders take from a "
+                "project manager"
+            ),
+        ),
+        "logical_content_relation_sql": filed(
+            PROJECT_SET,
+            why=(
+                "rebuilds compacted span content for a content filter, under the "
+                "filter compiler's own project predicate (project_sql) on spans "
+                "and trajectory_items alike"
+            ),
+        ),
+        "_referenced_items_sql": filed(
+            PROJECT_SET,
+            why=(
+                "lists the item hashes the compacted spans of the same project "
+                "predicate (project_sql) reference, to bound the items read of "
+                "the logical-content relation"
+            ),
+        ),
+    },
     "tracer.services.clickhouse.v2.validate": {
         "_DEFAULT_QUERIES": _MIGRATION_PARITY_CHECK,
         "layer_a_counts": _MIGRATION_PARITY_CHECK,
