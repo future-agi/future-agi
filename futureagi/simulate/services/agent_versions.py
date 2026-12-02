@@ -41,6 +41,7 @@ from simulate.services.harness_agent_versions import (
     record_hand_move,
     retry_preflight,
     stamp_requested_at,
+    uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
     version_provider_keys,
@@ -490,13 +491,15 @@ def upload_version(
     existing = _same_upload_version(definition, archive_artifact_id, runtime)
     if existing is not None:
         return existing
+    source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
-        source={"kind": "archive", "archive_artifact_id": str(archive_artifact_id)},
+        source=source,
         trigger=Trigger.UPLOAD,
         user=user,
+        source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
 

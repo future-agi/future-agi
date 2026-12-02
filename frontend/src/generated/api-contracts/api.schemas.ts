@@ -31959,7 +31959,7 @@ export interface HarnessCapabilitySelectionReportApi {
   workers: WorkerBoundaryApi[];
   counts: HarnessCapabilityCountsApi;
   /**
-   * Blocked rows plus blocked workers: what the run plan counts as blockers.
+   * Blocked rows plus blocked workers. A failed check that names no row is not counted.
    * @minimum 0
    */
   blockers: number;
@@ -32275,7 +32275,7 @@ export interface HarnessCapabilityReportApi {
   workers: WorkerBoundaryApi[];
   counts: HarnessCapabilityCountsApi;
   /**
-   * Blocked rows plus blocked workers: what the run plan counts as blockers.
+   * Blocked rows plus blocked workers. A failed check that names no row is not counted.
    * @minimum 0
    */
   blockers: number;

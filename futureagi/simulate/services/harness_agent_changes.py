@@ -46,6 +46,7 @@ from simulate.services.harness_agent_versions import (
     next_version_number,
     queue_check,
     requested_here,
+    uploaded_fingerprint,
 )
 from simulate.services.harness_github import (
     GitHubResponse,
@@ -1207,13 +1208,17 @@ def change_agent_source(
                 organization_id=environment.organization_id,
                 archive_artifact_id=archive_artifact_id,
             )
+        source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
         return _made(
             parent,
             environment,
             user,
             make_default=make_default,
-            source={"kind": "archive", "archive_artifact_id": str(archive_artifact_id)},
+            source=source,
             trigger=Trigger.UPLOAD,
+            source_fingerprint=uploaded_fingerprint(
+                environment.organization_id, source
+            ),
         )
 
     edit = edit_agent_config(
