@@ -79,6 +79,7 @@ from agentcc.services.gateway_client import (
 )
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
+    Lookups,
     alerting_settings_error,
     guardrail_settings_error,
 )
@@ -258,17 +259,19 @@ def _guardrail_check_fields(guardrail_config):
     return fields
 
 
-def _require_runnable_check(entry, path, name):
+def _require_runnable_check(entry, path, name, lookups=None):
     """Raise ValueError if a check left enabled has settings writes refuse.
 
     A stored check can predate the outbound address checks, so a change that
     keeps or turns it on checks the merged entry, not only the payload.
     Turning a check off is always allowed. ``name`` is the name the check is
-    stored under.
+    stored under. ``lookups`` is shared with the save's other checks.
     """
     if not isinstance(entry, dict) or entry.get("enabled") is False:
         return
-    if reason := guardrail_settings_error(entry, path=path, check_name=name):
+    if reason := guardrail_settings_error(
+        entry, path=path, check_name=name, lookups=lookups
+    ):
         raise ValueError(reason)
 
 
@@ -662,6 +665,8 @@ class AgentccGatewayViewSet(ViewSet):
                 return result
 
             def updater(cfg):
+                # One deadline for every lookup this update makes.
+                lookups = Lookups()
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
                     if field == "guardrails" and isinstance(existing, dict):
@@ -673,9 +678,9 @@ class AgentccGatewayViewSet(ViewSet):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
-                        reason = guardrail_settings_error(value)
+                        reason = guardrail_settings_error(value, lookups=lookups)
                     elif field == "alerting":
-                        reason = alerting_settings_error(value)
+                        reason = alerting_settings_error(value, lookups=lookups)
                     else:
                         reason = None
                     if reason:
@@ -1085,8 +1090,14 @@ class AgentccGatewayViewSet(ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
+            # The payload and the merged entry share one deadline, and each
+            # host is looked up once.
+            lookups = Lookups()
             reason = guardrail_settings_error(
-                guardrail_config, path="config", check_name=guardrail_name
+                guardrail_config,
+                path="config",
+                check_name=guardrail_name,
+                lookups=lookups,
             )
             if reason:
                 return self._gm.bad_request(reason)
@@ -1104,7 +1115,7 @@ class AgentccGatewayViewSet(ViewSet):
                         **_guardrail_check_fields(guardrail_config),
                     }
                     _require_runnable_check(
-                        checks[key], f"guardrails.checks.{key}", key
+                        checks[key], f"guardrails.checks.{key}", key, lookups
                     )
                     cfg.guardrails = guardrails
                     return

@@ -22,6 +22,7 @@ from agentcc.serializers.org_config import (
 )
 from agentcc.services.config_push import validate_org_config
 from agentcc.services.outbound_settings import (
+    Lookups,
     alerting_settings_error,
     guardrail_settings_error,
 )
@@ -67,7 +68,12 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def create(self, request, *args, **kwargs):
         """Create a new config version. Auto-increments version and activates it."""
         try:
-            write_serializer = AgentccOrgConfigWriteSerializer(data=request.data)
+            # Every outbound address check of this save shares one deadline,
+            # and each host is looked up once.
+            lookups = Lookups()
+            write_serializer = AgentccOrgConfigWriteSerializer(
+                data=request.data, context={"lookups": lookups}
+            )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
 
@@ -118,7 +124,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         policy,
                         data={"checks": checks_list},
                         partial=True,
-                        context={"org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT},
+                        context={
+                            "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                            "lookups": lookups,
+                        },
                     )
                     policy_serializer.is_valid(raise_exception=True)
                     policy_serializer.save()
@@ -236,8 +245,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             org = instance.organization
             # A version saved before outbound addresses were checked must not
             # go live again with them.
-            reason = guardrail_settings_error(instance.guardrails or {})
-            reason = reason or alerting_settings_error(instance.alerting or {})
+            lookups = Lookups()
+            reason = guardrail_settings_error(
+                instance.guardrails or {}, lookups=lookups
+            )
+            reason = reason or alerting_settings_error(
+                instance.alerting or {}, lookups=lookups
+            )
             if reason:
                 return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract

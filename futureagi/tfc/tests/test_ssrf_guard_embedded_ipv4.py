@@ -31,6 +31,20 @@ def test_embedded_ipv4_is_classified_as_the_ipv4_address(address, expected):
     assert classify_ip(address) is expected
 
 
+@pytest.mark.parametrize(
+    ("address", "expected"),
+    [
+        # Metadata services over IPv6 inside fc00::/7 (AWS, GCE).
+        ("fd00:ec2::254", IPClass.NEVER),
+        ("fd20:ce::254", IPClass.NEVER),
+        # Their neighbours stay private.
+        ("fd20:ce::253", IPClass.PRIVATE),
+    ],
+)
+def test_ipv6_metadata_addresses_are_never_reachable(address, expected):
+    assert classify_ip(address) is expected
+
+
 # Each caller of classify_ip refuses these forms too.
 EMBEDDED_LOOPBACK_AND_LINK_LOCAL = [
     "http://[64:ff9b::7f00:1]/",

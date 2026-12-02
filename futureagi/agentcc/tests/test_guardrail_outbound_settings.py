@@ -2,7 +2,9 @@
 
 import socket
 import threading
-from unittest.mock import patch
+import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, patch
 
 import pytest
 from django.test import override_settings
@@ -10,6 +12,7 @@ from django.test import override_settings
 from agentcc.models import AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.services import outbound_settings
 from agentcc.services.outbound_settings import (
+    Lookups,
     alerting_settings_error,
     guardrail_settings_error,
     url_error,
@@ -36,7 +39,6 @@ ANSWERS = {
     "platform.example.com": [PUBLIC],
     "bedrock-runtime.eu-west-1.amazonaws.com": [PUBLIC],
     "ai-guard.aws.us.pangea.cloud": [PUBLIC],
-    "api.zscaler.net": [PUBLIC],
     "outbound.example.com": ["10.0.0.5"],
     "metadata-guard.example.com": ["169.254.169.254"],
     "ai-guard.pangea.example.com": ["10.0.0.5"],
@@ -79,6 +81,41 @@ def dns(monkeypatch):
 
     monkeypatch.setattr(outbound_settings, "getaddrinfo", fake_getaddrinfo)
     return answers
+
+
+@pytest.fixture
+def resolvers(monkeypatch):
+    """Lookup threads and slots of this test's own.
+
+    A lookup left blocked by a test holds only these, never the module's.
+    """
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        submit = Mock(wraps=executor.submit)
+        monkeypatch.setattr(executor, "submit", submit)
+        slots = threading.BoundedSemaphore(4)
+        monkeypatch.setattr(outbound_settings, "_RESOLVERS", executor)
+        monkeypatch.setattr(outbound_settings, "_RESOLVER_SLOTS", slots)
+        yield submit, slots
+
+
+@pytest.fixture
+def looked_up(monkeypatch, dns):
+    """The host names the settings checks look up, in order."""
+    answer = outbound_settings.getaddrinfo
+    hosts = []
+
+    def counting_getaddrinfo(host, *args, **kwargs):
+        hosts.append(host)
+        return answer(host, *args, **kwargs)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", counting_getaddrinfo)
+    return hosts
+
+
+def _answer(address, port):
+    return [
+        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (address, port))
+    ]
 
 
 def _check(config):
@@ -494,13 +531,121 @@ def test_check_name_decides_a_base_url_with_no_provider():
 def test_vendor_defaults_and_settings_without_addresses_pass():
     assert guardrail_settings_error(_hook({"region": "eu-west-1"})) is None
     assert guardrail_settings_error(_hook({"domain": "aws.us.pangea.cloud"})) is None
-    assert guardrail_settings_error(_hook({"cloud": "zscaler.net"})) is None
     assert guardrail_settings_error(_hook({"url": "", "headers": {}})) is None
     regional = "https://bedrock-runtime.eu-west-1.amazonaws.com"
     assert guardrail_settings_error(_hook({"endpoint": regional})) is None
     assert alerting_settings_error(_channel(url="https://example.com/hook")) is None
     slack = _channel(type="slack", url="https://hooks.slack.com/services/a")
     assert alerting_settings_error(slack) is None
+
+
+DYNAMOAI_DEFAULT = "https://api.dynamofl.com/moderation/analyze"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "name,provider,config",
+    [
+        ("presidio-pii", "presidio", {"endpoint": "http://localhost:5001"}),
+        ("dynamoai-guard", "dynamoai", {"endpoint": DYNAMOAI_DEFAULT}),
+        ("zscaler-guard", "zscaler", {"cloud": "zscaler.net"}),
+    ],
+)
+def test_a_saved_gateway_default_counts_as_left_empty(name, provider, config):
+    # The gateway uses these values for the key left empty. The patched
+    # resolver has no answer for their hosts, so they pass only because no
+    # lookup is made.
+    (key,) = config
+    assert guardrail_settings_error(_named(name, config)) is None
+    assert guardrail_settings_error(_hook({"provider": provider, **config})) is None
+    checks = [{"name": name, "enabled": True, "config": config}]
+    assert guardrail_settings_error(checks, path="checks") is None
+    # The same value is checked for any other provider.
+    for other in (_hook(config), _named(name, {"provider": "lakera", **config})):
+        refused = guardrail_settings_error(other)
+        assert refused is not None
+        assert refused.startswith("guardrails.checks.")
+        assert refused.split(" ", 1)[0].endswith(f".config.{key}")
+
+
+@pytest.mark.unit
+def test_a_value_near_a_gateway_default_is_checked():
+    presidio = _named("presidio-pii", {"endpoint": "http://localhost:5002"})
+    assert guardrail_settings_error(presidio) == (
+        "guardrails.checks.presidio-pii.config.endpoint must be an https URL"
+    )
+    zscaler = _named("zscaler-guard", {"cloud": "zscalertwo.net"})
+    assert guardrail_settings_error(zscaler) == (
+        "guardrails.checks.zscaler-guard.config.cloud could not be resolved"
+    )
+
+
+@pytest.mark.unit
+def test_entries_stored_turned_off_are_not_checked():
+    off = {"enabled": False, "config": {"endpoint": OUTBOUND_ENDPOINT}}
+    on = {"enabled": True, "config": {"endpoint": OUTBOUND_ENDPOINT}}
+    assert guardrail_settings_error({"checks": {"lakera-guard": off}}) is None
+    rule = {"name": "custom-hook", **off}
+    assert guardrail_settings_error({"rules": [rule]}) is None
+    assert guardrail_settings_error([rule], path="checks") is None
+    assert guardrail_settings_error(off, "config", "lakera-guard") is None
+    reference = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+    assert guardrail_settings_error({"checks": {"custom-hook": reference}}) is None
+    channel = _channel(url="https://hookhost/a", enabled=False)
+    assert alerting_settings_error(channel) is None
+    # The entries left on keep their field paths.
+    rules = [{"name": "custom-hook", **off}, {"name": "custom-hook", **on}]
+    assert guardrail_settings_error({"rules": rules}) == (
+        f"guardrails.rules[1].config.endpoint {NOT_PUBLIC}"
+    )
+    channels = [
+        {"name": "a", "enabled": False, "url": "https://hookhost/a"},
+        {"name": "b", "url": "https://hookhost/a"},
+    ]
+    assert alerting_settings_error({"channels": channels}) == (
+        "alerting.channels[1].url must use a public host name"
+    )
+
+
+@pytest.mark.unit
+def test_only_a_check_rule_or_channel_turned_off_is_skipped():
+    path = "guardrails.checks.lakera-guard.config.endpoint"
+    on = {"enabled": True, "config": {"endpoint": OUTBOUND_ENDPOINT}}
+    section = {"enabled": False, "checks": {"lakera-guard": on}}
+    assert guardrail_settings_error(section) == f"{path} {NOT_PUBLIC}"
+    config = {"enabled": False, "endpoint": OUTBOUND_ENDPOINT}
+    inner = {"enabled": True, "config": config}
+    assert guardrail_settings_error({"checks": {"lakera-guard": inner}}) == (
+        f"{path} {NOT_PUBLIC}"
+    )
+    for enabled in (None, 0, "false"):
+        entry = {**on, "enabled": enabled}
+        assert guardrail_settings_error({"checks": {"lakera-guard": entry}}) == (
+            f"{path} {NOT_PUBLIC}"
+        )
+
+
+@pytest.mark.unit
+def test_one_save_looks_each_host_up_once(monkeypatch):
+    answer = outbound_settings.getaddrinfo
+    hosts = []
+
+    def counting_getaddrinfo(host, *args, **kwargs):
+        hosts.append(host)
+        return answer(host, *args, **kwargs)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", counting_getaddrinfo)
+    guardrails = {
+        "checks": {
+            "azure-content-safety": _check({"config": {"endpoint": CUSTOM_ENDPOINT}}),
+            "llama-guard": _check({"config": {"endpoint": f"{CUSTOM_ENDPOINT}v1"}}),
+        }
+    }
+    lookups = Lookups()
+    assert guardrail_settings_error(guardrails, lookups=lookups) is None
+    channel = _channel(url=f"{CUSTOM_ENDPOINT}hook")
+    assert alerting_settings_error(channel, lookups=lookups) is None
+    assert hosts == ["contoso-guard.example.com"]
 
 
 @pytest.mark.unit
@@ -581,12 +726,17 @@ def test_alert_channels_use_port_443_and_no_headers(dns):
 
 
 @pytest.mark.unit
-def test_a_lookup_that_does_not_answer_in_time_is_refused(monkeypatch):
+def test_a_lookup_that_does_not_answer_in_time_is_refused(monkeypatch, resolvers):
     release = threading.Event()
+    finished = threading.Event()
 
-    def slow_getaddrinfo(*args, **kwargs):
-        release.wait(5)
-        raise socket.gaierror(socket.EAI_AGAIN, "synthetic slow resolver")
+    def slow_getaddrinfo(host, port, *args, **kwargs):
+        try:
+            # A public answer once released, so only the time bound refuses.
+            release.wait(5)
+            return _answer(PUBLIC, port)
+        finally:
+            finished.set()
 
     monkeypatch.setattr(outbound_settings, "getaddrinfo", slow_getaddrinfo)
     monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.05)
@@ -594,8 +744,61 @@ def test_a_lookup_that_does_not_answer_in_time_is_refused(monkeypatch):
         assert alerting_settings_error(_channel(url="https://example.com/a")) == (
             f"{CHANNEL}.url could not be resolved"
         )
+        # The check returned while the lookup was still waiting.
+        assert not finished.is_set()
     finally:
         release.set()
+
+
+@pytest.mark.unit
+def test_lookups_that_outlive_their_save_do_not_pile_up(monkeypatch, resolvers):
+    submit, slots = resolvers
+    release = threading.Event()
+
+    def slow_getaddrinfo(host, port, *args, **kwargs):
+        release.wait(5)
+        return _answer(PUBLIC, port)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", slow_getaddrinfo)
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.2)
+    try:
+        for index in range(8):
+            channel = _channel(url=f"https://hook{index}.example.com/a")
+            assert alerting_settings_error(channel) == (
+                f"{CHANNEL}.url could not be resolved"
+            )
+        # One lookup started per slot; the later saves waited for a slot
+        # until their own deadline and left no work behind.
+        assert submit.call_count == 4
+    finally:
+        release.set()
+    # Each slot is free again once its lookup returns.
+    for _ in range(4):
+        assert slots.acquire(timeout=5)
+    for _ in range(4):
+        slots.release()
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 5)
+    assert alerting_settings_error(_channel(url="https://example.com/a")) is None
+    assert submit.call_count == 5
+
+
+@pytest.mark.unit
+def test_one_save_shares_one_deadline_across_its_lookups(monkeypatch, resolvers):
+    def slow_getaddrinfo(host, port, *args, **kwargs):
+        time.sleep(0.3)
+        return _answer(PUBLIC, port)
+
+    monkeypatch.setattr(outbound_settings, "getaddrinfo", slow_getaddrinfo)
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.5)
+    endpoints = {
+        name: _check({"config": {"endpoint": f"https://{name}.example.com/"}})
+        for name in ("first", "second", "third")
+    }
+    # Each lookup alone answers in time; the second one ends past the
+    # save's deadline.
+    assert guardrail_settings_error({"checks": endpoints}) == (
+        "guardrails.checks.second.config.endpoint could not be resolved"
+    )
 
 
 @pytest.mark.unit
@@ -651,6 +854,32 @@ def test_private_url_opt_in_allows_network_names_for_alerts(monkeypatch, dns):
         )
     assert alerting_settings_error(_channel(url="https://198.51.100.7/a")) == (
         f"{CHANNEL}.url must use a host name, not an address"
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "address",
+    [
+        "169.254.169.254",
+        "100.100.100.200",
+        "fd00:ec2::254",
+        "fd20:ce::254",
+        "::ffff:169.254.169.254",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::a01:203",
+    ],
+)
+def test_private_url_opt_in_still_refuses_metadata_and_nat64_addresses(
+    monkeypatch, dns, address
+):
+    monkeypatch.setenv(ALLOW_PRIVATE_PROVIDER_URLS_ENV, "true")
+    dns["contoso-guard.example.com"] = [address]
+    assert guardrail_settings_error(_azure({"endpoint": CUSTOM_ENDPOINT})) == (
+        f"{AZURE}.endpoint {NOT_LOCAL}"
+    )
+    assert alerting_settings_error(_channel(url=CUSTOM_ENDPOINT)) == (
+        f"{CHANNEL}.url {NOT_LOCAL}"
     )
 
 
@@ -775,8 +1004,19 @@ def test_stored_rule_is_not_toggled_on_unchecked(push, auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.parametrize(
+    "route,payload",
+    [
+        ("toggle-guardrail", {"name": "lakera-guard", "enabled": False}),
+        ("update-guardrail", {"name": "lakera-guard", "config": {"enabled": False}}),
+        (
+            "update-config",
+            {"guardrails": {"checks": {"lakera-guard": {"enabled": False}}}},
+        ),
+    ],
+)
 @patch("agentcc.views.gateway.push_org_config", return_value=True)
-def test_stored_check_can_still_be_turned_off(push, auth_client, user):
+def test_stored_check_can_still_be_turned_off(push, auth_client, user, route, payload):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
         version=1,
@@ -784,11 +1024,36 @@ def test_stored_check_can_still_be_turned_off(push, auth_client, user):
         guardrails=_stored_lakera(enabled=True),
     )
     response = auth_client.post(
-        "/agentcc/gateways/default/toggle-guardrail/",
-        {"name": "lakera-guard", "enabled": False},
-        format="json",
+        f"/agentcc/gateways/default/{route}/", payload, format="json"
     )
     assert response.status_code == 200, response.json()
+    assert [v for v, active in _versions(user) if active] == [2]
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert config.guardrails["checks"]["lakera-guard"]["enabled"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_check_left_off_is_checked_again_when_turned_on(push, auth_client, user):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails=_stored_lakera(enabled=False),
+    )
+    url = "/agentcc/gateways/default/update-config/"
+    # Other changes to the section are not refused for the check left off.
+    other = auth_client.post(url, {"guardrails": {"fail_open": True}}, format="json")
+    assert other.status_code == 200, other.json()
+    on = {"guardrails": {"checks": {"lakera-guard": {"enabled": True}}}}
+    _assert_refused(
+        auth_client.post(url, on, format="json"),
+        "guardrails.checks.lakera-guard.config.endpoint",
+        "outbound.example.com",
+    )
     assert [v for v, active in _versions(user) if active] == [2]
 
 
@@ -897,6 +1162,61 @@ def test_stored_policy_can_still_be_deactivated(sync, push, auth_client, user):
     assert not policy.is_active
 
 
+def _lakera_policy_check(enabled):
+    return {
+        "name": "lakera-guard",
+        "enabled": enabled,
+        "config": {"endpoint": OUTBOUND_ENDPOINT},
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "change,enabled,is_active",
+    [
+        ({"checks": [_lakera_policy_check(False)]}, False, True),
+        ({"is_active": False, "checks": [_lakera_policy_check(True)]}, True, False),
+    ],
+)
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_stored_policy_check_can_be_turned_off_with_its_checks(
+    sync, push, auth_client, user, change, enabled, is_active
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    policy = _stored_policy(user.organization, scope="global", is_active=True)
+    response = auth_client.patch(
+        f"/agentcc/guardrail-policies/{policy.id}/", change, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    policy.refresh_from_db()
+    assert (policy.checks[0]["enabled"], policy.is_active) == (enabled, is_active)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_settings_save_with_entries_turned_off_is_accepted(auth_client, user):
+    alerting = _channel(url="https://hookhost/a", enabled=False)
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        saved = auth_client.post(
+            "/agentcc/org-configs/",
+            {"guardrails": _stored_lakera(enabled=False), "alerting": alerting},
+            format="json",
+        )
+    assert saved.status_code == 200, saved.json()
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert config.guardrails["checks"]["lakera-guard"]["enabled"] is False
+    assert config.alerting == alerting
+
+
 @pytest.mark.integration
 @pytest.mark.api
 @patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
@@ -953,6 +1273,51 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
         "https://api.lakera.ai/v2/guard"
     )
     assert checks["azure-content-safety"]["config"]["endpoint"] == CUSTOM_ENDPOINT
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_settings_save_looks_each_host_up_once(auth_client, user, looked_up):
+    # The guardrails, the alerting channels and the stored org checks of one
+    # save share one set of lookups.
+    guardrails = _azure({"endpoint": CUSTOM_ENDPOINT})
+    alerting = _channel(url=f"{CUSTOM_ENDPOINT}hook")
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        saved = auth_client.post(
+            "/agentcc/org-configs/",
+            {"guardrails": guardrails, "alerting": alerting},
+            format="json",
+        )
+    assert saved.status_code == 200, saved.json()
+    assert looked_up == ["contoso-guard.example.com"]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looked_up):
+    # The payload and the merged entry it is saved as share one set of lookups.
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={
+            "checks": {"pii-detection": _check({"config": {"entities": ["email"]}})}
+        },
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-guardrail/",
+        {
+            "name": "azure-content-safety",
+            "config": {"enabled": True, "config": {"endpoint": CUSTOM_ENDPOINT}},
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert looked_up == ["contoso-guard.example.com"]
 
 
 @pytest.mark.integration
@@ -1026,12 +1391,31 @@ def test_update_config_checks_only_the_sections_it_changes(push, auth_client, us
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_older_version_with_outbound_address_is_not_activated(auth_client, user):
+@pytest.mark.parametrize(
+    "fields,leaf,path",
+    [
+        (
+            {"guardrails": _hook({"url": "https://198.51.100.7/hook"})},
+            "198.51.100.7",
+            f"{HOOK}.url",
+        ),
+        (
+            {"alerting": _channel(url="https://hookhost/a")},
+            "hookhost",
+            f"{CHANNEL}.url",
+        ),
+        (
+            {"alerting": _channel(url="https://example.com/a", headers={"X-A": "b"})},
+            "X-A",
+            f"{CHANNEL}.headers",
+        ),
+    ],
+)
+def test_older_version_with_outbound_address_is_not_activated(
+    auth_client, user, fields, leaf, path
+):
     old = AgentccOrgConfig.no_workspace_objects.create(
-        organization=user.organization,
-        version=1,
-        is_active=False,
-        guardrails=_hook({"url": "https://198.51.100.7/hook"}),
+        organization=user.organization, version=1, is_active=False, **fields
     )
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization, version=2, is_active=True
@@ -1040,7 +1424,30 @@ def test_older_version_with_outbound_address_is_not_activated(auth_client, user)
         "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
     ) as push:
         response = auth_client.post(f"/agentcc/org-configs/{old.id}/activate/")
-    _assert_refused(response, f"{HOOK}.url", "198.51.100.7")
+    _assert_refused(response, path, leaf)
     push.assert_not_called()
     old.refresh_from_db()
     assert not old.is_active
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_older_version_with_only_entries_turned_off_is_activated(auth_client, user):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=False,
+        guardrails=_stored_lakera(enabled=False),
+        alerting=_channel(url="https://hookhost/a", enabled=False),
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=2, is_active=True
+    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        response = auth_client.post(f"/agentcc/org-configs/{old.id}/activate/")
+    assert response.status_code == 200, response.json()
+    old.refresh_from_db()
+    assert old.is_active

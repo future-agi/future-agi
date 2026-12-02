@@ -96,7 +96,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_guardrails(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("guardrails must be a JSON object")
-        if reason := guardrail_settings_error(value):
+        lookups = self.context.get("lookups")
+        if reason := guardrail_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         try:
             return normalize_guardrail_settings(value)
@@ -180,7 +181,8 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_alerting(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("alerting must be a JSON object")
-        if reason := alerting_settings_error(value):
+        lookups = self.context.get("lookups")
+        if reason := alerting_settings_error(value, lookups=lookups):
             raise serializers.ValidationError(reason)
         return value
 

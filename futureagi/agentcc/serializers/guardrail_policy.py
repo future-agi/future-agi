@@ -189,7 +189,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         # Saving any active policy pushes its stored checks (a global one
         # through the global sync), so outbound addresses and environment
         # values are checked for every scope, the org config row included.
-        if reason := guardrail_settings_error(instance.checks, path="checks"):
+        if reason := guardrail_settings_error(
+            instance.checks, path="checks", lookups=self.context.get("lookups")
+        ):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
             )
@@ -312,12 +314,21 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
     def validate_checks(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
-        if reason := guardrail_settings_error(value, path="checks"):
+        data = getattr(self, "initial_data", {})
+        # An inactive policy's checks do not run. A save that makes the
+        # policy active again checks its stored checks then.
+        inactive = (
+            data.get("is_active", self.instance.is_active if self.instance else True)
+            is False
+        )
+        if not inactive and (
+            reason := guardrail_settings_error(
+                value, path="checks", lookups=self.context.get("lookups")
+            )
+        ):
             raise serializers.ValidationError(reason)
         strict = not self._is_org_config_row()
-        scope = getattr(self, "initial_data", {}).get(
-            "scope", self.instance.scope if self.instance else "global"
-        )
+        scope = data.get("scope", self.instance.scope if self.instance else "global")
         for i, check in enumerate(value):
             if not isinstance(check, dict):
                 raise serializers.ValidationError(
