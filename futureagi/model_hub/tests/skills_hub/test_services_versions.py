@@ -259,6 +259,18 @@ def test_first_push_without_tags_creates_untagged_skill(
     assert skill.tags == []
 
 
+def test_push_with_explicit_tags_replaces_tags(
+    organization, workspace, hub_actor, make_skill_files
+):
+    args = _push_args(organization, workspace, hub_actor, make_skill_files())
+    first = publish_by_name(**args, tags=["help"])
+    repeated = publish_by_name(**args, tags=["billing"])
+    assert repeated.unchanged is True
+    skill = first.version.skill
+    skill.refresh_from_db()
+    assert skill.tags == ["billing"]
+
+
 def test_push_with_explicit_empty_tags_clears_tags(
     organization, workspace, hub_actor, make_skill_files
 ):
