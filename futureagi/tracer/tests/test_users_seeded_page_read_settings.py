@@ -13,6 +13,7 @@ import pytest
 
 from tracer.services.clickhouse.query_builders.user_list import (
     _SEEDED_PAGE_READ_SETTINGS,
+    _SEEDED_REMAP_READ_SETTINGS,
     UserListQueryBuilder,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import _append_v2_settings
@@ -27,6 +28,9 @@ ORGANIZATION = str(UUID(int=32))
 START = datetime(2026, 8, 1, tzinfo=UTC)
 END = START + timedelta(days=3)
 REQUIRED = "use_skip_indexes_if_final = 0, optimize_use_projections = 1"
+# The unseeded page seeds its survivor map (TH-10979) and states the pin that
+# keeps that map's non-key remap filters after the FINAL merge.
+REMAP_PIN = "optimize_move_to_prewhere_if_final = 0"
 OPT_OUT = (
     "optimize_aggregation_in_order = 0, optimize_distinct_in_order = 0, "
     "optimize_read_in_order = 0"
@@ -93,7 +97,9 @@ def test_unseeded_acquisition_keeps_streaming_in_order_aggregation():
     sql = _acquisition()
     assert "scalar_witness_identities AS" not in sql
     assert "candidate_span_identities AS" not in sql
-    assert _settings_tail(sql) == f"{REQUIRED}, optimize_aggregation_in_order = 1"
+    assert _settings_tail(sql) == (
+        f"{REMAP_PIN}, {REQUIRED}, optimize_aggregation_in_order = 1"
+    )
     assert "optimize_distinct_in_order" not in sql
     assert "optimize_read_in_order" not in sql
 
@@ -103,7 +109,9 @@ def test_witness_that_does_not_qualify_is_an_unseeded_page():
     # and must not give up the streaming collapse over the whole window.
     sql = _acquisition(_text_filter("göld"))
     assert "scalar_witness_identities AS" not in sql
-    assert _settings_tail(sql) == f"{REQUIRED}, optimize_aggregation_in_order = 1"
+    assert _settings_tail(sql) == (
+        f"{REMAP_PIN}, {REQUIRED}, optimize_aggregation_in_order = 1"
+    )
 
 
 def test_finite_candidate_page_replay_is_seeded_too():
@@ -144,7 +152,10 @@ def test_v1_builder_emits_the_opt_out_only_for_seeded_pages():
         offset=0,
     )
     without_witness, _ = unseeded.build_candidate_page_query(cursor_mode=True)
-    assert "SETTINGS" not in without_witness
+    # No in-order opt-out; only the seeded survivor map's FINAL pin.
+    assert without_witness.rstrip().endswith(_SEEDED_REMAP_READ_SETTINGS)
+    assert without_witness.count("SETTINGS") == 1
+    assert not any(key in without_witness for key in IN_ORDER_KEYS)
 
 
 @pytest.mark.parametrize("stated", [0, 1])
