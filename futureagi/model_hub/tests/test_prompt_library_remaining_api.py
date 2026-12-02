@@ -200,6 +200,14 @@ def test_prompt_folder_list_matches_published_schema(
         workspace=workspace,
         created_by=user,
     )
+    clear_workspace_context()
+    sample = PromptFolder.no_workspace_objects.create(
+        name="Prompt folder contract global sample",
+        organization=None,
+        workspace=None,
+        is_sample=True,
+        created_by=None,
+    )
     path = "/model-hub/prompt-folders/"
     response = auth_client.get(path)
     assert response.status_code == http_status.HTTP_200_OK
@@ -226,7 +234,25 @@ def test_prompt_folder_list_matches_published_schema(
     assert properties["status"]["type"] == "boolean"
     assert properties["result"]["type"] == "array"
     assert properties["result"]["items"]["$ref"] == "#/definitions/PromptFolder"
-    assert set(swagger["definitions"]["PromptFolder"]["properties"]) == set(row)
+    folder_properties = swagger["definitions"]["PromptFolder"]["properties"]
+    assert set(folder_properties) == set(row)
+    sample_row = next(r for r in payload["result"] if r["id"] == str(sample.id))
+    assert sample_row["created_by"] is None
+    json_types = {
+        "string": str,
+        "boolean": bool,
+        "integer": int,
+        "number": (int, float),
+        "array": list,
+        "object": dict,
+    }
+    for checked in (row, sample_row):
+        for name, value in checked.items():
+            prop = folder_properties[name]
+            if value is None:
+                assert prop.get("x-nullable") is True, name
+            elif "type" in prop:
+                assert isinstance(value, json_types[prop["type"]]), name
     assert not {"page", "limit"}.intersection(
         parameter["name"]
         for parameter in operation["parameters"]
