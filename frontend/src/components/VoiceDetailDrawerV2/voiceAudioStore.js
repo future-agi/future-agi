@@ -1,3 +1,7 @@
+import { createContext, createElement, useContext, useState } from "react";
+import PropTypes from "prop-types";
+import { createStore, useStore } from "zustand";
+
 import { create } from "src/utils/zustand";
 
 /**
@@ -8,7 +12,7 @@ import { create } from "src/utils/zustand";
  * `seekTo` to jump playback. One store per mounted voice drawer — `reset` is
  * called on drawer close/open to clear stale refs.
  */
-const useVoiceAudioStore = create((set, get) => ({
+const audioState = (set, get) => ({
   multitrack: null,
   wavesurfers: [],
   currentTime: 0,
@@ -93,6 +97,23 @@ const useVoiceAudioStore = create((set, get) => ({
       isPlaying: false,
       pendingSeek: null,
     }),
-}));
+});
 
-export default useVoiceAudioStore;
+// The one player every voice drawer shares.
+const sharedStore = create(audioState);
+const ScopeContext = createContext(null);
+
+/**
+ * A player of its own for what it wraps, so several calls can play side by
+ * side (the compare drawer's columns). Outside a scope, the shared one.
+ */
+export function VoiceAudioScope({ children }) {
+  const [store] = useState(() => createStore(audioState));
+  return createElement(ScopeContext.Provider, { value: store }, children);
+}
+VoiceAudioScope.propTypes = { children: PropTypes.node };
+
+export default function useVoiceAudioStore(selector) {
+  const scoped = useContext(ScopeContext);
+  return useStore(scoped ?? sharedStore, selector);
+}

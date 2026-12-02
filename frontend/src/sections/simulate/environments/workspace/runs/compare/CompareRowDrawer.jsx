@@ -1,22 +1,23 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
   CircularProgress,
+  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
 
-import StatusBadge from "src/components/status-badge/StatusBadge";
+import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import { useCallDetail } from "src/api/simulate-environments/runDetail";
 import SideDrawer from "../../../components/SideDrawer";
 import ChatTranscriptPane from "../detail/ChatTranscriptPane";
 import { NavArrow } from "../detail/ChatCallDrawer";
 import TrialPicker from "../detail/TrialPicker";
-import { runOutcome } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
-import { RunDot } from "./compareCells";
+import { RunBadge } from "./compareCells";
 import CompareVoiceColumn from "./CompareVoiceColumn";
 import { isVoiceCall } from "../detail/callRouting";
 
@@ -45,7 +46,6 @@ function CallColumn({
   emptyText = COMPARE_COPY.notRun,
   onOpenCall,
 }) {
-  const outcome = task ? runOutcome(task.status) : null;
   return (
     <Stack
       sx={{
@@ -67,35 +67,41 @@ function CallColumn({
           borderColor: "divider",
         }}
       >
-        <RunDot ordinal={run.ordinal} colorIndex={run.colorIndex} />
+        <RunBadge ordinal={run.ordinal} colorIndex={run.colorIndex} />
         <Typography
           noWrap
-          sx={{ typography: "s2", fontWeight: "fontWeightMedium", minWidth: 0 }}
+          sx={{
+            typography: "s1",
+            fontWeight: "fontWeightSemiBold",
+            minWidth: 0,
+          }}
         >
           {run.ordinal != null && `${COMPARE_COPY.run(run.ordinal)} · `}
           {COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}
-          {task?.trialIndex ? ` · ${COMPARE_COPY.trial(task.trialIndex)}` : ""}
         </Typography>
         {run.isBaseline && (
-          <Typography
-            sx={{ typography: "s3", color: "primary.main", flexShrink: 0 }}
+          <Box
+            component="span"
+            sx={{
+              ml: "auto",
+              px: 0.75,
+              py: 0.125,
+              borderRadius: 0.75,
+              typography: "s3",
+              fontWeight: "fontWeightMedium",
+              color: "primary.main",
+              bgcolor: "action.selected",
+              flexShrink: 0,
+            }}
           >
             {COMPARE_COPY.baselineTag}
-          </Typography>
-        )}
-        {outcome && (
-          <StatusBadge
-            status={task.status}
-            label={outcome.label}
-            role={outcome.role}
-            variant="dot"
-          />
+          </Box>
         )}
         {task && (
           <Button
             size="small"
             onClick={() => onOpenCall(task, run)}
-            sx={{ ml: "auto", flexShrink: 0 }}
+            sx={{ ml: run.isBaseline ? 0 : "auto", flexShrink: 0 }}
           >
             {COMPARE_COPY.openCall}
           </Button>
@@ -167,6 +173,12 @@ export default function CompareRowDrawer({
     columns.find(({ task }) => task)?.task.sourceScenario ||
     row?.scenario ||
     row?.scenarioKey;
+  const [full, setFull] = useState(false);
+  const baseline = runs.find((run) => run.isBaseline) ?? runs[0];
+  // The call the header names: the first run's that played this trial.
+  const first = columns.find(({ task }) => task);
+  const callId = first?.task.id ?? null;
+  const voice = first ? isVoiceCall(first.task, first.run.agentType) : false;
 
   useEffect(() => {
     if (!row) return undefined;
@@ -186,44 +198,46 @@ export default function CompareRowDrawer({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [row, hasNext, hasPrev, onNext, onPrev]);
   return (
-    <SideDrawer open={!!row} onClose={onClose} width="92vw">
+    <SideDrawer open={!!row} onClose={onClose} width={full ? "96vw" : "92vw"}>
       {row && (
         <Stack sx={{ height: "100%", minHeight: 0 }}>
           <Stack
             direction="row"
             alignItems="center"
-            spacing={1.5}
-            sx={{
-              px: 2.5,
-              py: 1.5,
-              pr: 6,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-            }}
+            spacing={1}
+            sx={{ px: 2, py: 1, pr: 6, minHeight: 44 }}
           >
-            <Box sx={{ minWidth: 0, flex: 1 }}>
-              <Typography noWrap title={title} sx={{ typography: "m3" }}>
-                {title}
-              </Typography>
-              <Typography
-                noWrap
-                sx={{ typography: "s3", color: "text.subtitle" }}
+            <Typography
+              noWrap
+              sx={{
+                typography: "s2",
+                fontFamily: "monospace",
+                color: "text.secondary",
+                minWidth: 0,
+              }}
+            >
+              {`${COMPARE_COPY.callId} : `}
+              <Box component="span" sx={{ color: "text.primary" }}>
+                {callId ?? "-"}
+              </Box>
+            </Typography>
+            {callId && (
+              <CustomTooltip
+                show
+                arrow
+                size="small"
+                title={COMPARE_COPY.copyCallId}
               >
-                {[COMPARE_COPY.comparingRuns(runs.length), row.useCase]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Typography>
-            </Box>
-            {trials && (
-              <TrialPicker
-                trials={trials.map((one) => ({
-                  id: String(one.trialIndex),
-                  trialIndex: one.trialIndex,
-                }))}
-                currentId={String(trial.trialIndex)}
-                onPick={(id) => onPickTrial?.(Number(id))}
-              />
+                <IconButton
+                  size="small"
+                  aria-label={COMPARE_COPY.copyCallId}
+                  onClick={() => navigator.clipboard?.writeText(callId)}
+                >
+                  <Iconify icon="solar:copy-linear" width={14} />
+                </IconButton>
+              </CustomTooltip>
             )}
+            <Box flex={1} />
             {(onPrev || onNext) && (
               <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
                 <NavArrow
@@ -239,6 +253,94 @@ export default function CompareRowDrawer({
                   disabled={!hasNext}
                 />
               </Stack>
+            )}
+            <NavArrow
+              icon={
+                full
+                  ? "solar:minimize-square-linear"
+                  : "solar:maximize-square-linear"
+              }
+              label={full ? COMPARE_COPY.exitFull : COMPARE_COPY.full}
+              onClick={() => setFull((v) => !v)}
+            />
+          </Stack>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={2}
+            sx={{
+              px: 2,
+              borderTop: "1px solid",
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              minHeight: 40,
+            }}
+          >
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.75}
+              sx={{
+                alignSelf: "stretch",
+                color: "primary.main",
+                borderBottom: "2px solid",
+                borderColor: "primary.main",
+                typography: "s2",
+                fontWeight: "fontWeightMedium",
+                flexShrink: 0,
+              }}
+            >
+              <Iconify
+                icon={
+                  voice ? "solar:phone-linear" : "solar:chat-round-line-linear"
+                }
+                width={14}
+              />
+              <span>{voice ? COMPARE_COPY.voice : COMPARE_COPY.chat}</span>
+            </Stack>
+            <Typography
+              noWrap
+              title={title}
+              sx={{ typography: "s2", minWidth: 0 }}
+            >
+              {title}
+            </Typography>
+          </Stack>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={1.5}
+            sx={{
+              px: 2,
+              minHeight: 44,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Iconify
+              icon="solar:documents-linear"
+              width={15}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+            <Typography
+              sx={{ typography: "s2", fontWeight: "fontWeightMedium", flex: 1 }}
+            >
+              {COMPARE_COPY.comparingRuns(runs.length)}
+            </Typography>
+            {trials && (
+              <TrialPicker
+                trials={trials.map((one) => {
+                  // A trial's dot reads the baseline's call for it.
+                  const baseCall = one.calls[baseline?.id]?.[0];
+                  return {
+                    id: String(one.trialIndex),
+                    trialIndex: one.trialIndex,
+                    status: baseCall?.status,
+                  };
+                })}
+                currentId={String(trial.trialIndex)}
+                onPick={(id) => onPickTrial?.(Number(id))}
+              />
             )}
           </Stack>
           <Stack

@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, TableCell, Typography } from "@mui/material";
+import { Box, Stack, TableCell, Typography, alpha } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 
 import Iconify from "src/components/iconify";
@@ -34,6 +34,38 @@ export function RunDot({ ordinal, colorIndex }) {
   );
 }
 RunDot.propTypes = {
+  ordinal: PropTypes.number,
+  colorIndex: PropTypes.number,
+};
+
+// A run's number in its colour, as the design's run headers show it.
+export function RunBadge({ ordinal, colorIndex }) {
+  return (
+    <Box
+      component="span"
+      sx={(theme) => ({
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        minWidth: 20,
+        height: 20,
+        px: 0.5,
+        borderRadius: 0.75,
+        flexShrink: 0,
+        typography: "s3",
+        fontWeight: "fontWeightSemiBold",
+        color: compareRunColor({ ordinal, colorIndex }),
+        bgcolor: alpha(
+          compareRunColorValue(theme, { ordinal, colorIndex }),
+          0.14,
+        ),
+      })}
+    >
+      {ordinal}
+    </Box>
+  );
+}
+RunBadge.propTypes = {
   ordinal: PropTypes.number,
   colorIndex: PropTypes.number,
 };

@@ -69,7 +69,7 @@ describe("CompareRowDrawer", () => {
     );
 
     expect(screen.getByText("Hello from a-t2")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Trial 1" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Trial 1/ }));
     expect(onPickTrial).toHaveBeenCalledWith(1);
   });
 

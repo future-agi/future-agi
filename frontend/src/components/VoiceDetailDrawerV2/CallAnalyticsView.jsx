@@ -120,7 +120,7 @@ KpiCell.propTypes = {
   tone: PropTypes.oneOf(["default", "success", "warn", "danger"]),
 };
 
-const KpiStrip = ({ metrics, apiMetrics }) => {
+const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
   if (!metrics && !apiMetrics) return null;
   const m = metrics || {};
   const api = apiMetrics || {};
@@ -243,7 +243,9 @@ const KpiStrip = ({ metrics, apiMetrics }) => {
     <Box
       sx={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fill, minmax(100px, 1fr))",
+        gridTemplateColumns: columns
+          ? `repeat(${columns}, minmax(0, 1fr))`
+          : "repeat(auto-fill, minmax(100px, 1fr))",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "4px",
@@ -268,6 +270,8 @@ const KpiStrip = ({ metrics, apiMetrics }) => {
 KpiStrip.propTypes = {
   metrics: PropTypes.object,
   apiMetrics: PropTypes.object,
+  // A fixed column count (the compare drawer's narrow columns); fills by width otherwise.
+  columns: PropTypes.number,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -673,6 +677,7 @@ const CallAnalyticsView = ({
   costBreakdown,
   isLiveKit,
   apiMetrics,
+  kpiColumns = null,
 }) => {
   const metrics = useMemo(() => {
     const turns = enrichTurns(transcript);
@@ -710,7 +715,11 @@ const CallAnalyticsView = ({
     <Stack gap={2}>
       {/* KPI strip — always render if we have transcript or API metrics */}
       {(transcript?.length > 0 || hasApiMetrics) && (
-        <KpiStrip metrics={metrics} apiMetrics={apiMetrics} />
+        <KpiStrip
+          metrics={metrics}
+          apiMetrics={apiMetrics}
+          columns={kpiColumns}
+        />
       )}
 
       {/* Latency pipeline */}
@@ -755,6 +764,7 @@ CallAnalyticsView.propTypes = {
   analysisSummary: PropTypes.string,
   costBreakdown: PropTypes.object,
   isLiveKit: PropTypes.bool,
+  kpiColumns: PropTypes.number,
   apiMetrics: PropTypes.shape({
     turnCount: PropTypes.number,
     talkRatio: PropTypes.number,
