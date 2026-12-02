@@ -231,6 +231,8 @@ def provider(monkeypatch):
 
     fake = FakeProvider()
     monkeypatch.setattr(hosted_sandbox, "get_sandbox_provider", lambda: fake)
+    # Each test's provider starts its sandboxes at sbx-0, so no address carries over.
+    monkeypatch.setattr(rl_sessions, "_PREVIEWS", {})
 
     def call(method, url, headers=None, data=b"", json=None, **_kwargs):
         body = data if json is None else __import__("json").dumps(json)
@@ -942,6 +944,25 @@ class TestStockClientHeaders:
             404,
             "environment_not_found",
         )
+
+
+class TestProviderLookups:
+    def test_relayed_calls_reuse_the_sandboxs_address(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        """At 20 sessions, a provider lookup per relayed call hit E2B's control-plane limits."""
+        sid = _open(trainer)
+        _create(trainer, sid, {"split": "train", "index": 0})
+        real, lookups = provider.get, []
+
+        def counted(sandbox_id, *, request_timeout=None):
+            lookups.append(sandbox_id)
+            return real(sandbox_id, request_timeout=request_timeout)
+
+        monkeypatch.setattr(provider, "get", counted)
+        for _ in range(3):
+            assert _call(trainer, "get", "/prompt", sid).status_code == 200
+        assert len(lookups) <= 1
 
 
 class TestSandboxLost:
