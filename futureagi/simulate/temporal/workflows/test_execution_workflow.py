@@ -21,7 +21,7 @@ from typing import Optional
 
 from temporalio import workflow
 from temporalio.common import WorkflowIDReusePolicy
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.workflow import ParentClosePolicy
 
 from simulate.temporal.constants import (
@@ -173,8 +173,11 @@ class TestExecutionWorkflow:
             # ========================================
             self._status = "LAUNCHING"
 
-            # If resumed, get unlaunched calls from DB
-            if input.state and not self._pending_call_ids:
+            # If resumed from a checkpoint that predates pending_call_ids, get
+            # unlaunched calls from DB. Newer checkpoints carry the exact list
+            # (possibly empty): the DB keeps started children PENDING until
+            # they get a slot, so asking it would start them a second time.
+            if input.state and input.state.pending_call_ids is None:
                 unlaunched = await workflow.execute_activity(
                     "get_unlaunched_call_ids",
                     GetUnlaunchedCallsInput(test_execution_id=input.test_execution_id),
@@ -196,9 +199,9 @@ class TestExecutionWorkflow:
                 self._pending_call_ids = self._pending_call_ids[LAUNCH_BATCH_SIZE:]
 
                 # Launch batch
-                await self._launch_batch(input, batch)
+                started = await self._launch_batch(input, batch)
 
-                self._launched_calls += len(batch)
+                self._launched_calls += started
                 self._event_count += len(batch)
 
             # ========================================
@@ -381,12 +384,16 @@ class TestExecutionWorkflow:
 
     async def _launch_batch(
         self, input: TestExecutionInput, call_ids: list[str]
-    ) -> None:
+    ) -> int:
         """Launch a batch of CallExecutionWorkflow children.
 
         Launches in sub-batches of LAUNCH_SUB_BATCH_SIZE with a short delay
         between each sub-batch to prevent thundering-herd 503s from LiveKit
         agent workers when many calls are initiated simultaneously.
+
+        A call whose call-exec child is still running is skipped: it was
+        already started (e.g. before a continue-as-new). Returns the number
+        of children started by this call.
         """
         try:
             from ee.voice.temporal.workflows.call_execution_workflow import (
@@ -400,6 +407,7 @@ class TestExecutionWorkflow:
                 non_retryable=True,
             ) from exc
 
+        started = 0
         for i, call_id in enumerate(call_ids):
             # Stagger: pause between sub-batches to let agent workers accept dispatches
             if i > 0 and i % LAUNCH_SUB_BATCH_SIZE == 0:
@@ -407,21 +415,30 @@ class TestExecutionWorkflow:
 
             workflow_id = f"{CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}"
 
-            await workflow.start_child_workflow(
-                CallExecutionWorkflow.run,
-                CallExecutionInput(
-                    call_id=call_id,
-                    org_id=input.org_id,
-                    workspace_id=self._workspace_id or "",
-                    test_workflow_id=workflow.info().workflow_id,
-                    test_execution_id=input.test_execution_id,
-                ),
-                id=workflow_id,
-                task_queue=QUEUE_L,
-                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
-                # ABANDON allows children to continue running when parent does continue-as-new
-                parent_close_policy=ParentClosePolicy.ABANDON,
-            )
+            try:
+                await workflow.start_child_workflow(
+                    CallExecutionWorkflow.run,
+                    CallExecutionInput(
+                        call_id=call_id,
+                        org_id=input.org_id,
+                        workspace_id=self._workspace_id or "",
+                        test_workflow_id=workflow.info().workflow_id,
+                        test_execution_id=input.test_execution_id,
+                    ),
+                    id=workflow_id,
+                    task_queue=QUEUE_L,
+                    id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                    # ABANDON allows children to continue running when parent does continue-as-new
+                    parent_close_policy=ParentClosePolicy.ABANDON,
+                )
+            except WorkflowAlreadyStartedError:
+                # The child for this call is still running: it was started
+                # before a continue-as-new. Do not fail the whole run.
+                workflow.logger.info("Call already started, skipping: %s", workflow_id)
+                continue
+            started += 1
+
+        return started
 
     def _is_complete(self) -> bool:
         """Check if all calls have completed."""
@@ -528,6 +545,9 @@ class TestExecutionWorkflow:
         self._failed_calls = state.failed_calls
         self._launched_calls = state.launched_calls
         self._analyzing_calls = state.analyzing_calls
+        self._workspace_id = state.workspace_id
+        if state.pending_call_ids is not None:
+            self._pending_call_ids = list(state.pending_call_ids)
 
     async def _checkpoint(self, input: TestExecutionInput) -> TestExecutionOutput:
         """Checkpoint state and continue-as-new."""
@@ -543,6 +563,9 @@ class TestExecutionWorkflow:
             failed_calls=self._failed_calls,
             launched_calls=self._launched_calls,
             analyzing_calls=self._analyzing_calls,
+            workspace_id=self._workspace_id,
+            # Exact ids not started yet; at most the create result's size.
+            pending_call_ids=list(self._pending_call_ids),
         )
 
         # Continue with preserved state
