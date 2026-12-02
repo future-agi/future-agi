@@ -106,7 +106,8 @@ type typedProjectResolver interface {
 
 // piiProjectCreator is a projectResolver whose auto-create also reads the PII
 // redaction setting of the project it returns (PGResolver does). With a
-// resolver that does not, an auto-created project is recorded as off.
+// resolver that does not, an auto-created project has no recorded setting,
+// so reading it fails closed.
 type piiProjectCreator interface {
 	GetOrCreateProjectWithPIIRedaction(context.Context, string, string, string, string) (string, bool, error)
 }
@@ -416,7 +417,7 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 		}
 		project := val.(createdProject)
 		id := project.id
-		if !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
+		if project.piiKnown && !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
 			return &ProjectAuthChangedError{}
 		}
 		created := map[string]string{name: id}
@@ -432,23 +433,26 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 }
 
 // createdProject is the project an auto-create returned, new or existing, and
-// its PII redaction setting.
+// its PII redaction setting. piiKnown is false when the resolver could not
+// read the setting; piiRedaction is then meaningless and nothing is recorded.
 type createdProject struct {
 	id           string
 	piiRedaction bool
+	piiKnown     bool
 }
 
 // getOrCreateObserveProject auto-creates name as an Observe project. When the
 // insert meets an existing row (a concurrent create, or a row the read pool
 // did not see yet), the setting read is that row's own. A resolver that cannot
-// read the setting reports false, the setting of a new project, which has no
-// metadata.
+// read the setting reports it unknown rather than guessing off: the returned
+// id may be an existing row with redaction on, so its setting stays unrecorded
+// and reading it fails closed.
 func getOrCreateObserveProject(
 	ctx context.Context, resolver projectResolver, orgID, workspaceID, name string,
 ) (createdProject, error) {
 	if creator, ok := resolver.(piiProjectCreator); ok {
 		id, enabled, err := creator.GetOrCreateProjectWithPIIRedaction(ctx, orgID, workspaceID, name, ProjectTypeObserve)
-		return createdProject{id: id, piiRedaction: enabled}, err
+		return createdProject{id: id, piiRedaction: enabled, piiKnown: true}, err
 	}
 	id, err := resolver.GetOrCreateProject(ctx, orgID, workspaceID, name, ProjectTypeObserve)
 	return createdProject{id: id}, err

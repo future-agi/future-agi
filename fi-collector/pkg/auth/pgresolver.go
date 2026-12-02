@@ -37,8 +37,8 @@ type ResolveResult struct {
 	// project missing here has an unknown type.
 	projectTypes map[string]string
 	// piiRedaction maps a project_id to its PII redaction setting for the
-	// projects that resolution read or auto-created. False is stored too: a
-	// project missing here has an unknown setting.
+	// projects whose setting resolution or auto-create read. False is stored
+	// too: a project missing here has an unknown setting.
 	piiRedaction map[string]bool
 	// finding is why routing refused this key's agent. It is kept under mu
 	// for as long as this result is cached, so a refused agent costs no
@@ -487,15 +487,70 @@ const projectPIIRedactionExpr = `
 		    END
 		END`
 
-// resolveProjectsQuery also reads each project's PII redaction setting.
+// insertQ creates an observe project, or touches the existing one, and returns
+// its id and PII redaction setting. DO UPDATE SET updated_at (a no-op touch)
+// makes RETURNING fire on conflict too, giving the existing row's id and
+// setting without a second query. DO NOTHING would return no row, forcing a
+// fallback SELECT that can't scope by workspace_id + trace_type and may return
+// the wrong project when an org has two projects with the same name in
+// different workspaces.
+//
+// It is one literal because tests outside this package read it from the
+// source; its RETURNING expression is projectPIIRedactionExpr verbatim, which
+// TestInsertQueryReturnsTheSharedPIIRedactionExpr checks.
+const insertQ = `
+		INSERT INTO tracer_project (
+			id, name, organization_id, workspace_id, trace_type,
+			model_type, source, tags, deleted, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 'GenerativeLLM', 'prototype', '[]', false, now(), now())
+		ON CONFLICT (name, trace_type, organization_id, workspace_id) WHERE NOT deleted
+		DO UPDATE SET updated_at = EXCLUDED.updated_at
+		RETURNING id,
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END`
+
+// resolveProjectsQuery also reads a PII redaction setting for each name. The
+// lookup is by name only, so one name can match live projects of several
+// trace_types, and the row the caller keeps among them is arbitrary. The
+// setting read on every row is therefore that of the name, not of the row:
+// true when any live project of that name in the same organization and
+// workspace has redaction on, whichever trace_type it has. The rows returned,
+// and so the project id kept for a name, are the same as without the setting:
+// the correlated subquery reads other rows but does not change the outer
+// FROM or WHERE. Unqualified metadata in projectPIIRedactionExpr binds to the
+// subquery's own row.
 const resolveProjectsQuery = `
-		SELECT id, name, trace_type, ` + projectPIIRedactionExpr + `
-		FROM tracer_project
-		WHERE organization_id = $1 AND workspace_id = $2
-		  AND name = ANY($3) AND deleted = false`
+		SELECT p.id, p.name, p.trace_type, EXISTS (
+		  SELECT 1 FROM tracer_project o
+		  WHERE o.organization_id = $1 AND o.workspace_id = $2
+		    AND o.name = p.name AND o.deleted = false
+		    AND (` + projectPIIRedactionExpr + `)
+		)
+		FROM tracer_project p
+		WHERE p.organization_id = $1 AND p.workspace_id = $2
+		  AND p.name = ANY($3) AND p.deleted = false`
 
 // ResolvedProject is the project a name resolved to, its trace_type
-// ("observe", "experiment") and its PII redaction setting.
+// ("observe", "experiment") and the PII redaction setting of its name: on
+// when any live project of that name in the same organization and workspace,
+// of any trace_type, has it on.
 type ResolvedProject struct {
 	ID           string
 	TraceType    string
@@ -520,7 +575,8 @@ func (r *PGResolver) ResolveProjects(
 }
 
 // ResolveProjectsWithTypes is ResolveProjects plus each project's
-// trace_type, read in the same statement.
+// trace_type and its name's PII redaction setting, read in the same
+// statement.
 func (r *PGResolver) ResolveProjectsWithTypes(
 	ctx context.Context, orgID, workspaceID string, names []string,
 ) (map[string]ResolvedProject, error) {
@@ -620,21 +676,6 @@ func (r *PGResolver) GetOrCreateProjectWithPIIRedaction(
 	}
 
 	newID := uuid.New().String()
-
-	// DO UPDATE SET updated_at = now() (no-op touch) ensures RETURNING fires
-	// even on conflict, giving us the existing row's ID and PII redaction
-	// setting without a second query.
-	// DO NOTHING would return no row, forcing a fallback SELECT that can't
-	// scope by workspace_id + trace_type and may return the wrong project when
-	// an org has two projects with the same name in different workspaces.
-	const insertQ = `
-		INSERT INTO tracer_project (
-			id, name, organization_id, workspace_id, trace_type,
-			model_type, source, tags, deleted, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'GenerativeLLM', 'prototype', '[]', false, now(), now())
-		ON CONFLICT (name, trace_type, organization_id, workspace_id) WHERE NOT deleted
-		DO UPDATE SET updated_at = EXCLUDED.updated_at
-		RETURNING id, ` + projectPIIRedactionExpr
 
 	var wsPtr *string
 	if workspaceID != "" {
