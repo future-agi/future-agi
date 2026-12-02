@@ -24,6 +24,11 @@ from simulate.serializers.response.agent_definition import (
 )
 from simulate.serializers.response.scenarios import ScenarioResponseSerializer
 from simulate.serializers.simulator_agent import SimulatorAgentSerializer
+from simulate.services.agent_definition import (
+    credential_provider,
+    vapi_display_fields,
+    version_for_display,
+)
 from simulate.services.eval_config_edit import has_own_mapping
 from simulate.services.harness_evals import (
     effective_simulation_mapping,
@@ -300,6 +305,31 @@ class RunTestSerializer(serializers.ModelSerializer):
             }
         return None
 
+    def _version_detail(self, version, agent):
+        snapshot = dict(version.configuration_snapshot or {})
+        snapshot.setdefault("agent_type", agent.agent_type)
+        detail = {
+            "id": version.id,
+            "name": version.version_name,
+            "configuration_snapshot": snapshot_as_shown(snapshot, agent),
+        }
+        hide_key = cached_is_read_only_user(self.context)
+        if credential_provider(agent, version) == "vapi":
+            key, assistant = vapi_display_fields(
+                agent, version, hide_key=hide_key, for_run=True
+            )
+            detail["configuration_snapshot"]["assistant_id"] = assistant
+            if key:
+                detail["api_key"] = key
+        elif not hide_key:
+            creds = getattr(version, "credentials", None)
+            if creds:
+                try:
+                    detail["api_key"] = creds.get_masked_api_key()
+                except ValueError:
+                    pass  # An unreadable key is not usable on a run.
+        return detail
+
     def to_representation(self, instance):
         """Custom representation to handle backward compatibility"""
         data = super().to_representation(instance)
@@ -318,67 +348,14 @@ class RunTestSerializer(serializers.ModelSerializer):
                     data["agent_definition"] = None
                     data["agent_definition_detail"] = None
                     data["agent_version"] = None
-                elif instance.agent_version:
-                    # Use the select_related agent_version
-                    snapshot = instance.agent_version.configuration_snapshot or {}
-                    if "agent_type" not in snapshot:
-                        snapshot = {
-                            **snapshot,
-                            "agent_type": instance.agent_definition.agent_type,
-                        }
-                    agent_version_data = {
-                        "id": instance.agent_version.id,
-                        "name": instance.agent_version.version_name,
-                        "configuration_snapshot": snapshot_as_shown(
-                            snapshot, instance.agent_definition
-                        ),
-                    }
-                    try:
-                        creds = instance.agent_version.credentials
-                        if not cached_is_read_only_user(self.context):
-                            agent_version_data["api_key"] = creds.get_masked_api_key()
-                    except Exception:
-                        pass
-                    data["agent_version"] = agent_version_data
                 else:
-                    # Try to use prefetched versions first to avoid N+1.
-                    # _prefetched_versions is set by RunTestListView.get() using:
-                    #   Prefetch("agent_definition__versions", ..., to_attr="_prefetched_versions")
-                    # The versions are ordered by -version_number so first item is latest.
-                    latest_version = None
-                    if hasattr(instance.agent_definition, "_prefetched_versions"):
-                        prefetched = instance.agent_definition._prefetched_versions
-                        if prefetched:
-                            latest_version = prefetched[0]  # First is latest
-                    else:
-                        # Fallback - this triggers an additional query if not prefetched.
-                        # This path is taken for executions without explicit agent_version
-                        # when the view doesn't use the prefetch (e.g., detail views).
-                        latest_version = instance.agent_definition.latest_version
-
-                    if latest_version:
-                        snapshot = latest_version.configuration_snapshot or {}
-                        if "agent_type" not in snapshot:
-                            snapshot = {
-                                **snapshot,
-                                "agent_type": instance.agent_definition.agent_type,
-                            }
-                        agent_version_data = {
-                            "id": latest_version.id,
-                            "name": latest_version.version_name,
-                            "configuration_snapshot": snapshot_as_shown(
-                                snapshot, instance.agent_definition
-                            ),
-                        }
-                        try:
-                            creds = latest_version.credentials
-                            if not cached_is_read_only_user(self.context):
-                                agent_version_data["api_key"] = (
-                                    creds.get_masked_api_key()
-                                )
-                        except Exception:
-                            pass
-                        data["agent_version"] = agent_version_data
+                    version = instance.agent_version or version_for_display(
+                        instance.agent_definition, prefer_active=False
+                    )
+                    if version:
+                        data["agent_version"] = self._version_detail(
+                            version, instance.agent_definition
+                        )
         except Exception as e:
             logger.exception(
                 f"Error getting agent version: {e} for run test {instance.id}"

@@ -15,9 +15,13 @@ from simulate.serializers.websocket_fields import (
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     WebsocketFields,
+    credential_provider,
     is_masked,
+    locked_credential_version,
     merge_websocket_secrets,
     sync_provider_credentials,
+    vapi_display_fields,
+    version_for_display,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
@@ -47,18 +51,13 @@ def _extract_credentials_input(
     (they're real model columns) and are copied into the input model by
     read-only lookup.
     """
-    return ProviderCredentialsInput(
-        provider=validated_data.get("provider") or fallback_provider,
-        api_key=validated_data.get("api_key"),
-        assistant_id=validated_data.get("assistant_id"),
-        livekit_url=validated_data.pop("livekit_url", None),
-        livekit_api_key=validated_data.pop("livekit_api_key", None),
-        livekit_api_secret=validated_data.pop("livekit_api_secret", None),
-        livekit_agent_name=validated_data.pop("livekit_agent_name", None),
-        livekit_config_json=validated_data.pop("livekit_config_json", None),
-        livekit_max_concurrency=validated_data.pop("livekit_max_concurrency", None),
-        provider_was_provided="provider" in validated_data,
+    credentials = ProviderCredentialsInput.from_validated(
+        validated_data, validated_data, fallback_provider
     )
+    for field in credentials.model_fields_set:
+        if field.startswith("livekit_"):
+            validated_data.pop(field)
+    return credentials
 
 
 def _save_credentials(version, creds_input):
@@ -192,7 +191,14 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         key into a VAPI-shaped field.
         """
         data = super().to_representation(instance)
-        version = instance.active_version or instance.latest_version
+        version = version_for_display(instance)
+        hide_keys = cached_is_read_only_user(self.context)
+        if instance.provider == "vapi":
+            data["api_key"], data["assistant_id"] = vapi_display_fields(
+                instance, version, hide_key=hide_keys
+            )
+            return data
+
         creds = None
         if version:
             try:
@@ -200,7 +206,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             except AgentVersion.credentials.RelatedObjectDoesNotExist:
                 pass
 
-        hide_keys = cached_is_read_only_user(self.context)
         if creds:
             if creds.provider_type == "livekit":
                 data["livekit_url"] = creds.server_url
@@ -479,8 +484,9 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         )
         validated_data.update(_merged_websocket(validated_data, instance))
 
+        version = locked_credential_version(instance)
         creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
+            validated_data, fallback_provider=credential_provider(instance, version)
         )
 
         new_api_key = validated_data.get("api_key")
@@ -489,8 +495,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
 
         instance = super().update(instance, validated_data)
 
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
         if version:
             _save_credentials(version, creds_input)
         return instance
@@ -640,6 +644,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 organization=organization
             )
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         # Serialize concurrent writes on this agent (see
         # AgentDefinitionSerializer.update for the same pattern).
@@ -647,8 +652,9 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             pk=instance.pk
         )
 
+        version = locked_credential_version(instance)
         creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
+            validated_data, fallback_provider=credential_provider(instance, version)
         )
 
         instance.agent_name = validated_data.get("agent_name", instance.agent_name)
@@ -677,8 +683,6 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             instance.knowledge_base = validated_data.get("knowledge_base")
         instance.save()
 
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
         if version:
             _save_credentials(version, creds_input)
         return instance

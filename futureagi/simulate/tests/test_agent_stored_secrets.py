@@ -3,7 +3,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from accounts.tests.test_rbac_regressions import _member_client, _viewer_client
-from simulate.models import AgentDefinition, AgentVersion
+from agentcc.services.credential_manager import mask_key
+from simulate.models import AgentDefinition, AgentVersion, RunTest
+from simulate.models.agent_definition import ProviderCredentials
+from simulate.serializers.agent_definition import AgentDefinitionSerializer
+from simulate.serializers.response.agent_definition import (
+    AgentDefinitionResponseSerializer,
+)
+from simulate.serializers.response.agent_version import AgentVersionResponseSerializer
+from simulate.serializers.run_test import RunTestSerializer
 from simulate.services.agent_definition import (
     MASKED_VALUE,
     is_masked,
@@ -12,6 +20,7 @@ from simulate.services.agent_definition import (
     sync_provider_credentials,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.views.run_test import _run_test_read_queryset
 
 pytestmark = pytest.mark.django_db
 
@@ -70,6 +79,145 @@ def livekit_agent(organization, workspace):
         ),
     )
     return agent
+
+
+@pytest.fixture
+def vapi_versions(organization, workspace):
+    agent = AgentDefinition.objects.create(
+        agent_name="Phone agent",
+        agent_type="voice",
+        provider="vapi",
+        inbound=True,
+        languages=["en"],
+        workspace=workspace,
+        organization=organization,
+        assistant_id="snapshot-assistant",
+        api_key="definition-example-key",
+    )
+    active = agent.create_version("Active", "Ready", status="active", version_number=2)
+    latest = agent.create_version("Draft", "Second", status="draft")
+    agent.assistant_id = "definition-assistant"
+    agent.save(update_fields=["assistant_id"])
+    return agent, active, latest
+
+
+def _vapi_run(agent, pin):
+    run = RunTest.objects.create(
+        name="Phone run",
+        organization=agent.organization,
+        workspace=agent.workspace,
+        agent_definition=agent,
+        agent_version=pin,
+    )
+    return _run_test_read_queryset(RunTest.objects.all()).get(pk=run.pk)
+
+
+@pytest.mark.parametrize("viewer", [False, True])
+@pytest.mark.parametrize("pinned", [False, True])
+def test_vapi_runs_show_the_pinned_or_latest_pair(
+    vapi_versions, viewer, pinned, django_assert_num_queries
+):
+    agent, active, latest = vapi_versions
+    # The active version has its own credentials. The newer draft has none,
+    # so its legacy row uses its own owning version's snapshot assistant.
+    ProviderCredentials.objects.create(
+        agent_version=active,
+        provider_type="vapi",
+        api_key="active-example-key",
+        assistant_id="active-assistant",
+    )
+    owner = agent.create_version("Old", "Import", status="archived", version_number=1)
+    owner.configuration_snapshot["assistant_id"] = "legacy-assistant"
+    owner.save(update_fields=["configuration_snapshot"])
+    ProviderCredentials.objects.create(
+        agent_version=owner,
+        agent_definition=agent,
+        provider_type="vapi",
+        api_key="legacy-example-key",
+    )
+    run = _vapi_run(agent, active if pinned else None)
+    with django_assert_num_queries(0):
+        data = RunTestSerializer(run, context={"read_only_user": viewer}).data
+
+    definition = data["agent_definition_detail"]
+    assert definition["assistant_id"] == "active-assistant"
+    assert definition["api_key"] == ("" if viewer else mask_key("active-example-key"))
+    detail = data["agent_version"]
+    assert detail["id"] == (active.pk if pinned else latest.pk)
+    assert detail["configuration_snapshot"]["assistant_id"] == (
+        "active-assistant" if pinned else "legacy-assistant"
+    )
+    if viewer:
+        assert "api_key" not in detail
+    else:
+        assert detail["api_key"] == mask_key(
+            "active-example-key" if pinned else "legacy-example-key"
+        )
+
+
+@pytest.mark.parametrize("viewer", [False, True])
+@pytest.mark.parametrize(
+    ("provider", "row_key", "assistant", "key"),
+    [
+        (None, None, "definition-assistant", "defi...-key"),
+        ("vapi", "", "definition-assistant", "defi...-key"),
+        ("vapi", "active-example-key", "row-assistant", "acti...-key"),
+        ("vapi", "enc::unreadable", "", MASKED_VALUE),
+        ("retell", "retell-key", "", ""),
+    ],
+    ids=["missing", "empty", "version", "unreadable", "other-provider"],
+)
+def test_vapi_reads_do_not_mix_the_snapshot_with_another_key(
+    vapi_versions, viewer, provider, row_key, assistant, key
+):
+    agent, active, _ = vapi_versions
+    if provider:
+        ProviderCredentials.objects.create(
+            agent_version=active,
+            provider_type=provider,
+            api_key=row_key,
+            assistant_id="row-assistant",
+        )
+    context = {"read_only_user": viewer}
+    for serializer in (AgentDefinitionSerializer, AgentDefinitionResponseSerializer):
+        data = serializer(agent, context=context).data
+        assert data["api_key"] == ("" if viewer else key)
+        assert data["assistant_id"] == assistant
+
+    version = AgentVersionResponseSerializer(active, context=context).data
+    assert version["api_key"] == (None if viewer else key or None)
+    assert version["configuration_snapshot"]["assistant_id"] == assistant
+    assert active.configuration_snapshot["assistant_id"] == "snapshot-assistant"
+
+    run = RunTestSerializer(_vapi_run(agent, active), context=context).data
+    detail = run["agent_version"]
+    assert detail["configuration_snapshot"]["assistant_id"] == assistant
+    if viewer or not assistant:
+        assert "api_key" not in detail
+    else:
+        assert detail["api_key"] == key
+
+
+def test_vapi_saved_version_shows_the_same_pair_as_its_detail(vapi_versions):
+    agent, active, _ = vapi_versions
+    key = "selected-example-key"
+    ProviderCredentials.objects.create(
+        agent_version=active, provider_type="vapi", api_key=key, assistant_id="selected"
+    )
+    client = _member_client(agent.organization, agent.workspace)
+    versions = f"{AGENTS}{agent.pk}/versions/"
+    saved = client.post(
+        f"{versions}create/",
+        {"commit_message": "Keep the selected assistant", "api_key": mask_key(key)},
+        format="json",
+    )
+    assert saved.status_code == 201, saved.content
+    created = saved.json()["version"]
+    detail = client.get(f"{versions}{created['id']}/")
+    assert detail.status_code == 200, detail.content
+    for data in (created, detail.json()):
+        assert data["api_key"] == mask_key(key)
+        assert data["configuration_snapshot"]["assistant_id"] == "selected"
 
 
 def _leaks(body):
