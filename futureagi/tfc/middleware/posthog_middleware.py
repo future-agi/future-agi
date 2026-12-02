@@ -127,9 +127,10 @@ class PostHogMiddleware:
             groups["workspace"] = str(workspace_id)
             properties["workspace_id"] = str(workspace_id)
 
-        # Capture the event — use email as distinct_id
+        # Capture the event — distinct_id is the user id, the same id the
+        # frontend passes to posthog.identify(), so both land on one person
         self.tracker.capture(
-            user_id=getattr(user, "email", str(user.id)),
+            user_id=str(user.id),
             event_name="api_request",
             properties=properties,
             groups=groups,

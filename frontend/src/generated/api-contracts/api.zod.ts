@@ -22034,6 +22034,13 @@ export const ModelHubDevelopsGetDatasetsListResponse = zod.object({
         derived_datasets: zod.number(),
         created_at: zod.string().min(1),
         dataset_type: zod.string().min(1),
+        source: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where the dataset came from: build, sdk, observe, demo, experiment_snapshot, scenario, knowledge_base or graph.",
+          ),
+        updated_at: zod.string().datetime({ offset: true }),
       }),
     ),
     total_pages: zod.number(),
@@ -54508,160 +54515,220 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
   limit: zod.number().min(1).optional(),
 });
 
-export const SimulateAgentDefinitionsListResponseItem = zod.object({
-  id: zod.string().uuid().optional(),
-  agent_name: zod.string().min(1).optional().describe("Name of the AI agent"),
-  agent_type: zod.enum(["voice", "text"]).optional(),
-  contact_number: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Phone number associated with the AI agent"),
-  inbound: zod
-    .boolean()
-    .optional()
-    .describe("Whether the agent handles inbound calls"),
-  target_speaks_first: zod
-    .boolean()
-    .optional()
-    .describe(
-      "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-    ),
-  description: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Detailed description of the AI agent's purpose and capabilities",
-    ),
-  assistant_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("External identifier for the assistant"),
-  provider: zod.string().min(1).optional().describe("Provider of the AI agent"),
-  language: zod
-    .enum([
-      "ar",
-      "bg",
-      "zh",
-      "cs",
-      "da",
-      "nl",
-      "en",
-      "fi",
-      "fr",
-      "de",
-      "el",
-      "hi",
-      "hu",
-      "id",
-      "it",
-      "ja",
-      "ko",
-      "ms",
-      "no",
-      "pl",
-      "pt",
-      "ro",
-      "ru",
-      "sk",
-      "es",
-      "sv",
-      "tr",
-      "uk",
-      "vi",
-    ])
-    .optional()
-    .describe("Language of the agent"),
-  languages: zod
-    .array(
-      zod
-        .enum([
-          "ar",
-          "bg",
-          "zh",
-          "cs",
-          "da",
-          "nl",
-          "en",
-          "fi",
-          "fr",
-          "de",
-          "el",
-          "hi",
-          "hu",
-          "id",
-          "it",
-          "ja",
-          "ko",
-          "ms",
-          "no",
-          "pl",
-          "pt",
-          "ro",
-          "ru",
-          "sk",
-          "es",
-          "sv",
-          "tr",
-          "uk",
-          "vi",
+export const SimulateAgentDefinitionsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.union([zod.string().url().min(1), zod.null()]),
+  previous: zod.union([zod.string().url().min(1), zod.null()]),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe("Phone number associated with the AI agent"),
+          zod.null(),
         ])
-        .describe("Language of the agent"),
-    )
-    .optional(),
-  websocket_url: zod
-    .string()
-    .url()
-    .min(1)
-    .optional()
-    .describe("WebSocket URL for real-time communication with the agent"),
-  websocket_headers: zod
-    .object({})
-    .passthrough()
-    .optional()
-    .describe("Headers to be sent to the websocket server"),
-  workspace: zod.string().uuid().optional(),
-  knowledge_base: zod.string().uuid().optional(),
-  organization: zod
-    .string()
-    .uuid()
-    .optional()
-    .describe("Organization this agent definition belongs to"),
-  created_at: zod.string().datetime({ offset: true }).optional(),
-  updated_at: zod.string().datetime({ offset: true }).optional(),
-  latest_version: zod.string().optional(),
-  latest_version_id: zod.string().optional(),
-  model_details: zod
-    .object({})
-    .passthrough()
-    .optional()
-    .describe("Details of the model"),
-  model: zod.string().min(1).optional().describe("Model of the agent"),
-  agent_kind: zod.string().min(1).optional(),
-  source: zod.string().min(1).optional(),
-  version_count: zod.number().optional(),
-  environment_count: zod.number().optional(),
-  tested_by_environment: zod.boolean().optional(),
-  environments: zod
-    .array(
-      zod.object({
-        id: zod.string().uuid(),
-        name: zod.string().min(1),
-      }),
-    )
-    .optional(),
-  observe_project: zod
-    .object({
-      id: zod.string().uuid(),
-      name: zod.string().min(1),
-    })
-    .optional(),
+        .optional(),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .union([
+          zod
+            .boolean()
+            .describe(
+              "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .union([
+          zod.string().min(1).describe("External identifier for the assistant"),
+          zod.null(),
+        ])
+        .optional(),
+      provider: zod
+        .union([
+          zod.string().min(1).describe("Provider of the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
+      language: zod
+        .union([
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+          zod.null(),
+        ])
+        .optional(),
+      languages: zod
+        .union([
+          zod.array(
+            zod
+              .enum([
+                "ar",
+                "bg",
+                "zh",
+                "cs",
+                "da",
+                "nl",
+                "en",
+                "fi",
+                "fr",
+                "de",
+                "el",
+                "hi",
+                "hu",
+                "id",
+                "it",
+                "ja",
+                "ko",
+                "ms",
+                "no",
+                "pl",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "es",
+                "sv",
+                "tr",
+                "uk",
+                "vi",
+              ])
+              .describe("Language of the agent"),
+          ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_url: zod
+        .union([
+          zod
+            .string()
+            .url()
+            .min(1)
+            .describe(
+              "WebSocket URL for real-time communication with the agent",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_headers: zod
+        .union([
+          zod
+            .object({})
+            .passthrough()
+            .describe("Headers to be sent to the websocket server"),
+          zod.null(),
+        ])
+        .optional(),
+      workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      knowledge_base: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      latest_version: zod
+        .union([
+          zod.number().describe("Get the latest version number for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      latest_version_id: zod
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Get the latest version id for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      model_details: zod
+        .union([
+          zod.object({}).passthrough().describe("Details of the model"),
+          zod.null(),
+        ])
+        .optional(),
+      model: zod
+        .union([zod.string().min(1).describe("Model of the agent"), zod.null()])
+        .optional(),
+      agent_kind: zod.union([zod.string().min(1), zod.null()]).optional(),
+      source: zod.union([zod.string().min(1), zod.null()]).optional(),
+      version_count: zod.number().optional(),
+      environment_count: zod.number().optional(),
+      tested_by_environment: zod.boolean().optional(),
+      environments: zod
+        .array(
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+        )
+        .optional(),
+      observe_project: zod
+        .union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+          zod.null(),
+        ])
+        .optional(),
+    }),
+  ),
 });
-export const SimulateAgentDefinitionsListResponse = zod.array(
-  SimulateAgentDefinitionsListResponseItem,
-);
 
 /**
  * Bulk soft-delete agent definitions.
@@ -55215,6 +55282,7 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -55243,10 +55311,16 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -55263,12 +55337,15 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
           .number()
           .min(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMin)
           .max(simulateAgentDefinitionsRunsListResponseResultsItemPassRateMax)
+          .nullable()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -59038,6 +59115,9 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
           ),
         status: zod.enum([
           "pending",
+          "queued",
+          "rejected",
+          "merged",
           "unavailable",
           "drafted",
           "blocked",
@@ -59501,6 +59581,9 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
           ),
         status: zod.enum([
           "pending",
+          "queued",
+          "rejected",
+          "merged",
           "unavailable",
           "drafted",
           "blocked",
@@ -63413,6 +63496,13 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
     .max(simulateApiHarnessEnvironmentsListQueryLimitMax)
     .optional(),
   agent_definition_id: zod.string().uuid().optional(),
+  project_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project.",
+    ),
   search: zod
     .string()
     .max(simulateApiHarnessEnvironmentsListQuerySearchMax)
@@ -63490,6 +63580,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -63518,10 +63609,16 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         outcome_passed: zod
           .number()
           .describe("Passed receipts; null for a run without receipts."),
-        outcome_failed: zod.number().describe("Failed plus errored receipts."),
+        outcome_failed: zod
+          .number()
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
         outcome_errored: zod
           .number()
-          .describe("Errored receipts, also counted in outcome_failed."),
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number(),
         outcome_cancelled: zod
           .number()
@@ -63542,12 +63639,15 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
           .max(
             simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax,
           )
+          .nullable()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none or the run has no receipts.",
+            "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
           ),
         scored: zod
           .number()
-          .describe("The pass rate's base; null for a run without receipts."),
+          .describe(
+            "Passed, failed, and skipped receipts; null for a run without receipts.",
+          ),
         started_at: zod.string().datetime({ offset: true }),
         completed_at: zod.string().datetime({ offset: true }),
       }),
@@ -72087,7 +72187,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
           no_score: zod.number(),
         }),
         measured: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         duration: zod.object({
           average: zod.number(),
           p50: zod.number(),
@@ -75075,6 +75175,10 @@ export const simulateApiHarnessEnvironmentsListEvidenceImportsResponseCaseCountM
 
 export const simulateApiHarnessEnvironmentsListEvidenceImportsResponseAddedCountMin = 0;
 
+export const simulateApiHarnessEnvironmentsListEvidenceImportsResponseDraftedCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsListEvidenceImportsResponseQueuedCountMin = 0;
+
 export const SimulateApiHarnessEnvironmentsListEvidenceImportsResponseItem =
   zod.object({
     id: zod.string().uuid(),
@@ -75085,12 +75189,15 @@ export const SimulateApiHarnessEnvironmentsListEvidenceImportsResponseItem =
       "transcript",
       "dataset",
     ]),
-    source_name: zod
-      .string()
-      .min(1)
-      .describe(
-        "The Observe project's or dataset's name; a transcript import's first transcript name, or null when it has none.",
-      ),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null when it has none.",
+        ),
+      zod.null(),
+    ]),
     source_available: zod
       .boolean()
       .describe("False once the Observe project or dataset was deleted."),
@@ -75105,6 +75212,18 @@ export const SimulateApiHarnessEnvironmentsListEvidenceImportsResponseItem =
         simulateApiHarnessEnvironmentsListEvidenceImportsResponseAddedCountMin,
       )
       .describe("Cases already added to the suite."),
+    drafted_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsListEvidenceImportsResponseDraftedCountMin,
+      )
+      .describe("Cases drafted and waiting for review."),
+    queued_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsListEvidenceImportsResponseQueuedCountMin,
+      )
+      .describe("Cases waiting for their batch or in the batch drafting now."),
     status: zod
       .enum(["waiting", "drafting", "drafted", "partly_added", "blocked"])
       .describe(
@@ -75130,8 +75249,23 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax = 20;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax = 2000;
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterItemGroupMin = 0;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterItemGroupMax = 2147483647;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterDefault =
+  [];
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionExcludeIdsDefault =
+  [];
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionCursorMax = 4096;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionRemoveSimulationCallsDefault =
+  false;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCallDefault =
+  false;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault =
   [];
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsMax = 10;
@@ -75142,6 +75276,16 @@ export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsItemTex
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTranscriptsMax = 20;
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyGoalDefault = `reproduce`;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyStartingDataDefault = `synthetic`;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteDefault = ``;
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax = 120;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax = 40;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsDefault = [];
+export const simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax = 10;
+
 export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
   source_kind: zod.enum(["session", "call", "trace", "transcript", "dataset"]),
   project_id: zod
@@ -75151,24 +75295,163 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .describe("Session, call and trace imports: the Observe project."),
   ids: zod
     .array(zod.string().uuid())
-    .min(1)
     .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax)
     .optional()
     .describe(
-      "Session, call, trace and dataset imports: session ids, the trace ids of calls or traces, or row ids, in the order picked.",
+      "Session, call and trace imports: session ids, or the trace ids of calls or traces, in the order picked. Dataset imports: row ids, or with selected_all_rows the rows left out.",
+    ),
+  selection: zod
+    .object({
+      mode: zod.enum(["filter"]),
+      source_type: zod.enum([
+        "call_execution",
+        "observation_span",
+        "trace",
+        "trace_session",
+      ]),
+      project_id: zod.string().uuid(),
+      filter: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            group: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterItemGroupMin,
+              )
+              .max(
+                simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterItemGroupMax,
+              )
+              .optional()
+              .describe(
+                "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionFilterDefault,
+        ),
+      exclude_ids: zod
+        .array(zod.string().min(1))
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionExcludeIdsDefault,
+        ),
+      cursor: zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionCursorMax,
+        )
+        .optional()
+        .describe(
+          "Opaque continuation returned by a previous filter-mode add. Reuse the same selection fields and queue when continuing.",
+        ),
+      remove_simulation_calls: zod
+        .boolean()
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionRemoveSimulationCallsDefault,
+        ),
+      is_voice_call: zod
+        .boolean()
+        .default(
+          simulateApiHarnessEnvironmentsEvidenceImportsBodySelectionIsVoiceCallDefault,
+        ),
+    })
+    .optional()
+    .describe(
+      "Session, call and trace imports, instead of ids: every source the filter matches, minus exclude_ids.",
     ),
   dataset_id: zod
     .string()
     .uuid()
     .optional()
     .describe("Dataset imports: the dataset."),
+  selected_all_rows: zod
+    .boolean()
+    .default(
+      simulateApiHarnessEnvironmentsEvidenceImportsBodySelectedAllRowsDefault,
+    )
+    .describe("Dataset imports: every row of the dataset, except ids."),
   columns: zod
     .object({
+      roles: zod
+        .record(
+          zod.string(),
+          zod.enum([
+            "request",
+            "account",
+            "persona",
+            "expected",
+            "record",
+            "ignore",
+          ]),
+        )
+        .optional()
+        .describe(
+          "Column id to what it becomes: exactly one request (the caller's request), at most one expected outcome; account, persona and record columns are the row's starting facts; ignore leaves it out.",
+        ),
       conversation: zod
         .string()
         .uuid()
+        .optional()
         .describe(
-          'The conversation: chat messages as JSON, or lines that start "User:" or "Agent:".',
+          'Older shape: the conversation column (chat messages as JSON, lines that start "User:" or "Agent:", or plain text).',
         ),
       labels: zod
         .array(zod.string().uuid())
@@ -75176,12 +75459,16 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
         .default(
           simulateApiHarnessEnvironmentsEvidenceImportsBodyColumnsLabelsDefault,
         )
-        .describe("Columns read as the row's labels."),
+        .describe("Older shape: columns read as the row's labels."),
       expected: zod
-        .string()
-        .uuid()
-        .optional()
-        .describe("The column that says what should happen."),
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Older shape: the column that says what should happen."),
+          zod.null(),
+        ])
+        .optional(),
     })
     .optional()
     .describe("Dataset imports: the columns to read."),
@@ -75221,6 +75508,34 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsBody = zod.object({
     .describe(
       "Transcript and dataset imports: the person says they come from production. Unsaid, they are not called production evidence.",
     ),
+  goal: zod
+    .enum(["reproduce", "preserve", "variants"])
+    .default(simulateApiHarnessEnvironmentsEvidenceImportsBodyGoalDefault)
+    .describe(
+      "What the drafts become. variants drafts two generated variants of each source. Dataset rows are requests, not recordings: each becomes one scenario, so a dataset import takes no goal.",
+    ),
+  starting_data: zod
+    .enum(["synthetic", "conversation", "blocked"])
+    .default(
+      simulateApiHarnessEnvironmentsEvidenceImportsBodyStartingDataDefault,
+    )
+    .describe(
+      "For a case whose record holds no starting state: synthetic makes it up and labels it; conversation drafts a conversation-only test; blocked keeps the case blocked, with no builder turn.",
+    ),
+  suite: zod
+    .string()
+    .max(simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteMax)
+    .default(simulateApiHarnessEnvironmentsEvidenceImportsBodySuiteDefault)
+    .describe("The named suite the added scenarios join; blank for none."),
+  tags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsMax)
+    .default(simulateApiHarnessEnvironmentsEvidenceImportsBodyTagsDefault),
 });
 
 /**
@@ -75282,6 +75597,9 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportResponse = zod.object({
         ),
       status: zod.enum([
         "pending",
+        "queued",
+        "rejected",
+        "merged",
         "unavailable",
         "drafted",
         "blocked",
@@ -75542,7 +75860,7 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesParams
     import_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyCaseIdsMax = 20;
+export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyCaseIdsMax = 6000;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesBodyExpectedDraftsEnvironmentRevisionMin = 0;
 
@@ -75653,6 +75971,9 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesRespon
             ),
           status: zod.enum([
             "pending",
+            "queued",
+            "rejected",
+            "merged",
             "unavailable",
             "drafted",
             "blocked",
@@ -75895,9 +76216,382 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsAddEvidenceCasesRespon
   });
 
 /**
- * Ask the environment's builder to draft a scenario for each of an import's
-waiting cases. The turn runs in a chat of the import's own; nothing it does
-reaches the environment until a person adds the drafted cases.
+ * One case of an import with its source read now, redacted, and the
+scenario the builder drafted for it.
+ */
+export const SimulateApiHarnessEnvironmentsEvidenceImportCaseParams =
+  zod.object({
+    id: zod.string(),
+    import_id: zod.string(),
+    case_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportCaseResponseRedactionCountsItemCountMin = 0;
+
+export const SimulateApiHarnessEnvironmentsEvidenceImportCaseResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    source_id: zod.string().min(1),
+    name: zod
+      .string()
+      .describe(
+        "A transcript's name as the person gave it, redacted; a dataset row's place in the import and its dataset ('Row 2 · Support evals'); blank for an Observe source.",
+      ),
+    status: zod.enum([
+      "pending",
+      "queued",
+      "rejected",
+      "merged",
+      "unavailable",
+      "drafted",
+      "blocked",
+      "added",
+      "discarded",
+      "duplicate",
+    ]),
+    reason: zod.string(),
+    source_available: zod
+      .boolean()
+      .describe(
+        "False once Observe or the dataset no longer holds the source: its provenance is unavailable, though what became of the case stands. Always true for a transcript, whose text is stored.",
+      ),
+    scenario_key: zod
+      .string()
+      .describe("The drafted scenario's key, once drafted."),
+    scenario_name: zod
+      .string()
+      .describe(
+        "The drafted scenario's title, once drafted; blank when the builder gave none.",
+      ),
+    new_checks: zod
+      .array(
+        zod
+          .object({
+            name: zod.string().min(1),
+            what: zod.string(),
+          })
+          .describe(
+            "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+          ),
+      )
+      .describe(
+        "Checks this case adds to the environment when it is added: each one is new, never a change to an existing check.",
+      ),
+    changed_since_import: zod.union([
+      zod
+        .boolean()
+        .describe(
+          "Null when unknown: the source is gone, or part of it could not be read now or when the import was made. Always null for a transcript, which has no source to read again.",
+        ),
+      zod.null(),
+    ]),
+    also_from: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsEvidenceImportCaseResponseAlsoFromMin)
+      .describe(
+        "How many more sources hold this case: the same source or the same conversation imported again, in this import or a later one.",
+      ),
+    duplicate_of: zod.union([
+      zod
+        .object({
+          import_id: zod
+            .string()
+            .uuid()
+            .describe("The import holding the case."),
+          case_id: zod.string().uuid(),
+          scenario_name: zod
+            .string()
+            .describe("Its drafted scenario's title; blank until drafted."),
+        })
+        .describe(
+          "For a case already imported (status duplicate): the case of another import it repeats, proposed there. Null otherwise, or once that case is gone.",
+        ),
+      zod.null(),
+    ]),
+    trace_ids: zod.array(zod.string().min(1)),
+    started_at: zod.union([
+      zod.string().datetime({ offset: true }),
+      zod.null(),
+    ]),
+    ended_at: zod.union([zod.string().datetime({ offset: true }), zod.null()]),
+    transcript: zod.object({
+      status: zod.enum([
+        "present",
+        "partial",
+        "truncated",
+        "missing",
+        "unreadable",
+      ]),
+      reason: zod.string(),
+      turns: zod.array(
+        zod.object({
+          role: zod.enum(["user", "agent"]),
+          text: zod.string(),
+          truncated: zod.boolean(),
+          trace_id: zod
+            .string()
+            .describe("Blank for a turn no trace recorded."),
+          at: zod.string().datetime({ offset: true }),
+        }),
+      ),
+    }),
+    tool_calls: zod.object({
+      status: zod.enum([
+        "present",
+        "partial",
+        "truncated",
+        "missing",
+        "unreadable",
+      ]),
+      reason: zod.string(),
+      calls: zod.array(
+        zod.object({
+          span_id: zod.string().min(1),
+          trace_id: zod.string().min(1),
+          name: zod.string(),
+          at: zod.string().datetime({ offset: true }),
+          failed: zod.boolean(),
+          error: zod.string(),
+          input: zod.string(),
+          output: zod.string(),
+          input_truncated: zod.boolean(),
+          output_truncated: zod.boolean(),
+        }),
+      ),
+    }),
+    tool_inputs: zod
+      .object({
+        status: zod.enum([
+          "present",
+          "partial",
+          "truncated",
+          "missing",
+          "unreadable",
+        ]),
+        reason: zod.string(),
+      })
+      .describe("Whether the tool calls recorded their inputs."),
+    tool_outputs: zod
+      .object({
+        status: zod.enum([
+          "present",
+          "partial",
+          "truncated",
+          "missing",
+          "unreadable",
+        ]),
+        reason: zod.string(),
+      })
+      .describe("Whether the tool calls recorded their inputs."),
+    starting_state: zod
+      .object({
+        status: zod.enum([
+          "present",
+          "partial",
+          "truncated",
+          "missing",
+          "unreadable",
+        ]),
+        reason: zod.string(),
+      })
+      .describe("Whether the tool calls recorded their inputs."),
+    labels: zod.object({
+      status: zod.enum([
+        "present",
+        "partial",
+        "truncated",
+        "missing",
+        "unreadable",
+      ]),
+      reason: zod.string(),
+      labels: zod.array(
+        zod.object({
+          name: zod.string().min(1),
+          kind: zod.string().min(1),
+          value: jsonValueSchema.describe("Any valid JSON value."),
+          notes: zod.string(),
+          target: zod
+            .enum(["session", "trace", "span", "row"])
+            .describe("row: a dataset row's label column."),
+        }),
+      ),
+    }),
+    expected_outcome: zod
+      .object({
+        status: zod.enum([
+          "present",
+          "partial",
+          "truncated",
+          "missing",
+          "unreadable",
+        ]),
+        reason: zod.string(),
+        text: zod.string(),
+      })
+      .describe(
+        "What a dataset row's expected outcome column says should happen.",
+      ),
+    source_ref: zod.string(),
+    reason_code: zod.enum([
+      "",
+      "no_starting_state",
+      "not_drafted",
+      "builder_changed_environment",
+      "drafting_failed",
+      "timed_out",
+      "unreadable_draft",
+      "no_version",
+    ]),
+    shows: zod.enum(["", "failure", "success", "partial"]),
+    draft: zod.union([
+      zod.object({
+        name: zod.string(),
+        instruction: zod.string(),
+        tests: zod.string(),
+        use_case: zod.string(),
+        fixture: zod.union([
+          jsonValueSchema.describe("Any valid JSON value."),
+          zod.null(),
+        ]),
+        sub_goals: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            what: zod.string(),
+            critical: zod.boolean(),
+            new: zod
+              .boolean()
+              .describe(
+                "Added to the environment's checks when the draft is added.",
+              ),
+          }),
+        ),
+        actors: zod
+          .array(
+            zod
+              .object({
+                id: zod.string().min(1),
+                instruction: zod.string().optional(),
+                knowledge: zod
+                  .array(zod.record(zod.string(), zod.unknown()))
+                  .optional(),
+                trigger: zod
+                  .object({
+                    kind: zod
+                      .enum([
+                        "always",
+                        "after_seconds",
+                        "on_tool",
+                        "contacted",
+                        "probability",
+                        "mid_journey",
+                        "on_keyword",
+                        "conditional",
+                      ])
+                      .optional(),
+                    seconds: zod.number().optional(),
+                    turn: zod.number().optional(),
+                    tool: zod.string().optional(),
+                    on_call: zod.number().optional(),
+                    words: zod.array(zod.string().min(1)).optional(),
+                    p: zod.number().optional(),
+                    collection: zod.string().optional(),
+                    where: zod.object({}).passthrough().optional(),
+                  })
+                  .optional(),
+                actions: zod
+                  .array(
+                    zod.object({
+                      action: zod.string().min(1),
+                      arguments: zod.object({}).passthrough().optional(),
+                      trigger: zod
+                        .object({
+                          kind: zod
+                            .enum([
+                              "always",
+                              "after_seconds",
+                              "on_tool",
+                              "contacted",
+                              "probability",
+                              "mid_journey",
+                              "on_keyword",
+                              "conditional",
+                            ])
+                            .optional(),
+                          seconds: zod.number().optional(),
+                          turn: zod.number().optional(),
+                          tool: zod.string().optional(),
+                          on_call: zod.number().optional(),
+                          words: zod.array(zod.string().min(1)).optional(),
+                          p: zod.number().optional(),
+                          collection: zod.string().optional(),
+                          where: zod.object({}).passthrough().optional(),
+                        })
+                        .optional(),
+                    }),
+                  )
+                  .optional(),
+              })
+              .describe("The scenario's actors, as a run reads them."),
+          )
+          .describe("The scenario's actors, as a run reads them."),
+        door_problem: zod.union([
+          jsonValueSchema.describe("Any valid JSON value."),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    notes: zod.union([
+      zod.object({
+        happened: zod.string(),
+        assumptions: zod.array(zod.string().min(1)),
+      }),
+      zod.null(),
+    ]),
+    evidence_class: zod
+      .enum(["observed", "synthetic", "conversation"])
+      .describe(
+        "observed: the starting state was recorded. synthetic: the starting records are made up and labelled. conversation: no starting state, so checks on records are unmeasured.",
+      ),
+    redaction_counts: zod.array(
+      zod.object({
+        entity: zod.enum([
+          "names",
+          "phone_numbers",
+          "emails",
+          "addresses",
+          "account_numbers",
+          "other",
+        ]),
+        count: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsEvidenceImportCaseResponseRedactionCountsItemCountMin,
+          ),
+        replacement: zod
+          .string()
+          .describe("One replacement, never the value it replaced."),
+      }),
+    ),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        in_world: zod
+          .boolean()
+          .describe(
+            "False for a tool only production has: the world has none.",
+          ),
+      }),
+    ),
+  });
+
+/**
+ * Queue an import's waiting cases for the environment's builder, which
+drafts them DRAFT_BATCH at a time, one batch after another. Each turn runs
+in a chat of the import's own; nothing it does reaches the environment
+until a person adds the drafted cases.
  */
 export const SimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesParams =
   zod.object({
@@ -75905,8 +76599,12 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesPara
     import_id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsMax = 20;
+export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsDefault =
+  [];
+export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsMax = 6000;
 
+export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyAllPendingDefault =
+  false;
 export const simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyShowsDefault =
   {};
 
@@ -75914,17 +76612,1264 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBody
   zod.object({
     case_ids: zod
       .array(zod.string().uuid())
-      .min(1)
       .max(
         simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsMax,
       )
-      .describe("The import's waiting cases the environment's builder drafts."),
+      .default(
+        simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyCaseIdsDefault,
+      )
+      .describe(
+        "The import's waiting cases the environment's builder drafts, 20 at a time.",
+      ),
+    all_pending: zod
+      .boolean()
+      .default(
+        simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyAllPendingDefault,
+      )
+      .describe("Every waiting case of the import, instead of case_ids."),
     shows: zod
       .record(zod.string(), zod.enum(["failure", "success", "partial"]))
       .default(
         simulateApiHarnessEnvironmentsEvidenceImportsDraftEvidenceCasesBodyShowsDefault,
       )
-      .describe("What the person says each case records, by case id."),
+      .describe(
+        "What the person says each case records, by case id; the import's goal says it for the rest.",
+      ),
+  });
+
+/**
+ * Stop drafting between batches: the batch drafting now finishes and keeps
+its drafts, and no further batch starts. Asking again changes nothing.
+ */
+export const SimulateApiHarnessEnvironmentsStopEvidenceDraftingParams =
+  zod.object({
+    id: zod.string(),
+    import_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsStopEvidenceDraftingBody =
+  zod.object({});
+
+/**
+ * Merge drafted cases into one: the kept case carries every merged
+source as its provenance once it is added.
+ */
+export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesParams =
+  zod.object({
+    id: zod.string(),
+    import_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesBodyCaseIdsMax = 6000;
+
+export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesBody = zod.object({
+  case_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsMergeEvidenceCasesBodyCaseIdsMax),
+  keep: zod
+    .string()
+    .uuid()
+    .describe("The drafted case that stays; the others merge into it."),
+});
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressPendingMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressQueuedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressDraftingMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressDraftedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBlockedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressRejectedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressMergedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressAddedMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBatchesDoneMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBatchesTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemVariantMin = 0;
+
+export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    source_kind: zod.enum([
+      "session",
+      "call",
+      "trace",
+      "transcript",
+      "dataset",
+    ]),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
+    created_at: zod.string().datetime({ offset: true }),
+    production: zod.boolean(),
+    simulated: zod.boolean(),
+    drafting: zod
+      .boolean()
+      .describe("True while a batch drafts or more wait for theirs."),
+    goal: zod.enum(["reproduce", "preserve", "variants"]),
+    starting_data: zod.enum(["synthetic", "conversation", "blocked"]),
+    suite: zod.string(),
+    tags: zod.array(zod.string().min(1)),
+    progress: zod.object({
+      total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressTotalMin,
+        ),
+      pending: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressPendingMin,
+        ),
+      queued: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressQueuedMin,
+        )
+        .describe("Waiting for their batch."),
+      drafting: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressDraftingMin,
+        )
+        .describe("In the batch the builder drafts now."),
+      drafted: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressDraftedMin,
+        ),
+      blocked: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBlockedMin,
+        ),
+      rejected: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressRejectedMin,
+        ),
+      merged: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressMergedMin,
+        ),
+      added: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressAddedMin,
+        ),
+      batch_size: zod.number().min(1),
+      batches_done: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBatchesDoneMin,
+        )
+        .describe("Batches settled since drafting last started."),
+      batches_total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseProgressBatchesTotalMin,
+        )
+        .describe(
+          "batches_done plus the batches the queued and drafting cases still need.",
+        ),
+      stopped: zod
+        .boolean()
+        .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
+    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
+    epoch_defaults: zod.object({
+      surfaces: zod.array(
+        zod.object({
+          id: zod.enum(["prompt", "tools", "settings", "code"]),
+          label: zod.string().min(1),
+          allowed: zod.boolean(),
+          reason: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      budget_credits: zod.number(),
+      budget_credits_max: zod.number(),
+      max_minutes_max: zod.number(),
+      reply_latency_margin_pct: zod.number(),
+      cost_margin_pct: zod.number(),
+    }),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    cases: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        source_id: zod.string().min(1),
+        source_ref: zod
+          .string()
+          .describe(
+            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
+          ),
+        name: zod
+          .string()
+          .describe(
+            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
+          ),
+        status: zod.enum([
+          "pending",
+          "queued",
+          "rejected",
+          "merged",
+          "unavailable",
+          "drafted",
+          "blocked",
+          "added",
+          "discarded",
+          "duplicate",
+        ]),
+        reason_code: zod
+          .enum([
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ])
+          .describe(
+            "Why a case is blocked, as a code; the builder's own text is never sent.",
+          ),
+        reason: zod
+          .string()
+          .describe("A rejected case's reason, as the person gave it."),
+        scenario_name: zod.string(),
+        shows: zod.enum(["", "failure", "success", "partial"]),
+        variant: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseCasesItemVariantMin,
+          )
+          .describe("0 for the source; 1 and 2 for generated variants."),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
+        sources: zod
+          .array(
+            zod
+              .object({
+                case_id: zod.string().uuid(),
+                source_id: zod.string().min(1),
+                source_ref: zod.string(),
+              })
+              .describe("Its own source, then the sources merged into it."),
+          )
+          .describe("Its own source, then the sources merged into it."),
+      }),
+    ),
+  });
+
+/**
+ * Reject drafted or blocked cases, keeping the person's reason on each.
+ */
+export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesParams =
+  zod.object({
+    id: zod.string(),
+    import_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyCaseIdsMax = 6000;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyReasonMax = 255;
+
+export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesBody = zod.object(
+  {
+    case_ids: zod
+      .array(zod.string().uuid())
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyCaseIdsMax),
+    reason: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsRejectEvidenceCasesBodyReasonMax)
+      .describe("Why the person rejects the drafts; kept on each case."),
+  },
+);
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressPendingMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressQueuedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressDraftingMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressDraftedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBlockedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressRejectedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressMergedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressAddedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBatchesDoneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBatchesTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemVariantMin = 0;
+
+export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    source_kind: zod.enum([
+      "session",
+      "call",
+      "trace",
+      "transcript",
+      "dataset",
+    ]),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
+    created_at: zod.string().datetime({ offset: true }),
+    production: zod.boolean(),
+    simulated: zod.boolean(),
+    drafting: zod
+      .boolean()
+      .describe("True while a batch drafts or more wait for theirs."),
+    goal: zod.enum(["reproduce", "preserve", "variants"]),
+    starting_data: zod.enum(["synthetic", "conversation", "blocked"]),
+    suite: zod.string(),
+    tags: zod.array(zod.string().min(1)),
+    progress: zod.object({
+      total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressTotalMin,
+        ),
+      pending: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressPendingMin,
+        ),
+      queued: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressQueuedMin,
+        )
+        .describe("Waiting for their batch."),
+      drafting: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressDraftingMin,
+        )
+        .describe("In the batch the builder drafts now."),
+      drafted: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressDraftedMin,
+        ),
+      blocked: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBlockedMin,
+        ),
+      rejected: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressRejectedMin,
+        ),
+      merged: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressMergedMin,
+        ),
+      added: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressAddedMin,
+        ),
+      batch_size: zod.number().min(1),
+      batches_done: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBatchesDoneMin,
+        )
+        .describe("Batches settled since drafting last started."),
+      batches_total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseProgressBatchesTotalMin,
+        )
+        .describe(
+          "batches_done plus the batches the queued and drafting cases still need.",
+        ),
+      stopped: zod
+        .boolean()
+        .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
+    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
+    epoch_defaults: zod.object({
+      surfaces: zod.array(
+        zod.object({
+          id: zod.enum(["prompt", "tools", "settings", "code"]),
+          label: zod.string().min(1),
+          allowed: zod.boolean(),
+          reason: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      budget_credits: zod.number(),
+      budget_credits_max: zod.number(),
+      max_minutes_max: zod.number(),
+      reply_latency_margin_pct: zod.number(),
+      cost_margin_pct: zod.number(),
+    }),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    cases: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        source_id: zod.string().min(1),
+        source_ref: zod
+          .string()
+          .describe(
+            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
+          ),
+        name: zod
+          .string()
+          .describe(
+            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
+          ),
+        status: zod.enum([
+          "pending",
+          "queued",
+          "rejected",
+          "merged",
+          "unavailable",
+          "drafted",
+          "blocked",
+          "added",
+          "discarded",
+          "duplicate",
+        ]),
+        reason_code: zod
+          .enum([
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ])
+          .describe(
+            "Why a case is blocked, as a code; the builder's own text is never sent.",
+          ),
+        reason: zod
+          .string()
+          .describe("A rejected case's reason, as the person gave it."),
+        scenario_name: zod.string(),
+        shows: zod.enum(["", "failure", "success", "partial"]),
+        variant: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseCasesItemVariantMin,
+          )
+          .describe("0 for the source; 1 and 2 for generated variants."),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
+        sources: zod
+          .array(
+            zod
+              .object({
+                case_id: zod.string().uuid(),
+                source_id: zod.string().min(1),
+                source_ref: zod.string(),
+              })
+              .describe("Its own source, then the sources merged into it."),
+          )
+          .describe("Its own source, then the sources merged into it."),
+      }),
+    ),
+  });
+
+/**
+ * An import as its review and its drafting progress read it: from the
+database only, with no source read, so it can be asked every few seconds.
+ */
+export const SimulateApiHarnessEnvironmentsEvidenceImportReviewParams =
+  zod.object({
+    id: zod.string(),
+    import_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressPendingMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressQueuedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressDraftingMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressDraftedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBlockedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressRejectedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressMergedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressAddedMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBatchesDoneMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBatchesTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemVariantMin = 0;
+
+export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    source_kind: zod.enum([
+      "session",
+      "call",
+      "trace",
+      "transcript",
+      "dataset",
+    ]),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
+    created_at: zod.string().datetime({ offset: true }),
+    production: zod.boolean(),
+    simulated: zod.boolean(),
+    drafting: zod
+      .boolean()
+      .describe("True while a batch drafts or more wait for theirs."),
+    goal: zod.enum(["reproduce", "preserve", "variants"]),
+    starting_data: zod.enum(["synthetic", "conversation", "blocked"]),
+    suite: zod.string(),
+    tags: zod.array(zod.string().min(1)),
+    progress: zod.object({
+      total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressTotalMin,
+        ),
+      pending: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressPendingMin,
+        ),
+      queued: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressQueuedMin,
+        )
+        .describe("Waiting for their batch."),
+      drafting: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressDraftingMin,
+        )
+        .describe("In the batch the builder drafts now."),
+      drafted: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressDraftedMin,
+        ),
+      blocked: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBlockedMin,
+        ),
+      rejected: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressRejectedMin,
+        ),
+      merged: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressMergedMin,
+        ),
+      added: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressAddedMin,
+        ),
+      batch_size: zod.number().min(1),
+      batches_done: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBatchesDoneMin,
+        )
+        .describe("Batches settled since drafting last started."),
+      batches_total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsEvidenceImportReviewResponseProgressBatchesTotalMin,
+        )
+        .describe(
+          "batches_done plus the batches the queued and drafting cases still need.",
+        ),
+      stopped: zod
+        .boolean()
+        .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
+    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
+    epoch_defaults: zod.object({
+      surfaces: zod.array(
+        zod.object({
+          id: zod.enum(["prompt", "tools", "settings", "code"]),
+          label: zod.string().min(1),
+          allowed: zod.boolean(),
+          reason: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      budget_credits: zod.number(),
+      budget_credits_max: zod.number(),
+      max_minutes_max: zod.number(),
+      reply_latency_margin_pct: zod.number(),
+      cost_margin_pct: zod.number(),
+    }),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    cases: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        source_id: zod.string().min(1),
+        source_ref: zod
+          .string()
+          .describe(
+            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
+          ),
+        name: zod
+          .string()
+          .describe(
+            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
+          ),
+        status: zod.enum([
+          "pending",
+          "queued",
+          "rejected",
+          "merged",
+          "unavailable",
+          "drafted",
+          "blocked",
+          "added",
+          "discarded",
+          "duplicate",
+        ]),
+        reason_code: zod
+          .enum([
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ])
+          .describe(
+            "Why a case is blocked, as a code; the builder's own text is never sent.",
+          ),
+        reason: zod
+          .string()
+          .describe("A rejected case's reason, as the person gave it."),
+        scenario_name: zod.string(),
+        shows: zod.enum(["", "failure", "success", "partial"]),
+        variant: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsEvidenceImportReviewResponseCasesItemVariantMin,
+          )
+          .describe("0 for the source; 1 and 2 for generated variants."),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
+        sources: zod
+          .array(
+            zod
+              .object({
+                case_id: zod.string().uuid(),
+                source_id: zod.string().min(1),
+                source_ref: zod.string(),
+              })
+              .describe("Its own source, then the sources merged into it."),
+          )
+          .describe("Its own source, then the sources merged into it."),
+      }),
+    ),
+  });
+
+/**
+ * Run Epoch from the review: add the kept drafts, discard every other
+case, run the current version on the kept scenarios, and start the epoch
+from that run once it finishes.
+ */
+export const SimulateApiHarnessEnvironmentsRunEvidenceEpochParams = zod.object({
+  id: zod.string(),
+  import_id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsItemMax = 512;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsDefault =
+  [];
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax = 50000;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyMaxMinutesMax = 1440;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsItemMax = 200;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsMax = 50;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMarginPctMax = 1000;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax = 1000;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax = 6000;
+
+export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
+  surfaces: zod.array(zod.enum(["prompt", "tools", "settings", "code"])).min(1),
+  locked_paths: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsItemMax,
+        ),
+    )
+    .default(
+      simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsDefault,
+    ),
+  budget_credits: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax),
+  max_minutes: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyMaxMinutesMax)
+    .optional(),
+  allowed_models: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsItemMax,
+        ),
+    )
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsMax)
+    .optional(),
+  reply_latency_margin_pct: zod
+    .number()
+    .min(
+      simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMarginPctMin,
+    )
+    .max(
+      simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMarginPctMax,
+    )
+    .optional(),
+  cost_margin_pct: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin)
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax)
+    .optional(),
+  cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
+  case_ids: zod
+    .array(zod.string().uuid())
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax)
+    .describe(
+      "The import's drafted cases to keep; every other case of the import is discarded.",
+    ),
+});
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressPendingMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressQueuedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressDraftingMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressDraftedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBlockedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressRejectedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressMergedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressAddedMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBatchesDoneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBatchesTotalMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemVariantMin = 0;
+
+export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    source_kind: zod.enum([
+      "session",
+      "call",
+      "trace",
+      "transcript",
+      "dataset",
+    ]),
+    source_name: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "The Observe project's or dataset's name; a transcript import's first transcript name, or null.",
+        ),
+      zod.null(),
+    ]),
+    project_id: zod.union([zod.string().uuid(), zod.null()]),
+    dataset_id: zod.union([zod.string().uuid(), zod.null()]),
+    created_at: zod.string().datetime({ offset: true }),
+    production: zod.boolean(),
+    simulated: zod.boolean(),
+    drafting: zod
+      .boolean()
+      .describe("True while a batch drafts or more wait for theirs."),
+    goal: zod.enum(["reproduce", "preserve", "variants"]),
+    starting_data: zod.enum(["synthetic", "conversation", "blocked"]),
+    suite: zod.string(),
+    tags: zod.array(zod.string().min(1)),
+    progress: zod.object({
+      total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressTotalMin,
+        ),
+      pending: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressPendingMin,
+        ),
+      queued: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressQueuedMin,
+        )
+        .describe("Waiting for their batch."),
+      drafting: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressDraftingMin,
+        )
+        .describe("In the batch the builder drafts now."),
+      drafted: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressDraftedMin,
+        ),
+      blocked: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBlockedMin,
+        ),
+      rejected: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressRejectedMin,
+        ),
+      merged: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressMergedMin,
+        ),
+      added: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressAddedMin,
+        ),
+      batch_size: zod.number().min(1),
+      batches_done: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBatchesDoneMin,
+        )
+        .describe("Batches settled since drafting last started."),
+      batches_total: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochResponseProgressBatchesTotalMin,
+        )
+        .describe(
+          "batches_done plus the batches the queued and drafting cases still need.",
+        ),
+      stopped: zod
+        .boolean()
+        .describe("Stop was asked: no further batch starts."),
+      stopped_reason: zod.union([
+        zod
+          .enum(["user", "usage_limit"])
+          .describe(
+            "Why drafting stopped: user (Stop pressed) or usage_limit (the organization's usage refused the next batch). Null while not stopped.",
+          ),
+        zod.null(),
+      ]),
+      stopped_message: zod
+        .string()
+        .describe(
+          "What the drafting view says about the stop, in plain words; blank while not stopped.",
+        ),
+    }),
+    epoch_blocker: zod.union([
+      zod.object({
+        code: zod.string().min(1),
+        message: zod.string().min(1),
+      }),
+      zod.null(),
+    ]),
+    epoch_defaults: zod.object({
+      surfaces: zod.array(
+        zod.object({
+          id: zod.enum(["prompt", "tools", "settings", "code"]),
+          label: zod.string().min(1),
+          allowed: zod.boolean(),
+          reason: zod.union([zod.string().min(1), zod.null()]),
+        }),
+      ),
+      budget_credits: zod.number(),
+      budget_credits_max: zod.number(),
+      max_minutes_max: zod.number(),
+      reply_latency_margin_pct: zod.number(),
+      cost_margin_pct: zod.number(),
+    }),
+    epoch: zod.union([
+      zod.object({
+        state: zod.enum(["measuring", "launched", "ended"]),
+        job_id: zod.string().uuid(),
+        baseline_run_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe(
+              "The baseline run's page id (its test execution); null until the run has one.",
+            ),
+          zod.null(),
+        ]),
+        baseline_run_test_id: zod.union([
+          zod
+            .string()
+            .uuid()
+            .describe("The baseline run's test, for its page's path."),
+          zod.null(),
+        ]),
+        fix_run_id: zod.union([zod.string().uuid(), zod.null()]),
+        ending: zod.union([
+          zod.object({
+            code: zod.string().min(1),
+            message: zod.string().min(1),
+          }),
+          zod.null(),
+        ]),
+      }),
+      zod.null(),
+    ]),
+    cases: zod.array(
+      zod.object({
+        id: zod.string().uuid(),
+        source_id: zod.string().min(1),
+        source_ref: zod
+          .string()
+          .describe(
+            "What a person knows the source by: a transcript's own id or its name. Blank for Observe and dataset sources, whose source_id is their real id.",
+          ),
+        name: zod
+          .string()
+          .describe(
+            "A transcript's name, or a dataset row's dataset; blank for an Observe source.",
+          ),
+        status: zod.enum([
+          "pending",
+          "queued",
+          "rejected",
+          "merged",
+          "unavailable",
+          "drafted",
+          "blocked",
+          "added",
+          "discarded",
+          "duplicate",
+        ]),
+        reason_code: zod
+          .enum([
+            "",
+            "no_starting_state",
+            "not_drafted",
+            "builder_changed_environment",
+            "drafting_failed",
+            "timed_out",
+            "unreadable_draft",
+            "no_version",
+          ])
+          .describe(
+            "Why a case is blocked, as a code; the builder's own text is never sent.",
+          ),
+        reason: zod
+          .string()
+          .describe("A rejected case's reason, as the person gave it."),
+        scenario_name: zod.string(),
+        shows: zod.enum(["", "failure", "success", "partial"]),
+        variant: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsRunEvidenceEpochResponseCasesItemVariantMin,
+          )
+          .describe("0 for the source; 1 and 2 for generated variants."),
+        variant_of: zod.union([zod.string().uuid(), zod.null()]),
+        merged_into: zod.union([zod.string().uuid(), zod.null()]),
+        sources: zod
+          .array(
+            zod
+              .object({
+                case_id: zod.string().uuid(),
+                source_id: zod.string().min(1),
+                source_ref: zod.string(),
+              })
+              .describe("Its own source, then the sources merged into it."),
+          )
+          .describe("Its own source, then the sources merged into it."),
+      }),
+    ),
+  });
+
+/**
+ * One Observe session, trace or call of the environment's agent's linked
+project at a glance, redacted as an import redacts it.
+ */
+export const SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsPeekEvidenceSourceQueryIdMax = 64;
+
+export const SimulateApiHarnessEnvironmentsPeekEvidenceSourceQueryParams =
+  zod.object({
+    project_id: zod.string().uuid(),
+    kind: zod.enum(["session", "trace", "call"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsPeekEvidenceSourceQueryIdMax),
+  });
+
+export const simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseTurnsMoreMin = 0;
+
+export const SimulateApiHarnessEnvironmentsPeekEvidenceSourceResponse =
+  zod.object({
+    turns: zod
+      .array(
+        zod
+          .object({
+            role: zod.enum(["user", "agent"]),
+            text: zod.string(),
+          })
+          .describe("The first turns."),
+      )
+      .describe("The first turns."),
+    turns_more: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsPeekEvidenceSourceResponseTurnsMoreMin,
+      ),
+    tool_calls: zod.array(
+      zod.object({
+        name: zod.string(),
+        failed: zod.boolean(),
+      }),
+    ),
+    starting_state: zod.enum(["recorded", "not_recorded"]),
+    outcome: zod.enum(["failed", "passed", "unknown"]),
   });
 
 /**
@@ -83807,6 +85752,12 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
           "Where it got to: `authored` before any call ran, else its call's status.",
         ),
       call_execution_id: zod.string().uuid(),
+      suite: zod
+        .string()
+        .describe(
+          "The named suite a person put it in when adding it; blank for none.",
+        ),
+      tags: zod.array(zod.string().min(1)),
       group: zod
         .string()
         .min(1)
@@ -92536,6 +94487,7 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           ),
         trial_pass_rate: zod
           .number()
+          .nullable()
           .describe(
             "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
           ),
@@ -92569,8 +94521,15 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
         outcome_failed: zod
           .number()
           .optional()
-          .describe("Failed plus errored receipts."),
-        outcome_errored: zod.number().optional(),
+          .describe(
+            "Failed verdicts, including errors attributed to the agent.",
+          ),
+        outcome_errored: zod
+          .number()
+          .optional()
+          .describe(
+            "Non-agent errors, excluded from failed verdicts and scoring.",
+          ),
         outcome_skipped: zod.number().optional(),
         outcome_cancelled: zod.number().optional(),
         outcome_no_score: zod.number().optional(),
@@ -92584,11 +94543,16 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .number()
           .min(simulateRunTestsExecutionsListResponseResultsItemPassRateMin)
           .max(simulateRunTestsExecutionsListResponseResultsItemPassRateMax)
+          .nullish()
+          .describe(
+            "Passed as a whole percent of scored calls; null if none are scored.",
+          ),
+        scored: zod
+          .number()
           .optional()
           .describe(
-            "Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; null when there is none.",
+            "Passed, failed, and skipped receipts, or completed and failed calls for a run without receipts.",
           ),
-        scored: zod.number().optional().describe("The pass rate's base."),
         environment_version: zod
           .object({
             id: zod.string().uuid().optional(),
@@ -94470,7 +96434,7 @@ export const SimulateTestExecutionsKpisListResponse = zod.object({
     .number()
     .optional()
     .describe(
-      "Calls whose outcome is failed or error, as Debug failures counts them. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
+      "Calls whose outcome is failed or error, excluding hosted harness errors not attributed to the agent. Null until the run finishes. Unlike failed_calls, it counts a completed call that failed its evals.",
     ),
   has_debug_failures_analysis: zod
     .boolean()
@@ -97077,7 +99041,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -97138,6 +99102,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       ),
     trial_pass_rate: zod
       .number()
+      .nullable()
       .describe(
         "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
       ),
@@ -97162,7 +99127,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -97252,7 +99217,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         scenario_key: zod.string().min(1),
         runs: zod.number(),
         evaluated: zod.number(),
-        pass_rate: zod.number(),
+        pass_rate: zod.number().nullable(),
         verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
         call_ids: zod.array(zod.string().min(1)),
       }),
@@ -97280,7 +99245,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       measured: zod.number(),
       errored: zod.number(),
       missing: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       average_score: zod.number(),
     }),
   ),
@@ -97376,7 +99341,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -97436,7 +99401,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -97496,7 +99461,7 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
         no_score: zod.number(),
       }),
       measured: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       duration: zod.object({
         average: zod.number(),
         p50: zod.number(),
@@ -98389,7 +100354,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
       no_score: zod.number(),
     }),
     measured: zod.number(),
-    pass_rate: zod.number(),
+    pass_rate: zod.number().nullable(),
     duration: zod.object({
       average: zod.number(),
       p50: zod.number(),
@@ -98855,7 +100820,7 @@ export const SimulateV3TestExecutionReliabilityResponse = zod.object({
       scenario_key: zod.string().min(1),
       runs: zod.number(),
       evaluated: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.number().nullable(),
       verdict: zod.enum(["passed", "failed", "flaky", "not_evaluated"]),
       call_ids: zod.array(zod.string().min(1)),
     }),
