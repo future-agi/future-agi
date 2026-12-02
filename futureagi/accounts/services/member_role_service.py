@@ -67,6 +67,10 @@ def update_member_role(
     changes: dict[str, Any] = {}
 
     with transaction.atomic():
+        # Lock order: the account row, then its membership rows, as in
+        # DeactivateUserAPIView and MemberReactivateAPIView.
+        User.objects.select_for_update(no_key=True).filter(id=target_user_id).first()
+
         if org_level is not None:
             _apply_org_level_change(
                 organization=organization,

@@ -1619,6 +1619,10 @@ class DeactivateUserAPIView(APIView):
                     if owner_count <= 1:
                         return self._gm.bad_request("Cannot deactivate the last owner")
 
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -1645,6 +1649,10 @@ class DeactivateUserAPIView(APIView):
                 clear_user_redis_cache(target_user_id)
 
                 with transaction.atomic():
+                    # Lock order: the account row, then its membership rows,
+                    # as in MemberReactivateAPIView.
+                    target_user.lock_row()
+
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization

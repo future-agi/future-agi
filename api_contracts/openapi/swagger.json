@@ -2770,7 +2770,7 @@
             "post": {
                 "operationId": "accounts_organization_members_reactivate_create",
                 "summary": "POST /accounts/organization/members/reactivate/",
-                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.",
+                "description": "Re-activates a deactivated org membership and restores workspace\nmemberships that were soft-deactivated during removal.  If no prior\nworkspace memberships exist, the user is added to the default workspace.\n\nAn account that is off as a whole is turned back on only when this\norganization turned it off (``User.deactivation_source``). With\n``ACCOUNT_REACTIVATE_UNSOURCED`` on, one with no recorded source is also\nturned back on when this organization holds its only membership. One\nturned off by staff never is. Any other such account gets the\nno-deactivated-membership answer, and the only change is that an invite\nstill pending for it here is cancelled, along with the membership that\nwas waiting on it.",
                 "parameters": [
                     {
                         "name": "data",

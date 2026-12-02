@@ -52,7 +52,7 @@ DEACTIVATION_SOURCE_STAFF = "staff"
 # are matched by address and outlive a deleted account with that address. A
 # refresh token and an organization without an inviter belong to the row
 # itself, so they count for any account.
-ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+ACTIVATED_AT_INTRODUCED = datetime.datetime(2026, 12, 2, tzinfo=datetime.UTC)
 
 
 class User(AbstractBaseUser, PermissionsMixin):
@@ -69,7 +69,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Who turned the whole account off: the organization's id, or
     # DEACTIVATION_SOURCE_STAFF. Null for an account turned off any other way
     # (or never turned off). Only that organization may turn it back on, and
-    # save() clears it once the account is active again.
+    # save() clears it once the account is active again. With
+    # ACCOUNT_REACTIVATE_UNSOURCED on, an account with none may be turned back
+    # on by the organization holding its only membership; never a staff one.
     deactivation_source = models.CharField(
         max_length=64, null=True, blank=True, editable=False
     )
@@ -147,7 +149,7 @@ class User(AbstractBaseUser, PermissionsMixin):
             # Stamp the first activation, and forget who turned the account off
             # once it is active again. A partial save does this only when it
             # writes ``is_active``, and then writes these fields too.
-            changes = {}
+            changes: dict[str, datetime.datetime | None] = {}
             if self.activated_at is None:
                 changes["activated_at"] = timezone.now()
             if self.deactivation_source is not None:
@@ -186,6 +188,12 @@ class User(AbstractBaseUser, PermissionsMixin):
         for accounts created before ACTIVATED_AT_INTRODUCED; a later account
         with that address is stamped when it is first active.
         ``ever_activated_q`` is the same check as a filter.
+
+        Known case: an invitee created before ACTIVATED_AT_INTRODUCED that has
+        not accepted yet, at an address a since-deleted account once accepted
+        an invite with, counts as activated through that older invite. A
+        backfill that sets ``activated_at`` from the row's own evidence (a
+        refresh token, an organization without an inviter) closes it.
         """
         if self.activated_at is not None:
             return True
@@ -232,6 +240,15 @@ class User(AbstractBaseUser, PermissionsMixin):
         """Inactive after having been active: turned off, not awaiting a first
         activation. Invite and activation links never turn it back on."""
         return not self.is_active and self.ever_activated
+
+    def lock_row(self):
+        """Lock this account's row until the surrounding transaction ends.
+
+        A path that changes the account and its memberships together takes
+        the account row first and the membership rows after it, so two such
+        paths never wait on each other.
+        """
+        type(self).objects.select_for_update(no_key=True).filter(pk=self.pk).first()
 
     def deactivate_account(self, source):
         """Turn the whole account off on behalf of ``source``: an organization
