@@ -3869,7 +3869,8 @@ def reused_agent_runtime(
     if definition is None:
         return None
     version = _production_version(definition.id)
-    return _side_row(version.id) if version is not None else None
+    runtime = _side_row(version.id) if version is not None else None
+    return runtime if version_build_refusal(definition.id, runtime) is None else None
 
 
 def _production_version(definition_id: Any) -> AgentVersion | None:

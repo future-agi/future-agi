@@ -273,9 +273,18 @@ def _connected_build_runtime(
     version_id = metadata.get("agent_version_id") or getattr(
         definition.active_version or definition.latest_version, "id", None
     )
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition.id, agent_version_id=version_id
-    ).first()
+    return _when_buildable(
+        definition.id,
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id, agent_version_id=version_id
+        ).first(),
+    )
+
+
+def _when_buildable(definition_id: Any, runtime: Any) -> Any:
+    from simulate.services.harness_agent_versions import version_build_refusal
+
+    return runtime if version_build_refusal(definition_id, runtime) is None else None
 
 
 def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -333,14 +342,17 @@ def _environment_build_runtime(
         return None
     if not environment_owned(definition_id):
         return None
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_definition_id=definition_id,
-        agent_version_id=version_id,
-        agent_version__deleted=False,
-        agent_definition__organization_id=organization_id,
-        agent_definition__workspace_id=workspace_id,
-        agent_definition__deleted=False,
-    ).first()
+    return _when_buildable(
+        definition_id,
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition_id,
+            agent_version_id=version_id,
+            agent_version__deleted=False,
+            agent_definition__organization_id=organization_id,
+            agent_definition__workspace_id=workspace_id,
+            agent_definition__deleted=False,
+        ).first(),
+    )
 
 
 def get_harness_provider():
