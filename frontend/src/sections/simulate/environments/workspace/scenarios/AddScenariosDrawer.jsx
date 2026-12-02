@@ -1,18 +1,22 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import SideDrawer from "../../components/SideDrawer";
-import ImportTranscriptDialog from "../../evidence/ImportTranscriptDialog";
+import DatasetPanel from "../../evidence/DatasetPanel";
+import UploadPanel from "../../evidence/UploadPanel";
+import { readHandoff } from "../../evidence/sourcePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
 // The sources that work today. The design also has Generate, From chat, Write
 // one, From a script, From an Error Feed issue and From failing cases; each
-// joins this list once it has a working path.
+// joins this list once it has a working path. A source's `Panel` opens below
+// the tiles: every pick, the draft settings and the drafting stay in this
+// drawer. A source with no panel yet (`to`) is picked where it lives.
 const SOURCES = [
   {
     id: "observe",
@@ -26,13 +30,14 @@ const SOURCES = [
     label: "From a dataset",
     blurb: "Each row becomes a draft",
     icon: "solar:database-linear",
-    to: paths.dashboard.develop,
+    Panel: DatasetPanel,
   },
   {
     id: "files",
     label: "Upload transcript or file",
     blurb: "Transcripts, CSV or JSON",
     icon: "solar:upload-minimalistic-linear",
+    Panel: UploadPanel,
   },
 ];
 
@@ -40,51 +45,92 @@ const SOURCES = [
 //
 // Scenarios already exist by the time anyone reaches this panel: they are
 // derived from the agent when the environment is built. So these sources add
-// the ones the derivation could not know to write. Observe and dataset
-// evidence is picked where it lives, and its import opens back on the
-// Scenarios tab for review; an uploaded transcript's review opens at once.
+// the ones the derivation could not know to write. The Observe and Datasets
+// shortcuts land here through `?add=`, with their picks in router state.
 export default function AddScenariosDrawer({
   open,
   onClose,
-  envId,
+  env,
   onImported,
+  resumeImportId = null,
 }) {
+  const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const [uploading, setUploading] = useState(false);
+  // The pinned footer's slot, where the open panel puts its primary action.
+  const [footer, setFooter] = useState(null);
+  // The open panel: its source, what it starts with, and a key that remounts
+  // it when another panel hands it new picks.
+  const [panel, setPanel] = useState(null);
+  // An import whose drafting this drawer shows in place of the tiles.
+  const [draftingId, setDraftingId] = useState(null);
 
-  // The panel closes first, so the review that follows is the only drawer open.
+  useEffect(() => {
+    if (!open) {
+      setPanel(null);
+      setDraftingId(null);
+      return;
+    }
+    setDraftingId(resumeImportId);
+    const handoff = readHandoff(searchParams, location.state);
+    if (handoff) setPanel({ ...handoff, key: 0 });
+    // The hand-off is read once, as the drawer opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const selectSource = (id, preselected = null) =>
+    setPanel((prev) => ({
+      source: id,
+      preselected,
+      key: (prev?.key ?? 0) + 1,
+    }));
+
+  // The drawer closes first, so the page it opens is the only thing in view.
   const pick = (source) => {
+    if (!source.to) return selectSource(source.id);
     onClose();
-    if (source.to) navigate(source.to);
-    else setUploading(true);
+    navigate(source.to);
   };
 
-  return (
-    <>
-      <SideDrawer open={open} onClose={onClose} width={960}>
-        <Stack sx={{ height: "100%" }}>
-          <Box
-            sx={{
-              px: 2.5,
-              py: 2,
-              // Room for the drawer's own close button.
-              pr: 6,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-              flexShrink: 0,
-            }}
-          >
-            <Typography
-              sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
-            >
-              {SCENARIOS_COPY.addLabel}
-            </Typography>
-            <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
-              This environment already has its scenarios. Add the ones it
-              couldn&apos;t work out from your agent on its own.
-            </Typography>
-          </Box>
+  // One drawer at a time: onImported closes this one as the review opens.
+  const review = (importId) => onImported(importId);
 
+  const selected = SOURCES.find((source) => source.id === panel?.source);
+  const Panel = selected?.Panel;
+
+  return (
+    <SideDrawer open={open} onClose={onClose} width={960}>
+      <Stack sx={{ height: "100%" }}>
+        <Box
+          sx={{
+            px: 2.5,
+            py: 2,
+            // Room for the drawer's own close button.
+            pr: 6,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            flexShrink: 0,
+          }}
+        >
+          <Typography
+            sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+          >
+            {SCENARIOS_COPY.addLabel}
+          </Typography>
+          <Typography sx={{ typography: "s2", color: "text.tertiary" }}>
+            This environment already has its scenarios. Add the ones it
+            couldn&apos;t work out from your agent on its own.
+          </Typography>
+        </Box>
+
+        {draftingId ? (
+          <DraftingProgress
+            env={env}
+            importId={draftingId}
+            onReview={() => review(draftingId)}
+            onClose={onClose}
+          />
+        ) : (
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
             <Typography
               sx={{
@@ -111,15 +157,41 @@ export default function AddScenariosDrawer({
                 <SourceTile
                   key={source.id}
                   source={source}
+                  selected={source.id === panel?.source}
                   onClick={() => pick(source)}
                 />
               ))}
             </Box>
+            {Panel ? (
+              <Box
+                sx={{
+                  mt: 2,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: "8px",
+                  bgcolor: "background.paper",
+                }}
+              >
+                <Panel
+                  key={`${panel.source}:${panel.key}`}
+                  env={env}
+                  preselected={panel.preselected}
+                  onCreated={setDraftingId}
+                  onSelectSource={selectSource}
+                  onClose={onClose}
+                  footer={footer}
+                />
+              </Box>
+            ) : null}
           </Box>
+        )}
 
+        {/* The drafting view has its own footer. */}
+        {draftingId ? null : (
           <Stack
             direction="row"
             justifyContent="flex-end"
+            gap={1}
             sx={{
               px: 2.5,
               py: 1.75,
@@ -135,34 +207,49 @@ export default function AddScenariosDrawer({
             >
               Cancel
             </Button>
+            {/* No box of its own: the panel's button sits beside Cancel. */}
+            <Box ref={setFooter} sx={{ display: "contents" }} />
           </Stack>
-        </Stack>
-      </SideDrawer>
-      {uploading ? (
-        <ImportTranscriptDialog
-          open
-          onClose={() => setUploading(false)}
-          envId={envId}
-          onImported={onImported}
-        />
-      ) : null}
-    </>
+        )}
+      </Stack>
+    </SideDrawer>
   );
 }
 
 AddScenariosDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
-  envId: PropTypes.string.isRequired,
-  // Opens the review of a transcript import: (importId).
+  // The workspace environment: {id, name, testSubject}.
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+  }).isRequired,
+  // Closes this drawer and opens the review of an import: (importId).
   onImported: PropTypes.func.isRequired,
+  // Opens on this import's drafting (Resume in Draft imports).
+  resumeImportId: PropTypes.string,
 };
 
-// One source: icon, name and one line.
-function SourceTile({ source, onClick }) {
+// Until the drafting view lands (evidence/DraftingProgress), the review opens
+// as soon as drafting starts.
+function DraftingProgress({ onReview }) {
+  useEffect(() => {
+    onReview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
+}
+
+DraftingProgress.propTypes = {
+  onReview: PropTypes.func.isRequired,
+};
+
+// One source: icon, name and one line. The open source's tile is outlined.
+function SourceTile({ source, selected, onClick }) {
   return (
     <ButtonBase
       onClick={onClick}
+      aria-pressed={selected}
       sx={{
         display: "flex",
         width: 1,
@@ -175,8 +262,8 @@ function SourceTile({ source, onClick }) {
         textAlign: "left",
         borderRadius: "8px",
         border: "1px solid",
-        borderColor: "divider",
-        bgcolor: "background.paper",
+        borderColor: selected ? "text.primary" : "divider",
+        bgcolor: selected ? "action.selected" : "background.paper",
         transition: "border-color .16s ease",
         "&:hover": { borderColor: "text.tertiary" },
         "&.Mui-focusVisible": focusRing,
@@ -220,5 +307,6 @@ SourceTile.propTypes = {
     blurb: PropTypes.string.isRequired,
     icon: PropTypes.string.isRequired,
   }).isRequired,
+  selected: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
 };

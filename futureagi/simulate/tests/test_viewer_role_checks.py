@@ -268,13 +268,25 @@ def test_every_labelled_simulation_write_declares_the_viewer_refusal():
 
 
 def test_no_simulation_write_skips_the_viewer_check():
+    from simulate.views.harness_environment import HarnessEnvironmentViewSet
+
+    # The selection report accepts read filters in a POST body. Both router
+    # forms (with and without a format suffix) resolve to this same action.
+    read_only_selection = (
+        "post",
+        HarnessEnvironmentViewSet,
+        HarnessEnvironmentViewSet.select_capabilities,
+    )
     skipped = [
         f"{method.upper()} {route}"
         for route, method, view_cls, handler in _simulation_write_handlers()
         if not _signs_in_without_a_workspace(view_cls)
         and (
             getattr(view_cls, "workspace_write_exempt", False)
-            or getattr(handler, "_read_query_post", False)
+            or (
+                getattr(handler, "_read_query_post", False)
+                and (method, view_cls, handler) != read_only_selection
+            )
         )
     ]
 
