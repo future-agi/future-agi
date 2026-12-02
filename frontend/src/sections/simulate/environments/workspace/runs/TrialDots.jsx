@@ -46,6 +46,10 @@ export default function TrialDots({ trials, currentId = null }) {
         sx={{
           flexShrink: 0,
           borderRadius: 0.5,
+          // A dotted underline says the dots open a list on hover.
+          pb: 0.375,
+          borderBottom: "1px dotted",
+          borderColor: "text.disabled",
           "&:focus-visible": {
             outline: "2px solid",
             outlineColor: "border.focus",

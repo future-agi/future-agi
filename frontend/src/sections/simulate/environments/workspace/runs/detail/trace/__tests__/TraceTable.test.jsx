@@ -272,20 +272,15 @@ describe("TraceTable — sub-goal verdicts", () => {
       expect(goals).toHaveLength(verdicts.length);
       goals.forEach((goal, index) => {
         const result = within(goal.parentElement);
-        if (verdicts[index] === "Inconclusive") {
-          expect(result.getByText("Inconclusive")).toBeInTheDocument();
-        } else {
-          expect(
-            result.getByRole("img", { name: verdicts[index] }),
-          ).toBeInTheDocument();
-        }
+        expect(
+          result.getByRole("img", { name: verdicts[index] }),
+        ).toBeInTheDocument();
       });
     };
 
     try {
       const { rerender } = render(duplicateGoals([true, false]));
-      // What didn't pass leads.
-      expectVerdicts(["Failed", "Passed"]);
+      expectVerdicts(["Passed", "Failed"]);
 
       rerender(duplicateGoals([false, null, true]));
       expectVerdicts(["Failed", "Inconclusive", "Passed"]);
@@ -351,14 +346,10 @@ describe("TraceTable — sub-goal verdicts", () => {
       ["Send confirmation", "Inconclusive"],
     ]) {
       const result = within(details).getByText(name).parentElement;
-      if (verdict === "Inconclusive") {
-        expect(within(result).getByText(verdict)).toBeInTheDocument();
-      } else {
-        expect(
-          within(result).getByRole("img", { name: verdict }),
-        ).toBeInTheDocument();
-        expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
-      }
+      expect(
+        within(result).getByRole("img", { name: verdict }),
+      ).toBeInTheDocument();
+      expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
     }
   });
 

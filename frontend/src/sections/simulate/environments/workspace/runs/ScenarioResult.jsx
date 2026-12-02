@@ -14,10 +14,13 @@ export default function ScenarioResult({
   trialsRun = null,
   cause = null,
   showCause = false,
+  domain = null,
 }) {
   const meta = SCENARIO_RESULT_META[result];
   if (!meta) return null;
-  const label = showCause && result === "failed" && cause ? cause : meta.label;
+  const word = showCause && result === "failed" && cause ? cause : meta.label;
+  // The side that failed reads with the result, in its colour.
+  const label = domain && result !== "passed" ? `${word} · ${domain}` : word;
   const count =
     result === "flaky" && trialsRun > 1 ? `${trialsPassed}/${trialsRun}` : null;
   return (
@@ -32,7 +35,7 @@ export default function ScenarioResult({
         title={label}
         sx={{
           typography: "s2",
-          fontWeight: "fontWeightMedium",
+          fontWeight: "fontWeightSemiBold",
           color: `status.${meta.role}.fg`,
         }}
       >
@@ -59,4 +62,6 @@ ScenarioResult.propTypes = {
   trialsRun: PropTypes.number,
   cause: PropTypes.string,
   showCause: PropTypes.bool,
+  // Which side failed (agent, grading, infrastructure, ...).
+  domain: PropTypes.string,
 };
