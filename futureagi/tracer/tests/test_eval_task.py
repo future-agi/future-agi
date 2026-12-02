@@ -16,6 +16,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskLogger, EvalTaskStatus
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
+from tracer.tests.eval_task_factories import (
+    OUT_OF_SCOPE_KINDS,
+    make_out_of_scope_project,
+    make_sibling_project,
+    refusal_without_id,
+)
 from tracer.views import eval_task as eval_task_views
 from tracer.views.eval_task import EvalTaskView
 
@@ -65,6 +71,19 @@ def make_custom_eval_config_for_project(project, custom_eval_config, name):
         config=custom_eval_config.config or {},
         mapping=custom_eval_config.mapping or {},
         filters={},
+    )
+
+
+def linked_eval_ids(task):
+    return set(task.evals.values_list("id", flat=True))
+
+
+def make_out_of_scope_eval_config(kind, project, user, custom_eval_config):
+    """A live eval config of a project the caller cannot use."""
+    return make_custom_eval_config_for_project(
+        make_out_of_scope_project(kind, project, user),
+        custom_eval_config,
+        "Out Of Scope Config",
     )
 
 
@@ -204,6 +223,39 @@ class TestEvalTaskCreateAPI:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    def test_create_answers_an_out_of_scope_eval_config_as_unknown(
+        self, auth_client, project, user, custom_eval_config, kind
+    ):
+        """A config the caller cannot use is refused like an id that does not
+        exist, and no task is created."""
+        out_of_scope = make_out_of_scope_eval_config(
+            kind, project, user, custom_eval_config
+        )
+        unknown_id = uuid.uuid4()
+
+        def create(config_id):
+            return auth_client.post(
+                "/tracer/eval-task/",
+                {
+                    "project": str(project.id),
+                    "name": "Out Of Scope Config Task",
+                    "run_type": "continuous",
+                    "sampling_rate": 100,
+                    "evals": [str(config_id)],
+                },
+                format="json",
+            )
+
+        refused = create(out_of_scope.id)
+        unknown = create(unknown_id)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refusal_without_id(refused, out_of_scope.id) == refusal_without_id(
+            unknown, unknown_id
+        )
+        assert not EvalTask.objects.filter(name="Out Of Scope Config Task").exists()
 
     def test_create_eval_task_accepts_linked_source_id_filters(
         self, auth_client, populated_observe_project, eval_template
@@ -996,6 +1048,376 @@ class TestEvalTaskUpdateAPI:
         eval_task.refresh_from_db()
         assert eval_task.name == "Renamed Inline Task"
         assert eval_task.status == EvalTaskStatus.COMPLETED
+
+
+def _detail_put_body(project, **overrides):
+    body = {
+        "project": str(project.id),
+        "name": "Test Eval Task",
+        "sampling_rate": 100,
+        "run_type": "continuous",
+    }
+    body.update(overrides)
+    return body
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestEvalTaskDetailUpdateProjectScope:
+    """PUT/PATCH /tracer/eval-task/<id>/ keep a task in its project and link
+    only that project's eval configs, as create and update_eval_task do."""
+
+    def test_detail_patch_links_an_eval_config_of_the_tasks_project(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """The control for the refusals below: naming the task's own project
+        and one of its own configs is accepted."""
+        own_config = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Own Project Config For Detail Patch"
+        )
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.id}/",
+            {"project": str(project.id), "evals": [str(own_config.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert linked_eval_ids(eval_task) == {own_config.id}
+
+    def test_detail_put_within_the_project_still_saves(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        own_config = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Own Project Config For Detail Put"
+        )
+
+        response = auth_client.put(
+            f"/tracer/eval-task/{eval_task.id}/",
+            _detail_put_body(
+                project, name="Replaced In Place", evals=[str(own_config.id)]
+            ),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.id
+        assert eval_task.name == "Replaced In Place"
+        assert linked_eval_ids(eval_task) == {own_config.id}
+
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_detail_update_rejects_an_eval_config_of_another_project(
+        self, auth_client, project, eval_task, custom_eval_config, method
+    ):
+        """A config of another project the caller can see is still not the
+        task's own: refused, and the task keeps its configs."""
+        other_config = make_custom_eval_config_for_project(
+            make_sibling_project(project, "Sibling Project For Detail Update"),
+            custom_eval_config,
+            "Sibling Project Config For Detail Update",
+        )
+        payload = {"evals": [str(other_config.id)]}
+        if method == "put":
+            payload = _detail_put_body(project, **payload)
+
+        response = getattr(auth_client, method)(
+            f"/tracer/eval-task/{eval_task.id}/", payload, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.content.decode()
+        assert "Eval configs not found for task project" in body
+        assert str(other_config.id) in body
+        assert linked_eval_ids(eval_task) == {custom_eval_config.id}
+
+    def test_detail_patch_rejects_moving_the_task_to_another_project(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        sibling = make_sibling_project(project, "Sibling Project For Task Move")
+
+        response = auth_client.patch(
+            f"/tracer/eval-task/{eval_task.id}/",
+            {"project": str(sibling.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cannot be moved to another project" in response.content.decode()
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.id
+        assert linked_eval_ids(eval_task) == {custom_eval_config.id}
+
+    def test_detail_put_rejects_moving_the_task_with_that_projects_configs(
+        self, auth_client, project, eval_task, custom_eval_config
+    ):
+        """A full update that moves the task and swaps in the new project's
+        configs is refused as a whole: the task keeps project and configs."""
+        sibling = make_sibling_project(project, "Sibling Project For Task Put")
+        sibling_config = make_custom_eval_config_for_project(
+            sibling, custom_eval_config, "Sibling Project Config For Task Put"
+        )
+
+        response = auth_client.put(
+            f"/tracer/eval-task/{eval_task.id}/",
+            _detail_put_body(
+                sibling, name="Moved Task", evals=[str(sibling_config.id)]
+            ),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cannot be moved to another project" in response.content.decode()
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.id
+        assert eval_task.name == "Test Eval Task"
+        assert linked_eval_ids(eval_task) == {custom_eval_config.id}
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    @pytest.mark.parametrize("method", ["patch", "put"])
+    def test_detail_update_answers_an_out_of_scope_eval_config_as_unknown(
+        self, auth_client, project, user, eval_task, custom_eval_config, method, kind
+    ):
+        """A config the caller cannot use is refused like an id that does not
+        exist, and nothing is linked."""
+        out_of_scope = make_out_of_scope_eval_config(
+            kind, project, user, custom_eval_config
+        )
+        unknown_id = uuid.uuid4()
+
+        def send(config_id):
+            body = {"evals": [str(config_id)]}
+            if method == "put":
+                body = _detail_put_body(project, **body)
+            return getattr(auth_client, method)(
+                f"/tracer/eval-task/{eval_task.id}/", body, format="json"
+            )
+
+        refused = send(out_of_scope.id)
+        unknown = send(unknown_id)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refusal_without_id(refused, out_of_scope.id) == refusal_without_id(
+            unknown, unknown_id
+        )
+        assert linked_eval_ids(eval_task) == {custom_eval_config.id}
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    def test_detail_put_answers_an_out_of_scope_project_as_unknown(
+        self, auth_client, project, user, eval_task, custom_eval_config, kind
+    ):
+        """A project the caller cannot use is refused like an id that does not
+        exist, before the move rule is reached."""
+        other = make_out_of_scope_project(kind, project, user)
+        unknown_id = uuid.uuid4()
+
+        def send(project_id):
+            body = _detail_put_body(project, evals=[str(custom_eval_config.id)])
+            body["project"] = str(project_id)
+            return auth_client.put(
+                f"/tracer/eval-task/{eval_task.id}/", body, format="json"
+            )
+
+        refused = send(other.id)
+        unknown = send(unknown_id)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refusal_without_id(refused, other.id) == refusal_without_id(
+            unknown, unknown_id
+        )
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.id
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    @pytest.mark.parametrize("field", ["project", "evals"])
+    def test_detail_put_answers_an_out_of_scope_id_as_unknown_whatever_the_body(
+        self, auth_client, project, user, eval_task, custom_eval_config, field, kind
+    ):
+        """A body the other rules would also refuse (a historical run with no
+        row limit) still gets the unknown-id answer for an id the caller
+        cannot use: the id is checked before any other rule."""
+        if field == "project":
+            out_of_scope_id = make_out_of_scope_project(kind, project, user).id
+        else:
+            out_of_scope_id = make_out_of_scope_eval_config(
+                kind, project, user, custom_eval_config
+            ).id
+        unknown_id = uuid.uuid4()
+
+        def send(named_id):
+            body = _detail_put_body(
+                project, run_type="historical", evals=[str(custom_eval_config.id)]
+            )
+            body[field] = [str(named_id)] if field == "evals" else str(named_id)
+            return auth_client.put(
+                f"/tracer/eval-task/{eval_task.id}/", body, format="json"
+            )
+
+        refused = send(out_of_scope_id)
+        unknown = send(unknown_id)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refusal_without_id(refused, out_of_scope_id) == refusal_without_id(
+            unknown, unknown_id
+        )
+        assert "spans_limit" not in refused.content.decode()
+        eval_task.refresh_from_db()
+        assert eval_task.project_id == project.id
+        assert eval_task.run_type == "continuous"
+        assert linked_eval_ids(eval_task) == {custom_eval_config.id}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestEvalTaskCreateProjectScope:
+    """POST /tracer/eval-task/ answers a project the caller cannot use as one
+    that does not exist."""
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    def test_create_answers_an_out_of_scope_project_as_unknown(
+        self, auth_client, project, user, custom_eval_config, kind
+    ):
+        other = make_out_of_scope_project(kind, project, user)
+        unknown_id = uuid.uuid4()
+
+        def create(project_id):
+            return auth_client.post(
+                "/tracer/eval-task/",
+                {
+                    "project": str(project_id),
+                    "name": "Out Of Scope Project Task",
+                    "run_type": "continuous",
+                    "sampling_rate": 100,
+                    "evals": [str(custom_eval_config.id)],
+                },
+                format="json",
+            )
+
+        refused = create(other.id)
+        unknown = create(unknown_id)
+
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert refusal_without_id(refused, other.id) == refusal_without_id(
+            unknown, unknown_id
+        )
+        assert not EvalTask.objects.filter(name="Out Of Scope Project Task").exists()
+
+
+@pytest.mark.integration
+class TestEvalTaskScopeSelectors:
+    """``tracer.selectors.eval_tasks.scope``: the projects and eval configs
+    the eval-task and eval-config endpoints let a caller name."""
+
+    def test_projects_in_scope_are_the_callers_live_projects(
+        self, organization, workspace, user, project
+    ):
+        """In a default workspace, also the organization's projects that sit
+        in no workspace, but never another organization's, another
+        workspace's, or a deleted one."""
+        from tracer.selectors.eval_tasks.scope import projects_in_scope
+
+        unplaced = Project.no_workspace_objects.create(
+            name="Project In No Workspace",
+            organization=organization,
+            workspace=None,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        hidden = {
+            make_out_of_scope_project(kind, project, user).id
+            for kind in OUT_OF_SCOPE_KINDS
+        }
+
+        def scoped_ids(organization, workspace):
+            # The base manager carries no filter of its own, so every row
+            # below is the selector's choice.
+            return set(
+                projects_in_scope(
+                    Project._base_manager.all(),
+                    organization=organization,
+                    workspace=workspace,
+                ).values_list("id", flat=True)
+            )
+
+        in_scope = scoped_ids(organization, workspace)
+        assert {project.id, unplaced.id} <= in_scope
+        assert not in_scope & hidden
+        assert scoped_ids(None, workspace) == set()
+
+    def test_eval_configs_in_scope_are_live_configs_of_the_callers_projects(
+        self, organization, workspace, user, project, custom_eval_config
+    ):
+        from tracer.selectors.eval_tasks.scope import eval_configs_in_scope
+
+        sibling_config = make_custom_eval_config_for_project(
+            make_sibling_project(project, "Sibling Project For Selector"),
+            custom_eval_config,
+            "Sibling Project Config For Selector",
+        )
+        deleted_config = make_custom_eval_config_for_project(
+            project, custom_eval_config, "Deleted Own Config For Selector"
+        )
+        CustomEvalConfig.all_objects.filter(id=deleted_config.id).update(deleted=True)
+        hidden = {
+            make_out_of_scope_eval_config(kind, project, user, custom_eval_config).id
+            for kind in OUT_OF_SCOPE_KINDS
+        }
+
+        def scoped_ids(organization, workspace, project_id=None):
+            return set(
+                eval_configs_in_scope(
+                    CustomEvalConfig._base_manager.all(),
+                    organization=organization,
+                    workspace=workspace,
+                    project_id=project_id,
+                ).values_list("id", flat=True)
+            )
+
+        in_scope = scoped_ids(organization, workspace)
+        assert {custom_eval_config.id, sibling_config.id} <= in_scope
+        assert deleted_config.id not in in_scope
+        assert not in_scope & hidden
+        assert scoped_ids(organization, workspace, project.id) == {
+            custom_eval_config.id
+        }
+        assert scoped_ids(None, workspace) == set()
+
+    def test_with_no_workspace_the_organization_alone_scopes(
+        self, organization, user, project, custom_eval_config
+    ):
+        """A caller with no workspace, such as an API key, may use every
+        workspace of its organization but never another organization."""
+        from tracer.selectors.eval_tasks.scope import (
+            eval_configs_in_scope,
+            projects_in_scope,
+        )
+
+        other_organization_config = make_out_of_scope_eval_config(
+            "other_organization", project, user, custom_eval_config
+        )
+        other_workspace_config = make_out_of_scope_eval_config(
+            "other_workspace", project, user, custom_eval_config
+        )
+
+        project_ids = set(
+            projects_in_scope(
+                Project._base_manager.all(),
+                organization=organization,
+                workspace=None,
+            ).values_list("id", flat=True)
+        )
+        config_ids = set(
+            eval_configs_in_scope(
+                CustomEvalConfig._base_manager.all(),
+                organization=organization,
+                workspace=None,
+            ).values_list("id", flat=True)
+        )
+
+        assert {project.id, other_workspace_config.project_id} <= project_ids
+        assert other_organization_config.project_id not in project_ids
+        assert {custom_eval_config.id, other_workspace_config.id} <= config_ids
+        assert other_organization_config.id not in config_ids
 
 
 @pytest.mark.integration

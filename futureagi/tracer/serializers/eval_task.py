@@ -42,6 +42,10 @@ EVAL_TASK_LIST_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_LIST_DEFAULT_PAGE_SIZE
 EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
     settings.EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE
 )
+# Context key: {"project": <Project queryset>, "evals": <CustomEvalConfig
+# queryset>}, the rows of the caller's scope that ``EvalTaskSerializer`` may
+# resolve ids to.
+SCOPED_RELATIONS_CONTEXT_KEY = "scoped_relations"
 
 
 class PageSizeQuerySerializer(serializers.Serializer):
@@ -408,6 +412,24 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The querysets above are built at import time and span every
+        # organization. A caller that knows the request's scope passes it in,
+        # so an id outside that scope fails field validation exactly like an
+        # id that does not exist, before any other rule is checked.
+        scoped = self.context.get(SCOPED_RELATIONS_CONTEXT_KEY)
+        if not scoped:
+            return
+        fields = getattr(self, "fields", None)
+        if not fields:
+            return
+        if "project" in fields:
+            fields["project"].queryset = scoped["project"]
+        if "evals" in fields:
+            # many=True validates through the child, not ManyRelatedField itself.
+            fields["evals"].child_relation.queryset = scoped["evals"]
 
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""

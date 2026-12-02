@@ -7,12 +7,20 @@ Tests for /tracer/custom-eval-config/ endpoints.
 import json
 import uuid
 from io import StringIO
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
 from rest_framework import status
 
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.tests.eval_task_factories import (
+    OUT_OF_SCOPE_KINDS,
+    make_out_of_scope_project,
+    make_sibling_project,
+    refusal_without_id,
+)
+from tracer.views.custom_eval_config import CustomEvalConfigView
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -187,6 +195,248 @@ class TestCustomEvalConfigPartialUpdateAPI:
             "input": "input.value",
             "output": "output",
         }
+
+
+def _put_body(config, project_id, name):
+    return {
+        "eval_template": str(config.eval_template_id),
+        "project": str(project_id),
+        "name": name,
+        "mapping": {"input": "input", "output": "output"},
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCustomEvalConfigProjectIsFixed:
+    """An eval config stays in the project it was created in: eval tasks run
+    only their own project's configs."""
+
+    def test_partial_update_rejects_moving_the_config(
+        self, auth_client, project, custom_eval_config
+    ):
+        response = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"project": str(make_sibling_project(project).id), "name": "Moved"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        body = response.json()
+        assert body["attr"] == "project"
+        assert "cannot be moved to another project" in body["message"]
+        assert "ErrorDetail" not in json.dumps(body)
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.project_id == project.id
+        assert custom_eval_config.name == "Test Custom Eval"
+
+    def test_update_rejects_moving_the_config(
+        self, auth_client, project, custom_eval_config
+    ):
+        sibling = make_sibling_project(project)
+
+        response = auth_client.put(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            _put_body(custom_eval_config, sibling.id, "Moved"),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "cannot be moved to another project" in response.content.decode()
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.project_id == project.id
+        assert custom_eval_config.name == "Test Custom Eval"
+
+    def test_partial_update_within_the_project_still_saves(
+        self, auth_client, project, custom_eval_config
+    ):
+        response = auth_client.patch(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            {"project": str(project.id), "name": "Renamed In Place"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.project_id == project.id
+        assert custom_eval_config.name == "Renamed In Place"
+
+    def test_update_within_the_project_still_saves(
+        self, auth_client, project, custom_eval_config
+    ):
+        response = auth_client.put(
+            f"/tracer/custom-eval-config/{custom_eval_config.id}/",
+            _put_body(custom_eval_config, project.id, "Replaced In Place"),
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.project_id == project.id
+        assert custom_eval_config.name == "Replaced In Place"
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCustomEvalConfigDetailScope:
+    """The detail routes reach only live configs of the caller's live
+    projects, in the caller's organization and workspace; every other config
+    is answered as one that does not exist."""
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    def test_an_out_of_scope_config_is_answered_as_unknown(
+        self, auth_client, project, user, eval_template, kind
+    ):
+        config = CustomEvalConfig.objects.create(
+            name="Out Of Scope Config",
+            project=make_out_of_scope_project(kind, project, user),
+            eval_template=eval_template,
+            config={},
+            mapping={"input": "input", "output": "output"},
+            filters={},
+        )
+        unknown_id = uuid.uuid4()
+        put_body = _put_body(config, config.project_id, "Changed")
+        routes = {
+            "GET": lambda url: auth_client.get(url),
+            "PUT": lambda url: auth_client.put(url, put_body, format="json"),
+            "PATCH": lambda url: auth_client.patch(
+                url, {"name": "Changed"}, format="json"
+            ),
+            "DELETE": lambda url: auth_client.delete(url),
+        }
+
+        for method, send in routes.items():
+            refused = send(f"/tracer/custom-eval-config/{config.id}/")
+            unknown = send(f"/tracer/custom-eval-config/{unknown_id}/")
+
+            assert refused.status_code in (
+                status.HTTP_400_BAD_REQUEST,
+                status.HTTP_404_NOT_FOUND,
+            ), method
+            assert refusal_without_id(refused, config.id) == refusal_without_id(
+                unknown, unknown_id
+            ), method
+
+        config = CustomEvalConfig.all_objects.get(id=config.id)
+        assert config.name == "Out Of Scope Config"
+        assert config.deleted is False
+
+    def test_the_list_holds_only_in_scope_configs(
+        self, auth_client, project, user, eval_template, custom_eval_config
+    ):
+        hidden = {
+            str(
+                CustomEvalConfig.objects.create(
+                    name=f"Out Of Scope Config ({kind})",
+                    project=make_out_of_scope_project(kind, project, user),
+                    eval_template=eval_template,
+                    config={},
+                    mapping={},
+                    filters={},
+                ).id
+            )
+            for kind in OUT_OF_SCOPE_KINDS
+        }
+
+        response = auth_client.get("/tracer/custom-eval-config/")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        data = response.json()
+        # Paginated or not, depending on the project's DRF settings.
+        rows = data if isinstance(data, list) else data.get("results", [])
+        listed = {row["id"] for row in rows}
+        assert str(custom_eval_config.id) in listed
+        assert not listed & hidden
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestCustomEvalConfigProjectScope:
+    """A config may name only a project the caller can use: any other project
+    id is answered as one that does not exist, on create and on update."""
+
+    @pytest.mark.parametrize("kind", OUT_OF_SCOPE_KINDS)
+    def test_a_project_out_of_scope_is_answered_as_unknown(
+        self, auth_client, project, user, eval_template, custom_eval_config, kind
+    ):
+        other = make_out_of_scope_project(kind, project, user)
+        unknown_id = uuid.uuid4()
+        url = f"/tracer/custom-eval-config/{custom_eval_config.id}/"
+
+        routes = {
+            "POST": lambda project_id: auth_client.post(
+                "/tracer/custom-eval-config/",
+                _put_body(custom_eval_config, project_id, "Created Elsewhere"),
+                format="json",
+            ),
+            "PUT": lambda project_id: auth_client.put(
+                url,
+                _put_body(custom_eval_config, project_id, "Moved"),
+                format="json",
+            ),
+            "PATCH": lambda project_id: auth_client.patch(
+                url, {"project": str(project_id), "name": "Moved"}, format="json"
+            ),
+        }
+
+        for method, send in routes.items():
+            refused = send(other.id)
+            unknown = send(unknown_id)
+
+            assert refused.status_code == status.HTTP_400_BAD_REQUEST, method
+            assert refusal_without_id(refused, other.id) == refusal_without_id(
+                unknown, unknown_id
+            ), method
+
+        assert not CustomEvalConfig.all_objects.filter(project_id=other.id).exists()
+        custom_eval_config.refresh_from_db()
+        assert custom_eval_config.project_id == project.id
+        assert custom_eval_config.name == "Test Custom Eval"
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+class TestCustomEvalConfigNoWorkspaceCaller:
+    """A caller with no workspace, such as an API key, gets no workspace
+    filter from the viewset mixin; the detail routes still keep to the
+    caller's organization."""
+
+    def test_detail_routes_never_reach_another_organizations_config(
+        self, project, user, eval_template, custom_eval_config
+    ):
+        foreign = CustomEvalConfig.objects.create(
+            name="Other Organization Config",
+            project=make_out_of_scope_project("other_organization", project, user),
+            eval_template=eval_template,
+            config={},
+            mapping={"input": "input", "output": "output"},
+            filters={},
+        )
+        # Built directly, as an API-key caller's request looks after
+        # authentication: an organization and no workspace.
+        request = SimpleNamespace(
+            user=user,
+            organization=project.organization,
+            workspace=None,
+            query_params={},
+            data={"name": "Changed"},
+        )
+        view = CustomEvalConfigView()
+        view.request = request
+        view.format_kwarg = None
+
+        view.kwargs = {"pk": str(custom_eval_config.id)}
+        assert list(view.get_queryset()) == [custom_eval_config]
+
+        view.kwargs = {"pk": str(foreign.id)}
+        assert not view.get_queryset().exists()
+
+        response = view.partial_update(request, pk=str(foreign.id))
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        foreign.refresh_from_db()
+        assert foreign.name == "Other Organization Config"
 
 
 @pytest.mark.integration

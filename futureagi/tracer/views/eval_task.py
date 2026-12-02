@@ -51,6 +51,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -65,11 +66,13 @@ from tracer.models.eval_task import (
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import (
+    eval_configs_in_scope,
     eval_tasks_in_scope,
-    project_workspace_scope_q,
+    projects_in_scope,
 )
 from tracer.serializers.eval_task import (
     EVAL_TASK_USAGE_MAX_PAGE,
+    SCOPED_RELATIONS_CONTEXT_KEY,
     EditEvalTaskSerializer,
     EvalTaskCreateResponseSerializer,
     EvalTaskDeleteRequestSerializer,
@@ -133,6 +136,50 @@ def _normalize_eval_task_create_failure(*, preserve_validation_errors: bool):
         ):
             raise
         raise _EvalTaskCreateFailure(type(exc).__name__) from None
+
+
+def _request_organization(request):
+    # Returns None for unauthenticated requests (e.g. drf-yasg's fake view
+    # during OpenAPI generation) instead of raising on AnonymousUser, which
+    # would otherwise silently drop request bodies from the generated schema.
+    org = getattr(request, "organization", None)
+    if org is not None:
+        return org
+    user = getattr(request, "user", None)
+    if user is None or not user.is_authenticated:
+        return None
+    return getattr(user, "organization", None)
+
+
+def _scoped_relations(request):
+    """The projects and eval configs the caller may name, built as
+    ``EvalTaskView.get_serializer`` builds them."""
+    organization = _request_organization(request)
+    workspace = getattr(request, "workspace", None)
+    return {
+        "project": projects_in_scope(
+            Project.objects.all(), organization=organization, workspace=workspace
+        ),
+        "evals": eval_configs_in_scope(
+            CustomEvalConfig.objects.using("default"),
+            organization=organization,
+            workspace=workspace,
+        ),
+    }
+
+
+# The contract checks resolve ids in the caller's scope, so an id the caller
+# cannot use fails there exactly like an unknown one, whatever else the body
+# holds.
+def _create_contract_context(request):
+    return {SCOPED_RELATIONS_CONTEXT_KEY: _scoped_relations(request)}
+
+
+def _detail_edit_contract_context(request):
+    return {
+        "sampling_edit_preflight": True,
+        SCOPED_RELATIONS_CONTEXT_KEY: _scoped_relations(request),
+    }
 
 
 class _RegexpReplace(Func):
@@ -1710,21 +1757,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         )
 
     def _get_request_organization(self):
-        # Returns None for unauthenticated requests (e.g. drf-yasg's fake view
-        # during OpenAPI generation) instead of raising on AnonymousUser, which
-        # would otherwise silently drop request bodies from the generated schema.
-        org = getattr(self.request, "organization", None)
-        if org is not None:
-            return org
-        user = getattr(self.request, "user", None)
-        if user is None or not user.is_authenticated:
-            return None
-        return getattr(user, "organization", None)
-
-    def _project_workspace_scope_q(self, organization_id):
-        return project_workspace_scope_q(
-            organization_id, getattr(self.request, "workspace", None)
-        )
+        # The contract checks resolve the organization the same way.
+        return _request_organization(self.request)
 
     def _scope_eval_task_queryset(self, queryset):
         # Shared with the AI tool's Resume, so a task id resolves to the same
@@ -1736,38 +1770,23 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         )
 
     def _scope_project_queryset(self, queryset):
-        organization = self._get_request_organization()
-        if organization is None:
-            return queryset.none()
-        organization_id = organization.id
-        workspace = getattr(self.request, "workspace", None)
-        queryset = queryset.filter(organization_id=organization_id, deleted=False)
-        if not workspace:
-            return queryset
-        if getattr(workspace, "is_default", False):
-            return queryset.filter(
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=organization_id,
-                )
-                | Q(workspace__isnull=True, organization_id=organization_id)
-            )
-        return queryset.filter(workspace=workspace)
+        # Shared with the eval-config endpoints, so a project id resolves the
+        # same way for a task and for the configs it runs.
+        return projects_in_scope(
+            queryset,
+            organization=self._get_request_organization(),
+            workspace=getattr(self.request, "workspace", None),
+        )
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
-        if organization is None:
-            return queryset.none()
-        organization_id = organization.id
-        queryset = queryset.filter(
-            deleted=False,
-            project__organization_id=organization_id,
-            project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
-        if project_id:
-            queryset = queryset.filter(project_id=project_id)
-        return queryset
+        # Shared with the eval-config endpoints, so a config id resolves the
+        # same way whichever route names it.
+        return eval_configs_in_scope(
+            queryset,
+            organization=self._get_request_organization(),
+            workspace=getattr(self.request, "workspace", None),
+            project_id=project_id,
+        )
 
     def _invalid_eval_ids_for_project(self, eval_ids, project_id):
         requested_ids = {str(eval_id) for eval_id in (eval_ids or [])}
@@ -1914,10 +1933,16 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
-        serializer_context={"sampling_edit_preflight": True},
+        serializer_context=_detail_edit_contract_context,
     )
     def update(self, request, *args, **kwargs):
-        return self._locked_detail_edit(request, *args, **kwargs)
+        try:
+            return self._locked_detail_edit(request, *args, **kwargs)
+        except ValidationError as exc:
+            # The contract check above answers an id that does not exist or
+            # that the caller cannot use; the rules checked after it answer
+            # through the same envelope.
+            return self._gm.bad_request(exc.detail)
 
     def _locked_detail_edit(self, request, *args, **kwargs):
         # Validation resolves the pin and checks queued work against this exact
@@ -1934,11 +1959,33 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         request_serializer=EvalTaskSerializer,
         partial_request_validation=True,
         strict_request_validation=False,
-        serializer_context={"sampling_edit_preflight": True},
+        serializer_context=_detail_edit_contract_context,
     )
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
         return self._locked_detail_edit(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        # The detail routes follow the rule create and update_eval_task apply:
+        # a task stays in its project and runs only that project's configs.
+        eval_task = serializer.instance
+        project = serializer.validated_data.get("project")
+        if project is not None and project.pk != eval_task.project_id:
+            raise ValidationError(
+                {"project": [get_error_message("EVAL_TASK_CANNOT_CHANGE_PROJECT")]}
+            )
+        eval_configs = serializer.validated_data.get("evals")
+        if eval_configs is not None:
+            invalid_eval_ids = self._invalid_eval_ids_for_project(
+                [eval_config.pk for eval_config in eval_configs],
+                eval_task.project_id,
+            )
+            if invalid_eval_ids:
+                message = get_error_message("EVAL_CONFIGS_NOT_IN_TASK_PROJECT")
+                raise ValidationError(
+                    {"evals": [message.format(", ".join(invalid_eval_ids))]}
+                )
+        super().perform_update(serializer)
 
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
@@ -1958,6 +2005,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
+        serializer_context=_create_contract_context,
     )
     def create(self, request, *args, **kwargs):
         try:
@@ -3160,9 +3208,9 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         requested_evals, eval_task.project_id
                     )
                     if invalid_eval_ids:
+                        message = get_error_message("EVAL_CONFIGS_NOT_IN_TASK_PROJECT")
                         return self._gm.bad_request(
-                            "Eval configs not found for task project: "
-                            + ", ".join(invalid_eval_ids)
+                            message.format(", ".join(invalid_eval_ids))
                         )
 
                 new_evals = (
