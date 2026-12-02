@@ -32,6 +32,7 @@ from simulate.services.hosted_harness_conversation import (
     issue_conversation_capability,
     serialize_conversation,
 )
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
@@ -2105,6 +2106,31 @@ def test_missing_checkpoint_object_falls_back_instead_of_retiring(
 
 
 @pytest.mark.django_db
+def test_source_changed_before_runtime_marks_queued_attachment_failed(organization):
+    from simulate.services.hosted_harness_conversation import fail_source_mismatch
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="source-race")
+    conversation, command, _ = enqueue_message(
+        job, content="Review this attachment", client_request_id="source-race"
+    )
+    detail = "Restore a version with its approved sources."
+    assert fail_source_mismatch(conversation.pk, detail) == 1
+    command.refresh_from_db()
+    conversation.refresh_from_db()
+    assert command.state == command.State.FAILED
+    assert conversation.state == conversation.State.DEGRADED
+    assert (
+        HostedHarnessConversationMessage.no_workspace_objects.filter(
+            conversation=conversation,
+            role=command.Role.ASSISTANT,
+            content=detail,
+        ).count()
+        == 1
+    )
+    assert fail_source_mismatch(conversation.pk, detail) == 0
+
+
+@pytest.mark.django_db
 def test_send_message_rejected_after_conversation_retired(organization):
     from simulate.services.harness_provider import HostedHarnessProvider
 
@@ -2630,6 +2656,50 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
 
 
 @pytest.mark.django_db
+def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
+    organization, workspace
+):
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+    from simulate.tests.test_agent_overview_api import (
+        _agent,
+        _environment,
+        _execution,
+        _job,
+        _receipts,
+    )
+
+    environment = _environment(_agent(organization, workspace, "Northwind"), 1)
+    execution = _execution(environment.run_test, 10)
+    run = _job(
+        environment.run_test, minutes=10, environment=environment, execution=execution
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+        completed_count=2, failed_count=1
+    )
+    _receipts(run, "passed", "passed", "failed")
+    unstarted = _job(environment.run_test, minutes=20, environment=environment)
+    conversation, _command, _ = enqueue_message(
+        environment, content="How did the last run go?", client_request_id="graded"
+    )
+
+    rows = conversation_runs(conversation)["runs"]
+
+    assert [row["run_id"] for row in rows] == [str(unstarted.id), str(run.id)]
+    # completed/failed stay the harness counters; the rate is graded.
+    assert (rows[1]["completed"], rows[1]["failed"]) == (2, 1)
+    assert (rows[1]["pass_rate"], rows[1]["measured"]) == (66.67, 3)
+    assert (rows[0]["pass_rate"], rows[0]["measured"]) == (None, None)
+    assert conversation_overview(conversation)["recent_runs"] == rows
+    detail = conversation_runs(conversation, run_id=str(run.id))
+    assert "pass_rate" not in detail
+    statuses = [call["status"] for call in detail["calls"]]
+    assert statuses == ["passed", "passed", "failed"]
+
+
+@pytest.mark.django_db
 def test_a_question_asked_again_under_a_new_id_takes_the_answer_and_never_holds_the_old_one(
     organization,
 ):
@@ -2830,6 +2900,66 @@ def test_a_resumed_turn_keeps_the_question_it_asks_again(organization):
     assert conversation.blocking_input is not None
 
 
+@pytest.mark.django_db
+def test_chat_attachment_pins_only_an_environment_review_owned_by_the_job(
+    user, workspace, settings, monkeypatch
+):
+    from django.utils import timezone
+
+    from simulate.models import HarnessSourceReview
+    from simulate.serializers.hosted_harness_conversation import (
+        HarnessConversationMessageCreateSerializer,
+    )
+    from simulate.services.harness_provider import HostedHarnessProvider
+    from simulate.tests.test_design_source_lifecycle import _request
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.com"
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda conversation_id, base_url: None,
+    )
+    job, _ = create_hosted_job(
+        user.organization, _payload(), idempotency_key="attached", workspace=workspace
+    )
+    other, _ = create_hosted_job(
+        user.organization, _payload(), idempotency_key="other", workspace=workspace
+    )
+    review = HarnessSourceReview.objects.create(
+        owner=job,
+        owner_kind="environment",
+        organization=user.organization,
+        workspace=workspace,
+        basis={},
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    provider = HostedHarnessProvider()
+    request = _request(user, workspace)
+    serializer = HarnessConversationMessageCreateSerializer(
+        data={
+            "content": "Review my sources.",
+            "client_request_id": "attached",
+            "source_review_id": str(review.id),
+        }
+    )
+    serializer.is_valid(raise_exception=True)
+    request.validated_data = serializer.validated_data
+    provider._job = lambda _request, _pk: other
+    assert provider.send_message(request, other.id).status_code == 404
+    provider._job = lambda _request, _pk: job
+    assert provider.send_message(request, job.id).status_code == 202
+    assert provider.send_message(request, job.id).status_code == 202
+    message = HostedHarnessConversationMessage.no_workspace_objects.get(
+        conversation__job=job, client_request_id="attached"
+    )
+    assert message.payload["source_review_id"] == str(review.id)
+    from simulate.services.hosted_harness_conversation import pending_commands
+
+    command = pending_commands(message.conversation, after=0)["commands"][0]
+    assert "direct the user to Review sources" in command["payload"]["content"]
+    assert "current state is reading" in command["payload"]["content"]
+    assert message.content == "Review my sources."
+
+
 def _events(conversation, count):
     from django.utils import timezone
 
@@ -3020,3 +3150,149 @@ def test_a_history_read_around_a_message_returns_the_page_that_holds_it(
         False,
         True,
     )
+
+
+@pytest.mark.django_db
+def test_chat_on_build_whose_sandbox_is_gone_ends_the_build_not_retries(
+    organization, monkeypatch
+):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.services import hosted_harness_gateway as gateway_module
+    from simulate.services.hosted_sandbox.base import SandboxNotFoundError
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key="lost-sb")
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-gone"
+    ).attempt
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        state=HostedHarnessAttempt.State.RUNNING
+    )
+    job.refresh_from_db()
+    conversation, _, _ = enqueue_message(
+        job, content="still there?", client_request_id="lost-sb"
+    )
+
+    def get(_ref, request_timeout=None):
+        raise SandboxNotFoundError("Paused sandbox sb-gone not found")
+
+    reconciled = []
+    gateway = object.__new__(gateway_module.HostedHarnessGateway)
+    gateway.client = SimpleNamespace(runtime_name="", runtime_digest="", get=get)
+    monkeypatch.setattr(
+        gateway, "reconcile_completed", lambda current: reconciled.append(current.id)
+    )
+    with pytest.raises(HostedHarnessError) as caught:
+        gateway.ensure_conversation_runtime(
+            job, conversation=conversation, endpoint_base_url="https://platform.example"
+        )
+
+    assert caught.value.code == "conversation_attempt_sandbox_gone"
+    assert caught.value.retryable is False
+    assert reconciled == [attempt.id]
+
+
+@pytest.mark.django_db
+def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
+    organization, monkeypatch
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="conversation-handler-isolation",
+    )
+    job.state = HostedHarnessJob.State.FAILED
+    job.current_stage = "failed"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    conversation = job.conversation
+
+    class Files:
+        def upload_file(self, body, path):
+            del body, path
+
+        def download_file(self, path, timeout):
+            del path, timeout
+            return b"chat-command"
+
+    class Process:
+        def exec(self, command, timeout):
+            del command, timeout
+            return SimpleNamespace(exit_code=0, result="")
+
+    # The chat's exports admit no ALK_HANDLER_ISOLATION of the platform's, so a weaker one is
+    # handed to the adapter with each command directly, as a caller asking for it would.
+    sandbox = E2BBackedSandbox(
+        SimpleNamespace(id="sandbox-chat-1", fs=Files(), process=Process()),
+        inject={"ALK_HANDLER_ISOLATION": "process"},
+    )
+
+    class Client:
+        name = "e2b"
+        runtime_name = "alk-hosted-production:build-1"
+        runtime_digest = "build-1"
+        create_timeout_seconds = 300
+        max_egress_domains = None
+
+        def create(self, _params, timeout):
+            del timeout
+            return sandbox
+
+        def get(self, provider_ref, request_timeout):
+            del request_timeout
+            assert provider_ref == sandbox.id
+            return sandbox
+
+        def renew_ttl(self, target, ttl_seconds):
+            del target, ttl_seconds
+
+        def delete(self, target, *_args, **_kwargs):
+            del target
+            return True
+
+    from simulate.services import hosted_harness_gateway as gateway_module
+
+    monkeypatch.setattr(
+        gateway_module, "load_workspace_archive", lambda _conversation: None
+    )
+    monkeypatch.setattr(gateway_module, "_authoring_archive_for", lambda _job: None)
+    monkeypatch.setattr(
+        gateway_module.HostedSourceAcquirer,
+        "acquire",
+        lambda _self, _job: (b"source", None),
+    )
+    monkeypatch.setattr(
+        gateway_module,
+        "_platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    monkeypatch.setattr(
+        gateway_module,
+        "_resolved_egress_domains",
+        lambda *_args: {f"host-{index}.example" for index in range(25)},
+    )
+    gateway = object.__new__(gateway_module.HostedHarnessGateway)
+    gateway.client = Client()
+
+    lease = gateway.ensure_conversation_runtime(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example",
+    )
+
+    assert lease.state == "starting"
+    [handed] = sandbox.handed("python -m fi.alk.harness.hosted_chat_entrypoint ")
+    assert handed["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert handed["ALK_HANDLER_ISOLATION"] == "process"
+    [(command, chat)] = sandbox.background()
+    assert "python -m fi.alk.harness.hosted_chat_entrypoint " in command
+    assert chat["ALK_HARNESS_MODEL"] == "gemini-3.7-flash"
+    assert chat["ALK_SPEND_JOURNAL"] == "/work/builder-cost.json"
+    assert chat["ALK_HANDLER_ISOLATION"] == "namespace"
+    handed_all = [env for _command, env in sandbox.process.handed]
+    assert handed_all
+    assert all(env["ALK_HANDLER_ISOLATION"] == "process" for env in handed_all)
+    sent = sandbox.all_envs()
+    assert len(sent) == len(handed_all)
+    assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)

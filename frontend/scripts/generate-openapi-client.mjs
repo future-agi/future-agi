@@ -284,7 +284,9 @@ function withNullableFields(name, schema) {
 // upgrade. Never insert native unions/null types into the Swagger 2 input, or
 // disable validation to make a nonconforming input pass.
 function normalizeManagementSpec(spec) {
-  const featureRoute = (route) => route.startsWith("/model-hub/skills/") || route === "/tracer/trace/skill-projection/";
+  const featureRoute = (route) =>
+    route.startsWith("/model-hub/skills/") ||
+    route === "/tracer/trace/skill-projection/";
   // Only normalize definitions owned by Skills here. The target's existing
   // operations keep their reviewed nullability and generated-client guards.
   const featureSchemas = new Set();
@@ -319,11 +321,13 @@ function normalizeManagementSpec(spec) {
     }
     return { ...schema, properties };
   }
-  const paths = Object.fromEntries(Object.entries(spec.paths || {}).map(([route, item]) => {
-    if (!featureRoute(route)) return [route, item];
-    visit(item);
-    return [route, normalizeSwaggerSchema(item)];
-  }));
+  const paths = Object.fromEntries(
+    Object.entries(spec.paths || {}).map(([route, item]) => {
+      if (!featureRoute(route)) return [route, item];
+      visit(item);
+      return [route, normalizeSwaggerSchema(item)];
+    }),
+  );
   return {
     ...spec,
     paths,
@@ -337,12 +341,23 @@ function normalizeManagementSpec(spec) {
           name === "MetricCalculationPaused" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
+          // Only an agent whose model is set by a setting has one, so most send null;
+          // a setting found with no line sends null path and line.
+          name === "StoredModelSource" ||
           // Every non-ready source state sends kind and the ids as explicit null.
           name === "EvalLogSourceNavigation" ||
           // A log row sends explicit null for ids its source does not have.
-          name === "EvalApiLogRowResponseResult"
+          name === "EvalApiLogRowResponseResult" ||
+          // A compare call's diff, its parts and the run detail's nullable fields.
+          [
+            "HarnessCompareCall",
+            "HarnessCompareCallDiff",
+            "HarnessCompareChange",
+          ].includes(name)
             ? normalizeHostStatusSchema(schema)
-            : featureSchemas.has(name) ? normalizeSwaggerSchema(schema) : sharedSchema(name, withNullableFields(name, schema)),
+            : featureSchemas.has(name)
+              ? normalizeSwaggerSchema(schema)
+              : sharedSchema(name, withNullableFields(name, schema)),
         ]),
       ),
     },
@@ -1190,6 +1205,27 @@ export type ${jsonAlias} = JsonValueApi;`,
         `HarnessRunCreateApi.${piece}_version_id nullable`,
       );
     }
+    // A run of the scenarios selected has no split and no locked version.
+    for (const [field, valueType] of [
+      ["split", "HarnessRunPinnedVersionsApiSplit"],
+      ["locked_version", "RunLockedVersionLabelApi"],
+    ]) {
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface HarnessRunPinnedVersionsApi {",
+        `${field}: ${valueType};`,
+        `${field}: ${valueType} | null;`,
+        `HarnessRunPinnedVersionsApi.${field} nullable`,
+      );
+    }
+    // A verify that held back a sample names no locked version.
+    schemas = assertReplaceInNamedBlock(
+      schemas,
+      "export interface HarnessVerifyResultApi {",
+      "locked_version: RunLockedVersionLabelApi;",
+      "locked_version: RunLockedVersionLabelApi | null;",
+      "HarnessVerifyResultApi.locked_version nullable",
+    );
     schemas = assertReplaceInNamedBlock(
       schemas,
       "export interface HarnessRunWarningApi {",
@@ -1204,41 +1240,20 @@ export type ${jsonAlias} = JsonValueApi;`,
       "bundle_cached: boolean | null;",
       "HarnessRunPlanApi.bundle_cached nullable",
     );
-    // A compare side with no decided trials has no rate; a pair missing from one
-    // run has no verdict, interval or side; only a removed key has a reason.
-    for (const [typeName, fields] of [
-      [
-        "HarnessCompareSideApi",
-        ["  pass_rate: number;", "  eval_pass_rate: number;"],
-      ],
-      [
-        "HarnessComparePairApi",
-        [
-          "verdict: HarnessComparePairApiVerdict;",
-          "difference: number;",
-          "interval: HarnessCompareIntervalApi;",
-          "current: HarnessCompareSideApi;",
-          "against: HarnessCompareSideApi;",
-          "reason: string;",
-          "removed_in: RunVersionLabelApi;",
-        ],
-      ],
-      [
-        "HarnessCompareSummaryApi",
-        ["current_pass_rate: number;", "against_pass_rate: number;"],
-      ],
-      ["HarnessCompareVersionsApi", ["against: HarnessRunPinnedVersionsApi;"]],
-      ["HarnessCompareApi", ["against_execution_id: string;"]],
+    // A compare row's scenario-level columns are null when no call carries them.
+    for (const field of [
+      "persona: string;",
+      "persona_details: PersonaDetailsApi;",
+      "situation: string;",
+      "ideal_outcome: string;",
     ]) {
-      for (const field of fields) {
-        schemas = assertReplaceInNamedBlock(
-          schemas,
-          `export interface ${typeName} {`,
-          field,
-          field.replace(/;$/, " | null;"),
-          `${typeName}.${field.split(":")[0].trim()} nullable`,
-        );
-      }
+      schemas = assertReplaceInNamedBlock(
+        schemas,
+        "export interface HarnessCompareRowApi {",
+        field,
+        field.replace(/;$/, " | null;"),
+        `HarnessCompareRowApi.${field.split(":")[0].trim()} nullable`,
+      );
     }
     // A run's version labels are null for an unnumbered version, and its pins null
     // when it has none.
@@ -1315,6 +1330,18 @@ export type ${jsonAlias} = JsonValueApi;`,
           `${field}?: RunVersionLabelApi;`,
           `${field}?: RunVersionLabelApi | null;`,
           `${typeName}.${field} nullable`,
+        );
+      }
+      for (const field of [
+        `split?: ${typeName}Split;`,
+        "locked_version?: RunLockedVersionLabelApi;",
+      ]) {
+        schemas = assertReplaceInNamedBlock(
+          schemas,
+          `export interface ${typeName} {`,
+          field,
+          field.replace(/;$/, " | null;"),
+          `${typeName}.${field.split("?")[0]} nullable`,
         );
       }
     }
@@ -1795,14 +1822,23 @@ export type ${jsonAlias} = JsonValueApi;`,
     zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiHarnessEnvironmentsRunPlanResponse =",
-      /("(?:agent|environment|suite)": zod\.object\(\{[^{}]*\}\))/g,
+      /("(?:agent|environment|suite|locked_version)": zod\.object\(\{[^{}]*\}\))/g,
       "$1.nullable()",
       "SimulateApiHarnessEnvironmentsRunPlanResponse.versions nullable",
+    );
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsVerifyDetailResponse =",
+      /("locked_version": zod\.object\(\{[^{}]*\}\))/g,
+      "$1.nullable()",
+      "SimulateApiHarnessEnvironmentsVerifyDetailResponse.locked_version nullable",
     );
     for (const [anchor, label] of [
       ['"label": zod.string().min(1).optional()', "label"],
       [`"piece": zod.enum(['agent', 'environment', 'suite'])`, "piece"],
       ['"bundle_cached": zod.boolean()', "bundle_cached"],
+      [`"split": zod.enum(['train', 'test'])`, "split"],
+      [`"blocked_code": zod.enum(['production_only'])`, "blocked_code"],
     ]) {
       zod = assertReplaceInNamedBlock(
         zod,
@@ -1814,56 +1850,18 @@ export type ${jsonAlias} = JsonValueApi;`,
         `SimulateApiHarnessEnvironmentsRunPlanResponse.${label} nullable`,
       );
     }
-    // The same nullable compare fields. Only a pair's sides have no nested object,
-    // and only the against run's versions may be null as a whole.
-    const compareResponse =
-      "export const SimulateApiHarnessEnvironmentsCompareResponse =";
-    for (const [pattern, label] of [
-      [
-        /("(?:interval|current|removed_in)": zod\.object\(\{[^{}]*\}\))/g,
-        "pair",
-      ],
-      [/("against": zod\.object\(\{(?:[^{}]|\{[^{}]*\})*\}\))/g, "against"],
-      [
-        /("(?:agent|environment|suite)": zod\.object\(\{[^{}]*\}\))/g,
-        "versions",
-      ],
-    ]) {
-      zod = assertReplaceRegexInNamedBlock(
-        zod,
-        compareResponse,
-        pattern,
-        "$1.nullable()",
-        `SimulateApiHarnessEnvironmentsCompareResponse.${label} nullable`,
-      );
-    }
-    for (const [anchor, label] of [
-      ['"against_execution_id": zod.string().uuid()', "against_execution_id"],
-      [
-        `"verdict": zod.enum(['improved', 'regressed', 'no_meaningful_change', 'inconclusive'])`,
-        "verdict",
-      ],
-      ['"difference": zod.number()', "difference"],
-      ['"pass_rate": zod.number()', "pass_rate"],
-      ['"eval_pass_rate": zod.number()', "eval_pass_rate"],
-      ['"reason": zod.string().min(1)', "reason"],
-      ['"current_pass_rate": zod.number()', "current_pass_rate"],
-      ['"against_pass_rate": zod.number()', "against_pass_rate"],
-      ['"label": zod.string().min(1).optional()', "label"],
-    ]) {
-      zod = assertReplaceInNamedBlock(
-        zod,
-        compareResponse,
-        anchor,
-        anchor.endsWith(".optional()")
-          ? anchor.replace(/\.optional\(\)$/, ".nullish()")
-          : `${anchor}.nullable()`,
-        `SimulateApiHarnessEnvironmentsCompareResponse.${label} nullable`,
-      );
-    }
+    // The same nullable compare row columns; only the row's own, not its calls'.
+    zod = assertReplaceRegexInNamedBlock(
+      zod,
+      "export const SimulateApiHarnessEnvironmentsCompareRunsResponse =",
+      /("use_case": zod\.string\(\)\.min\(1\),\s*"persona": zod\.string\(\)\.min\(1\))(,\s*"persona_details": zod\.object\(\{[^{}]*\}\))(,\s*"situation": zod\.string\(\)\.min\(1\))(,\s*"ideal_outcome": zod\.string\(\)\.min\(1\))/,
+      "$1.nullable()$2.nullable()$3.nullable()$4.nullable()",
+      "SimulateApiHarnessEnvironmentsCompareRunsResponse row columns nullable",
+    );
     for (const response of [
       "SimulateRunTestsExecutionsListResponse",
       "SimulateV3TestExecutionCallsResponse",
+      "SimulateApiHarnessEnvironmentsCompareRunsResponse",
     ]) {
       zod = assertReplaceRegexInNamedBlock(
         zod,
@@ -1871,6 +1869,13 @@ export type ${jsonAlias} = JsonValueApi;`,
         /("(?:environment_version|suite_version|pinned_agent_version)": zod\.object\(\{[^{}]*"label": zod\.string\(\)\.min\(1\))\.optional\(\)([^{}]*\}\))\.optional\(\)/g,
         "$1.nullish()$2.nullish()",
         `${response} run versions nullable`,
+      );
+      zod = assertReplaceRegexInNamedBlock(
+        zod,
+        `export const ${response} = zod.object({`,
+        /("split": zod\.enum\(\['train', 'test'\]\)|"locked_version": zod\.object\(\{[^{}]*\}\))\.optional\(\)/g,
+        "$1.nullish()",
+        `${response} split and locked version nullable`,
       );
     }
     // The same nullable nudge fields.
@@ -2791,7 +2796,8 @@ async function main() {
           [
             "Generated OpenAPI clients are out of date. Run `yarn contracts:generate`.",
             ...changed.map(
-              (name) => `  - ${path.relative(frontendRoot, path.join(outputDir, name))}`,
+              (name) =>
+                `  - ${path.relative(frontendRoot, path.join(outputDir, name))}`,
             ),
           ].join("\n"),
         );

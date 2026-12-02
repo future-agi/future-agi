@@ -83,7 +83,8 @@ export const paths = {
       archived: `${ROOTS.DASHBOARD}/skills/archived`,
       allowance: `${ROOTS.DASHBOARD}/skills/allowance`,
       contextRollouts: `${ROOTS.DASHBOARD}/skills/contexts/rollouts`,
-      contextRollout: (id) => `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
+      contextRollout: (id) =>
+        `${ROOTS.DASHBOARD}/skills/contexts/rollouts/${id}`,
     },
     workbench: `${ROOTS.DASHBOARD}/workbench`,
     getstarted: `${ROOTS.DASHBOARD}/get-started`,
@@ -115,13 +116,20 @@ export const paths = {
         root: `${ROOTS.DASHBOARD}/simulate/environments`,
         templates: `${ROOTS.DASHBOARD}/simulate/environments/templates`,
         detail: (envId) => `${ROOTS.DASHBOARD}/simulate/environments/${envId}`,
+        design: (draftId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/improvements/${fixId}`,
+        // The first run is the baseline.
+        compare: (envId, runIds) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${envId}/compare?runs=${runIds.map(encodeURIComponent).join(",")}`,
       },
+      // Every Epoch across the workspace's environments.
+      epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {

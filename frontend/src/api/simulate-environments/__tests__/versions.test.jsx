@@ -62,11 +62,13 @@ const {
   movingAgent,
   refreshDrafts,
   draftReviewKey,
+  currentLockedVersion,
 } = await import("../versions");
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
 const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { sourceSummaryKey } = await import("../sourceImports");
 
 let client;
 const wrapper = ({ children }) => (
@@ -215,6 +217,28 @@ describe("versionFromApi / toVersions", () => {
     expect(none.empty).toBe(true);
     expect(none.defaults.environment).toBeNull();
     expect(toVersions(undefined).empty).toBe(true);
+  });
+});
+
+describe("currentLockedVersion", () => {
+  const lockedVersion = (overrides) => ({
+    id: "r1",
+    environmentVersionId: "e2",
+    suiteVersionId: "s3",
+    unlockedAt: null,
+    ...overrides,
+  });
+
+  it("finds the pair's locked version, never an unlocked one", () => {
+    const unlocked = lockedVersion({
+      id: "r0",
+      unlockedAt: "2026-11-01T09:00:00Z",
+    });
+    const locked = lockedVersion();
+    expect(currentLockedVersion([unlocked, locked], "e2", "s3")).toBe(locked);
+    expect(currentLockedVersion([unlocked], "e2", "s3")).toBeNull();
+    expect(currentLockedVersion([locked], "e1", "s3")).toBeNull();
+    expect(currentLockedVersion(undefined, "e2", "s3")).toBeNull();
   });
 });
 
@@ -507,6 +531,7 @@ describe("useRunPlan", () => {
       "e1",
       null,
       null,
+      null,
     ]);
     expect(
       client.getQueryData(runPlanKey("env-1", { environment: "e1" })),
@@ -523,6 +548,22 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks about a split, keyed apart from the whole suite", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { split: "test" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { split: "test" } },
+    );
+    expect(runPlanKey("env-1", {}, null, "test")).not.toEqual(
+      runPlanKey("env-1", {}, null),
     );
   });
 
@@ -568,6 +609,7 @@ describe("useMoveDefault", () => {
     harnessEnvironmentKey("env-1"),
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
+    sourceSummaryKey("env-1"),
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -1616,6 +1658,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 
@@ -1725,6 +1768,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 

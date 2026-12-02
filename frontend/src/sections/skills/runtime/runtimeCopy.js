@@ -110,15 +110,31 @@ export const leadSentence = ({ subject, agents, projects, compare }) => {
 };
 
 // Failed loads and contents (§7.3 items 1 and 2, UX-04).
-const ERROR_TYPE = { integrity: "integrity", authorization: "authorization", lease: "lease", not_found: "not found", other: "other" };
-export const errorTypeName = (type) => ERROR_TYPE[type] || "other";
+const ERROR_TYPE = {
+  integrity: "integrity",
+  authorization: "authorization",
+  lease: "lease",
+  not_found: "not found",
+  local_modification: "changed on disk",
+  other: "other",
+};
+// Display maps are keyed by values a producer reports, so read own keys only:
+// a reported "constructor" or "toString" must not pick up an Object member.
+export const ownName = (map, key, fallback = key) =>
+  typeof key === "string" && Object.hasOwn(map, key) ? map[key] : fallback;
+export const errorTypeName = (type) => ownName(ERROR_TYPE, type, ERROR_TYPE.other);
 export const ERROR_TYPE_DETAIL = Object.freeze({
   integrity: "integrity check",
   authorization: "not authorized",
   lease: "lease expired",
   not_found: "not found",
+  local_modification: "changed on disk",
   other: "other error",
 });
+// SKILL-LOAD-EMITTER §1.4: display names for the host `fi.skill.load.via`
+// values. Any other via value is shown as reported.
+export const VIA_NAMES = Object.freeze({ "host.claude-code": "Claude Code", "host.codex": "Codex" });
+export const viaName = (via) => ownName(VIA_NAMES, via, via);
 export const failedLoadsSentence = ({ total, name, windowValue, byErrorType = {} }) => {
   const parts = Object.entries(byErrorType)
     .filter(([, count]) => count > 0)
@@ -131,7 +147,7 @@ export const mismatchSentence = (loads) =>
   `${plural(loads, "load")} had contents that don't match the published version. They're left out of the numbers below.`;
 export const OPEN_THOSE_TRACES = "Open those traces";
 export const failedLoadChip = (name, errorType) =>
-  `${name} · load failed${errorType ? ` · ${ERROR_TYPE_DETAIL[errorType] || ERROR_TYPE_DETAIL.other}` : ""}`;
+  `${name} · load failed${errorType ? ` · ${ownName(ERROR_TYPE_DETAIL, errorType, ERROR_TYPE_DETAIL.other)}` : ""}`;
 
 // Loaded by table (§7.3).
 export const versionsWithNoLoads = (count) => `${plural(count, "version")} with no loads recorded`;
@@ -315,7 +331,7 @@ export const TRACING_FIX = Object.freeze({
 });
 export const CHANNEL_NAMES = Object.freeze({ api: "API", mcp: "MCP", download: "download", sdk: "SDK" });
 export const consumerLine = ({ label, channel, sdkVersion, tracingMode }) =>
-  [label || "Unnamed consumer", CHANNEL_NAMES[channel] || channel, sdkVersion ? `SDK ${sdkVersion}` : null, tracingMode ? `tracing ${tracingMode.replace("_", " ")}` : null]
+  [label || "Unnamed consumer", ownName(CHANNEL_NAMES, channel, channel), sdkVersion ? `SDK ${sdkVersion}` : null, tracingMode ? `tracing ${tracingMode.replace("_", " ")}` : null]
     .filter(Boolean)
     .join(" · ");
 export const TRACE_SKILLS_DOCS = "https://docs.futureagi.com/docs/skills/trace-skills";

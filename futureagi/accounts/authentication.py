@@ -65,6 +65,18 @@ INFRASTRUCTURE_ERRORS = (
     ConnectionInterrupted,
     RedisError,
 )
+
+
+def _has_nul(*values):
+    """A credential containing a NUL byte can never match a stored one.
+
+    PostgreSQL refuses NUL in a text value with a DataError, which the token
+    path treats as an infrastructure failure and answers with a 500. Refuse it
+    as an invalid credential before any lookup instead.
+    """
+    return any(isinstance(value, str) and "\x00" in value for value in values)
+
+
 # The cache could not be reached; any other Redis error is a bug and stays a 500.
 _CACHE_UNAVAILABLE_ERRORS = (
     ConnectionInterrupted,
@@ -346,6 +358,8 @@ class APIKeyAuthentication(BaseAuthentication):
         )
 
         if auth_token:
+            if _has_nul(auth_token):
+                raise AuthenticationFailed("Invalid token")
             try:
                 user, token, auth_scope = decode_token(auth_token)
                 # Allow org-less users to authenticate (they were removed
@@ -380,6 +394,8 @@ class APIKeyAuthentication(BaseAuthentication):
 
         if not api_key or not secret_key:
             return None
+        if _has_nul(api_key, secret_key):
+            raise AuthenticationFailed("Invalid API key")
 
         try:
             org_api_key = OrgApiKey.objects.select_related(
@@ -875,6 +891,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         if not public_key or not secret_key:
             raise AuthenticationFailed("Empty credentials in Basic auth")
+        if _has_nul(public_key, secret_key):
+            raise AuthenticationFailed("Invalid Basic auth format")
 
         # Look up OrgApiKey using the Langfuse credentials
         try:

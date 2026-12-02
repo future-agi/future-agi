@@ -13,6 +13,7 @@ export const READY_TO_RUN_COPY = {
   checksFailed: (n) =>
     `${n > 1 ? `${n} checks failed` : "The check failed"}. The fix is in Ready to run.`,
   areas: {
+    pair_check: "Versions work together",
     start_and_message: "Starts and replies",
     tool_binding: "Tools wired to the test world",
     reset: "World resets",

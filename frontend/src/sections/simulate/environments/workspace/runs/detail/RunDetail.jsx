@@ -41,9 +41,13 @@ import {
 import SectionCard from "../../../components/SectionCard";
 import ViewerLock from "../../../components/ViewerLock";
 import useSimulationAccess from "../../../hooks/useSimulationAccess";
-import { WORKSPACE_COPY } from "../../workspace.constants";
+import {
+  WORKSPACE_COPY,
+  lockedVersionSplitInline,
+} from "../../workspace.constants";
 import StatusChip from "../StatusChip";
-import { runColorValue } from "../runs.constants";
+import { kpisQueryOptions } from "src/hooks/useKpis";
+import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -64,6 +68,10 @@ import {
   useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import BetaChip from "./fixmyagent/BetaChip";
+import CodingAgentBriefDrawer from "./fixmyagent/CodingAgentBriefDrawer";
+import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
+import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
+import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -123,6 +131,7 @@ export default function RunDetail({
   const [debugging, setDebugging] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [fixLaunching, setFixLaunching] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -157,24 +166,22 @@ export default function RunDetail({
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
 
-  // Analytics and an open call drawer don't poll for grading, so both are
-  // refreshed once, when grading on this run finishes and the scores are
-  // final.
   const executionStatus = identity?.executionStatus ?? null;
-  const previousStatus = useRef(executionStatus);
+  const scoringPending = identity?.scoringPending === true;
+  const previous = useRef(null);
   useEffect(() => {
-    const was = previousStatus.current;
-    previousStatus.current = executionStatus;
-    if (
-      was === "evaluating" &&
-      executionStatus &&
-      executionStatus !== "evaluating"
-    ) {
+    const was = previous.current;
+    previous.current = { executionId, executionStatus, scoringPending };
+    if (!executionStatus || was?.executionId !== executionId) return;
+    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+      !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
+    if (finished || (was.scoringPending && !scoringPending)) {
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
-  }, [executionStatus, executionId, queryClient]);
+  }, [executionStatus, scoringPending, executionId, queryClient]);
 
   const openOptimization = (row) =>
     navigate(
@@ -214,12 +221,19 @@ export default function RunDetail({
       : null;
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
-  const canOfferEpoch =
-    fixAllowed &&
-    identity &&
+  // Both fixes start from a finished run's failing cases; a run with none has
+  // nothing to fix, and the server refuses it.
+  const fixable =
+    !!identity &&
     !live &&
     !fixRun &&
-    fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+    !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+  const canOfferEpoch = fixAllowed && fixable;
+  // A person's own coding agent fixes a finished run from its brief, gated as the
+  // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
+  // failures charges for a diagnosis, and the brief needs none.
+  const codingAgentOn = useCodingAgentAttemptsEnabled();
+  const canOfferCodingAgent = codingAgentOn && fixable;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
@@ -235,6 +249,7 @@ export default function RunDetail({
     env.name,
     `${stats.total} tasks`,
     identity?.suiteVersion?.label && `scenarios ${identity.suiteVersion.label}`,
+    lockedVersionSplitInline(identity?.lockedVersion, identity?.split),
     identity?.seed != null && `seed ${identity.seed}`,
     startedLabel && `started ${startedLabel}`,
   ]
@@ -249,6 +264,7 @@ export default function RunDetail({
       agent: identity?.pinnedAgentVersion?.id,
       environment: identity?.environmentVersion?.id,
       suite: identity?.suiteVersion?.id,
+      split: identity?.split ?? undefined,
     },
     seed: identity?.seed ?? undefined,
   };
@@ -526,6 +542,11 @@ export default function RunDetail({
               </Button>
             </Tooltip>
           </ViewerLock>
+        )}
+        {canOfferCodingAgent && (
+          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
+          </Tooltip>
         )}
         {!fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
@@ -823,6 +844,14 @@ export default function RunDetail({
           openCallsWith({ callExecutionId: callExecutionIds });
         }}
       />
+
+      {canOfferCodingAgent && (
+        <CodingAgentBriefDrawer
+          open={briefOpen}
+          onClose={() => setBriefOpen(false)}
+          sourceRunId={executionId}
+        />
+      )}
 
       {fixAllowed && (
         <LaunchFixDialog

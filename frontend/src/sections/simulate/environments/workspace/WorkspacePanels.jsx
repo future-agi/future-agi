@@ -7,6 +7,7 @@ import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
 import OverviewPanel from "./overview/OverviewPanel";
 import RlContractPanel from "./contract/RlContractPanel";
+import WorldToolsPanel from "./world/WorldToolsPanel";
 import ActorsTab from "./actors/ActorsTab";
 import ScenariosStep from "./scenarios/ScenariosStep";
 import EvalsStep from "./evals/EvalsStep";
@@ -65,6 +66,7 @@ export default function WorkspacePanels({
     runs = [],
     count: runCount,
     isLoading: runsLoading,
+    error: runsError,
   } = useEnvironmentRuns(env, envState);
 
   // Editing an eval waits while any run is being graded. Only the newest page
@@ -74,13 +76,13 @@ export default function WorkspacePanels({
   // The runs list's total is what the Runs tab lists. The environment's own
   // count comes with the environment, so it stands in until the list loads;
   // it can run high once loaded, since a deleted run leaves its job behind.
-  const runsTotal = runsLoading
-    ? overviewCounts?.runs ?? 0
+  const historyUnknown = runCount == null && (runsLoading || !!runsError);
+  const runsTotal = historyUnknown
+    ? overviewCounts?.runs
     : runCount ?? runs.length;
-  // Runs appears once the environment has a run. While the list is still
-  // loading, a deep link to ?tab=runs keeps the tab so it does not bounce to
-  // the Overview and back.
-  const showRuns = runsTotal > 0 || (runsLoading && tab === "runs");
+  // A failed first read is not an empty history. Leave the requested tab open
+  // so the user can retry there; a successful zero still hides the tab.
+  const showRuns = runsTotal > 0 || (historyUnknown && tab === "runs");
   // Improvements appears once the environment has a fix, the same way Runs does.
   // A backed environment whose list failed to load keeps it, so the tab says why.
   const {
@@ -136,19 +138,19 @@ export default function WorkspacePanels({
 
   const renderBody = () => {
     switch (current.id) {
-      case "contract":
+      case "world":
         return (
-          <RlContractPanel
+          <WorldToolsPanel
             env={env}
             envState={envState}
             patch={patch}
-            onGo={go}
             locked={locked}
-            onFork={onFork}
             graphData={graphData}
             backed={backed}
           />
         );
+      case "contract":
+        return <RlContractPanel env={env} backed={backed} />;
       case "actors":
         return <ActorsTab env={env} locked={locked} />;
       case "scenarios":
@@ -312,7 +314,7 @@ WorkspacePanels.propTypes = {
   overviewCounts: PropTypes.object,
   // Its real world content (stores/amendments/dependencies) for the Overview.
   overviewWorld: PropTypes.object,
-  // Its real capability-graph data (tools/flows/personas/guardrails) for Contract.
+  // Its real capability-graph data (tools/flows/personas/guardrails) for World & tools.
   graphData: PropTypes.object,
   // Starts a run scoped to the scenario selection × trials — (ids, trials).
   onStartRun: PropTypes.func,
@@ -326,4 +328,5 @@ WorkspacePanels.propTypes = {
   canRun: PropTypes.bool,
   // Why Run is unavailable, for the Scenarios selection bar's disabled Run.
   runBlockedReason: PropTypes.string,
+  // Opens Review changes.
 };

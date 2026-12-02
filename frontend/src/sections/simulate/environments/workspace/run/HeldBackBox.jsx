@@ -15,6 +15,7 @@ import { RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import { READY_TO_RUN_COPY } from "./readiness/readiness.constants";
 import { ChangedSinceProvedRow } from "./ChangedSinceProvedRow";
 import NoteRow from "./NoteRow";
+import { asLine } from "./readiness/readinessView";
 
 // Names shown under a reason before "Show all".
 const NAMES = 5;
@@ -186,8 +187,10 @@ function heldReasons(selection, rows = [], areaOf = () => null) {
       const row = rowsById.get(rowId);
       groups.set(key, {
         key,
-        // Ours first: a row's words from the server are every scenario's own reason joined.
+        // Ours first: a row's words from the server are every scenario's own reason joined. A failed check's are the
+        // reason a run is refused with.
         text:
+          (rowId === "pair_failed" && asLine(selection.reasons?.[rowId])) ||
           COPY.heldCodes[rowId] ||
           selection.reasons?.[rowId] ||
           row?.reason ||

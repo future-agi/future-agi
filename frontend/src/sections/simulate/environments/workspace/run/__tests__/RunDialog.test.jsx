@@ -42,9 +42,14 @@ vi.mock("src/api/simulate-environments/versions", async () => {
       refetch: refetchVersions,
     })),
     // A plan is its data, `{ loading: true }` or `{ error }`.
-    useRunPlan: vi.fn((envId, picks, { enabled, scenarioKeys } = {}) => {
-      planCalls.push({ picks, enabled, scenarioKeys });
-      const plan = { ...PLAN_OK, ...state.plans[JSON.stringify(picks)] };
+    useRunPlan: vi.fn((envId, picks, { enabled, scenarioKeys, split } = {}) => {
+      planCalls.push({ picks, enabled, scenarioKeys, split });
+      // A split's plan is `state.plans["split:<split>"]` over the picks' own.
+      const plan = {
+        ...PLAN_OK,
+        ...state.plans[JSON.stringify(picks)],
+        ...(split ? state.plans[`split:${split}`] : {}),
+      };
       if (!enabled) return { isLoading: false, isError: false };
       if (plan.loading) return { isLoading: true, isError: false };
       if (plan.error) {
@@ -315,11 +320,18 @@ describe("RunDialog", () => {
       ["k1", "k2"],
       resolved({ agent: "a3" }),
       null,
+      null,
     );
 
     await pickOption(user, "Agent", "v4 (default)");
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenLastCalledWith({}, ["k1", "k2"], DEFAULTS, null);
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      null,
+    );
   });
 
   it("requires a successful version lookup and keeps the source agent on retry", async () => {
@@ -350,6 +362,7 @@ describe("RunDialog", () => {
       undefined,
       resolved({ agent: "a3" }),
       null,
+      null,
     );
   });
 
@@ -368,7 +381,13 @@ describe("RunDialog", () => {
     expect(planCalls.at(-1)).toMatchObject({ picks: {}, enabled: true });
 
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k2"], DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      null,
+    );
   });
 
   it("sends only the versions the user changed", async () => {
@@ -383,6 +402,7 @@ describe("RunDialog", () => {
       ["k1", "k2"],
       resolved({ environment: "e1" }),
       null,
+      null,
     );
 
     await pickOption(user, "Scenarios", "v2");
@@ -393,6 +413,7 @@ describe("RunDialog", () => {
       { suite: "s2" },
       ["k1"],
       resolved({ suite: "s2" }),
+      null,
       null,
     );
   });
@@ -429,6 +450,7 @@ describe("RunDialog", () => {
       { environment: "e1" },
       ["k1", "k2"],
       resolved({ environment: "e1" }),
+      null,
       null,
     );
   });
@@ -534,6 +556,7 @@ describe("RunDialog", () => {
       ["k1", "k2"],
       resolved({ environment: "e1" }),
       null,
+      null,
     );
     expect(screen.queryByTestId("rerun-fallback")).toBeNull();
   });
@@ -610,7 +633,13 @@ describe("RunDialog", () => {
     );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
-    expect(onSubmit).toHaveBeenCalledWith(kept, ["k1"], resolved(kept), null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      kept,
+      ["k1"],
+      resolved(kept),
+      null,
+      null,
+    );
   });
 
   it("keeps a pre-change run's other versions when its agent can't be picked", async () => {
@@ -633,7 +662,13 @@ describe("RunDialog", () => {
     );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
-    expect(onSubmit).toHaveBeenCalledWith(kept, ["k1"], resolved(kept), null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      kept,
+      ["k1"],
+      resolved(kept),
+      null,
+      null,
+    );
   });
 
   it("drops only the agent when the server refuses a re-run's agent pick", async () => {
@@ -665,7 +700,13 @@ describe("RunDialog", () => {
     );
     await user.click(runButton());
     const kept = { environment: "e1", suite: "s2" };
-    expect(onSubmit).toHaveBeenCalledWith(kept, ["k1"], resolved(kept), null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      kept,
+      ["k1"],
+      resolved(kept),
+      null,
+      null,
+    );
   });
 
   it("falls back to every default when the kept versions are refused too", async () => {
@@ -689,7 +730,13 @@ describe("RunDialog", () => {
     );
     await waitForRun();
     await user.click(runButton());
-    expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k2"], DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      null,
+    );
   });
 
   it("falls back to the defaults when a re-run's versions are refused", async () => {
@@ -712,7 +759,13 @@ describe("RunDialog", () => {
     );
     await waitForRun();
     await user.click(runButton());
-    expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k2"], DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      null,
+    );
 
     // Picking again drops the note.
     await pickOption(user, "Environment", "v1");
@@ -780,6 +833,7 @@ describe("RunDialog", () => {
       undefined,
       resolved({ suite: "s2" }),
       null,
+      null,
     );
   });
 
@@ -792,7 +846,7 @@ describe("RunDialog", () => {
     // The default suite runs the server's current list, so no count is promised.
     expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
   });
 
   it("runs the default suite's own scenarios with versioning on, even before the drafts are known", async () => {
@@ -800,7 +854,7 @@ describe("RunDialog", () => {
     const { onSubmit } = renderDialog({ scenarioIds: undefined });
     expect(checklistCount(3)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run" }));
-    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith({}, undefined, DEFAULTS, null, null);
   });
 
   it("runs only the scenarios left ticked in the plan's list", async () => {
@@ -816,7 +870,13 @@ describe("RunDialog", () => {
     expect(onScenarioIdsChange).toHaveBeenCalledWith(["k1", "k3"]);
     await waitForRun();
     await user.click(runButton());
-    expect(onSubmit).toHaveBeenCalledWith({}, ["k1", "k3"], DEFAULTS, null);
+    expect(onSubmit).toHaveBeenCalledWith(
+      {},
+      ["k1", "k3"],
+      DEFAULTS,
+      null,
+      null,
+    );
   });
 
   it("asks the plan once about quick ticks, not about each one", async () => {
@@ -1158,6 +1218,7 @@ describe("RunDialog", () => {
       ["k1", "k2"],
       DEFAULTS,
       "9223372036854775808",
+      null,
     );
   });
 
@@ -1196,7 +1257,13 @@ describe("RunDialog", () => {
     expect(seed).not.toHaveAccessibleDescription(/2\^63/);
     await waitFor(() => expect(runButton()).toBeEnabled());
     await user.click(runButton());
-    expect(onSubmit).toHaveBeenLastCalledWith({}, ["k1", "k2"], DEFAULTS, "42");
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      "42",
+      null,
+    );
   });
 
   it("starts a re-run from its run's seed, exactly, past what a JavaScript number holds", async () => {
@@ -1209,6 +1276,282 @@ describe("RunDialog", () => {
       ["k1", "k2"],
       DEFAULTS,
       "7902065059689103066",
+      null,
+    );
+  });
+});
+
+describe("RunDialog split of a locked version", () => {
+  // The default pair (e2, s3) is locked as version 2026.11.1; e1 with s3 was
+  // locked once and unlocked.
+  const lockedVersion = (overrides) => ({
+    id: "r1",
+    label: "2026.11.1",
+    environment_version_id: "e2",
+    suite_version_id: "s3",
+    locked_at: "2026-11-20T09:00:00Z",
+    unlocked_at: null,
+    train: 3,
+    test: 2,
+    ...overrides,
+  });
+  const LOCKED_VERSIONS = [
+    lockedVersion(),
+    lockedVersion({
+      id: "r0",
+      label: "2026.10.1",
+      environment_version_id: "e1",
+      unlocked_at: "2026-11-01T09:00:00Z",
+    }),
+  ];
+  const splitPicker = () => screen.queryByRole("combobox", { name: "Split" });
+  const SPLIT_PLANS = {
+    "split:train": { scenario_keys: ["k1", "k2", "k3"] },
+    "split:test": { scenario_keys: ["k1", "k2"] },
+  };
+
+  beforeEach(() => {
+    state.versions = { ...VERSIONS, locked_versions: LOCKED_VERSIONS };
+    // Each split's plan names its scenarios; the list shows only those.
+    state.plans = SPLIT_PLANS;
+    state.members = { s3: members("k1", "k2", "k3"), s2: members("k1", "k9") };
+    planCalls.length = 0;
+    state.drafts = null;
+    state.versionsError = undefined;
+  });
+
+  it("offers no split when the environment has no locked version", () => {
+    state.versions = VERSIONS;
+    renderDialog({ scenarioIds: undefined });
+    expect(splitPicker()).toBeNull();
+  });
+
+  it("offers no split when the picked versions are unlocked", async () => {
+    const user = userEvent.setup();
+    renderDialog({ scenarioIds: undefined });
+    await pickOption(user, "Environment", "v1");
+    // e1 with s3 was unlocked: its split is no longer offered.
+    expect(splitPicker()).toBeNull();
+  });
+
+  it("offers the locked version's splits with their sizes, all scenarios first", async () => {
+    const user = userEvent.setup();
+    renderDialog({ scenarioIds: undefined });
+    expect(splitPicker()).toHaveTextContent("All scenarios");
+    await user.click(splitPicker());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual([
+      "All scenarios",
+      "Train split · 3 scenarios",
+      "Test split · 2 scenarios",
+    ]);
+  });
+
+  it("runs a whole split without listing its scenarios", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({ scenarioIds: undefined, trials: 3 });
+
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+    expect(planCalls.at(-1)).toMatchObject({
+      picks: {},
+      scenarioKeys: null,
+      split: "test",
+    });
+    expect(
+      screen.getByText("Runs the test split of lock 2026.11.1: 2 scenarios."),
+    ).toBeInTheDocument();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      undefined,
+      DEFAULTS,
+      null,
+      "test",
+    );
+  });
+
+  it("asks the plan with no split until one is picked", () => {
+    renderDialog({ scenarioIds: undefined });
+    expect(planCalls.at(-1).split).toBeNull();
+  });
+
+  it("keeps Run off for an empty split", async () => {
+    const user = userEvent.setup();
+    state.versions = {
+      ...VERSIONS,
+      locked_versions: [lockedVersion({ test: 0 })],
+    };
+    renderDialog({ scenarioIds: undefined });
+    await pickOption(user, "Split", "Test split · 0 scenarios");
+    expect(screen.getByTestId("run-blocked")).toHaveTextContent(
+      "The test split has no scenarios to run.",
+    );
+    expect(runButton()).toBeDisabled();
+  });
+
+  it("asks readiness about the split's scenarios, as the plan names them", async () => {
+    const user = userEvent.setup();
+    state.plans = { "split:test": { scenario_keys: ["k2", "k3"] } };
+    renderDialog({ scenarioIds: undefined });
+
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+
+    expect(useReadiness.mock.lastCall[2]).toMatchObject({
+      keys: ["k2", "k3"],
+      enabled: true,
+    });
+  });
+
+  it("asks no readiness for a split until the plan names its scenarios", async () => {
+    const user = userEvent.setup();
+    state.plans = { "split:test": { loading: true } };
+    renderDialog({ scenarioIds: undefined });
+
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+
+    expect(useReadiness.mock.lastCall[2].enabled).toBe(false);
+  });
+
+  it("counts the split's scenarios the run can play now", async () => {
+    const user = userEvent.setup();
+    state.plans = { "split:test": { scenario_keys: ["k3"] } };
+    renderDialog({ scenarioIds: undefined });
+
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+
+    expect(
+      screen.getByText("Runs the test split of lock 2026.11.1: 1 scenario."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps Run off when the plan refuses an empty split", async () => {
+    const user = userEvent.setup();
+    const message =
+      "The test split of lock 2026.11.1 has no scenario this run can play.";
+    state.plans = { "split:test": { error: refusal("split_empty", message) } };
+    renderDialog({ scenarioIds: undefined });
+
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+
+    expect(screen.getByTestId("run-error")).toHaveTextContent(message);
+    expect(runButton()).toBeDisabled();
+  });
+
+  it("drops the split when the picked versions are not locked", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({ scenarioIds: undefined });
+    await pickOption(user, "Split", "Train split · 3 scenarios");
+
+    await pickOption(user, "Environment", "v1");
+    expect(splitPicker()).toBeNull();
+    expect(planCalls.at(-1).split).toBeNull();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      { environment: "e1" },
+      undefined,
+      resolved({ environment: "e1" }),
+      null,
+      null,
+    );
+  });
+
+  it("sends the selected scenarios with the split", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog();
+    await pickOption(user, "Split", "Train split · 3 scenarios");
+    expect(planCalls.at(-1)).toMatchObject({
+      scenarioKeys: ["k1", "k2"],
+      split: "train",
+    });
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      "train",
+    );
+  });
+
+  it("lists only the split's scenarios and leaves picks outside it out", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({ scenarioIds: ["k1", "k3"] });
+    await pickOption(user, "Split", "Test split · 2 scenarios");
+    expect(screen.queryByRole("checkbox", { name: /k3/ })).toBeNull();
+    expect(
+      screen.getByText(
+        "1 picked scenario isn't in the test split and won't run.",
+      ),
+    ).toBeInTheDocument();
+    await waitForRun();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      ["k1"],
+      DEFAULTS,
+      null,
+      "test",
+    );
+  });
+
+  it("pre-selects a re-run's split", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({
+      initialPicks: { environment: "e2", suite: "s3", split: "test" },
+    });
+    expect(splitPicker()).toHaveTextContent("Test split · 2 scenarios");
+    expect(screen.queryByTestId("rerun-split-fallback")).toBeNull();
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      {},
+      ["k1", "k2"],
+      DEFAULTS,
+      null,
+      "test",
+    );
+  });
+
+  it("says when a re-run's versions are unlocked and runs without its split", async () => {
+    const user = userEvent.setup();
+    const { onSubmit } = renderDialog({
+      initialPicks: { environment: "e1", suite: "s3", split: "test" },
+    });
+    expect(splitPicker()).toBeNull();
+    expect(screen.getByTestId("rerun-split-fallback")).toHaveTextContent(
+      "That run's versions are unlocked now, so this run doesn't use its split.",
+    );
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      { environment: "e1" },
+      ["k1", "k2"],
+      resolved({ environment: "e1" }),
+      null,
+      null,
+    );
+  });
+
+  it("explains a refused split inline", () => {
+    renderDialog({
+      error: refusal(
+        "split_scenario_outside",
+        "k1 is not in the test split of lock 2026.11.1.",
+      ),
+    });
+    expect(screen.getByTestId("run-error")).toHaveTextContent(
+      "k1 is not in the test split of lock 2026.11.1.",
+    );
+  });
+
+  it("explains a split the versions can't take inline", () => {
+    renderDialog({
+      error: refusal(
+        "split_needs_locked_version",
+        "Lock these versions to run their train or test split.",
+      ),
+    });
+    expect(screen.getByTestId("run-error")).toHaveTextContent(
+      "Lock these versions to run their train or test split.",
     );
   });
 
@@ -1368,6 +1711,29 @@ describe("RunDialog", () => {
       expect(
         screen.getByText("These versions failed their check together"),
       ).toBeInTheDocument();
+    });
+
+    it("gives the scenarios a failed check holds the reason a run is refused with", () => {
+      state.selection = selection({
+        held_back: {
+          count: 1,
+          keys: ["k2"],
+          names: { k2: "Refund twice" },
+          by: { pair_failed: 1 },
+          by_key: { k2: "pair_failed" },
+        },
+        reasons: {
+          pair_failed: "the agent did not pass this environment's checks",
+        },
+      });
+      renderDialog();
+      const held = within(screen.getByTestId("run-held-back"));
+      expect(
+        held.getByText("The agent did not pass this environment's checks"),
+      ).toBeInTheDocument();
+      expect(
+        held.queryByText("These versions failed their check together"),
+      ).not.toBeInTheDocument();
     });
 
     it("names five of a reason's scenarios, the rest one click away, and counts what the report leaves out", async () => {
