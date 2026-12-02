@@ -4,16 +4,35 @@ import { Position } from "@xyflow/react";
 import { render, screen, within } from "src/utils/test-utils";
 import ObservedOrderEdge from "../ObservedOrderEdge";
 import {
-  OBSERVED_ARC_DEPTH,
-  OBSERVED_BACK_ARC_DEPTH,
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  LAYOUT_NODESEP,
+  LAYOUT_RANKSEP_LR,
+  LAYOUT_RANKSEP_TB,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  STOP_GAP_LR,
+  STOP_GAP_TB,
+} from "../agentGraphLayout";
+import {
+  OBSERVED_ARC_CLEARANCE,
   OBSERVED_FORWARD_MIN_CURVE,
+  OBSERVED_LABEL_HEIGHT,
+  OBSERVED_LABEL_WIDTH,
   OBSERVED_LOOP_REACH,
   OBSERVED_LOOP_SPREAD,
+  OBSERVED_LR_ARC_DEPTH,
+  OBSERVED_LR_ARC_ROOM,
+  OBSERVED_LR_BACK_ARC_DEPTH,
   OBSERVED_MIN_GAP,
   OBSERVED_NODE_HEIGHT,
   OBSERVED_NODE_WIDTH,
+  OBSERVED_TB_ARC_DEPTH,
+  OBSERVED_TB_ARC_ROOM,
+  OBSERVED_TB_BACK_ARC_DEPTH,
   observedOrderEdgePath,
   observedOrderLabel,
+  type ObservedOrderPath,
 } from "../observedOrderEdgePath";
 
 // TH-11549: "As it ran" observed-order edge. AgentGraph.test.jsx covers the
@@ -72,6 +91,111 @@ const cubicPoints = (path: string): Array<[number, number]> => {
 const samePoint = (a: [number, number], b: [number, number]) =>
   a[0] === b[0] && a[1] === b[1];
 
+// A cubic's coordinate along one axis at t.
+const bezierAt = (values: number[], t: number) => {
+  const s = 1 - t;
+  return (
+    s * s * s * values[0] +
+    3 * s * s * t * values[1] +
+    3 * s * t * t * values[2] +
+    t * t * t * values[3]
+  );
+};
+
+// How far the curve reaches past its source handle along one axis (1 = down
+// in TB, 0 = right in LR). The samples include t = 1/2, where a level U is
+// deepest.
+const deepestReach = (path: string, axis: number) => {
+  const values = cubicPoints(path).map((point) => point[axis]);
+  const samples = Array.from({ length: 65 }, (_, i) => i / 64);
+  return Math.max(...samples.map((t) => bezierAt(values, t) - values[0]));
+};
+
+// What a U takes of the room past its row: its deepest point, then half a
+// label along the bend (its height in TB, its width in LR), then the
+// clearance.
+const usedRoomTB = (path: string) =>
+  deepestReach(path, 1) + OBSERVED_LABEL_HEIGHT / 2 + OBSERVED_ARC_CLEARANCE;
+const usedRoomLR = (path: string) =>
+  deepestReach(path, 0) + OBSERVED_LABEL_WIDTH / 2 + OBSERVED_ARC_CLEARANCE;
+
+type LabelBox = { left: number; right: number; top: number; bottom: number };
+
+// The "×N" chip centred on the label point.
+const labelBox = ({ labelX, labelY }: ObservedOrderPath): LabelBox => ({
+  left: labelX - OBSERVED_LABEL_WIDTH / 2,
+  right: labelX + OBSERVED_LABEL_WIDTH / 2,
+  top: labelY - OBSERVED_LABEL_HEIGHT / 2,
+  bottom: labelY + OBSERVED_LABEL_HEIGHT / 2,
+});
+
+const boxesIntersect = (a: LabelBox, b: LabelBox) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+// Centre-to-centre distance of two neighbours on one rank at dagre's
+// smallest spacing: 165 px across a TB row, 69 px down an LR column.
+const MIN_SIBLING_SPACING_TB = AGENT_NODE_WIDTH + LAYOUT_NODESEP;
+const MIN_SIBLING_SPACING_LR = AGENT_NODE_HEIGHT + LAYOUT_NODESEP;
+
+// Centre-to-centre distance of neighbouring ranks: 94 px down a TB graph,
+// 220 px across an LR graph.
+const RANK_STEP_TB = AGENT_NODE_HEIGHT + LAYOUT_RANKSEP_TB;
+const RANK_STEP_LR = AGENT_NODE_WIDTH + LAYOUT_RANKSEP_LR;
+
+// The layout box of an AgentNode centred on (x, y).
+const nodeBox = (x: number, y: number): LabelBox => ({
+  left: x - AGENT_NODE_WIDTH / 2,
+  right: x + AGENT_NODE_WIDTH / 2,
+  top: y - AGENT_NODE_HEIGHT / 2,
+  bottom: y + AGENT_NODE_HEIGHT / 2,
+});
+
+// Whether an edge's "×N" chip stays off a node's layout box.
+const labelClears = (edge: ObservedOrderPath, node: LabelBox) =>
+  !boxesIntersect(labelBox(edge), node);
+
+// A->B and B->A between two siblings `spacing` apart on one TB row: bottom
+// handle (row y 100..144) into the other node's top handle.
+const tbSiblingPair = (spacing: number) => {
+  const a = 100;
+  const b = a + spacing;
+  const edge = (sourceX: number, targetX: number) =>
+    observedOrderEdgePath({
+      sourceX,
+      sourceY: 100 + AGENT_NODE_HEIGHT,
+      targetX,
+      targetY: 100,
+      sourcePosition: Position.Bottom,
+      isSelfLoop: false,
+    });
+  return {
+    forward: edge(a, b),
+    back: edge(b, a),
+    handle: 100 + AGENT_NODE_HEIGHT,
+  };
+};
+
+// A->B and B->A between two siblings `spacing` apart in one LR column: right
+// handle (column x 100..240) into the other node's left handle.
+const lrSiblingPair = (spacing: number) => {
+  const a = 100;
+  const b = a + spacing;
+  const edge = (sourceY: number, targetY: number) =>
+    observedOrderEdgePath({
+      sourceX: 100 + AGENT_NODE_WIDTH,
+      sourceY,
+      targetX: 100,
+      targetY,
+      sourcePosition: Position.Right,
+      isSelfLoop: false,
+    });
+  return {
+    forward: edge(a, b),
+    back: edge(b, a),
+    handle: 100 + AGENT_NODE_WIDTH,
+  };
+};
+
 // ---------------------------------------------------------------------------
 // Pure geometry
 // ---------------------------------------------------------------------------
@@ -81,20 +205,183 @@ describe("observedOrderEdgePath constants", () => {
     expect({
       OBSERVED_LOOP_REACH,
       OBSERVED_LOOP_SPREAD,
-      OBSERVED_ARC_DEPTH,
       OBSERVED_NODE_WIDTH,
       OBSERVED_NODE_HEIGHT,
       OBSERVED_MIN_GAP,
       OBSERVED_FORWARD_MIN_CURVE,
+      OBSERVED_LABEL_HEIGHT,
+      OBSERVED_LABEL_WIDTH,
+      OBSERVED_ARC_CLEARANCE,
+      OBSERVED_TB_ARC_ROOM,
+      OBSERVED_LR_ARC_ROOM,
+      OBSERVED_TB_ARC_DEPTH,
+      OBSERVED_TB_BACK_ARC_DEPTH,
+      OBSERVED_LR_ARC_DEPTH,
+      OBSERVED_LR_BACK_ARC_DEPTH,
     }).toEqual({
       OBSERVED_LOOP_REACH: 120,
       OBSERVED_LOOP_SPREAD: 36,
-      OBSERVED_ARC_DEPTH: 40,
       OBSERVED_NODE_WIDTH: 140,
       OBSERVED_NODE_HEIGHT: 44,
       OBSERVED_MIN_GAP: 8,
       OBSERVED_FORWARD_MIN_CURVE: 24,
+      OBSERVED_LABEL_HEIGHT: 20,
+      OBSERVED_LABEL_WIDTH: 30,
+      OBSERVED_ARC_CLEARANCE: 4,
+      OBSERVED_TB_ARC_ROOM: 44,
+      OBSERVED_LR_ARC_ROOM: 35,
+      OBSERVED_TB_ARC_DEPTH: 18,
+      OBSERVED_TB_BACK_ARC_DEPTH: 36,
+      OBSERVED_LR_ARC_DEPTH: 10,
+      OBSERVED_LR_BACK_ARC_DEPTH: 20,
     });
+  });
+
+  it("takes the node box and the room past a rank from the Agent Graph layout", () => {
+    expect(OBSERVED_NODE_WIDTH).toBe(AGENT_NODE_WIDTH);
+    expect(OBSERVED_NODE_HEIGHT).toBe(AGENT_NODE_HEIGHT);
+    // Stop is centred one ranksep past the last rank, then placed by the
+    // corner of an AgentNode box centred there.
+    expect(STOP_GAP_TB).toBe(
+      LAYOUT_RANKSEP_TB + SENTINEL_HEIGHT / 2 - AGENT_NODE_HEIGHT / 2,
+    );
+    expect(STOP_GAP_LR).toBe(
+      LAYOUT_RANKSEP_LR + SENTINEL_WIDTH / 2 - AGENT_NODE_WIDTH / 2,
+    );
+    expect(OBSERVED_TB_ARC_ROOM).toBe(Math.min(STOP_GAP_TB, LAYOUT_RANKSEP_TB));
+    expect(OBSERVED_LR_ARC_ROOM).toBe(Math.min(STOP_GAP_LR, LAYOUT_RANKSEP_LR));
+  });
+});
+
+describe("same-rank U arcs stay inside the room past the row", () => {
+  // Deepest point of the curve plus half a label (along the bend) plus the
+  // clearance must stop short of the Stop pill and of the next rank.
+  it.each([
+    ["at the minimum spacing", MIN_SIBLING_SPACING_TB],
+    ["at a wider spacing", 2 * MIN_SIBLING_SPACING_TB],
+  ])("TB, both directions, %s", (_, spacing) => {
+    const { forward, back, handle } = tbSiblingPair(spacing);
+    [forward, back].forEach((edge) => {
+      expect(usedRoomTB(edge.path)).toBeLessThan(OBSERVED_TB_ARC_ROOM);
+      // The label box itself, wherever it sits on the curve.
+      const labelReach = labelBox(edge).bottom - handle;
+      expect(labelReach + OBSERVED_ARC_CLEARANCE).toBeLessThan(
+        OBSERVED_TB_ARC_ROOM,
+      );
+    });
+  });
+
+  it.each([
+    ["at the minimum spacing", MIN_SIBLING_SPACING_LR],
+    ["at a wider spacing", 2 * MIN_SIBLING_SPACING_LR],
+  ])("LR, both directions, %s", (_, spacing) => {
+    const { forward, back, handle } = lrSiblingPair(spacing);
+    [forward, back].forEach((edge) => {
+      expect(usedRoomLR(edge.path)).toBeLessThan(OBSERVED_LR_ARC_ROOM);
+      // The label box itself, wherever it sits on the curve.
+      const labelReach = labelBox(edge).right - handle;
+      expect(labelReach + OBSERVED_ARC_CLEARANCE).toBeLessThan(
+        OBSERVED_LR_ARC_ROOM,
+      );
+    });
+  });
+
+  it("TB: an upward U stays inside the room below its source row", () => {
+    [
+      { sourceX: 100, targetX: 300 },
+      { sourceX: 300, targetX: 100 },
+    ].forEach(({ sourceX, targetX }) => {
+      const { path } = observedOrderEdgePath({
+        sourceX,
+        sourceY: 300,
+        targetX,
+        targetY: 100,
+        sourcePosition: Position.Bottom,
+        isSelfLoop: false,
+      });
+      expect(usedRoomTB(path)).toBeLessThan(OBSERVED_TB_ARC_ROOM);
+    });
+  });
+});
+
+describe("A->B and B->A between siblings: distinct curves, apart labels", () => {
+  // Axis 1 measures the bend down in TB, axis 0 to the right in LR.
+  it.each([
+    ["TB at the minimum spacing", tbSiblingPair(MIN_SIBLING_SPACING_TB), 1],
+    ["TB at a wider spacing", tbSiblingPair(2 * MIN_SIBLING_SPACING_TB), 1],
+    ["LR at the minimum spacing", lrSiblingPair(MIN_SIBLING_SPACING_LR), 0],
+    ["LR at a wider spacing", lrSiblingPair(2 * MIN_SIBLING_SPACING_LR), 0],
+  ])("%s", (_, { forward, back }, axis) => {
+    // The edge running back across the row bends further out.
+    expect(deepestReach(back.path, axis)).toBeGreaterThan(
+      deepestReach(forward.path, axis),
+    );
+    expect(boxesIntersect(labelBox(forward), labelBox(back))).toBe(false);
+  });
+});
+
+describe("U labels stay off the source node and the target node", () => {
+  it.each([
+    ["at the minimum spacing", MIN_SIBLING_SPACING_TB],
+    ["at a wider spacing", 2 * MIN_SIBLING_SPACING_TB],
+  ])("TB same row, both directions, %s", (_, spacing) => {
+    const { forward, back, handle } = tbSiblingPair(spacing);
+    const y = handle - AGENT_NODE_HEIGHT / 2;
+    const nodes = [nodeBox(100, y), nodeBox(100 + spacing, y)];
+    [forward, back].forEach((edge) => {
+      nodes.forEach((node) => expect(labelClears(edge, node)).toBe(true));
+    });
+  });
+
+  it.each([
+    ["at the minimum spacing", MIN_SIBLING_SPACING_LR],
+    ["at a wider spacing", 2 * MIN_SIBLING_SPACING_LR],
+  ])("LR same column, both directions, %s", (_, spacing) => {
+    const { forward, back, handle } = lrSiblingPair(spacing);
+    const x = handle - AGENT_NODE_WIDTH / 2;
+    const nodes = [nodeBox(x, 100), nodeBox(x, 100 + spacing)];
+    [forward, back].forEach((edge) => {
+      nodes.forEach((node) => expect(labelClears(edge, node)).toBe(true));
+    });
+  });
+
+  it.each([
+    ["right", MIN_SIBLING_SPACING_TB],
+    ["left", -MIN_SIBLING_SPACING_TB],
+    ["far right", 2 * MIN_SIBLING_SPACING_TB],
+    ["far left", -2 * MIN_SIBLING_SPACING_TB],
+  ])("TB up to the rank above, to the %s", (_, dx) => {
+    const source = nodeBox(100, 300);
+    const target = nodeBox(100 + dx, 300 - RANK_STEP_TB);
+    const edge = observedOrderEdgePath({
+      sourceX: 100,
+      sourceY: source.bottom,
+      targetX: 100 + dx,
+      targetY: target.top,
+      sourcePosition: Position.Bottom,
+      isSelfLoop: false,
+    });
+    expect(labelClears(edge, source)).toBe(true);
+    expect(labelClears(edge, target)).toBe(true);
+  });
+
+  it.each([
+    ["level", 0],
+    ["lower", MIN_SIBLING_SPACING_LR],
+    ["higher", -MIN_SIBLING_SPACING_LR],
+  ])("LR back to the column before, target %s", (_, dy) => {
+    const source = nodeBox(400, 100);
+    const target = nodeBox(400 - RANK_STEP_LR, 100 + dy);
+    const edge = observedOrderEdgePath({
+      sourceX: source.right,
+      sourceY: 100,
+      targetX: target.left,
+      targetY: 100 + dy,
+      sourcePosition: Position.Right,
+      isSelfLoop: false,
+    });
+    expect(labelClears(edge, source)).toBe(true);
+    expect(labelClears(edge, target)).toBe(true);
   });
 });
 
@@ -130,6 +417,8 @@ describe("observedOrderEdgePath", () => {
     });
 
     it("TB same row draws a U under the row into the target's bottom", () => {
+      // Left to right: depth 18. The label sits at t = 1/4, so
+      // x = 100 + 200 * 5/32 and y = 140 + 18 * 9/16.
       expect(
         observedOrderEdgePath({
           sourceX: 100,
@@ -140,9 +429,9 @@ describe("observedOrderEdgePath", () => {
           isSelfLoop: false,
         }),
       ).toEqual({
-        path: "M 100,140 C 100,180 300,180 300,140",
-        labelX: 200,
-        labelY: 170,
+        path: "M 100,140 C 100,158 300,158 300,140",
+        labelX: 131.25,
+        labelY: 150.125,
       });
     });
 
@@ -201,7 +490,9 @@ describe("observedOrderEdgePath", () => {
     });
 
     it("TB upward ends on the target's bottom edge, from below", () => {
-      // yEnd = min(300, 100 + 44) = 144.
+      // yEnd = min(300, 100 + 44) = 144. The label sits at t = 3/4, so
+      // x = (100 + 9 * 100 + 27 * 300 + 27 * 300) / 64
+      // and y = (300 + 9 * 318 + 27 * 162 + 27 * 144) / 64.
       expect(
         observedOrderEdgePath({
           sourceX: 100,
@@ -212,9 +503,9 @@ describe("observedOrderEdgePath", () => {
           isSelfLoop: false,
         }),
       ).toEqual({
-        path: "M 100,300 C 100,340 300,184 300,144",
-        labelX: 200,
-        labelY: 252,
+        path: "M 100,300 C 100,318 300,162 300,144",
+        labelX: 268.75,
+        labelY: 178.5,
       });
     });
 
@@ -237,7 +528,8 @@ describe("observedOrderEdgePath", () => {
     });
 
     it("LR backward ends on the target's right edge", () => {
-      // xEnd = min(300, 100 + 140) = 240.
+      // xEnd = min(300, 100 + 140) = 240. The label sits at t = 3/4, so
+      // x = (300 + 9 * 310 + 27 * 250 + 27 * 240) / 64.
       expect(
         observedOrderEdgePath({
           sourceX: 300,
@@ -248,8 +540,8 @@ describe("observedOrderEdgePath", () => {
           isSelfLoop: false,
         }),
       ).toEqual({
-        path: "M 300,100 C 340,100 280,100 240,100",
-        labelX: 300,
+        path: "M 300,100 C 310,100 250,100 240,100",
+        labelX: 255,
         labelY: 100,
       });
     });
@@ -257,7 +549,10 @@ describe("observedOrderEdgePath", () => {
 
   describe("A->B and B->A between siblings on one row draw different curves", () => {
     // Siblings share a rank, so both directions take the U; the edge running
-    // back across the row is deeper, so each keeps its own curve and label.
+    // back across the row is deeper, so each keeps its own curve. Each label
+    // sits a quarter of the way along from its own source. In LR the arcs are
+    // shallower than half a label, so the label is pushed out to x = 240 + 15
+    // to clear the source node.
     it("TB: right-to-left is the deeper U", () => {
       const forward = observedOrderEdgePath({
         sourceX: 100,
@@ -276,16 +571,16 @@ describe("observedOrderEdgePath", () => {
         isSelfLoop: false,
       });
       expect(forward).toEqual({
-        path: "M 100,140 C 100,180 300,180 300,140",
-        labelX: 200,
-        labelY: 170,
+        path: "M 100,140 C 100,158 300,158 300,140",
+        labelX: 131.25,
+        labelY: 150.125,
       });
       expect(back).toEqual({
-        path: "M 300,140 C 300,220 100,220 100,140",
-        labelX: 200,
-        labelY: 200,
+        path: "M 300,140 C 300,176 100,176 100,140",
+        labelX: 268.75,
+        labelY: 160.25,
       });
-      expect(OBSERVED_BACK_ARC_DEPTH).toBe(2 * OBSERVED_ARC_DEPTH);
+      expect(OBSERVED_TB_BACK_ARC_DEPTH).toBe(2 * OBSERVED_TB_ARC_DEPTH);
     });
 
     it("LR: bottom-to-top is the deeper U", () => {
@@ -306,15 +601,16 @@ describe("observedOrderEdgePath", () => {
         isSelfLoop: false,
       });
       expect(forward).toEqual({
-        path: "M 240,100 C 280,100 280,200 240,200",
-        labelX: 270,
-        labelY: 150,
+        path: "M 240,100 C 250,100 250,200 240,200",
+        labelX: 255,
+        labelY: 115.625,
       });
       expect(back).toEqual({
-        path: "M 240,200 C 320,200 320,100 240,100",
-        labelX: 300,
-        labelY: 150,
+        path: "M 240,200 C 260,200 260,100 240,100",
+        labelX: 255,
+        labelY: 184.375,
       });
+      expect(OBSERVED_LR_BACK_ARC_DEPTH).toBe(2 * OBSERVED_LR_ARC_DEPTH);
     });
   });
 
@@ -351,7 +647,7 @@ describe("observedOrderEdgePath", () => {
       });
       // Without the loop flag the same handles give a zero-width U that
       // starts and ends on one point.
-      expect(fallback.path).toBe("M 100,144 C 100,184 100,184 100,144");
+      expect(fallback.path).toBe("M 100,144 C 100,162 100,162 100,144");
       expect(loop.path).not.toBe(fallback.path);
 
       const [p0, , , p3] = cubicPoints(fallback.path);
@@ -507,7 +803,7 @@ describe("ObservedOrderEdge", () => {
     expect(group).toHaveAttribute("data-transition-count", "1");
     expect(screen.getByTestId("observed-order-edge-path")).toHaveAttribute(
       "d",
-      "M 100,140 C 100,180 300,180 300,140",
+      "M 100,140 C 100,158 300,158 300,140",
     );
   });
 

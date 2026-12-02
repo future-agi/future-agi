@@ -1,3 +1,4 @@
+/* global process */
 import { describe, expect, it } from "vitest";
 import { TracerTraceAgentGraphResponse } from "src/generated/api-contracts/api.zod";
 import { buildObservedOrderEdges, buildTraceGraph } from "../buildTraceGraph";
@@ -67,6 +68,19 @@ const ABAB_TREE = underRoot([
   timed("a2", "A", ts("03"), ts("04")),
   timed("b2", "B", ts("04"), ts("05")),
 ]);
+
+// Runs in its own test under a pinned non-UTC local zone (see below): read as
+// local time at +05:30, C would start before A and the edges would change.
+const NO_ZONE_CASE = {
+  id: "no-zone-reads-as-utc",
+  pins: "confirm (d): a timestamp without a zone is UTC",
+  tree: underRoot([
+    timed("a", "A", ts("00"), "2026-08-06T10:00:01"),
+    timed("b", "B", ts("01"), ts("02")),
+    timed("c", "C", "2026-08-06T10:00:02", "2026-08-06T10:00:03"),
+  ]),
+  expected: [observed("agent:A", "agent:B"), observed("agent:B", "agent:C")],
+};
 
 /**
  * Shared case table for the per-trace observed sibling order (TH-11549).
@@ -180,29 +194,12 @@ const OBSERVED_ORDER_CASES = [
     ]),
     expected: [observed("agent:A", "agent:B")],
   },
-  {
-    id: "no-zone-reads-as-utc",
-    pins: "confirm (d): a timestamp without a zone is UTC",
-    tree: underRoot([
-      timed("a", "A", ts("00"), "2026-08-06T10:00:01"),
-      timed("b", "B", ts("01"), ts("02")),
-      timed("c", "C", "2026-08-06T10:00:02", "2026-08-06T10:00:03"),
-    ]),
-    expected: [
-      observed("agent:A", "agent:B"),
-      observed("agent:B", "agent:C"),
-    ],
-  },
+  NO_ZONE_CASE,
   {
     id: "zone-offsets-are-applied",
     pins: "parser: +05:30, +0530, +05 and -05:30 offsets",
     tree: underRoot([
-      timed(
-        "a",
-        "A",
-        "2026-08-06T15:30:01+05:30",
-        "2026-08-06T15:30:02+05:30",
-      ),
+      timed("a", "A", "2026-08-06T15:30:01+05:30", "2026-08-06T15:30:02+05:30"),
       timed("b", "B", ts("02"), "2026-08-06T15:30:03+0530"),
       timed("c", "C", "2026-08-06T15:00:03+05", "2026-08-06T15:00:04+05"),
       timed("d", "D", "2026-08-06T04:30:04-05:30", ts("05")),
@@ -239,9 +236,7 @@ const OBSERVED_ORDER_CASES = [
     pins: "rule 3: only siblings are linked",
     tree: underRoot([
       timed("gen", "generation", ts("01"), ts("06"), {
-        children: [
-          timed("llm", "answer", ts("02"), ts("05"), { type: "llm" }),
-        ],
+        children: [timed("llm", "answer", ts("02"), ts("05"), { type: "llm" })],
       }),
       timed("eval", "evaluation", ts("07"), ts("08")),
     ]),
@@ -354,6 +349,10 @@ const OBSERVED_ORDER_CASES = [
     expected: [observed("agent:A", "agent:B")],
   },
 ];
+
+const ZONE_INDEPENDENT_CASES = OBSERVED_ORDER_CASES.filter(
+  (row) => row !== NO_ZONE_CASE,
+);
 
 const edgePairs = (graph) =>
   graph.edges
@@ -613,8 +612,26 @@ describe("buildTraceGraph recorded hierarchy", () => {
 });
 
 describe("buildObservedOrderEdges", () => {
-  it.each(OBSERVED_ORDER_CASES)("$id", ({ tree, expected }) => {
+  it.each(ZONE_INDEPENDENT_CASES)("$id", ({ tree, expected }) => {
     expect(buildObservedOrderEdges(tree)).toEqual(expected);
+  });
+
+  it(`${NO_ZONE_CASE.id} (local zone pinned to Asia/Kolkata)`, () => {
+    const previousTz = process.env.TZ;
+    process.env.TZ = "Asia/Kolkata";
+    try {
+      // Fails instead of passing vacuously if the zone change did not apply.
+      expect(new Date(2026, 0, 1).getTimezoneOffset()).toBe(-330);
+      expect(buildObservedOrderEdges(NO_ZONE_CASE.tree)).toEqual(
+        NO_ZONE_CASE.expected,
+      );
+    } finally {
+      if (previousTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = previousTz;
+      }
+    }
   });
 
   it("keeps every case id unique so backend mirrors can match rows", () => {

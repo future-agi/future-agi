@@ -41,6 +41,14 @@ import {
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
 import ObservedOrderEdge from "./ObservedOrderEdge";
 import {
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  LAYOUT_NODESEP,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  layoutRanksep,
+} from "./agentGraphLayout";
+import {
   AGGREGATION_POLLING_PAUSED_MESSAGE,
   GRAPH_LOADING_MESSAGE,
 } from "src/utils/queryReadState";
@@ -587,9 +595,8 @@ const edgeTypes = { observedOrder: ObservedOrderEdge };
 // while siblings with nested work stayed one level below the parent:
 // parallel steps landed on different levels and read as a sequence
 // (TH-4321). Lay out the recorded graph alone, then put Stop one level past
-// its deepest node.
-const SENTINEL_WIDTH = 50;
-const SENTINEL_HEIGHT = 32;
+// its deepest node. Node and sentinel sizes and the rank spacing live in
+// agentGraphLayout.ts, which the observed-order arcs are sized against.
 
 const isStopNode = (node) => node.data?.type === "end";
 
@@ -642,12 +649,12 @@ const rankAtEarliestLevel = (g) => {
 };
 
 const layoutGraph = (nodes, edges, direction = "LR") => {
-  const ranksep = direction === "LR" ? 80 : 50;
+  const ranksep = layoutRanksep(direction);
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
   g.setGraph({
     rankdir: direction,
     ranksep,
-    nodesep: 25,
+    nodesep: LAYOUT_NODESEP,
     ranker: rankAtEarliestLevel,
   });
 
@@ -657,8 +664,8 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
     if (stopIds.has(node.id)) return;
     const isSentinel = node.data?.type === "start";
     g.setNode(node.id, {
-      width: isSentinel ? SENTINEL_WIDTH : 140,
-      height: isSentinel ? SENTINEL_HEIGHT : 44,
+      width: isSentinel ? SENTINEL_WIDTH : AGENT_NODE_WIDTH,
+      height: isSentinel ? SENTINEL_HEIGHT : AGENT_NODE_HEIGHT,
     });
     laidOutIds.push(node.id);
   });
@@ -672,7 +679,13 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
 
   return nodes.map((node) => {
     const pos = stopIds.has(node.id) ? stop : g.node(node.id);
-    return { ...node, position: { x: pos.x - 70, y: pos.y - 22 } };
+    return {
+      ...node,
+      position: {
+        x: pos.x - AGENT_NODE_WIDTH / 2,
+        y: pos.y - AGENT_NODE_HEIGHT / 2,
+      },
+    };
   });
 };
 

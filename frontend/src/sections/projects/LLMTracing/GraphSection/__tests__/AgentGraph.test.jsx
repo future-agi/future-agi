@@ -909,27 +909,24 @@ describe("buildFlowData observed-order layer (TH-11549)", () => {
     it.each([
       ["no observed edges", []],
       ["observed edges", [observedEdge("tool:b", "llm:c", 2)]],
-    ])(
-      "dims regular edges and their labels with %s (no theme)",
-      (_, obs) => {
-        const flow = buildFlowData(dimmingGraph(), "TB", null, obs);
-        const byId = Object.fromEntries(
-          flow.edges.map((edge) => [edge.id, edge]),
-        );
-        const dim = action.disabledOpacity;
+    ])("dims regular edges and their labels with %s (no theme)", (_, obs) => {
+      const flow = buildFlowData(dimmingGraph(), "TB", null, obs);
+      const byId = Object.fromEntries(
+        flow.edges.map((edge) => [edge.id, edge]),
+      );
+      const dim = action.disabledOpacity;
 
-        expect(byId["e-0"].style.opacity).toBe(dim);
-        expect(byId["e-0"].labelStyle.opacity).toBe(dim);
-        expect(byId["e-0"].labelBgStyle.opacity).toBe(dim);
-        expect(byId["e-1"].style.opacity).toBe(dim);
-        expect(byId["e-1"]).not.toHaveProperty("label");
-        expect(byId["e-1"]).not.toHaveProperty("labelStyle");
-        // Skipped-path edges keep their own emphasis.
-        expectNoOpacityKeys(byId["e-skipped-2"]);
-        expect(flow.edges.filter(isObserved)).toHaveLength(obs.length);
-        flow.edges.filter(isObserved).forEach(expectNoOpacityKeys);
-      },
-    );
+      expect(byId["e-0"].style.opacity).toBe(dim);
+      expect(byId["e-0"].labelStyle.opacity).toBe(dim);
+      expect(byId["e-0"].labelBgStyle.opacity).toBe(dim);
+      expect(byId["e-1"].style.opacity).toBe(dim);
+      expect(byId["e-1"]).not.toHaveProperty("label");
+      expect(byId["e-1"]).not.toHaveProperty("labelStyle");
+      // Skipped-path edges keep their own emphasis.
+      expectNoOpacityKeys(byId["e-skipped-2"]);
+      expect(flow.edges.filter(isObserved)).toHaveLength(obs.length);
+      flow.edges.filter(isObserved).forEach(expectNoOpacityKeys);
+    });
 
     it("reads the dim opacity from the theme when one is given", () => {
       const theme = createTheme({
@@ -1024,9 +1021,7 @@ describe("buildFlowData observed-order layer (TH-11549)", () => {
       ["source", observedEdge("tool:missing", "agent:a")],
       ["target", observedEdge("agent:a", "tool:missing")],
     ])("rejects an unknown %s endpoint", (_, edge) => {
-      expect(() =>
-        buildFlowData(twoNodeGraph(), "TB", null, [edge]),
-      ).toThrow(
+      expect(() => buildFlowData(twoNodeGraph(), "TB", null, [edge])).toThrow(
         `Agent Graph observed-order edge references an unknown node: ${edge.source}->${edge.target}`,
       );
     });
