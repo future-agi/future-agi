@@ -467,8 +467,9 @@ class SimulationEvaluator(Evaluator):
             except EvaluationDenied:
                 raise
             except Exception as e:
+                # Surface the failure instead of scoring it as a neutral 0.5.
                 logger.error(f"[BATCH] Eval {idx + 1} failed: {e}")
-                return idx, 0.5, f"Eval failed: {str(e)}"
+                raise
 
         with ThreadPoolExecutor(max_workers=self.max_parallel_evals) as executor:
             futures = {
@@ -758,8 +759,8 @@ class SimulationEvaluator(Evaluator):
             temperature=0.4,
         )
 
-        def evaluate_single_issue(issue: Dict[str, Any]) -> float:
-            """Evaluate a single issue."""
+        def evaluate_single_issue(issue: Dict[str, Any]) -> Optional[float]:
+            """Evaluate a single issue; ``None`` when the judge gave no score."""
             # Extract issue details
             heading = issue.get("heading", "")
             recommendation = issue.get("recommendation", "")
@@ -805,11 +806,11 @@ Return ONLY a number between 0.0 and 1.0."""
                 score_str = "".join(
                     c for c in response.strip() if c.isdigit() or c == "."
                 )
-                score = float(score_str) if score_str else 0.5
+                score = float(score_str)  # empty/garbled output raises
                 return max(0.0, min(1.0, score))
             except Exception as e:
-                logger.warning(f"Issue evaluation failed: {e}")
-                return 0.5
+                logger.warning(f"Issue evaluation failed, leaving it unscored: {e}")
+                return None
 
         # Build weighted issues (high priority = more weight)
         priority_weights = {"high": 1.5, "medium": 1.0, "low": 0.7}
@@ -827,17 +828,19 @@ Return ONLY a number between 0.0 and 1.0."""
                 issue = future_to_issue[future]
                 try:
                     score = future.result()
+                    if score is None:  # unscored: left out, not counted as 0.5
+                        continue
                     weight = priority_weights.get(issue.get("priority", "medium"), 1.0)
                     scores.append(score)
                     weights.append(weight)
                 except Exception as e:
                     logger.error(f"Issue eval failed: {e}")
-                    scores.append(0.5)
-                    weights.append(1.0)
 
         # Weighted average
         if not scores:
-            return 0.5
+            raise RuntimeError(
+                f"Issue judge failed for all {len(self.issues)} issues; no score"
+            )
 
         total_weight = sum(weights)
         weighted_sum = sum(s * w for s, w in zip(scores, weights))
