@@ -3665,6 +3665,115 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         ).exists()
 
 
+class TestADraftAnswersAsTheImportReads:
+    """The answer to a draft of a person's import reads the import as its caller may:
+    an epoch-only sign-in's leaves out the case added as a scenario its environment
+    holds back, and the waiting cases it names join the cases shown to it before it is
+    sent. A person's session reads every case."""
+
+    @pytest.fixture
+    def persons_import(self, user, environment):
+        """A person's transcript import: its first case added to the suite as HELD,
+        which the environment holds back, and the other two waiting."""
+        _key_holds_back(environment, [HELD])
+        made = create_transcript_import(
+            environment=environment,
+            transcripts=[
+                TranscriptInput(
+                    f"chat about {key}", "text", f"User: about {key}\nAgent: ok."
+                )
+                for key in [HELD, "first waiting", "second waiting"]
+            ],
+            production=True,
+            user=user,
+        )
+        held = made.cases.order_by("position").first()
+        EvidenceImportCase.no_workspace_objects.filter(id=held.id).update(
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=HELD,
+            scenario_name=f"named {HELD}",
+        )
+        return made
+
+    @pytest.fixture(autouse=True)
+    def no_builder_turn(self):
+        with (
+            patch("simulate.services.evidence_drafts.require_harness_authoring"),
+            patch("simulate.services.evidence_drafts.start_next_batch"),
+        ):
+            yield
+
+    def _draft(self, user, workspace, environment, persons_import):
+        return _tool(
+            user,
+            workspace,
+            "draft_evidence_import",
+            EPOCH_ONLY,
+            id=str(environment.id),
+            import_id=str(persons_import.id),
+            all_pending=True,
+        )
+
+    def test_an_epoch_only_sign_in_reads_no_held_back_case(
+        self, user, workspace, environment, persons_import
+    ):
+        held = persons_import.cases.get(status=EvidenceImportCase.Status.ADDED)
+
+        body = self._draft(user, workspace, environment, persons_import)
+
+        text = json.dumps(body, default=str)
+        assert str(held.id) not in [str(one["id"]) for one in body["cases"]]
+        assert str(held.id) not in text
+        assert HELD not in text
+        assert f"named {HELD}" not in text
+        assert len(body["cases"]) == 2
+        assert body["progress"]["total"] == 2
+        assert body["progress"]["added"] == 0
+
+    def test_the_waiting_cases_it_names_are_shown_to_it(
+        self, user, workspace, environment, persons_import
+    ):
+        waiting = list(
+            persons_import.cases.filter(status=EvidenceImportCase.Status.PENDING)
+        )
+        assert len(waiting) == 2
+        environment.refresh_from_db()
+        before = held_back(environment).seen_keys
+        assert not {scenario_key_for(case) for case in waiting} & set(before)
+
+        body = self._draft(user, workspace, environment, persons_import)
+
+        assert {str(one["id"]) for one in body["cases"]} == {
+            str(case.id) for case in waiting
+        }
+        environment.refresh_from_db()
+        seen = held_back(environment).seen_keys
+        for case in waiting:
+            assert scenario_key_for(case) in seen
+
+    def test_a_persons_session_still_reads_every_case(
+        self, auth_client, environment, persons_import
+    ):
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        drafted = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{persons_import.id}/draft/",
+            {"all_pending": True},
+            format="json",
+        )
+
+        assert drafted.status_code == 202, drafted.content
+        assert {one["id"] for one in drafted.json()["cases"]} == {
+            str(case.id) for case in persons_import.cases.all()
+        }
+        assert len(drafted.json()["cases"]) == 3
+        assert f"named {HELD}" in drafted.content.decode()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+
 def _lock(environment, *, test, train):
     """A lock of the environment's default pair with ``test`` and ``train`` splits."""
     environment.refresh_from_db()

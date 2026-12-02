@@ -783,23 +783,9 @@ def import_bundle(
     evidence. A case not added yet is no scenario of the environment, so it stays."""
     every = list(evidence_import.cases.all())
     own = {case.id for case in every}
-    cases = [case for case in every if case.duplicate_of_id not in own]
-    if readable is not None:
-        added = EvidenceImportCase.Status.ADDED
-        unreadable = {
-            case_id
-            for case_id, key in EvidenceImportCase.no_workspace_objects.filter(
-                id__in=[case.duplicate_of_id for case in cases if case.duplicate_of_id],
-                status=added,
-            ).values_list("id", "scenario_key")
-            if key not in readable
-        }
-        cases = [
-            case
-            for case in cases
-            if (case.status != added or case.scenario_key in readable)
-            and case.duplicate_of_id not in unreadable
-        ]
+    cases = readable_import_cases(
+        [case for case in every if case.duplicate_of_id not in own], readable
+    )
     also, repeated = _provenance(cases)
     if evidence is None:
         # A source not read yet is read when its batch drafts, never here.
@@ -846,6 +832,31 @@ def import_bundle(
             else _redaction(cases, current)
         ),
     )
+
+
+def readable_import_cases(
+    cases: list[EvidenceImportCase], readable: frozenset[str] | None
+) -> list[EvidenceImportCase]:
+    """``cases`` as their reader may read them (``readable``, as import_bundle): every
+    one, or for a coding agent each but those added to the suite as a scenario it
+    cannot read and those repeating a case that was: they hold the same evidence."""
+    if readable is None:
+        return cases
+    added = EvidenceImportCase.Status.ADDED
+    unreadable = {
+        case_id
+        for case_id, key in EvidenceImportCase.no_workspace_objects.filter(
+            id__in=[case.duplicate_of_id for case in cases if case.duplicate_of_id],
+            status=added,
+        ).values_list("id", "scenario_key")
+        if key not in readable
+    }
+    return [
+        case
+        for case in cases
+        if (case.status != added or case.scenario_key in readable)
+        and case.duplicate_of_id not in unreadable
+    ]
 
 
 def _provenance(
