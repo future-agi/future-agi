@@ -49,6 +49,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
     name = models.CharField(max_length=255)
     is_active = models.BooleanField(default=True)
+    # When the account was first active. Set by save() and never cleared, so an
+    # inactive account with this set was deactivated, while one without it is
+    # an invitee or signup that has not been activated yet.
+    activated_at = models.DateTimeField(null=True, blank=True, editable=False)
     is_staff = models.BooleanField(default=False)
     invited_by = models.ForeignKey(
         "self", on_delete=models.CASCADE, null=True, default=None
@@ -119,7 +123,31 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     @pg_response_save
     def save(self, *args, **kwargs):
+        if self.is_active and self.activated_at is None:
+            # Stamp the first activation. A partial save stamps it only when it
+            # writes ``is_active``, and then writes the stamp too.
+            update_fields = kwargs.get(
+                "update_fields", args[3] if len(args) > 3 else None
+            )
+            if update_fields is None:
+                self.activated_at = timezone.now()
+            else:
+                # Django accepts any iterable, including a single-use generator.
+                update_fields = frozenset(update_fields)
+                if "is_active" in update_fields:
+                    self.activated_at = timezone.now()
+                    update_fields |= {"activated_at"}
+                if "update_fields" in kwargs:
+                    kwargs["update_fields"] = update_fields
+                else:
+                    args = (*args[:3], update_fields, *args[4:])
         return super().save(*args, **kwargs)
+
+    @property
+    def is_deactivated(self):
+        """Inactive after having been active: turned off, not awaiting a first
+        activation. Invite and activation links never turn it back on."""
+        return not self.is_active and self.activated_at is not None
 
     def update_config(self, **changes) -> None:
         """Set these top-level ``config`` keys, merged into the stored row in

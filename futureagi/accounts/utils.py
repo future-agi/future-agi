@@ -544,6 +544,9 @@ def build_invite_links(emails):
         for user in User.objects.annotate(email_lower=Lower("email")).filter(
             email_lower__in=lowered,
             is_active=False,
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            activated_at__isnull=True,
         )
     }
 
@@ -567,6 +570,13 @@ def send_invite_email(email, organization, inviter):
         if existing and existing.is_active:
             template = "existing_user_invite.html"
             extra_context = {}
+        elif existing and existing.is_deactivated:
+            # A deactivated account gets no link; it comes back only through
+            # Reactivate.
+            logger.info(
+                "invite_email_skipped_deactivated_account", user_id=str(existing.id)
+            )
+            return
         elif existing:
             # Inactive user — send invite with activation token
             template = "invite_user.html"

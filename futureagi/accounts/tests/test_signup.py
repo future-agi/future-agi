@@ -1291,6 +1291,65 @@ class TestActivateAccountReplay:
         assert user.organization_id == org_id
         assert Organization.objects.count() == organizations_before + 1
 
+    def test_deactivated_account_cannot_replay_its_activation_link(
+        self, api_client, db
+    ):
+        """Turned off with a direct row update, the account is inactive again,
+        as when the link was issued; the link still does not activate it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+        user.refresh_from_db()
+        org_id = user.organization_id
+        organizations = Organization.objects.count()
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        replay = api_client.get(url)
+
+        assert replay.status_code == status.HTTP_400_BAD_REQUEST
+        assert replay.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id == org_id
+        assert Organization.objects.count() == organizations
+
+    def test_link_issued_to_a_deactivated_account_is_refused(self, api_client, db):
+        """A link made while the account is off matches its current state, and
+        still gets the invalid-link answer instead of activating it."""
+        from django.core.cache import cache
+
+        from accounts.models import Organization, User
+
+        cache.clear()
+        user = User.objects.create_user(
+            email="activate-turned-off@futureagi.com",
+            password="testpassword123",
+            name="Turned Off",
+        )
+        assert user.activated_at is not None
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        organizations = Organization.objects.count()
+        url = self._activation_url(user)
+        uid = url.split("/")[3]
+        invalid = api_client.get(f"/accounts/activate/{uid}/not-a-valid-token/")
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == invalid.json()
+        user.refresh_from_db()
+        assert user.is_active is False
+        assert user.organization_id is None
+        assert Organization.objects.count() == organizations
+
 
 @pytest.mark.integration
 @pytest.mark.api

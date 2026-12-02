@@ -1345,6 +1345,16 @@ class ResendInviteAPIView(APIView):
             if current_workspace and current_workspace.organization != organization:
                 current_workspace = None
 
+            if target_user.is_deactivated:
+                # A deactivated account gets no new password and no link: it
+                # comes back only through Reactivate. The answer is the usual
+                # one.
+                logger.info(
+                    "invite_email_skipped_deactivated_account",
+                    user_id=str(target_user.id),
+                )
+                return self._sent_response(target_user_id, current_workspace)
+
             # Refresh the matching OrganizationInvite's expiry too, so this
             # path behaves the same as InviteResendAPIView (#2437).
             refresh_pending_invite_expiration(organization, target_user.email)
@@ -1390,20 +1400,23 @@ class ResendInviteAPIView(APIView):
             except Exception as e:
                 return self._gm.bad_request(f"Failed to send email: {str(e)}")
 
-            response_data = {
-                "message": "Invitation email sent successfully",
-                "user_id": str(target_user_id),
-            }
-
-            # Add workspace context to response
-            if current_workspace:
-                response_data["workspace"] = current_workspace.name
-
-            return self._gm.success_response(response_data)
+            return self._sent_response(target_user_id, current_workspace)
 
         except Exception as e:
             logger.info(f"Error in resending invite: {str(e)}")
             return self._gm.bad_request("Error in resending invite")
+
+    def _sent_response(self, target_user_id, current_workspace):
+        response_data = {
+            "message": "Invitation email sent successfully",
+            "user_id": str(target_user_id),
+        }
+
+        # Add workspace context to response
+        if current_workspace:
+            response_data["workspace"] = current_workspace.name
+
+        return self._gm.success_response(response_data)
 
 
 class DeleteUserAPIView(APIView):

@@ -188,6 +188,17 @@ class InviteCreateAPIView(APIView):
                         already_members.append(email)
                         continue
 
+                if existing_user and existing_user.is_deactivated:
+                    # A deactivated account gets no invite, membership or
+                    # link: it comes back only through Reactivate. The inviter
+                    # sees the usual answer for the address.
+                    logger.info(
+                        "invite_skipped_deactivated_account",
+                        user_id=str(existing_user.id),
+                    )
+                    created_invites.append(email)
+                    continue
+
                 with transaction.atomic():
                     # Read before the upsert below: an invite already pending
                     # here means this call re-sends it, not a return.
@@ -515,9 +526,11 @@ class InviteCancelAPIView(APIView):
         # never activated their account.
         # BUG-4 fix: soft-delete (not just deactivate) so cancelled invites
         # don't linger as "Deactivated" entries in the member list.
+        # A deactivated account (inactive after having been active) keeps its
+        # memberships, so Reactivate can still restore them.
         try:
             user = User.objects.get(email__iexact=invite.target_email)
-            if not user.is_active:
+            if not user.is_active and user.activated_at is None:
                 now = timezone.now()
                 # Use _base_manager to bypass soft-delete and workspace filtering
                 OrganizationMembership._base_manager.filter(
@@ -528,7 +541,7 @@ class InviteCancelAPIView(APIView):
                     user=user,
                     workspace__organization=organization,
                 ).update(is_active=False, deleted=True, deleted_at=now)
-            else:
+            elif user.is_active:
                 # An account active in another org that never accepted this
                 # invite: its waiting membership goes too, so a later invite
                 # asks again instead of restoring it.
@@ -1141,25 +1154,35 @@ class MemberReactivateAPIView(APIView):
             )
 
         # A membership still waiting on an invite becomes active only when the
-        # user accepts it.
-        target_email = (
-            User.objects.filter(id=user_id).values_list("email", flat=True).first()
-        )
-        if (
-            target_email
-            and OrganizationInvite.objects.filter(
+        # user accepts it. A deactivated account cannot accept one, so an
+        # invite still pending for it is cancelled here instead.
+        stale_invites = None
+        target_user = User.objects.filter(id=user_id).first()
+        if target_user:
+            pending_invites = OrganizationInvite.objects.filter(
                 organization=organization,
-                target_email__iexact=target_email,
+                target_email__iexact=target_user.email,
                 status=InviteStatus.PENDING,
-            ).exists()
-        ):
-            return gm.bad_request(
-                "This user has not accepted their invite yet. "
-                "They join when they accept it."
             )
+            if target_user.is_deactivated:
+                stale_invites = pending_invites
+            elif pending_invites.exists():
+                return gm.bad_request(
+                    "This user has not accepted their invite yet. "
+                    "They join when they accept it."
+                )
 
         # D1: Wrap DB operations in transaction.atomic()
         with transaction.atomic():
+            if stale_invites is not None:
+                cancelled = stale_invites.update(status=InviteStatus.CANCELLED)
+                if cancelled:
+                    logger.info(
+                        "reactivate_cancelled_pending_invite",
+                        user_id=str(user_id),
+                        count=cancelled,
+                    )
+
             # Re-activate org membership
             target_membership.is_active = True
             target_membership.save(update_fields=["is_active"])
@@ -1193,7 +1216,6 @@ class MemberReactivateAPIView(APIView):
                     )
 
             # Reactivate user if they were globally deactivated
-            target_user = User.objects.filter(id=user_id).first()
             if target_user:
                 if not target_user.is_active:
                     target_user.is_active = True
