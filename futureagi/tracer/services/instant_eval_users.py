@@ -77,7 +77,12 @@ _LATER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="instant-eval-user
 # pages, the count, the pick), so the pin is also sent as this read's settings.
 # On a server profile locked at ``readonly=1`` the client sends no query
 # settings, so this copy of the pin does not reach the server there.
-_READ_SETTINGS = {"optimize_move_to_prewhere_if_final": 0}
+_READ_SETTINGS = {
+    "optimize_move_to_prewhere_if_final": 0,
+    # The candidate page inlines the project-id tuple several times (see
+    # users_list_manager._USER_LIST_READ_SETTINGS); keep the same headroom.
+    "max_query_size": 4 * 1024 * 1024,
+}
 
 
 def estimate_budget_s() -> float:

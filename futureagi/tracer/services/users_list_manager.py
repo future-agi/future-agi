@@ -141,6 +141,12 @@ _USER_LIST_READ_SETTINGS = {
     # settings; they send the pin in ``instant_eval_users._READ_SETTINGS``
     # (its per-user replay goes through this manager and sends these).
     "optimize_move_to_prewhere_if_final": 0,
+    # The seeded candidate page renders the project scope in its seed as well
+    # as in its other CTEs, and clickhouse-driver inlines the id tuple into
+    # the query text, so a workspace-wide page carries it four times. The
+    # 256 KiB default would cap the projects a workspace page can serve; the
+    # attribute seed read already sends this larger limit.
+    "max_query_size": 4 * 1024 * 1024,
 }
 _USER_LIST_RESULT_BYTES = 32 * 1024 * 1024
 _USER_LIST_ATTR_RESULT_ROWS = 50_000

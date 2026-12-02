@@ -372,6 +372,9 @@ def test_users_reads_keep_remap_filters_after_final():
     # is never sent.
     assert _USER_LIST_READ_SETTINGS["optimize_move_to_prewhere_if_final"] == 0
     assert "apply_prewhere_after_final" not in _USER_LIST_READ_SETTINGS
+    # The seeded page inlines the project tuple four times; the 256 KiB
+    # default would halve the workspace size a page can serve.
+    assert _USER_LIST_READ_SETTINGS["max_query_size"] == 4 * 1024 * 1024
     for settings in (
         _page_read_settings(max_result_rows=1),
         _page_replay_read_settings(max_result_rows=1),
@@ -443,7 +446,10 @@ def test_instant_eval_reads_send_the_final_pin(monkeypatch, budget_ms):
     assert rows == [{"total": 0}]
     [(sql, params, kwargs)] = calls
     assert (sql, params) == ("SELECT 1 AS total", {"a": 1})
-    assert kwargs["settings"] == {"optimize_move_to_prewhere_if_final": 0}
+    assert kwargs["settings"] == {
+        "optimize_move_to_prewhere_if_final": 0,
+        "max_query_size": 4 * 1024 * 1024,
+    }
     # Each read gets its own copy; the module's settings never change.
     assert kwargs["settings"] is not instant_eval_users._READ_SETTINGS
     # The deadline still reaches the server as before.
