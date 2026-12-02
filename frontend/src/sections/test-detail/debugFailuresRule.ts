@@ -43,13 +43,14 @@ export interface DebugFailuresCounts {
   failingCalls?: number | null;
 }
 
-/** Why Debug failures is blocked, or null. Unknown connected calls fail closed. */
+/** Why Debug failures is blocked, or null. A count the server did not send blocks nothing. */
 export function debugFailuresBlockedReason({
   connectedCalls,
   failingCalls,
 }: DebugFailuresCounts): string | null {
-  if (connectedCalls == null) return UNKNOWN_COUNTS_REASON;
-  if (connectedCalls < MIN_CONNECTED_CALLS) return TOO_FEW_CALLS_REASON;
+  if (connectedCalls != null && connectedCalls < MIN_CONNECTED_CALLS) {
+    return TOO_FEW_CALLS_REASON;
+  }
   if (failingCalls != null && failingCalls < 1) return NOTHING_FAILED_REASON;
   return null;
 }

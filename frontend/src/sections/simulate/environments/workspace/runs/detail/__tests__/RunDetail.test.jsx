@@ -2253,6 +2253,23 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
     expect(screen.getByRole("button", { name: "Debug failures" })).toBeDisabled();
   });
 
+  it("fails closed on an unknown connected count, even with a failing call", async () => {
+    withCounts(undefined, 1);
+    const hook = unanalyzed();
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderDetail();
+
+    const button = screen.getByRole("button", { name: "Debug failures" });
+    expect(button).toBeDisabled();
+    await user.hover(button.parentElement);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Debug failure counts are not available for this run yet.",
+    );
+
+    await user.click(button);
+    expect(hook.request).not.toHaveBeenCalled();
+  });
+
   it("on a run the rule blocks, a diagnosis already made stays openable", async () => {
     withCounts(5, 0);
     const diagnosed = debugHook();
