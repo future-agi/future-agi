@@ -47,7 +47,7 @@ def _named(request, env_name: str | None) -> str | None:
 def _session_environment(request, session: RlSession, env_name: str | None) -> None:
     """A path or X-Deployment naming another environment than the session's is a 404."""
     named = _named(request, env_name)
-    if named and named != rl_sessions.served_releases(session.locked_version)[0].name:
+    if named and named != rl_sessions.served_name(session.locked_version):
         raise HostedHarnessError(
             "environment_not_found", f"No environment named {named!r}.", status_code=404
         )
@@ -183,7 +183,7 @@ class EpisodeRelayView(_OrsView):
             )
         if session.state != RlSession.State.READY:
             return rl_sessions.starting_response()
-        name = rl_sessions.served_releases(session.locked_version)[0].name
+        name = rl_sessions.served_name(session.locked_version)
         return rl_sessions.relay(
             session,
             request.method,

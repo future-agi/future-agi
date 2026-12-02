@@ -49,6 +49,7 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import HashKind, TaskSplit
 from simulate.services import hosted_sandbox
+from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
@@ -131,6 +132,21 @@ def served_releases(lock: HarnessLockedVersion) -> tuple[Any, Any]:
     )
 
 
+def _name(lock: HarnessLockedVersion, environment_release: Any) -> str:
+    return (
+        environment_release.name
+        if environment_release is not None
+        else environment_name(lock.environment)
+    )
+
+
+def served_name(lock: HarnessLockedVersion) -> str:
+    """The ORS env_name of a lock, the one name path A and path B both give it: its release's
+    name when its versions index sealed releases, so a prebuilt environment keeps the name it
+    always had; otherwise the name of the environment it locks."""
+    return _name(lock, served_releases(lock)[0])
+
+
 @dataclass(frozen=True)
 class Playable:
     lock: HarnessLockedVersion
@@ -145,7 +161,7 @@ class Playable:
 
     @property
     def name(self) -> str:
-        return self.environment_release.name
+        return _name(self.lock, self.environment_release)
 
     def train_tasks(self) -> list[str]:
         # Sorted, as the sandbox orders a split, so an index means the same task on both sides.
@@ -606,7 +622,7 @@ def _boot(session_id) -> None:
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
     lock = session.locked_version
-    name = served_releases(lock)[0].name
+    name = served_name(lock)
     releases = _release_archives(lock)
     token = session.bearer()
     provider = hosted_sandbox.get_sandbox_provider()

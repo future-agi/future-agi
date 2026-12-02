@@ -419,6 +419,32 @@ def _seen(*responses):
     return b"".join(_content(response) for response in responses)
 
 
+def authored(lock, name):
+    """The conftest's lock as an environment authored from an agent locks it: its versions
+    hash their trees and index no release."""
+    for version in (lock.environment_version, lock.suite_version):
+        version.hash_kind = HashKind.TREE_V1
+        version.save(update_fields=["hash_kind"])
+    lock.environment.name = name
+    lock.environment.save(update_fields=["name", "updated_at"])
+    return HarnessLockedVersion.no_workspace_objects.get(id=lock.id)
+
+
+class TestServedName:
+    """One ORS name per lock, for path A and path B alike."""
+
+    def test_a_lock_of_releases_keeps_its_releases_name(self, lock):
+        lock.environment.name = "what the user called it"
+        lock.environment.save(update_fields=["name", "updated_at"])
+        assert rl_sessions.served_name(lock) == ENV
+        assert rl_sessions.Playable.of(lock).name == ENV
+
+    def test_a_lock_of_an_authored_environment_is_named_as_its_environment(self, lock):
+        built = authored(lock, "packaged chat")
+        assert rl_sessions.served_name(built) == "packaged chat"
+        assert rl_sessions.Playable.of(built).name == "packaged chat"
+
+
 class TestStockClientFlow:
     def test_discovery_episode_reward_and_close(self, trainer, lock, provider):
         listed = trainer.get(f"{BASE}/list_environments")

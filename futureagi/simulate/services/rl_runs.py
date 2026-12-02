@@ -32,7 +32,6 @@ from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import CallTranscript, HostedHarnessJob, HostedHarnessSecret
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
-from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -119,7 +118,7 @@ def _authored_lock(request, env_name: str | None) -> HarnessLockedVersion:
         for lock in rl_sessions.active_locks(request).select_related(
             "environment", "environment_version", "suite_version"
         )
-        if env_name and environment_name(lock.environment) == env_name
+        if env_name and rl_sessions.served_name(lock) == env_name
     ]
     if not named:
         raise _refuse(
@@ -217,7 +216,7 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
     metadata = run.payload.get("metadata") or {}
     return {
         "run_id": str(run.id),
-        "env_name": environment_name(run.locked_version.environment),
+        "env_name": rl_sessions.served_name(run.locked_version),
         "split": run.split,
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
@@ -320,7 +319,7 @@ def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     lock = run.locked_version
     return {
         "environment": {
-            "name": environment_name(lock.environment),
+            "name": rl_sessions.served_name(lock),
             "digest": lock.environment_version.hash,
         },
         "suite": {"name": lock.label, "digest": lock.suite_version.hash},
