@@ -5,7 +5,7 @@ import { Box, Button, Link, Popover, Stack, Typography } from '@mui/material';
 import { paths } from 'src/routes/paths';
 import {
   CHANNEL_NAMES, DIAGNOSIS, DIAGNOSIS_ACTIONS, NAME_IT, NAME_IT_LEAD, NAME_IT_SNIPPETS,
-  NO_LOADS_RECORDED, TRACE_SKILLS_DOCS, TRACING_FIX, consumerLine,
+  NO_LOADS_RECORDED, TRACE_SKILLS_DOCS, TRACING_FIX, consumerLine, ownName,
 } from './runtimeCopy';
 
 // First-day and empty states (SKILL-TRACES §7.6, UX-07). "No loads recorded"
@@ -52,7 +52,7 @@ export function diagnosisFor({ diagnosis, kind = 'skill', days = 7, loadsAgents 
       return { text: DIAGNOSIS.tracingUnavailable({ count: consumers.length, kind: word, days, off, noOtel }), action: 'fixTracing', list: sdk.filter((row) => ['off', 'no_otel'].includes(row.tracingMode)), fix: true };
     }
     case 'non_sdk_fetches': {
-      const channels = [...new Set(consumers.map((row) => CHANNEL_NAMES[row.channel] || row.channel))];
+      const channels = [...new Set(consumers.map((row) => ownName(CHANNEL_NAMES, row.channel, row.channel)))];
       return { text: DIAGNOSIS.nonSdk({ fetches: diagnosis.fetches, channels: joinWords(channels) || 'the API' }), action: 'docs' };
     }
     case 'awaiting_loads':
