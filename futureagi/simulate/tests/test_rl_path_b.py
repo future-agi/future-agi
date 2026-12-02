@@ -14,12 +14,20 @@ from simulate.models import (
 )
 from simulate.serializers.hosted_harness import HarnessCallSerializer
 from simulate.services import rl_runs
+from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.services.hosted_harness import (
     create_selected_harness_run,
     register_attempt,
 )
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
-from simulate.tests.test_rl_front_door import BASE, ENV, _tenant
+from simulate.tests.test_rl_front_door import (
+    BASE,
+    ENV,
+    _environment,
+    _scenarios,
+    _suite,
+    _tenant,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -34,8 +42,12 @@ def versioning_on(settings):
 
 @pytest.fixture
 def chat_agent(lock):
-    """The locked environment's agent: chat, its code run in our sandbox."""
+    """An environment authored from its agent's source and locked, with no sealed release:
+    the agent is chat, its code run in our sandbox."""
+    lock.environment_release = lock.suite_release = None
+    lock.save(update_fields=["environment_release", "suite_release"])
     environment = lock.environment
+    environment.name = ENV
     payload = dict(environment.payload)
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     environment.payload = payload
@@ -43,7 +55,7 @@ def chat_agent(lock):
         *(environment.stage_outputs or []),
         {"kind": "contract", "data": {"modality": "text"}},
     ]
-    environment.save(update_fields=["payload", "stage_outputs", "updated_at"])
+    environment.save(update_fields=["name", "payload", "stage_outputs", "updated_at"])
     return lock
 
 
@@ -98,6 +110,29 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     assert body["episodes"] == 2 * len(body["task_specs"])
     assert body["policy"] == {"base_url": POLICY["base_url"]}
     assert started == [str(run.id)]
+
+
+def test_a_name_two_environments_share_is_refused_not_guessed(
+    trainer, chat_agent, started, user, workspace, storage
+):
+    twin = _environment(user, workspace, storage, key="twin")
+    _suite(twin, _scenarios(20))
+    lock_version(
+        twin,
+        environment_version_id=twin.environment_version_id,
+        suite_version_id=twin.suite_version_id,
+        user=user,
+    )
+    twin.name = ENV
+    twin.save(update_fields=["name"])
+
+    response = _start(trainer)
+
+    assert (response.status_code, response.json()["error"]) == (
+        409,
+        "environment_ambiguous",
+    )
+    assert started == []
 
 
 def test_the_key_is_stored_encrypted_and_never_echoed_or_kept_in_the_run(
@@ -185,14 +220,14 @@ def test_a_test_task_is_refused_as_the_front_door_refuses_it(
 )
 def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(
     trainer,
-    lock,
+    chat_agent,
     started,
     agent,
     source,
     modality,
     code,
 ):
-    environment = lock.environment
+    environment = chat_agent.environment
     payload = dict(environment.payload)
     payload["agent"] = {**agent, "config": {}, "secret_refs": {}}
     if source is not None:
@@ -392,11 +427,8 @@ def test_each_grading_names_its_reward_definition_and_provenance(
     assert grading["status"] == "passed"
     assert grading["observations"] == {"sub_goals": {}}
     assert grading["provenance"] == {
-        "environment": {"name": ENV, "digest": chat_agent.environment_release.digest},
-        "suite": {
-            "name": chat_agent.suite_release.name,
-            "digest": chat_agent.suite_release.digest,
-        },
+        "environment": {"name": ENV, "digest": chat_agent.environment_version.hash},
+        "suite": {"name": chat_agent.label, "digest": chat_agent.suite_version.hash},
         "task": executions[0].source_scenario.scenario_key,
         "split": "train",
     }
@@ -542,9 +574,11 @@ def test_reading_episodes_costs_the_same_queries_however_many_there_are(
     trainer, finished, django_assert_max_num_queries
 ):
     run, _ = finished
-    # As run_of reads it: with its lock's releases.
+    # As run_of reads it: with its lock's environment and versions.
     run = HostedHarnessJob.no_workspace_objects.select_related(
-        "locked_version__environment_release", "locked_version__suite_release"
+        "locked_version__environment",
+        "locked_version__environment_version",
+        "locked_version__suite_version",
     ).get(id=run.id)
     # The run's executions with their receipts and calls, then every transcript at once.
     with django_assert_max_num_queries(2):
