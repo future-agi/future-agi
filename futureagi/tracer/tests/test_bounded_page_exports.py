@@ -930,6 +930,48 @@ def test_span_export_at_the_cap_with_no_more_rows_is_complete(settings):
     assert _rows(response) == [["span_id"], ["span-1"], ["span-2"]]
 
 
+def test_span_export_bounds_cells_when_new_attributes_widen_earlier_pages():
+    with patch("tracer.views.observation_span.SPAN_EXPORT_MAX_CELLS", 16):
+        response, listing = _export_spans(
+            [
+                _span_page(
+                    [{"span_id": "1", "a": 10}, {"span_id": "2", "a": 20}],
+                    next_cursor="c1",
+                ),
+                _span_page(
+                    [{"span_id": "3", "b": 30}, {"span_id": "4", "c": 40}],
+                    next_cursor="c2",
+                ),
+                _span_page([{"span_id": "never-read"}]),
+            ]
+        )
+
+    # Header + three rows use 12 cells. Adding column c would require 20,
+    # even though the new row itself has only two keys.
+    assert listing.call_count == 2
+    assert _rows(response) == [
+        ["span_id", "a", "b"],
+        ["1", "10", ""],
+        ["2", "20", ""],
+        ["3", "", "30"],
+        [
+            "# export truncated after 3 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+
+
+def test_span_export_at_the_cell_limit_is_complete():
+    with patch("tracer.views.observation_span.SPAN_EXPORT_MAX_CELLS", 6):
+        response, _listing = _export_spans(
+            [
+                _span_page([{"span_id": "1", "a": 10}], next_cursor="c1"),
+                _span_page([{"span_id": "2", "a": 20}]),
+            ]
+        )
+
+    assert _rows(response) == [["span_id", "a"], ["1", "10"], ["2", "20"]]
+
+
 def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
     failure = SimpleNamespace(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     response, _listing = _export_spans(
@@ -946,8 +988,33 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
     ]
 
 
-def test_span_export_stops_before_a_page_the_shared_wall_cannot_fit():
-    with patch("tracer.views.observation_span.SPAN_LIST_PAGE_WALL_MS", 10**9):
+def test_span_export_continues_when_page_and_request_walls_are_equal():
+    with (
+        patch("tracer.views.observation_span.SPAN_LIST_PAGE_WALL_MS", 60_000),
+        patch("tracer.views.observation_span.SPAN_LIST_WALL_DEADLINE_MS", 60_000),
+        patch("tracer.views.observation_span.ReadDeadline.elapsed_ms", return_value=10),
+    ):
+        response, listing = _export_spans(
+            [
+                _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+                _span_page([{"span_id": "span-2"}]),
+            ]
+        )
+
+    assert [call.kwargs["export_cursor"] for call in listing.call_args_list] == [
+        None,
+        "c1",
+    ]
+    assert _rows(response) == [["span_id"], ["span-1"], ["span-2"]]
+
+
+def test_span_export_marks_truncation_when_the_shared_deadline_is_exhausted():
+    with (
+        patch("tracer.views.observation_span.SPAN_LIST_WALL_DEADLINE_MS", 60_000),
+        patch(
+            "tracer.views.observation_span.ReadDeadline.elapsed_ms", return_value=60_000
+        ),
+    ):
         response, listing = _export_spans(
             [
                 _span_page([{"span_id": "span-1"}], next_cursor="c1"),
@@ -956,9 +1023,36 @@ def test_span_export_stops_before_a_page_the_shared_wall_cannot_fit():
         )
 
     assert listing.call_count == 1
-    assert _rows(response)[-1] == [
-        "# export truncated after 1 rows; refine filters to export a complete bounded page"
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        [
+            "# export truncated after 1 rows; refine filters to export a complete bounded page"
+        ],
     ]
+
+
+def test_span_export_resuming_an_empty_scan_checkpoint_finishes_without_a_marker():
+    response, listing = _export_spans(
+        [
+            _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+            _span_page(
+                [],
+                next_cursor="c2",
+                query_complete=False,
+                query_exact=False,
+                ordering_exact=False,
+            ),
+            _span_page([{"span_id": "span-2"}], query_exact=True, ordering_exact=True),
+        ]
+    )
+
+    assert [call.kwargs["export_cursor"] for call in listing.call_args_list] == [
+        None,
+        "c1",
+        "c2",
+    ]
+    assert _rows(response) == [["span_id"], ["span-1"], ["span-2"]]
 
 
 def test_span_export_discloses_an_inexact_page_anywhere_in_the_walk():

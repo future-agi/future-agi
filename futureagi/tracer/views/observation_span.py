@@ -201,7 +201,6 @@ from tracer.utils.annotations import build_annotation_subqueries
 from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
-    span_export_max_rows,
 )
 from tracer.utils.create_otel_span import create_single_otel_span
 from tracer.utils.eval import (
@@ -234,6 +233,8 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# Bound header and data cells, including blanks for sparse custom attributes.
+SPAN_EXPORT_MAX_CELLS = 100_000
 # The bounded selector sizes workers per statement kind: one for a narrow seed,
 # a classifier and every probe; FILTER_SELECTOR_WIDE_SEED_MAX_THREADS for a
 # seed over a slice wider than one day; FILTER_SELECTOR_POPULATION_MAX_THREADS
@@ -4469,18 +4470,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         Each page is the exact ``list_spans_observe`` read (same filters,
         project and workspace scope), resumed from the signed cursor of the
-        page before. The walk stops at the end of the population, at
-        ``span_export_max_rows()``, or when the shared wall leaves no room for
-        another page. Any stop before the end publishes ``has_more`` so the
-        CSV ends with the truncation row.
+        page before. The walk stops at the end of the population, at the row
+        or CSV cell limit, or when the shared deadline expires. Any stop
+        before the end publishes ``has_more`` so the CSV ends with the
+        truncation row.
 
         Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
         own error response when that page failed, and ``None`` otherwise.
         """
 
-        max_rows = span_export_max_rows()
+        max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
         export_deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
         rows: list[dict[str, Any]] = []
+        columns: set[str] = set()
         metadata: dict[str, Any] = {}
         cursor = None
         stopped_early = False
@@ -4488,7 +4490,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         while True:
             if cursor is not None:
                 try:
-                    export_deadline.remaining_ms(floor_ms=SPAN_LIST_PAGE_WALL_MS)
+                    export_deadline.remaining_ms()
                 except ReadDeadlineExceeded:
                     stopped_early = True
                     break
@@ -4510,22 +4512,37 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 break
             result = (page_response.data or {}).get("result", {})
             metadata = dict(result.get("metadata") or {})
-            rows.extend(result.get("table") or ())
-            inexact = inexact or (
-                metadata.get("query_exact") is False
-                or metadata.get("ordering_exact") is False
-            )
+            page_rows = result.get("table") or ()
+            for row in page_rows:
+                # New keys widen the header and *every* earlier row, not just
+                # this row. Reject an over-wide row before copying its keys.
+                max_columns = SPAN_EXPORT_MAX_CELLS // (len(rows) + 2)
+                if (
+                    len(rows) >= max_rows
+                    or len(row) > max_columns
+                    or len(columns.union(row)) > max_columns
+                ):
+                    stopped_early = True
+                    break
+                columns.update(row)
+                rows.append(row)
+            if stopped_early:
+                break
             next_cursor = metadata.get("next_cursor")
             if not (metadata.get("has_more") and next_cursor):
                 break
             if len(rows) >= max_rows:
                 stopped_early = True
                 break
+            # An empty, unfinished scan checkpoint marks the page inexact,
+            # not any exported row. Resuming its cursor covers the rest.
+            if page_rows or metadata.get("query_complete") is not False:
+                inexact = inexact or (
+                    metadata.get("query_exact") is False
+                    or metadata.get("ordering_exact") is False
+                )
             cursor = next_cursor
 
-        if len(rows) > max_rows:
-            rows = rows[:max_rows]
-            stopped_early = True
         if stopped_early:
             metadata["has_more"] = True
         if inexact:

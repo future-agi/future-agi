@@ -2223,13 +2223,18 @@ def test_scope_export_walks_cursor_pages_past_the_first(
 @pytest.mark.django_db
 @pytest.mark.integration
 def test_scope_export_marks_truncation_at_the_row_cap(
-    auth_client, bounded_scope_corpus, monkeypatch, settings
+    auth_client, bounded_scope_corpus, skill_query_client, monkeypatch, settings
 ):
     from tracer.views import observation_span as span_views
 
     project, items, spans = bounded_scope_corpus
+    # The fourth match sorts last: the cap falls in the middle of page two.
+    older_match = _scope_span(
+        project, "older-match", when=START + timedelta(seconds=30)
+    )
+    insert_rows(skill_query_client, [older_match])
     monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
-    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 2
+    settings.TRACER_SPAN_EXPORT_MAX_ROWS = 3
 
     rows = _export_span_csv(
         auth_client, {"project_id": project, "filters": json.dumps(items)}
@@ -2237,11 +2242,9 @@ def test_scope_export_marks_truncation_at_the_row_cap(
 
     header, *body = rows
     span_column = header.index("span_id")
-    assert [row[span_column] for row in body[:-1]] == [
-        row["id"] for row in spans[::-2]
-    ][:2]
+    assert [row[span_column] for row in body[:-1]] == [row["id"] for row in spans[::-2]]
     assert body[-1] == [
-        "# export truncated after 2 rows; "
+        "# export truncated after 3 rows; "
         "refine filters to export a complete bounded page"
     ]
 
