@@ -2575,6 +2575,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 )
 
 
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+
+
 def _authoring_egress_domains(
     simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
 ) -> list[str]:
@@ -3161,6 +3166,7 @@ class HostedHarnessGateway:
         authoring_archive = None if reviewed else _authoring_archive_for(job)
         from simulate.services.harness_designs import design_launch_for
         from simulate.services.harness_releases import (
+            CODE_AGENT,
             adaptation_launch_for,
             adaptation_of,
             apply_frozen_simulator,
@@ -3255,6 +3261,19 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        ):
+            # A code agent's run installs and starts its own code beside the world, so it
+            # reaches the package indexes and source hosts a build does.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -4315,6 +4334,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )

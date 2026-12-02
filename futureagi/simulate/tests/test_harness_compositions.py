@@ -605,6 +605,55 @@ class TestRuns:
         dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
         assert dispatched["scenario_count"] == 1
 
+    @pytest.mark.parametrize("code_agent", [True, False])
+    def test_a_code_agents_run_reaches_the_package_indexes_it_installs_from(
+        self, organization, monkeypatch, settings, code_agent
+    ):
+        """A code agent's run installs and starts its own code beside the world, so its sandbox
+        reaches PyPI and GitHub as a build does; a provider agent's run reaches neither."""
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        payload = _payload()
+        if code_agent:
+            payload["metadata"] = {"code_agent": {"runtime": {"language": "python"}}}
+        job, _ = create_hosted_job(
+            organization, payload, idempotency_key=f"release-egress-{code_agent}"
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_capacity.configured_capacity",
+            lambda payload: SandboxCapacity(
+                "frozen", 6, 12_288, 20, 1, "frozen-image", _sha("f")
+            ),
+        )
+        monkeypatch.setattr(
+            releases,
+            "release_launch_for",
+            lambda job: releases.ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={"llm": {"provider": "vertex", "model": "m"}},
+                runtime={"image_name": "frozen-image", "image_digest": _sha("f")},
+            ),
+        )
+        monkeypatch.setattr(
+            hosted_harness_gateway, "_platform_simulator_material", dict
+        )
+        gateway = object.__new__(HostedHarnessGateway)
+        gateway.client = _Daytona()
+        gateway.snapshot = "alk-hosted-v1"
+        gateway.snapshot_digest = _sha("b")
+
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+        reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+            gateway.client.params.allowed_domains
+        )
+        assert reached == (
+            {"pypi.org", "files.pythonhosted.org", "github.com"}
+            if code_agent
+            else set()
+        )
+
 
 # --- the catalogue ------------------------------------------------------------------------------
 
