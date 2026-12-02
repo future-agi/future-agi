@@ -353,7 +353,11 @@ def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
 
 
 def environment_row(
-    job: HostedHarnessJob, contract: dict[str, Any] | None = None
+    job: HostedHarnessJob,
+    contract: dict[str, Any] | None = None,
+    *,
+    registered_scenarios: int | None = None,
+    runs_count: int | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
@@ -361,7 +365,8 @@ def environment_row(
 
     if contract is None:
         contract = _listed_contract(job)
-    runs_count = getattr(job, "simulation_run_count", None)
+    if runs_count is None:
+        runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
     return {
@@ -373,7 +378,7 @@ def environment_row(
         "agent_type": agent_type(job, contract),
         "status": status_for(job),
         "stage": job.current_stage,
-        "scenario_count": scenario_count(job),
+        "scenario_count": scenario_count(job, registered_scenarios),
         "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
         "tools_count": _tools_count(contract),
         "runs_count": runs_count,
@@ -394,15 +399,49 @@ def environment_rows(
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
+    # Count each relation on its own, after pagination: joining both would
+    # visit every pairing of a scenario and a run for each environment.
+    ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    scenario_counts = dict(
+        HostedHarnessScenario.no_workspace_objects.filter(job_id__in=ids, deleted=False)
+        .order_by()
+        .values("job_id")
+        .annotate(total=Count("pk"))
+        .values_list("job_id", "total")
+    )
+    run_counts = environment_run_counts(
+        [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
+    )
     return [
         {
-            **environment_row(job),
+            **environment_row(
+                job,
+                registered_scenarios=getattr(
+                    job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                runs_count=getattr(
+                    job, "simulation_run_count", run_counts.get(job.id, 0)
+                ),
+            ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
             "epoch_pickable": job.epoch_pickable,
         }
         for job in jobs
     ]
+
+
+def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Visible child runs per environment on this page; absent groups have no runs."""
+    return dict(
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), environment_id__in=ids, deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(total=Count("pk"))
+        .values_list("environment_id", "total")
+    )
 
 
 def _agents_by_run_test(
@@ -623,14 +662,15 @@ def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) ->
     return AGENT_TYPE_VOICE if modality == "voice" else AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob) -> int:
+def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
     Before authoring registers them the only number available is the request, so
     that is what is reported; afterwards the registrations are the truth, and
     they can differ when a suite is extended.
     """
-    registered = getattr(job, "registered_scenarios", None)
+    if registered is None:
+        registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
     return int(registered or 0) or int(job.scenario_count or 0)
