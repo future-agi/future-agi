@@ -8,7 +8,10 @@ import structlog
 from django.conf import settings
 from slack_sdk import WebhookClient
 
-from analytics.mixpanel_util import mixpanel_tracker
+# Server-side product events go to PostHog (TH-11673). The "mixpanel" names in
+# this module are kept because call sites and tests import them; the events
+# keep the names and properties they had when they went to Mixpanel.
+from analytics.product_events import product_event_tracker as mixpanel_tracker
 
 logger = structlog.get_logger(__name__)
 
@@ -35,6 +38,7 @@ def mixpanel_slack_notfy(msg):
 
 
 def track_mixpanel_event(event_name, properties):
+    """Send a server-side product event (to PostHog; see analytics.product_events)."""
     try:
         mixpanel_tracker.track_event(
             event_name,
@@ -42,41 +46,44 @@ def track_mixpanel_event(event_name, properties):
         )
     except Exception as e:
         error_message = f"""
-            *Event:* Mixpanel Event
+            *Event:* Product Analytics Event
             *Event Name:* {event_name}
             *Event Error:* {str(e)}
             """
         mixpanel_slack_notfy(error_message.strip())
-        logger.error(f"Error tracking Mixpanel event '{event_name}': {str(e)}")
+        logger.error("product_event_track_failed", event_name=event_name, error=str(e))
 
 
-# Each Mixpanel event is up to three blocking HTTP calls. Request paths that
-# must not wait on them hand the event to this small pool instead. The slots
-# bound the backlog (ThreadPoolExecutor's own queue is unbounded); when they
-# are all taken the event is sent inline, as before, rather than dropped.
-# Workers are non-daemon: queued events are sent only if the server shuts its
-# worker processes down gracefully (Python waits for the pool at exit). A
-# stop that kills the process (SIGKILL, or a container whose PID 1 exits
-# first) loses events still queued for requests that were already answered.
+# Request paths that must not wait on analytics hand the event to this small
+# pool instead of sending it inline. (The PostHog client already queues
+# events and sends them from its own thread; the pool is kept so these call
+# sites behave as before.) The slots bound the backlog (ThreadPoolExecutor's
+# own queue is unbounded); when they are all taken the event is sent inline,
+# as before, rather than dropped. Workers are non-daemon: queued events are
+# sent only if the server shuts its worker processes down gracefully (Python
+# waits for the pool at exit). A stop that kills the process (SIGKILL, or a
+# container whose PID 1 exits first) loses events still queued for requests
+# that were already answered.
 MIXPANEL_BACKGROUND_WORKERS = 2
 MIXPANEL_BACKGROUND_BACKLOG = 256
 _background_sender = ThreadPoolExecutor(
-    max_workers=MIXPANEL_BACKGROUND_WORKERS, thread_name_prefix="mixpanel-sender"
+    max_workers=MIXPANEL_BACKGROUND_WORKERS,
+    thread_name_prefix="product-events-sender",
 )
 _background_slots = threading.BoundedSemaphore(MIXPANEL_BACKGROUND_BACKLOG)
 
 
 def track_mixpanel_event_in_background(event_name, properties) -> Future[None] | None:
-    """``track_mixpanel_event`` without waiting for Mixpanel.
+    """``track_mixpanel_event`` without waiting for the analytics client.
 
     Takes the same arguments and sends the same event, from a worker thread.
-    The event time is taken now, not when the worker sends it. Returns the
-    queued future, or None when nothing was queued: Mixpanel is off (no
-    token), the backlog is full, or the pool could not take it; in the last
-    two cases the event was sent inline, so a long Mixpanel outage that fills
-    the backlog slows callers again (as before) rather than losing events.
-    Events still queued when a process is killed outright are lost. Never
-    raises.
+    The event time is taken now, not when the worker sends it: it goes in the
+    ``time`` property, which is sent as the PostHog event timestamp (as it was
+    the Mixpanel event time) and kept as a property. Returns the queued future,
+    or None when nothing was queued: analytics is off (no POSTHOG_API_KEY),
+    the backlog is full, or the pool could not take it; in the last two cases
+    the event was sent inline rather than lost. Events still queued when a
+    process is killed outright are lost. Never raises.
     """
     try:
         if not mixpanel_tracker._is_enabled():
@@ -186,7 +193,12 @@ def get_mixpanel_properties(
             "platform": platform,
             "prompt_template_id": str(prompt_template.id) if prompt_template else None,
             "Cost": cost,
-            "kb_id": str(knowledge_base.id) if knowledge_base else None,
+            # A KnowledgeBaseFile or its id: callers pass either.
+            "kb_id": (
+                str(getattr(knowledge_base, "id", knowledge_base))
+                if knowledge_base
+                else None
+            ),
         }
         return {k: v for k, v in properties.items() if v is not None}
     except Exception as e:

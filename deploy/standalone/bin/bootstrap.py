@@ -327,7 +327,6 @@ OUTBOUND_HOOKS = (
     ("HubSpot", "HUBSPOT_API_TOKEN"),
     ("Slack", "SLACK_WEBHOOK_CHANNEL"),
     ("Slack error reports", "ERROR_LOGS_WEBHOOK"),
-    ("Mixpanel", "MIX_PANEL_TOKEN"),
     ("PostHog", "POSTHOG_API_KEY"),
     ("Sentry", "SENTRY_DSN"),
 )

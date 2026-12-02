@@ -1093,12 +1093,6 @@ a Mixpanel token.
     text = "Slack incoming webhook for selected error reports. Never used with `ENV_TYPE=local`."
 
     [[part.section.row]]
-    keys = ["MIX_PANEL_TOKEN"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Server-side Mixpanel product analytics."
-
-    [[part.section.row]]
     keys = ["POSTHOG_API_KEY"]
     default = "empty: off"
     setups = ["S", "D", "H"]

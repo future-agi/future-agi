@@ -74,11 +74,11 @@ from accounts.utils import (
     resolve_org,
     resolve_org_role,
 )
-from analytics.mixpanel_util import mixpanel_tracker
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
     get_mixpanel_properties,
+    mixpanel_tracker,
     track_mixpanel_event,
 )
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
