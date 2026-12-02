@@ -11,7 +11,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import structlog
-from django.db import transaction
+from django.core.exceptions import ObjectDoesNotExist
+from django.db import DatabaseError, transaction
 
 from accounts.models.workspace import Workspace
 
@@ -1400,7 +1401,7 @@ def _org_id_of(obj):
     """The organization id of ``obj.project``, or None when not loadable."""
     try:
         return getattr(getattr(obj, "project", None), "organization_id", None)
-    except Exception:
+    except (ObjectDoesNotExist, DatabaseError):
         return None
 
 
@@ -1415,7 +1416,7 @@ def _binding_context_flags(binding_config) -> dict:
 def _span_session_vehicle(observation_span, trace_id, project_id):
     try:
         span_trace = getattr(observation_span, "trace", None)
-    except Exception:
+    except (ObjectDoesNotExist, DatabaseError):
         span_trace = None
     return eval_session_for_trace(
         trace_id, project_id, fk_session=_session_fk(span_trace)

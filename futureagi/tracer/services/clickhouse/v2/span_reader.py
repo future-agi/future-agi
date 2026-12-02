@@ -1543,7 +1543,7 @@ class CHSpanReader:
         if io_max_chars is not None:
             read_params["io_chars"] = max(int(io_max_chars), 1)
         rows = self._client.query(
-            f"SELECT {', '.join(columns)} FROM spans FINAL "
+            f"SELECT {', '.join(columns)} FROM spans FINAL "  # noqa: S608 - fixed column names; every value is a parameter
             f"{remap_join} "
             f"WHERE {where_sql} "
             f"ORDER BY {self._EVIDENCE_RANK_SQL}, start_time DESC, id "
@@ -1553,7 +1553,7 @@ class CHSpanReader:
         total = len(rows)
         if len(rows) >= limit:
             counted = self._client.query(
-                f"SELECT count() FROM spans FINAL {remap_join} WHERE {where_sql}",
+                f"SELECT count() FROM spans FINAL {remap_join} WHERE {where_sql}",  # noqa: S608 - built from fixed fragments; every value is a parameter
                 parameters=params,
             ).result_rows
             if counted:
