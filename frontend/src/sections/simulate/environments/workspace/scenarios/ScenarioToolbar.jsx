@@ -103,6 +103,7 @@ export default function ScenarioToolbar({
         open={!!filterAnchor}
         onClose={() => setFilterAnchor(null)}
         filterFields={filterFields}
+        preserveTextOperators
         currentFilters={filters}
         onApply={onApplyFilters}
         placement="bottom-start"
