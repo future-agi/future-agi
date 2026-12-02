@@ -123,6 +123,14 @@ INVENTORY = {
         "cluster_health: client.query": READ,
         "storage_incarnation: client.query": READ,
     },
+    "tracer/management/commands/eval_sampling_overflow_audit.py": {
+        "pg_snapshot: cursor.execute": PG,
+        # Builds a SamplingQuery object; the reads go through stream_query.
+        "preview_pair: subject.query": LOCAL,
+        "namespace_statement: subject.query": LOCAL,
+        "statement_sizes.query: subject.query": LOCAL,
+        "slice_diagnostics: subject.query": LOCAL,
+    },
     "tracer/services/clickhouse/v2/cluster_health.py": {
         "ReadOnlyHealthClient.query: self._client.query": HEALTH,
         "collect.rows: reader.query": HEALTH,
