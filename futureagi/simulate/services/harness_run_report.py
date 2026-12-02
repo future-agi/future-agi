@@ -13,7 +13,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.services.harness_releases import _visible, held_composition
+from simulate.services.harness_releases import _error, _visible, held_composition
 from simulate.services.hosted_harness import current_run_receipts
 from simulate.services.run_results_v3_queries import run_calls_queryset
 
@@ -55,7 +55,7 @@ def _rate(numerator: int, denominator: int) -> float | None:
 
 
 def _root(suite: HarnessSuiteRelease) -> HarnessSuiteRelease:
-    while (parent := suite.parent) is not None:
+    while suite.parent_id and (parent := suite.parent) is not None:
         suite = parent
     return suite
 
@@ -141,6 +141,10 @@ def run_report(
     suite = _visible(
         HarnessSuiteRelease, environment.organization, manifest["suite"]["digest"]
     )
+    if suite is None:
+        raise _error(
+            "release_not_found", "the run's suite release no longer exists", 404
+        )
     by_key = {entry["key"]: entry for entry in suite.manifest["scenarios"]}
     personas = {persona["scenario_key"]: persona for persona in suite.personas}
     trials = manifest["selection"]["trials"]
