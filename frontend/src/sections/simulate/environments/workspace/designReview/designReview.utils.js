@@ -62,3 +62,72 @@ export function removedItems(review) {
     })
     .filter(Boolean);
 }
+
+const FAILED_CODES = new Set([
+  "source_processor_unavailable",
+  "source_prepare_dispatch_failed",
+  "source_no_extractable_text",
+  "source_unsupported_type",
+  "source_too_large",
+  "source_parse_failed",
+  "source_content_flagged",
+  "source_parser_dependency_missing",
+]);
+
+const SOURCE_STATUS = {
+  reading: "reading",
+  accepting: "adding",
+  accepted: "added",
+};
+
+function readFrom(item, source) {
+  const origin = source.origin || {};
+  const [kind, first, second] = item.key.split(":");
+  if (kind === "document")
+    return (
+      origin.document_id === first ||
+      source.pin?.source_id === `src_${first.replaceAll("-", "")}`
+    );
+  if (kind !== "kb" || origin.kind !== "knowledge_base") return false;
+  return origin.kb_id === first && (!second || origin.file_id === second);
+}
+
+export function sourceRows(items = [], review) {
+  const state = review?.state;
+  const sources = review?.preview?.sources || [];
+  const failures = (review?.preview?.diagnostics || []).filter(
+    (one) => one.severity === "blocking" && FAILED_CODES.has(one.code),
+  );
+  const general = failures.find((one) => !one.span?.source_id);
+  return items.map((item) => {
+    const found = sources.filter((source) => readFrom(item, source));
+    const own = failures.find((one) =>
+      found.some((source) => source.pin?.source_id === one.span?.source_id),
+    );
+    const failure =
+      state === "needs_repair" ? own || (!found.length && general) : null;
+    const status = !review
+      ? "reading"
+      : SOURCE_STATUS[state] || (failure ? "failed" : "read");
+    return { ...item, status, code: failure?.code || null, found };
+  });
+}
+
+export const nothingPrepared = (review) =>
+  review?.state === "needs_repair" && !review?.draft_digest;
+
+const sourcesFailed = (review) =>
+  review?.state === "needs_repair" &&
+  (review.preview?.diagnostics || []).some(
+    (one) => one.severity === "blocking" && FAILED_CODES.has(one.code),
+  );
+
+export function approveBlockedBy({ designReading, sourceReview, acceptable }) {
+  if (designReading) return "readingAgent";
+  if (!sourceReview || sourceReview.state === "reading")
+    return "readingSources";
+  if (sourceReview.state === "accepting") return "addingSources";
+  if (sourcesFailed(sourceReview)) return "sourceFailed";
+  if (!acceptable?.ready || !acceptable?.body) return "sourceChoices";
+  return null;
+}

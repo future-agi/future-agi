@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1399,
+  endpointCount: 1401,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1172,6 +1172,12 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/design-review/edits/{edit_id}/":
         ["delete"],
       "/simulate/api/harness-environments/{id}/design-review/impact/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-review/sources/remove/": [
+        "post",
+      ],
+      "/simulate/api/harness-environments/{id}/design-review/sources/retry/": [
+        "post",
+      ],
       "/simulate/api/harness-environments/{id}/drafts/": ["get"],
       "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
       "/simulate/api/harness-environments/{id}/drafts/review/decisions/": [
@@ -2898,6 +2904,12 @@ export const API_SURFACE_PATHS = Object.freeze({
     "delete",
   ],
   "/simulate/api/harness-environments/{id}/design-review/impact/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-review/sources/remove/": [
+    "post",
+  ],
+  "/simulate/api/harness-environments/{id}/design-review/sources/retry/": [
+    "post",
+  ],
   "/simulate/api/harness-environments/{id}/drafts/": ["get"],
   "/simulate/api/harness-environments/{id}/drafts/review/": ["get"],
   "/simulate/api/harness-environments/{id}/drafts/review/decisions/": ["post"],

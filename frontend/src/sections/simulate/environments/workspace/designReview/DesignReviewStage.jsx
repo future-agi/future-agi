@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
@@ -32,11 +32,13 @@ import {
   useDiscardDesign,
   useUndoDesignEdit,
 } from "src/api/simulate-environments/designReview";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
+import ReviewSources from "./ReviewSources";
 import ToolChip from "./ToolChip";
 import {
   AGENT_TOOL_SOURCES,
@@ -46,6 +48,7 @@ import {
   sourceWords,
 } from "./designReview.constants";
 import {
+  approveBlockedBy,
   commonSource,
   isParked,
   kept,
@@ -133,9 +136,46 @@ RuleEditor.propTypes = {
   onCancel: PropTypes.func.isRequired,
 };
 
-export default function DesignReviewStage({ envId }) {
+function ApproveButton({ disabled, tip, onClick }) {
+  return (
+    <Tooltip arrow title={tip}>
+      <span>
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          disabled={disabled}
+          onClick={onClick}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
+        >
+          {REVIEW_COPY.approve}
+        </Button>
+      </span>
+    </Tooltip>
+  );
+}
+
+ApproveButton.propTypes = {
+  disabled: PropTypes.bool,
+  tip: PropTypes.string,
+  onClick: PropTypes.func,
+};
+
+export default function DesignReviewStage({
+  envId,
+  sources = null,
+  designReading = false,
+}) {
   const { canEdit } = useSimulationAccess();
-  const { data: review, isLoading, isError, refetch } = useDesignReview(envId);
+  const {
+    data: review,
+    isLoading,
+    isError,
+    refetch,
+  } = useDesignReview(envId, { enabled: !designReading });
+  const { data: sourceReview } = useEnvironmentSourceReview(sources?.reviewId);
+  const [acceptable, setAcceptable] = useState(null);
+  const onAcceptable = useCallback((next) => setAcceptable(next), []);
   const addEdit = useAddDesignEdit(envId);
   const undoEdit = useUndoDesignEdit(envId);
   const approve = useApproveDesign(envId);
@@ -150,6 +190,46 @@ export default function DesignReviewStage({ envId }) {
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const approving = useRef(false);
 
+  const sourcesSection = (open, choosable) =>
+    sources && (
+      <ReviewSources
+        envId={envId}
+        reviewId={sources.reviewId}
+        items={sources.items}
+        canEdit={canEdit}
+        waiting={open}
+        choosable={choosable}
+        onAcceptable={onAcceptable}
+      />
+    );
+
+  if (designReading) {
+    return (
+      <Box sx={{ height: "100%", overflow: "auto", px: 3, py: 2.5 }}>
+        <Stack direction="row" alignItems="flex-start" spacing={2}>
+          <Box flex={1} minWidth={0}>
+            <Typography sx={{ typography: "m2", fontWeight: 600 }}>
+              {REVIEW_COPY.title}
+            </Typography>
+            <Typography
+              role="status"
+              sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
+            >
+              {REVIEW_COPY.readingAgent}
+            </Typography>
+          </Box>
+          <Box sx={{ flexShrink: 0 }}>
+            <ApproveButton
+              disabled
+              tip={REVIEW_COPY.approveBlocked.readingAgent}
+            />
+          </Box>
+        </Stack>
+        {sourcesSection(true, canEdit)}
+      </Box>
+    );
+  }
+
   if (isLoading)
     return <ContentSkeleton variant="page" sx={{ px: 3, py: 2.5 }} />;
   if (isError || !review) {
@@ -163,6 +243,18 @@ export default function DesignReviewStage({ envId }) {
   }
 
   const waiting = review.status === REVIEW_STATUS.AWAITING;
+  const retryAccept =
+    Boolean(sources) &&
+    review.status === REVIEW_STATUS.APPROVED &&
+    sourceReview?.state === "ready" &&
+    Boolean(sourceReview?.acceptance_error);
+  const addingSources =
+    Boolean(sources) &&
+    review.status === REVIEW_STATUS.APPROVED &&
+    sourceReview?.state !== "accepted";
+  const sourcesBlock = sources
+    ? approveBlockedBy({ designReading, sourceReview, acceptable })
+    : null;
   const busy =
     addEdit.isPending ||
     undoEdit.isPending ||
@@ -264,7 +356,10 @@ export default function DesignReviewStage({ envId }) {
   const onApprove = () => {
     if (approving.current) return;
     approving.current = true;
-    approve.mutate(review.revision, {
+    const approval = sources
+      ? { revision: review.revision, sources: acceptable?.body }
+      : review.revision;
+    approve.mutate(approval, {
       onError: async (error) => {
         if (isDesignClosed(error)) {
           const { data } = await refetch();
@@ -313,7 +408,9 @@ export default function DesignReviewStage({ envId }) {
       ? REVIEW_COPY.emptyWorldTip
       : editingOpen
         ? REVIEW_COPY.finishEditing
-        : "";
+        : sourcesBlock
+          ? REVIEW_COPY.approveBlocked[sourcesBlock]
+          : "";
 
   const approveControl = parked ? (
     <Button
@@ -325,30 +422,20 @@ export default function DesignReviewStage({ envId }) {
       {REVIEW_COPY.continue}
     </Button>
   ) : (
-    waiting && (
+    (waiting || retryAccept) && (
       <ViewerLock locked={!canEdit} title={REVIEW_COPY.viewerLocked}>
-        <Tooltip arrow title={approveTip}>
-          <span>
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              disabled={
-                !canEdit ||
-                busy ||
-                editingOpen ||
-                emptyWorld ||
-                Boolean(review.agent_changed)
-              }
-              onClick={onApprove}
-              startIcon={
-                <Iconify icon="solar:check-circle-linear" width={14} />
-              }
-            >
-              {REVIEW_COPY.approve}
-            </Button>
-          </span>
-        </Tooltip>
+        <ApproveButton
+          tip={approveTip}
+          disabled={
+            !canEdit ||
+            busy ||
+            editingOpen ||
+            emptyWorld ||
+            Boolean(review.agent_changed) ||
+            Boolean(sourcesBlock)
+          }
+          onClick={onApprove}
+        />
       </ViewerLock>
     )
   );
@@ -557,7 +644,9 @@ export default function DesignReviewStage({ envId }) {
                 })
               : review.status === REVIEW_STATUS.DISCARDED
                 ? REVIEW_COPY.discarded
-                : REVIEW_COPY.approved}
+                : addingSources
+                  ? REVIEW_COPY.approvedAddingSources
+                  : REVIEW_COPY.approved}
           </Typography>
           {waiting && !emptyWorld && scenarioTotal > 0 && (
             <Typography
@@ -572,7 +661,12 @@ export default function DesignReviewStage({ envId }) {
 
       {blocker && <ReviewBanner {...blocker} />}
 
-      <ReviewBrief brief={review.brief} />
+      <ReviewBrief
+        brief={review.brief}
+        sources={sources?.items?.map((item) => item.name)}
+      />
+
+      {sourcesSection(waiting, canEdit && (waiting || retryAccept))}
 
       {pending.length > 0 && (
         <Box sx={{ mt: 3 }}>
@@ -813,4 +907,15 @@ export default function DesignReviewStage({ envId }) {
 
 DesignReviewStage.propTypes = {
   envId: PropTypes.string.isRequired,
+  sources: PropTypes.shape({
+    reviewId: PropTypes.string,
+    items: PropTypes.arrayOf(
+      PropTypes.shape({
+        key: PropTypes.string.isRequired,
+        kind: PropTypes.string,
+        name: PropTypes.string.isRequired,
+      }),
+    ).isRequired,
+  }),
+  designReading: PropTypes.bool,
 };

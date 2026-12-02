@@ -454,6 +454,8 @@ import type {
   DesignEditRequestApi,
   DesignImpactApi,
   DesignReviewApi,
+  DesignSourceRemoveRequestApi,
+  DesignSourcesApi,
   DevelopAnnotationsUserApi,
   DevelopDatasetMessageResponseApi,
   DiscussionCommentRequestApi,
@@ -84991,6 +84993,142 @@ export const simulateApiHarnessEnvironmentsDesignReviewImpact = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse200 =
+  {
+    data: DesignSourcesApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseError =
+  (
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse403
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/sources/remove/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRemove = async (
+  id: string,
+  designSourceRemoveRequestApi: DesignSourceRemoveRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(designSourceRemoveRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse200 =
+  {
+    data: DesignSourcesApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseError =
+  (
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse403
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewSourcesRetryUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/sources/retry/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRetry = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewSourcesRetryUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };

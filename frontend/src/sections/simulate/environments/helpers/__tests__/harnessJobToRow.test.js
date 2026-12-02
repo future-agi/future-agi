@@ -265,6 +265,7 @@ describe("envStatusFor", () => {
     ["understanding_agent", "reading", ENV_STATUS.READING],
     ["awaiting_approval", "awaiting_approval", ENV_STATUS.AWAITING_APPROVAL],
     ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_approval", "reading", ENV_STATUS.READING],
     ["completed", "completed", ENV_STATUS.READY],
   ])("stage %s with backend status %s reads %s", (stage, status, expected) => {
     expect(envStatusFor(stage, status)).toBe(expected);

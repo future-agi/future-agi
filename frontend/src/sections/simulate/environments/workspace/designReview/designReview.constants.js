@@ -149,6 +149,55 @@ export const REVIEW_COPY = {
       .filter(Boolean)
       .join(" "),
   removeAnyway: "Remove anyway",
+  readingAgent:
+    "Reading the agent. Its tables, tools and rules show here once it's read.",
+  approvedAddingSources:
+    "Approved. The sources are being added, then the build starts.",
+  sources: {
+    label: "Sources",
+    count: (count) => plural(count, count === 1 ? "item" : "items"),
+    subtitle: "Read alongside the agent; approved with the design",
+    reading: "Reading",
+    read: "Read",
+    failed: "Couldn't read",
+    adding: "Adding",
+    added: "Added",
+    remove: "Remove",
+    removeNamed: (name) => `Remove ${name}`,
+    tryAgain: "Try again",
+    removeTitle: (name) => `Remove ${name}?`,
+    removeContent:
+      "It is left out of this build and the other sources are read again.",
+    removeConfirm: "Remove source",
+    kind: {
+      document: "File",
+      knowledge_base: "Knowledge Base",
+      knowledge_base_file: "Knowledge Base file",
+    },
+    failure: {
+      source_processor_unavailable:
+        "The source reader is unavailable right now. Try again, or remove the file.",
+      source_prepare_dispatch_failed:
+        "Reading couldn't start. Try again, or remove the file.",
+      source_no_extractable_text:
+        "This file has no readable text. Remove it and upload a text-based copy.",
+      source_unsupported_type: "This file format is unsupported. Remove it.",
+      source_too_large: "This file exceeds the supported size. Remove it.",
+      source_parse_failed:
+        "Some data could not be read. Remove the file or fix it.",
+      source_content_flagged:
+        "Content review blocked this file. Remove it to continue.",
+    },
+    failureFallback: "This file couldn't be read. Try again, or remove it.",
+  },
+  approveBlocked: {
+    readingAgent: "Wait until the agent is read.",
+    readingSources: "Wait until the sources are read.",
+    sourceFailed: "A source couldn't be read. Try again, or remove it.",
+    sourceChoices: "Finish the choices under Sources first.",
+    addingSources: "The sources are being added.",
+  },
+  readingSourcesLabel: "Reading sources",
 };
 
 export const BUILD_COPY = {

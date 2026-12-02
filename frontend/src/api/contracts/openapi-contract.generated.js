@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1399,
+  endpointCount: 1401,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -40588,6 +40588,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{id}/design-review/sources/remove/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_design_review_sources_remove",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/DesignSourceRemoveRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DesignSources",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-review/sources/retry/": {
+      post: {
+        operationId:
+          "simulate_api_harness-environments_design_review_sources_retry",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/DesignSources",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/drafts/": {
       get: {
         operationId: "simulate_api_harness-environments_drafts",
@@ -76373,6 +76419,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 64,
           minLength: 64,
         },
+        sources: {
+          $ref: "#/definitions/DesignApproveSources",
+        },
       },
     },
     DesignEditRequest: {
@@ -76537,6 +76586,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Approved at",
           type: "string",
           format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    DesignSourceRemoveRequest: {
+      required: ["key"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+      },
+    },
+    DesignSources: {
+      required: ["source_review_id"],
+      type: "object",
+      properties: {
+        source_review_id: {
+          title: "Source review id",
+          type: "string",
+          format: "uuid",
           "x-nullable": true,
         },
       },
@@ -126159,6 +126232,52 @@ export const OPENAPI_CONTRACT = Object.freeze({
         is_json: {
           title: "Is json",
           type: "boolean",
+        },
+      },
+    },
+    DesignApproveSources: {
+      required: [
+        "expected_revision",
+        "expected_draft_digest",
+        "expected_schema_digest",
+        "decisions",
+        "idempotency_key",
+        "review_id",
+      ],
+      type: "object",
+      properties: {
+        expected_revision: {
+          title: "Expected revision",
+          type: "integer",
+          minimum: 1,
+        },
+        expected_draft_digest: {
+          title: "Expected draft digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        expected_schema_digest: {
+          title: "Expected schema digest",
+          type: "string",
+          pattern: "\\Asha256:[0-9a-f]{64}$",
+          minLength: 1,
+        },
+        decisions: {
+          title: "Decisions",
+          type: "object",
+          additionalProperties: true,
+        },
+        idempotency_key: {
+          title: "Idempotency key",
+          type: "string",
+          maxLength: 128,
+          minLength: 1,
+        },
+        review_id: {
+          title: "Review id",
+          type: "string",
+          format: "uuid",
         },
       },
     },

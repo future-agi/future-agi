@@ -3,6 +3,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { myEnvironmentsListKey } from "./environments";
 import { harnessEnvironmentKey } from "./environment";
+import { sourceReviewKey } from "./sourceImports";
 
 const reviewPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/design-review/", {
@@ -25,6 +26,17 @@ const approvePath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/design-review/approve/", {
     id: envId,
   });
+
+const retrySourcesPath = (envId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/design-review/sources/retry/",
+    { id: envId },
+  );
+const removeSourcePath = (envId) =>
+  apiPath(
+    "/simulate/api/harness-environments/{id}/design-review/sources/remove/",
+    { id: envId },
+  );
 
 const discardPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/design-review/discard/", {
@@ -86,21 +98,56 @@ export const useUndoDesignEdit = (envId) =>
     async (editId) => (await axios.delete(editPath(envId, editId))).data,
   );
 
+const approveBody = (approval) =>
+  typeof approval === "string" ? { revision: approval } : approval;
+
 export function useApproveDesign(envId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
-    mutationFn: async (revision) =>
-      (await axios.post(approvePath(envId), { revision })).data,
-    onError: (error) => readAgainOnConflict(queryClient, envId, error),
-    onSuccess: (review) => {
+    mutationFn: async (approval) =>
+      (await axios.post(approvePath(envId), approveBody(approval))).data,
+    onError: (error, approval) => {
+      readAgainOnConflict(queryClient, envId, error);
+      const reviewId = approval?.sources?.review_id;
+      if (reviewId && error?.statusCode === 409)
+        queryClient.invalidateQueries({ queryKey: sourceReviewKey(reviewId) });
+    },
+    onSuccess: (review, approval) => {
       queryClient.setQueryData(designReviewKey(envId), review);
       queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
       queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
+      const reviewId = approval?.sources?.review_id;
+      if (reviewId)
+        queryClient.invalidateQueries({ queryKey: sourceReviewKey(reviewId) });
     },
   });
 }
+
+function useSourcesMutation(envId, mutationFn) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn,
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["harness-job", envId] });
+      queryClient.invalidateQueries({ queryKey: ["harness-source-review"] });
+    },
+  });
+}
+
+export const useRetryDesignSources = (envId) =>
+  useSourcesMutation(
+    envId,
+    async () => (await axios.post(retrySourcesPath(envId), {})).data,
+  );
+
+export const useRemoveDesignSource = (envId) =>
+  useSourcesMutation(
+    envId,
+    async (key) => (await axios.post(removeSourcePath(envId), { key })).data,
+  );
 
 export function useDiscardDesign(envId) {
   const queryClient = useQueryClient();

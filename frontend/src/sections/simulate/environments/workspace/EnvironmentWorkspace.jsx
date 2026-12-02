@@ -26,6 +26,7 @@ import {
 import { useBuildProgress } from "src/api/simulate-environments/buildProgress";
 import { toScenarioRow } from "src/api/simulate-environments/harnessDetail";
 import { useWorkspaceChat } from "src/api/simulate-environments/workspaceChat";
+import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { runHarnessEnvironment } from "src/api/simulate-environments/harnessEnvironments";
 import {
@@ -50,6 +51,7 @@ import { useEnvState } from "../store/envState";
 import {
   BUILD_STATUS,
   DESIGN_STATE,
+  ENV_STATUS,
   STATUS_META,
 } from "../myEnvironments.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
@@ -93,6 +95,11 @@ import DesignWorkspace from "../design/DesignWorkspace";
 import { designApproved, designQuestion } from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
+
+const SOURCE_REVIEW_STAGES = [
+  "awaiting_source_review",
+  "source_review_dispatch_pending",
+];
 
 const EXECUTION_PATTERN = {
   path: `${paths.dashboard.simulate.environments.root}/:envId/runs/:testId/:executionId`,
@@ -192,12 +199,23 @@ export default function EnvironmentWorkspace() {
   // is the one while its source review is still open.
   const reviewOpen =
     Boolean(reviewId) &&
-    !["accepted", "cancelled", "expired"].includes(metadata.source_review?.state);
+    !["accepted", "cancelled", "expired"].includes(
+      metadata.source_review?.state,
+    );
+  const designReviewStatus = metadata.design_review?.status;
+  const sourcedReview =
+    Boolean(reviewId) &&
+    !metadata.design &&
+    (["reading", "awaiting_approval"].includes(designReviewStatus) ||
+      (designReviewStatus === "approved" &&
+        SOURCE_REVIEW_STAGES.includes(jobStage)));
+  const { data: sourcedSources } = useEnvironmentSourceReview(
+    sourcedReview ? reviewId : undefined,
+  );
   const reviewStage =
-    ["awaiting_source_review", "source_review_dispatch_pending"].includes(
-      jobStage,
-    ) ||
-    (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen);
+    !sourcedReview &&
+    (SOURCE_REVIEW_STAGES.includes(jobStage) ||
+      (jobStage === DESIGN_STATE.AWAITING_APPROVAL && reviewOpen));
   const chat = useWorkspaceChat(reviewStage ? undefined : env, { source });
   const { canRun: roleCanRun, canEdit } = useSimulationAccess();
   const registerFork = useEnvironmentsStore((s) => s.forkEnvironment);
@@ -570,7 +588,22 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if (env?.awaitingApproval && !metadata.design && !reviewStage) {
+  if (
+    (env?.awaitingApproval && !metadata.design && !reviewStage) ||
+    sourcedReview
+  ) {
+    const readingSources =
+      sourcedReview &&
+      designReviewStatus === "awaiting_approval" &&
+      (!sourcedSources || sourcedSources.state === "reading");
+    const headerEnv = readingSources
+      ? {
+          ...env,
+          awaitingApproval: false,
+          status: ENV_STATUS.READING,
+          readingLabel: REVIEW_COPY.readingSourcesLabel,
+        }
+      : env;
     return (
       <Box
         sx={{
@@ -581,7 +614,7 @@ export default function EnvironmentWorkspace() {
         }}
       >
         <WorkspaceHeader
-          env={env}
+          env={headerEnv}
           envState={envState}
           canRun={false}
           runBlockedReason={REVIEW_COPY.runBlocked}
@@ -606,7 +639,16 @@ export default function EnvironmentWorkspace() {
               />
             )}
           >
-            <DesignReviewStage key={env.id} envId={env.id} />
+            <DesignReviewStage
+              key={env.id}
+              envId={env.id}
+              designReading={designReviewStatus === "reading"}
+              sources={
+                sourcedReview
+                  ? { reviewId, items: metadata.review_sources || [] }
+                  : null
+              }
+            />
           </ChatSplitPane>
         </Box>
       </Box>
@@ -632,8 +674,7 @@ export default function EnvironmentWorkspace() {
     const designState = Object.values(DESIGN_STATE).includes(stage)
       ? stage
       : null;
-    const question =
-      metadata.design && designQuestion(designJob?.conversation);
+    const question = metadata.design && designQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -653,7 +694,8 @@ export default function EnvironmentWorkspace() {
         !designProgress(conversation).has("approved");
     // Until the design is approved nothing is built, so Cancel names the design.
     buildingEnv.beforeDesignApproval =
-      Boolean(metadata.design) && (reviewStage || Boolean(question) || drafting);
+      Boolean(metadata.design) &&
+      (reviewStage || Boolean(question) || drafting);
     return (
       <Box
         sx={{

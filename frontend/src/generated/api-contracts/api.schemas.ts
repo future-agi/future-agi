@@ -33665,12 +33665,37 @@ export interface DesignReviewApi {
   approved_at: string;
 }
 
+export type DesignApproveSourcesApiDecisions = { [key: string]: unknown };
+
+export interface DesignApproveSourcesApi {
+  /** @minimum 1 */
+  expected_revision: number;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  expected_draft_digest: string;
+  /**
+   * @minLength 1
+   * @pattern \Asha256:[0-9a-f]{64}$
+   */
+  expected_schema_digest: string;
+  decisions: DesignApproveSourcesApiDecisions;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  idempotency_key: string;
+  review_id: string;
+}
+
 export interface DesignApproveRequestApi {
   /**
    * @minLength 64
    * @maxLength 64
    */
   revision: string;
+  sources?: DesignApproveSourcesApi;
 }
 
 export type DesignEditRequestApiOp =
@@ -33734,6 +33759,18 @@ export interface DesignImpactApi {
   id: string;
   tools: DesignImpactToolApi[];
   rules: DesignImpactRuleApi[];
+}
+
+export interface DesignSourceRemoveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  key: string;
+}
+
+export interface DesignSourcesApi {
+  source_review_id: string;
 }
 
 export type HarnessDraftItemApiStatus =

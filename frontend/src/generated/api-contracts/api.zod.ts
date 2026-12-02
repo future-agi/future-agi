@@ -73393,12 +73393,44 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveParams =
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMin = 64;
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMax = 64;
 
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp =
+  new RegExp("\\Asha256:[0-9a-f]{64}$");
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp =
+  new RegExp("\\Asha256:[0-9a-f]{64}$");
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesIdempotencyKeyMax = 128;
+
 export const SimulateApiHarnessEnvironmentsDesignReviewApproveBody = zod.object(
   {
     revision: zod
       .string()
       .min(simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMin)
       .max(simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMax),
+    sources: zod
+      .object({
+        expected_revision: zod.number().min(1),
+        expected_draft_digest: zod
+          .string()
+          .min(1)
+          .regex(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp,
+          ),
+        expected_schema_digest: zod
+          .string()
+          .min(1)
+          .regex(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp,
+          ),
+        decisions: zod.record(zod.string(), zod.unknown()),
+        idempotency_key: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesIdempotencyKeyMax,
+          ),
+        review_id: zod.string().uuid(),
+      })
+      .optional(),
   },
 );
 
@@ -73954,6 +73986,63 @@ export const SimulateApiHarnessEnvironmentsDesignReviewImpactResponse =
         text: zod.string().min(1),
       }),
     ),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBodyKeyMax = 255;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBody =
+  zod.object({
+    key: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBodyKeyMax),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse =
+  zod.object({
+    source_review_id: zod.string().uuid(),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryBody =
+  zod.object({});
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse =
+  zod.object({
+    source_review_id: zod.string().uuid(),
   });
 
 /**

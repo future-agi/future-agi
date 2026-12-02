@@ -868,8 +868,12 @@ describe("EnvironmentWorkspace route shell", () => {
       "Building environment Building Environment · Writing the world · Generating environment · 2 of 12",
     );
     // A tab the build has not written yet waits for it.
-    await userEvent.setup().click(screen.getByRole("tab", { name: /Scenarios/ }));
-    expect(await screen.findByTestId("tab-skeleton-scenarios")).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("tab", { name: /Scenarios/ }));
+    expect(
+      await screen.findByTestId("tab-skeleton-scenarios"),
+    ).toBeInTheDocument();
     // Run stays disabled until the job goes Live.
     expect(
       screen.getByRole("button", { name: /Run simulation/ }),
@@ -940,7 +944,9 @@ describe("EnvironmentWorkspace route shell", () => {
     renderWorkspace("/dashboard/simulate/environments/job-build");
     expect(await screen.findByText("Drafting the design")).toBeInTheDocument();
     // Nothing is built yet, so the header cancels the design, not a build.
-    expect(screen.getByRole("button", { name: /Cancel design/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Cancel design/ }),
+    ).toBeInTheDocument();
     // Without the backend's designing state the pill keeps today's "Building".
     expect(screen.queryByText("Designing")).toBeNull();
     expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
@@ -1035,6 +1041,73 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(
         screen.getByRole("button", { name: /Run simulation/ }),
       ).toBeDisabled();
+    },
+  );
+
+  it.each([
+    ["reading", "understanding_agent", "Reading the agent"],
+    ["awaiting_approval", "awaiting_approval", "Reading sources"],
+  ])(
+    "opens the one review page for an agent build with sources (design %s)",
+    async (designStatus, stage, pill) => {
+      const reviewId = "review-1";
+      getHarnessJob.mockResolvedValue({
+        ...BUILDING_JOB,
+        job: {
+          ...BUILDING_JOB.job,
+          metadata: {
+            ...BUILDING_JOB.job.metadata,
+            design_review: { status: designStatus },
+            source_review: { id: reviewId, state: "reading", revision: 1 },
+            review_sources: [
+              { key: "document:d1", kind: "document", name: "policy.pdf" },
+            ],
+          },
+        },
+        status: { stage, created_at: NOW },
+      });
+      const fallback = axios.get.getMockImplementation();
+      axios.get.mockImplementation((url) => {
+        if (url === "/simulate/api/harness-source-reviews/review-1/")
+          return Promise.resolve({
+            data: {
+              id: reviewId,
+              scope: { id: "job-build", kind: "build_job" },
+              state: "reading",
+              revision: 1,
+              draft_digest: null,
+              preview: {},
+            },
+          });
+        if (url.endsWith("/design-review/"))
+          return Promise.resolve({
+            data: {
+              status: "awaiting_approval",
+              created_at: new Date().toISOString(),
+              tables: [],
+              tools: [],
+              rules: [{ id: "r1", text: "Greet the caller." }],
+              use_cases: [{ id: "u1", text: "Check an order." }],
+              actors: [],
+              unsupported: [],
+              edits: [],
+              brief: {},
+              revision: "a".repeat(64),
+            },
+          });
+        return fallback(url);
+      });
+
+      renderWorkspace("/dashboard/simulate/environments/job-build");
+      expect(await screen.findByText("Review the design")).toBeInTheDocument();
+      expect((await screen.findAllByText("policy.pdf")).length).toBeGreaterThan(
+        0,
+      );
+      expect(screen.getAllByText(pill).length).toBeGreaterThan(0);
+      expect(
+        screen.getByRole("button", { name: "Approve and build" }),
+      ).toBeDisabled();
+      expect(screen.queryByText(PIPELINE_CHECKS_COPY.heading)).toBeNull();
     },
   );
 

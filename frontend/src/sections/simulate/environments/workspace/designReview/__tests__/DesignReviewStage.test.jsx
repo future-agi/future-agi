@@ -47,6 +47,10 @@ vi.mock(
   }),
 );
 
+vi.mock("src/api/simulate-environments/sourceImports", () => ({
+  useEnvironmentSourceReview: () => ({ data: undefined }),
+}));
+
 vi.mock("../../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
 }));
