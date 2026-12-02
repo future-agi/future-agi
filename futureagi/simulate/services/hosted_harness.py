@@ -4384,13 +4384,19 @@ def project_terminal_job_onto_run(job: HostedHarnessJob, now: datetime) -> None:
     )
 
 
-def current_run_receipts(job: HostedHarnessJob) -> QuerySet[HostedHarnessReceipt]:
+def current_receipt_filter(job: HostedHarnessJob) -> Q:
     """Receipts that still represent results, not history retained for replacement."""
-    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=job)
+    scoped = Q(job_id=job.pk)
     metadata = job.payload.get("metadata") or {}
     rerun_keys = metadata.get(RERUN_EXECUTION_KEYS)
     if not rerun_keys:
-        return receipts.filter(attempt_number=job.current_attempt_number)
+        # Jobs created before attempt numbering was introduced kept the job at
+        # zero while their first receipts were persisted as attempt one. Only
+        # that legacy-zero state may read the adjacent attempt; current numbered
+        # jobs must remain exact so stale replacement receipts stay excluded.
+        if job.current_attempt_number == 0:
+            return scoped & Q(attempt_number__in=(0, 1))
+        return scoped & Q(attempt_number=job.current_attempt_number)
 
     # While the rerun is queued its attempt number has not advanced yet. Its
     # selection is already pending; unselected calls keep their earlier result.
@@ -4398,9 +4404,13 @@ def current_run_receipts(job: HostedHarnessJob) -> QuerySet[HostedHarnessReceipt
     number = max(
         job.current_attempt_number, cycle_start if type(cycle_start) is int else 0
     )
-    return receipts.exclude(
+    return scoped & ~Q(
         execution__execution_key__in=rerun_keys, attempt_number__lt=number
     )
+
+
+def current_run_receipts(job: HostedHarnessJob) -> QuerySet[HostedHarnessReceipt]:
+    return HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(job))
 
 
 def update_execution_counts(job: HostedHarnessJob) -> None:
