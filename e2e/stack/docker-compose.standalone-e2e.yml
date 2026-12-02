@@ -196,6 +196,11 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     networks: [native-net]
+    environment:
+      # The isolated stack serves plain http on the internal network (http://app:8000), and the
+      # SDK refuses to send a credential over plain http to a non-loopback host unless told to.
+      # Test container only; the same opt-in emit.mjs already gives traceAI's exporter.
+      FI_ALLOW_INSECURE_HTTP: "1"
   # J2 native container runtime. No route outside native-net (internal), read-only
   # root/source/context mounts, separate writable state, context-only credentials.
   native-runtime:

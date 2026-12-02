@@ -1025,46 +1025,22 @@ def _session_traces_map(
 ) -> dict[str, list[str]]:
     """{session_id: [trace_ids, newest first]} for sessions in one project.
 
-    Session membership is read from the spans table's ``trace_session_id``
-    (via ``CHSpanReader.session_trace_ids``), not the PG ``Trace.session`` FK:
-    post session-cutover that FK is ``None`` for every trace, so the old
-    ``Trace.objects.filter(session_id__in=…)`` walk returns EMPTY for ALL
-    sessions. ``session_trace_ids`` is multi-tenant-pinned, so it needs the
-    project the spans live under — every feed query is single-project, so the
-    caller already knows it and threads it in (no PG ``TraceSession`` read; that
-    dimension is ``None`` for net-new CH-only sessions). The CH method returns
-    DISTINCT trace_ids in no order, so we re-order each session's set
-    newest-first via one best-effort PG ``Trace`` read on ``created_at`` to
-    preserve the documented contract (the rep-trace map depends on ``[0]``
-    being the latest turn).
+    Membership and root start times both come from ClickHouse, scoped to
+    the issue's project. A trace may belong to more than one session.
     """
     if not session_ids:
         return {}
-
-    sid_set = {str(s) for s in session_ids if s}
-    if not sid_set:
-        return {}
-
-    # CH read: one call per session (no batch variant exists). Members resolve
-    # on a CH box from the spans' trace_session_id, remap-aware on both sides.
-    # All sessions in one call belong to the project being queried.
-    sid_to_trace_ids: dict[str, list[str]] = {}
-    all_trace_ids: set[str] = set()
-    start_times: dict[str, datetime | None] = {}
     with get_reader() as reader:
-        for sid in sid_set:
-            tids = reader.session_trace_ids(project_id, sid)
-            if tids:
-                sid_to_trace_ids[sid] = [str(t) for t in tids]
-                all_trace_ids.update(sid_to_trace_ids[sid])
+        sid_to_trace_ids = reader.session_trace_ids_map(project_id, session_ids)
+        all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
         # Order newest-first by the CH root-span start_time (session_trace_ids
         # returns an unordered DISTINCT set; callers require the latest turn
         # first). Cross-store PG ``Trace.created_at`` is gone post-cutover.
         # Single-project (see docstring) — pin the tenant so FINAL prunes by PK.
-        start_times = reader.per_trace_root_span_start_times(
-            list(all_trace_ids), [project_id]
+        start_times: dict[str, datetime | None] = (
+            reader.per_trace_root_span_start_times(list(all_trace_ids), [project_id])
         )
 
     def _rank(tid: str) -> datetime:
@@ -1075,7 +1051,8 @@ def _session_traces_map(
 
     out: dict[str, list[str]] = {}
     for sid, tids in sid_to_trace_ids.items():
-        out[sid] = sorted(tids, key=_rank, reverse=True)
+        if tids:
+            out[sid] = sorted(tids, key=_rank, reverse=True)
     return out
 
 

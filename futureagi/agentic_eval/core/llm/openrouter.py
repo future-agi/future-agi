@@ -7,6 +7,7 @@ from botocore.exceptions import ClientError
 from dsp import LM
 from openai import OpenAI
 
+from agentic_eval.core.llm.provider_keys import required_provider_key
 from agentic_eval.core.utils.model_config import LiteLlmProvider
 import structlog
 
@@ -31,7 +32,7 @@ class OpenRouter(LM):
         elif self.provider == "openrouter":
             self.client = OpenAI(
                 base_url="https://openrouter.ai/api/v1",
-                api_key=os.getenv("OPENROUTER_API_KEY"),
+                api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
             )
         elif self.provider == "aws_bedrock_anthropic":
             aws_access_key = os.getenv("AWS_ACCESS_KEY_ID")
