@@ -78,6 +78,7 @@ const show = (routes: Routes = {}, preselected = null as unknown) => {
       onCreated={onCreated}
       onSelectSource={onSelectSource}
       onClose={vi.fn()}
+      footer={document.body}
     />,
   );
   return { ...calls, onCreated, onSelectSource };
@@ -213,17 +214,44 @@ describe("ObservePanel", () => {
     expect(window.location.pathname).toBe(ENV_PATH);
   });
 
-  it("keeps the picks when Draft settings goes back", async () => {
+  it("keeps the picks when Draft settings changes the selection", async () => {
     show();
     await screen.findByText("Where is my refund?");
     fireEvent.click(pickBox("s1aaaaaa"));
     fireEvent.click(
       screen.getByRole("button", { name: "Continue with 1 session" }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Change selection" }),
+    );
 
     expect(pickBox("s1aaaaaa")).toBeChecked();
     expect(window.location.pathname).toBe(ENV_PATH);
+  });
+
+  // The picker stays mounted, hidden, under Draft settings: its Continue must
+  // leave the footer, or the footer holds two primary actions.
+  it("gives the footer one primary action per step", async () => {
+    show();
+    await screen.findByText("Where is my refund?");
+    fireEvent.click(pickBox("s1aaaaaa"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Continue with 1 session" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: /^Create 1 draft/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Continue with/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Continue with 1 session" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Create 1 draft/ }),
+    ).toBeNull();
   });
 
   it("ticks the sessions picked in Observe", async () => {
@@ -379,6 +407,7 @@ describe("ObservePanel", () => {
         onCreated={vi.fn()}
         onSelectSource={onSelectSource}
         onClose={vi.fn()}
+        footer={document.body}
       />,
     );
 

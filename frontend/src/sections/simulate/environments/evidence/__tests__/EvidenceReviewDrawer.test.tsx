@@ -35,6 +35,10 @@ vi.mock("notistack", async (importOriginal) => ({
     closeSnackbar: vi.fn(),
   }),
 }));
+// SideDrawer reads matchMedia, whose setup mock vi.restoreAllMocks() below empties.
+vi.mock("../../components/usePrefersReducedMotion", () => ({
+  default: () => false,
+}));
 const capability = vi.hoisted(() => ({ allowed: true }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...((await importOriginal()) as object),

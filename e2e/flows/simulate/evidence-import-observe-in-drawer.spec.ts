@@ -170,7 +170,7 @@ test(
     let importId = '';
     await test.step('pick both refund sessions and draft them', async () => {
       for (const id of refunds) await panel.getByRole('checkbox', { name: `Pick session ${id.slice(0, 8)}` }).check();
-      await panel.getByRole('button', { name: 'Continue with 2 sessions' }).click();
+      await page.getByRole('button', { name: 'Continue with 2 sessions' }).click();
       const created = page.waitForResponse((r) => new URL(r.url()).pathname === imports(env)
         && r.request().method() === 'POST', { timeout: UI_READY });
       await page.getByRole('button', { name: CREATE }).click();

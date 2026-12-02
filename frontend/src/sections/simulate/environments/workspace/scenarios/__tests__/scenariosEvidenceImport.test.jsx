@@ -36,6 +36,22 @@ vi.mock(
     },
   }),
 );
+// The drafting view has its own tests (DraftingProgress.test.tsx and
+// scenariosObserveInDrawer.test.tsx). Here it hands straight to the review.
+vi.mock(
+  "src/sections/simulate/environments/evidence/DraftingProgress",
+  async () => {
+    const { useEffect } = await import("react");
+    return {
+      default: function DraftingProgress({ onReview }) {
+        // Once, as the drafting starts.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        useEffect(() => onReview(), []);
+        return null;
+      },
+    };
+  },
+);
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
@@ -138,11 +154,19 @@ describe("ScenariosStep evidence import", () => {
     expect(screen.queryByRole("button", { name: "close review" })).toBeNull();
   });
 
-  it.each([{ supportsEvidenceImports: false }, { composition: { id: "release" } }])(
+  it.each([
+    { supportsEvidenceImports: false },
+    { composition: { id: "release" } },
+  ])(
     "keeps evidence imports closed for an unsupported environment %j",
     async (properties) => {
-      renderAt(`?tab=scenarios&import=${IMPORT}`, { ...TEST_ENV, ...properties });
-      expect(await screen.findByRole("button", { name: "Add scenarios" })).toBeDisabled();
+      renderAt(`?tab=scenarios&import=${IMPORT}`, {
+        ...TEST_ENV,
+        ...properties,
+      });
+      expect(
+        await screen.findByRole("button", { name: "Add scenarios" }),
+      ).toBeDisabled();
       expect(drawer.props).toBeNull();
     },
   );

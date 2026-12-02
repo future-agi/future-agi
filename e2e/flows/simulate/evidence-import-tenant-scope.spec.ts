@@ -169,7 +169,7 @@ test(
 
     let importId = '';
     await test.step("import into A's environment", async () => {
-      await page.getByTestId('observe-panel').getByRole('button', { name: 'Continue with 1 session' }).click();
+      await page.getByRole('button', { name: 'Continue with 1 session' }).click();
       const created = page.waitForResponse((r) => new URL(r.url()).pathname === imports(environments.a.environmentId)
         && r.request().method() === 'POST', { timeout: UI_READY });
       await page.getByRole('button', { name: CREATE }).click();

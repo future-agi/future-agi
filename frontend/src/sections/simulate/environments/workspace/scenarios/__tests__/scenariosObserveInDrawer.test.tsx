@@ -194,12 +194,20 @@ describe("ScenariosStep — From production never leaves the drawer", () => {
         }),
       ),
     );
+    // Each step's one primary action sits in the pinned footer, beside Cancel.
+    const footer = screen.getByRole("button", {
+      name: "Cancel",
+    }).parentElement!;
     fireEvent.click(
-      screen.getByRole("button", { name: "Continue with 2 sessions" }),
+      within(footer).getByRole("button", { name: "Continue with 2 sessions" }),
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: /^Create 2 drafts/ }),
-    );
+    const create = await within(footer).findByRole("button", {
+      name: /^Create 2 drafts/,
+    });
+    expect(
+      within(footer).queryByRole("button", { name: /^Continue with/ }),
+    ).toBeNull();
+    fireEvent.click(create);
     expect(await screen.findByText("2 drafts ready")).toBeInTheDocument();
     stayed();
 

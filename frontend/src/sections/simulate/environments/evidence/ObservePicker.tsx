@@ -44,6 +44,7 @@ import {
   type ObserveRow,
 } from "src/api/simulate-environments/evidenceReview";
 import { observeHref } from "./evidence.constants";
+import PanelFooter from "./PanelFooter";
 import type {
   ObserveKind,
   ObservePicks,
@@ -60,6 +61,8 @@ interface ObservePickerProps {
   voice: boolean;
   preselected: ObservePreselect | null;
   onContinue: (picks: Picked) => void;
+  // The drawer's pinned footer, for Continue; null while Draft settings shows.
+  footer: HTMLElement | null;
 }
 
 // Sessions read the Observe Sessions filters; traces and calls read the trace
@@ -196,6 +199,7 @@ export default function ObservePicker({
   voice,
   preselected,
   onContinue,
+  footer,
 }: ObservePickerProps) {
   const kinds: ObserveKind[] = voice ? ["call"] : ["session", "trace"];
   const startKind =
@@ -587,11 +591,7 @@ export default function ObservePicker({
           <ContentSkeleton variant="rows" rows={2} />
         ) : null}
       </Box>
-      <Stack
-        direction="row"
-        justifyContent="flex-end"
-        sx={{ px: 2, py: 1.5, borderTop: 1, borderColor: "divider" }}
-      >
+      <PanelFooter slot={footer}>
         <Button
           size="small"
           variant="contained"
@@ -603,7 +603,7 @@ export default function ObservePicker({
             ? OBSERVE_COPY.continueWith(count, kind)
             : OBSERVE_COPY.pickFirst(kind)}
         </Button>
-      </Stack>
+      </PanelFooter>
     </Stack>
   );
 }

@@ -160,7 +160,7 @@ test(
 
     let bundle!: Bundle;
     await test.step('draft the two sessions', async () => {
-      await panel.getByRole('button', { name: 'Continue with 2 sessions' }).click();
+      await page.getByRole('button', { name: 'Continue with 2 sessions' }).click();
       const created = page.waitForResponse((r) => new URL(r.url()).pathname === imports(env)
         && r.request().method() === 'POST', { timeout: UI_READY });
       await page.getByRole('button', { name: CREATE }).click();

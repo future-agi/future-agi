@@ -115,10 +115,11 @@ export default function ObservePanel({
   preselected,
   onCreated,
   onSelectSource,
+  footer,
 }: SourcePanelProps<ObservePreselect>) {
   const agentId = env.testSubject?.id ?? null;
   const agent = useAgentDetail(agentId);
-  // The picks live here, so Back from Draft settings keeps them.
+  // The picks live here, so Change selection in Draft settings keeps them.
   const [picks, setPicks] = useState<
     (ObservePicks & { kind: ObserveKind }) | null
   >(null);
@@ -164,8 +165,9 @@ export default function ObservePanel({
   const project = detail.observeProject;
   if (!project) return <NotLinked agent={detail} />;
 
-  // The picker stays mounted under Draft settings, so "Back" and "Change
-  // selection" find the list, its filters and its picks as they were.
+  // The picker stays mounted under Draft settings, so "Change selection" finds
+  // the list, its filters and its picks as they were. Only the step in view
+  // gets the footer: a portal ignores the hidden box.
   return (
     <>
       <Box sx={{ display: settings ? "none" : "block" }}>
@@ -176,6 +178,7 @@ export default function ObservePanel({
           // and traces.
           voice={detail.agentKind !== "source"}
           preselected={preselected ?? null}
+          footer={settings ? null : footer}
           onContinue={(next) => {
             setPicks(next);
             setSettings(true);
@@ -189,6 +192,7 @@ export default function ObservePanel({
           picks={picks}
           onCreated={onCreated}
           onBack={() => setSettings(false)}
+          footer={footer}
         />
       ) : null}
     </>
