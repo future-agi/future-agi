@@ -18,7 +18,7 @@ import { startImproverSession, useIntegrations } from "../_mock/integrations";
 import { asCoderImprovement } from "../_mock/improverAttempts";
 import { rereadFor } from "../_mock/improvementPolicy";
 import { envStateOnVersion } from "../_mock/improvementStart";
-import { settledRun } from "../_mock/runGroup";
+import { expectedRunMs } from "../_mock/runGroup";
 import { currentUser } from "../_mock/scenarioProvenance";
 import { OPT_STATUS } from "../_mock/optimizationRuns";
 import {
@@ -120,13 +120,9 @@ export function useIssueFix(issue) {
       /* After an outside change, today is measured on the re-read version, so
        the baseline's version and its scores match. */
       const esOnVersion = envStateOnVersion(es, reread);
-      /* Today's agent on the environment's scenarios and the issue's. Not
-       streamed: it is recorded as measured, and the epoch page shows
-       Reproducing as its first stage. */
-      const todayOpen = fixRunFor(env, esOnVersion, issue, drafts);
-      const today = todayOpen
-        ? settledRun(env, esOnVersion, todayOpen, new Date())
-        : null;
+      /* Today's agent on the environment's scenarios and the issue's, played
+       live where Start fix lands. */
+      const today = fixRunFor(env, esOnVersion, issue, drafts);
       if (today) commit({ type: "recordRun", envId: env.id, run: today });
       const esNow = today
         ? { ...esOnVersion, runs: [today, ...(esOnVersion?.runs || [])] }
@@ -150,7 +146,18 @@ export function useIssueFix(issue) {
           ? { ...limits, budget: { ...limits.budget, minutes } }
           : limits,
       });
-      const waited = built;
+      /* It waits for its first run: nothing after Reproducing plays until that run finishes. */
+      const waited = today?.pending
+        ? {
+            ...built,
+            waitingForRun: today.id,
+            /* Only for a run nobody watches: twice its length plus two
+               minutes, so a paused or slow run never lets the fix run ahead. */
+            waitUntil: new Date(
+              Date.now() + 2 * expectedRunMs(today) + 120000,
+            ).toISOString(),
+          }
+        : built;
       const record = improver ? asCoderImprovement(waited, improver) : waited;
       /* The agent's submissions land on this improvement as its attempts. */
       if (improver)
@@ -174,7 +181,7 @@ export function useIssueFix(issue) {
         envId: env.id,
         runId: record.fromRunId,
         optId: record.id,
-        liveRunId: null,
+        liveRunId: today?.id || null,
       };
     },
     [state, commit, issue, agentKey, agent],

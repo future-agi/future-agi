@@ -346,8 +346,10 @@ export default function FixStartDialog({
     if (plan.consentNeeded && consent) setAgentValues(agent.key, consent);
     const at = plan.startFix(spend, reviewed ? runDrafts : null);
     onClose();
-    /* Lands on the epoch's page, where Reproducing is its first stage. */
-    if (at) navigate(...issueFixNav(at, issueId));
+    /* Lands on the fix's first run, playing live; its banner opens the fix. */
+    if (at?.liveRunId)
+      navigate(paths.dashboard.simulate.simulationRun(at.envId, at.liveRunId));
+    else if (at) navigate(...issueFixNav(at, issueId));
   };
   const reproduceOnly = () => {
     joinReviewed();
@@ -995,7 +997,9 @@ export default function FixStartDialog({
               onClick={start}
               startIcon={<Iconify icon="solar:play-bold" width={14} />}
             >
-              Run Epoch
+              {main && drafts.length > 0
+                ? "Reproduce, then run the epoch"
+                : "Run Epoch"}
             </Button>
           )}
         </Stack>
