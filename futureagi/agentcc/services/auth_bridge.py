@@ -11,6 +11,7 @@ from agentcc.services.gateway_client import (
     _stringify_metadata,
     get_gateway_client,
 )
+from agentcc.services.key_metadata import platform_key_metadata
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -50,8 +51,11 @@ def gateway_key_payload(key):
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
     raw key never leaves Django.
     """
-    metadata = _stringify_metadata(key.metadata or {})
-    metadata.setdefault("org_id", str(key.organization_id))
+    # A stored org_id or reserved name never reaches the gateway: org_id is
+    # always the key's own organization.
+    metadata = _stringify_metadata(
+        platform_key_metadata(key.metadata or {}, key.organization_id)
+    )
     return {
         "id": key.gateway_key_id,
         "name": key.name,
@@ -95,9 +99,7 @@ def provision_key(
     """
     org = organization or (user.organization if user else None)
 
-    gw_metadata = dict(metadata or {})
-    if org:
-        gw_metadata["org_id"] = str(org.id)
+    gw_metadata = platform_key_metadata(metadata, org.id if org else None)
 
     client = get_gateway_client()
     result = client.create_key(
@@ -163,6 +165,12 @@ def update_key(api_key, **kwargs):
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, models, providers, metadata.
     """
+    if "metadata" in kwargs:
+        # The gateway merges metadata into the key, so every update re-sends
+        # the key's own org_id and never a reserved name.
+        kwargs["metadata"] = platform_key_metadata(
+            kwargs["metadata"], api_key.organization_id
+        )
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
