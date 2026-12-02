@@ -1164,10 +1164,18 @@ class TestExecutionUtils:
         select_clause = ", ".join(select_fields)
         group_by_clause = ", ".join(group_by_fields)
 
-        # TODO: the call_executions queryset is ignored, so this groups every
-        # non-deleted CallExecution in the table, not just the ones passed in.
+        # Group only the executions passed in: the caller's queryset holds
+        # this test execution's calls, already filtered and searched.
+        ids_sql, ids_params = call_executions.values("id").query.sql_with_params()
+        with connection.cursor() as cursor:
+            own_ids = cursor.mogrify(ids_sql, ids_params)
+        if isinstance(own_ids, bytes):
+            own_ids = own_ids.decode("utf-8")
+        where_conditions = [
+            "simulate_call_execution.deleted = false",
+            f"simulate_call_execution.id IN ({own_ids})",
+        ]
         # Add group_keys filtering if provided
-        where_conditions = ["simulate_call_execution.deleted = false"]
         if group_keys:
             cursor = connection.cursor()
             try:
