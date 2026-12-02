@@ -735,6 +735,10 @@ err_dict = {
     "DUPLICATE_FILES": ["Duplicate files found. Please remove duplicates."],
     "FILE_ALREADY_EXISTS": ["File with same name already exists."],
     "MISSING_FILE_IDS_OR_NAMES": ["File IDs or names are required."],
+    "BULK_DELETE_REQUIRES_FILE_IDS": ["Select the files to delete."],
+    "KNOWLEDGE_BASE_WORKSPACE_REQUIRED": [
+        "Select a workspace to manage knowledge base files."
+    ],
     "AUDIO_FORMAT_NOT_RECOGNIZED": ["Huggingface Audio Format not recognised"],
     "UNSUPPORTED_IMAGE_FORMAT": ["The provided image format is not supported."],
     "INVALID_BASE64_FILE": ["The provided base64 file string is invalid or corrupted."],

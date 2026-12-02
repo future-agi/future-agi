@@ -13,9 +13,9 @@ import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import { format } from "date-fns";
 import { formatFileSize } from "src/utils/utils";
-import { NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED } from "./utils";
 import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
+import { withFile, withoutFile } from "./utils";
 
 const cellCenterStyle = {
   display: "flex",
@@ -23,24 +23,57 @@ const cellCenterStyle = {
   height: "100%",
 };
 
+// Selection sources AG Grid uses when it (de)selects every row at once.
+const SELECT_ALL_SOURCES = new Set([
+  "apiSelectAll",
+  "apiSelectAllFiltered",
+  "apiSelectAllCurrentPage",
+  "uiSelectAll",
+  "uiSelectAllFiltered",
+  "uiSelectAllCurrentPage",
+  "keyboardSelectAll",
+]);
+
+// Source for our own changes that make the grid show the selection; their
+// row events are not choices made by the user.
+const GRID_SYNC_SOURCE = "apiSelectAll";
+
+// A select-all the user started from the grid itself (header checkbox,
+// Space on it, Ctrl/Cmd+A) rather than through our own api calls.
+const isUserSelectAll = (source) =>
+  SELECT_ALL_SOURCES.has(source) && !source.startsWith("api");
+
 const SheetTableView = forwardRef((props, ref) => {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const {
-    setSelectedFiles,
-    setSelectedAll,
-    selectedAll,
+    loadedResult,
+    selection,
+    setSelection,
+    canActOnSelection,
+    clearSelection,
+    onResultLoaded,
     debouncedSearchQuery,
     knowledgeId,
     setLastUpdatedDate,
     setStatus,
     setIsFetchingData,
-    setTotalRows,
-    setExcludingIds,
-    totalRows,
     status,
   } = props;
 
   const isRefreshing = useRef(null);
+  // Id of the most recent getRows request, and the datasource of the search
+  // on screen. Only the latest request may replace the loaded result and
+  // status, and only the active datasource may fill rows, so a late
+  // response for an earlier search (even one equal to the current search) is
+  // dropped.
+  const requestSeq = useRef(0);
+  const activeSource = useRef(null);
+  // getRows outlives renders, so it reads the selection from here.
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
+  // A header click and the grid's own select-all for the same gesture are
+  // settled together, once the grid has applied it.
+  const pendingToggle = useRef(null);
 
   const refreshRowsManual = async () => {
     const totalPages = Object.keys(
@@ -145,9 +178,12 @@ const SheetTableView = forwardRef((props, ref) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [knowledgeId]);
 
-  const dataSource = useMemo(
-    () => ({
+  const dataSource = useMemo(() => {
+    const source = {
       getRows: async (params) => {
+        const requestId = ++requestSeq.current;
+        const isLatest = () => requestSeq.current === requestId;
+        const isObsolete = () => activeSource.current !== source;
         setIsFetchingData(true);
         const { request } = params;
 
@@ -173,19 +209,41 @@ const SheetTableView = forwardRef((props, ref) => {
             sort: sort,
           });
 
-          const lastUpdated = data?.result?.last_updated;
-          if (lastUpdated) {
-            setLastUpdatedDate(lastUpdated);
+          // A late response for an earlier search must not fill the grid.
+          if (isObsolete()) {
+            params.fail();
+            return [];
           }
 
           const totalRows = data?.result?.total_rows ?? 0;
-          setTotalRows(totalRows);
+          // Only the latest request may replace the loaded result and status;
+          // an older page of the same search still fills its rows.
+          if (isLatest()) {
+            const lastUpdated = data?.result?.last_updated;
+            if (lastUpdated) {
+              setLastUpdatedDate(lastUpdated);
+            }
 
-          if (data?.result?.status) {
-            setStatus({
-              status: data?.result?.status,
-              status_count: data?.result?.status_count,
-            });
+            const ids = data?.result?.matching_file_ids;
+            const loaded =
+              Array.isArray(ids) && ids.length === totalRows
+                ? {
+                    generation: requestId,
+                    knowledgeId,
+                    search: debouncedSearchQuery,
+                    ids: [...ids],
+                    total: totalRows,
+                  }
+                : null;
+            loadedResult.current = loaded;
+            onResultLoaded(loaded);
+
+            if (data?.result?.status) {
+              setStatus({
+                status: data?.result?.status,
+                status_count: data?.result?.status_count,
+              });
+            }
           }
           const rows = data?.result?.table_data ?? [];
 
@@ -194,12 +252,29 @@ const SheetTableView = forwardRef((props, ref) => {
             rowCount: totalRows,
           });
 
+          // Selected files that load later show as selected; rows outside
+          // the selection, or no longer in the loaded result, never do.
+          const listed = new Set(loadedResult.current?.ids);
+          const chosen = new Set(
+            selectionRef.current?.ids.filter((id) => listed.has(id)),
+          );
+          const toSelect = [];
           const displayedNodes = [];
           params.api.forEachNode((node) => {
             if (node.displayed) {
               displayedNodes.push(node);
             }
+            if (chosen.has(node.data?.id) && !node.isSelected()) {
+              toSelect.push(node);
+            }
           });
+          if (toSelect.length > 0) {
+            params.api.setNodesSelected({
+              nodes: toSelect,
+              newValue: true,
+              source: GRID_SYNC_SOURCE,
+            });
+          }
 
           if (displayedNodes?.length === 0) {
             setTimeout(() => {
@@ -211,70 +286,113 @@ const SheetTableView = forwardRef((props, ref) => {
             }, 100);
           }
         } catch (error) {
-          setTotalRows(0);
           params.fail();
+          if (!isLatest() || isObsolete()) return [];
+          loadedResult.current = null;
+          onResultLoaded(null);
           isRefreshing.current = null;
           setTimeout(() => {
             params?.api?.showNoRowsOverlay();
           }, 100);
         } finally {
-          setIsFetchingData(false);
+          if (isLatest()) setIsFetchingData(false);
         }
         return [];
       },
       getRowId: (data) => data.id,
-    }),
+    };
+    return source;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [debouncedSearchQuery, knowledgeId],
-  );
+  }, [debouncedSearchQuery, knowledgeId]);
 
-  const onSelectionChanged = (event) => {
-    if (event?.source === "apiSelectAll") {
-      setSelectedFiles([]);
+  // A new search or knowledge base starts from nothing: until its own
+  // response arrives, no earlier result (even one for the same search) can
+  // back a selection, and no earlier datasource may fill rows.
+  useEffect(() => {
+    activeSource.current = dataSource;
+    loadedResult.current = null;
+  }, [dataSource, loadedResult]);
+
+  // Select exactly the files of the loaded result. The grid's own select-all
+  // is not used, so rows that join the search later stay unselected.
+  const selectAllMatches = (api) => {
+    const loaded = loadedResult.current;
+    if (!canActOnSelection() || loaded.ids.length === 0) {
+      clearSelection();
       return;
     }
+    const wanted = new Set(loaded.ids);
+    const loadedNodes = new Map();
+    api?.forEachNode((node) => {
+      const id = node.data?.id;
+      if (wanted.has(id)) loadedNodes.set(id, node);
+    });
+    api?.deselectAll();
+    api?.setNodesSelected({
+      nodes: [...loadedNodes.values()],
+      newValue: true,
+      source: GRID_SYNC_SOURCE,
+    });
+    // List the files themselves only when every one of them is loaded.
+    const ids = [...wanted];
+    setSelection({
+      all: true,
+      ids,
+      rows:
+        loadedNodes.size === ids.length
+          ? ids.map((id) => loadedNodes.get(id).data)
+          : [],
+    });
+  };
 
-    if (!event) {
-      setTimeout(() => {
-        setSelectedAll(false);
-        setExcludingIds(new Set());
-        setSelectedFiles([]);
-        ref?.current?.api?.deselectAll();
-      }, 300);
+  const isEverythingSelected = () =>
+    Boolean(selection) &&
+    selection.ids.length === loadedResult.current?.ids.length;
+
+  // Settles a header click and the grid's own select-all together. A header
+  // click toggles from the selection as it stood before the click: everything
+  // selected clears, anything less selects every match. A select-all the grid
+  // made by itself (Space, Ctrl/Cmd+A) is followed as the grid applied it.
+  const scheduleToggle = (api, change) => {
+    if (pendingToggle.current) {
+      Object.assign(pendingToggle.current, change);
       return;
     }
+    const pending = { ...change };
+    pendingToggle.current = pending;
+    setTimeout(() => {
+      pendingToggle.current = null;
+      let select = !pending.wasAll;
+      if (!pending.headerClicked) {
+        select = false;
+        api?.forEachNode((node) => {
+          if (node.displayed && node.isSelected()) select = true;
+        });
+      }
+      if (select) {
+        selectAllMatches(api);
+      } else {
+        clearSelection();
+      }
+    }, 0);
+  };
 
-    const rowId = event.data?.id;
-
-    if (selectedAll) {
-      setSelectedFiles([]);
-      setExcludingIds((prev) => {
-        const next = new Set(prev);
-        if (!event?.node?.isSelected()) {
-          next.add(rowId);
-        } else {
-          next.delete(rowId);
-        }
-        return next;
-      });
-    } else {
-      setExcludingIds(new Set());
-      setSelectedFiles((prevSelectedItems) => {
-        const updatedSelectedRowsData = [...prevSelectedItems];
-
-        const rowIndex = updatedSelectedRowsData.findIndex(
-          (row) => row?.id === rowId,
-        );
-
-        if (rowIndex === -1) {
-          updatedSelectedRowsData.push(event.data);
-        } else {
-          updatedSelectedRowsData.splice(rowIndex, 1);
-        }
-
-        return updatedSelectedRowsData;
-      });
+  // Row clicks, checkbox clicks and shift-click ranges arrive one row at a
+  // time; each is checked against the loaded result before it is kept.
+  const onRowSelected = (event) => {
+    // Bulk changes, ours or the grid's, are settled by scheduleToggle.
+    if (SELECT_ALL_SOURCES.has(event?.source)) return;
+    const row = event?.data;
+    if (!row?.id) return;
+    if (!event.node?.isSelected()) {
+      setSelection((current) => withoutFile(current, row.id));
+      return;
     }
+    if (!canActOnSelection() || !loadedResult.current.ids.includes(row.id)) {
+      clearSelection();
+      return;
+    }
+    setSelection((current) => withFile(current, row));
   };
 
   useEffect(() => {
@@ -319,69 +437,18 @@ const SheetTableView = forwardRef((props, ref) => {
         serverSideDatasource={dataSource}
         suppressContextMenu={true}
         getRowId={({ data }) => data.id}
-        onHeaderCellClicked={(event) => {
-          if (event.column.colId === APP_CONSTANTS.AG_GRID_SELECTION_COLUMN) {
-            const displayedNodes = [];
-            event.api.forEachNode((node) => {
-              if (node.displayed) {
-                displayedNodes.push(node);
-              }
-            });
-            const allSelected = displayedNodes.every((node) =>
-              node.isSelected(),
-            );
-
-            if (allSelected) {
-              event.api.deselectAll();
-            } else {
-              event?.api.selectAll();
-            }
-          }
-        }}
         onColumnHeaderClicked={(event) => {
           if (event?.column?.colId !== APP_CONSTANTS.AG_GRID_SELECTION_COLUMN)
             return;
-
-          if (totalRows <= NUMBER_OF_ROWS_THAT_CAN_BE_SELECTED) {
-            const displayedNodes = [];
-            event.api.forEachNode((node) => {
-              if (node.displayed) {
-                displayedNodes.push(node);
-              }
-            });
-
-            const allSelected = displayedNodes.every((node) =>
-              node.isSelected(),
-            );
-
-            if (!allSelected) {
-              event.api.deselectAll();
-              setSelectedFiles([]);
-            } else {
-              event.api.selectAll();
-              const selectedNodes = [];
-              event.api.forEachNode((node) => {
-                if (node.isSelected()) {
-                  selectedNodes.push(node.data);
-                }
-              });
-              setSelectedFiles(selectedNodes);
-            }
-          } else {
-            if (selectedAll) {
-              setSelectedAll(false);
-              event.api.deselectAll();
-              setExcludingIds(new Set());
-              setSelectedFiles([]);
-            } else {
-              setSelectedAll(true);
-              event.api.selectAll();
-              setExcludingIds(new Set());
-              setSelectedFiles([]);
-            }
-          }
+          scheduleToggle(event.api, {
+            headerClicked: true,
+            wasAll: isEverythingSelected(),
+          });
         }}
-        onRowSelected={onSelectionChanged}
+        onRowSelected={onRowSelected}
+        onSelectionChanged={(event) => {
+          if (isUserSelectAll(event?.source)) scheduleToggle(event.api, {});
+        }}
         onCellClicked={(event) => {
           if (
             event.column.getColId() === APP_CONSTANTS.AG_GRID_SELECTION_COLUMN
@@ -401,18 +468,22 @@ const SheetTableView = forwardRef((props, ref) => {
 SheetTableView.displayName = "SheetTableView";
 
 SheetTableView.propTypes = {
-  setSelectedFiles: PropTypes.func,
+  loadedResult: PropTypes.shape({ current: PropTypes.object }).isRequired,
+  selection: PropTypes.shape({
+    all: PropTypes.bool,
+    ids: PropTypes.arrayOf(PropTypes.string),
+    rows: PropTypes.array,
+  }),
+  setSelection: PropTypes.func.isRequired,
+  canActOnSelection: PropTypes.func.isRequired,
+  clearSelection: PropTypes.func.isRequired,
+  onResultLoaded: PropTypes.func.isRequired,
   setStatus: PropTypes.func,
   setLastUpdatedDate: PropTypes.func,
-  setSelectedAll: PropTypes.func,
-  selectedAll: PropTypes.bool,
   debouncedSearchQuery: PropTypes.string,
   knowledgeId: PropTypes.string,
   setIsFetchingData: PropTypes.func,
   ref: PropTypes.any,
-  setTotalRows: PropTypes.func,
-  setExcludingIds: PropTypes.func,
-  totalRows: PropTypes.number,
   status: PropTypes.string,
 };
 
