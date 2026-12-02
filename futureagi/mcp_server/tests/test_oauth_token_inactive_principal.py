@@ -3,8 +3,9 @@ longer active.
 
 An authorization code or refresh token stays well formed after its user is
 deactivated or leaves the organization; the exchange then answers
-``invalid_grant`` and stores nothing. The grant itself was valid, so the
-refusal is not counted toward the invalid-attempt lockout.
+``invalid_grant``, byte for byte the same answer as an unknown grant, and
+stores nothing. The grant itself was valid, so the refusal is not counted
+toward the invalid-attempt lockout.
 """
 
 from unittest.mock import patch
@@ -28,10 +29,7 @@ CLIENT_ID = "synthetic-mcp-client"
 CLIENT_SECRET = "synthetic-client-secret"
 REDIRECT_URI = "https://client.example.com/callback"
 STORED_ACCESS = "synthetic-stored-access"
-INACTIVE = {
-    "error": "invalid_grant",
-    "error_description": "The account is no longer active",
-}
+INACTIVE = {"error": "invalid_grant"}
 
 
 @pytest.fixture(autouse=True)
@@ -246,3 +244,9 @@ def test_an_inactive_account_refusal_is_not_counted_as_an_invalid_attempt(
         assert unknown.status_code == 400
         assert unknown.data["error"] == "invalid_grant"
         record.assert_called_once()
+
+    # The caller cannot tell an inactive account from an unknown grant.
+    unknown_code = _exchange_code("synthetic-unknown-code")
+    assert unknown_code.status_code == 400
+    assert refused.content == unknown.content
+    assert refused.content == unknown_code.content

@@ -312,14 +312,10 @@ class MCPOAuthTokenView(APIView):
 
     def _inactive_principal_response(self, user_id):
         # The grant itself was valid, so this is not counted as a bad attempt.
+        # The caller gets the same answer as for any invalid grant; only the
+        # log says why.
         logger.warning("mcp_oauth_token_user_inactive", user_id=str(user_id))
-        return Response(
-            {
-                "error": "invalid_grant",
-                "error_description": "The account is no longer active",
-            },
-            status=400,
-        )
+        return Response({"error": "invalid_grant"}, status=400)
 
     def _invalid_token_response(
         self,
