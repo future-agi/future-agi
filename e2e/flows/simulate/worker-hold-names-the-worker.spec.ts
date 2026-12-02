@@ -26,6 +26,7 @@ test('SIM-E2E-034: a worker whose limits nothing holds keeps back the cases rely
             'read the pairing\'s readiness (GET capabilities)',
             'start a run of only the refund cases (POST run)'],
     backendChecks: [`readiness counts ${REFUNDS} cases held back by the refund worker and ${LOOKUPS} eligible`,
+                    'the held reason names what would change it: the tool service the gateway can stand in front of, then a new agent version and a rebuild',
                     'the run is refused all_cases_blocked, and the message names the Refund worker with the held reason'],
   }),
 }, async ({ actor }, testInfo) => {
@@ -41,6 +42,9 @@ test('SIM-E2E-034: a worker whose limits nothing holds keeps back the cases rely
     expect(report.workers.find((one) => one.worker_id === 'refund')?.status).toBe('blocked');
     expect([report.selection.held_by.map((one) => [one.id, one.count]), report.selection.eligible]).toEqual([[['worker:refund', REFUNDS]], LOOKUPS]);
     held = report.selection.held_by[0];
+    // The seed seals tool_service_not_fronted; its reason ends with what would change it (harness_readiness/workers.py).
+    expect(held?.reason).toContain("; run it in the agent's source as a service named tools-api");
+    expect(held?.reason).toMatch(/then save an agent version and rebuild the environment$/);
   });
 
   await test.step('api: a run of only the refund cases is refused naming the Refund worker', async () => {

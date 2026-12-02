@@ -293,6 +293,11 @@ def _no_door(reason: str, name: str, worker_id: str) -> tuple[str, str, Fix]:
             {
                 **_rebuild(name, "Rebuild the environment so its build records why"),
                 "target": worker_id,
+                # The rebuild holds nothing yet: the row then names the fix that would.
+                "would": (
+                    "The build records why no tool gateway stands in front of the agent's tools,"
+                    f" and this row then names what would hold {name}'s limits"
+                ),
             },
         )
     return (

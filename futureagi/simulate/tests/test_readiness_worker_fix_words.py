@@ -175,10 +175,17 @@ class TestABlockedWorkerRowNamesAFix:
             "This environment's build did not record why no tool gateway stands in front"
             " of the agent's tools, so no worker's limits are held."
         )
-        assert row["fix"] == _fix(
-            "rebuild the environment so its build records why",
-            kind="rebuild_environment",
-        )
+        assert row["fix"] == {
+            **_fix(
+                "rebuild the environment so its build records why",
+                kind="rebuild_environment",
+            ),
+            "would": (
+                "The build records why no tool gateway stands in front of the agent's"
+                " tools, and this row then names what would hold Order-lookup worker's"
+                " limits"
+            ),
+        }
 
     def test_a_reason_this_version_does_not_know_is_named_with_the_fix_for_no_gateway(
         self,
