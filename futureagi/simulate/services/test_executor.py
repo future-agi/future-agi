@@ -8,7 +8,7 @@ from decimal import Decimal
 from functools import partial
 from itertools import chain
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import structlog
 
@@ -37,6 +37,43 @@ from tfc.utils.storage_client import server_reachable_url
 from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
+
+# The billing consumer de-duplicates usage events on event_id (stored as a
+# UUID); uuid5 keeps a text call's charge id stable across repeated charging.
+_TEXT_CALL_EVENT_NAMESPACE = UUID("8f3b2c1e-6a4d-4c7b-9e2f-1d5a7b3c9e60")
+
+
+def text_call_usage_event_id(call_execution) -> str | None:
+    """The TEXT_CALL usage event id for one attempt of a chat call.
+
+    Charging the same attempt again (the chat-ended store running twice, a
+    retried activity) yields the same id, so the consumer keeps one charge. A
+    call rerun reuses the CallExecution row but resets ``started_at``, so each
+    attempt still gets its own id. Returns None when the call has no
+    ``started_at`` datetime (an unsaved value read from a payload may still be a
+    string): the event then keeps its default random id rather than risk
+    merging two attempts into one charge.
+
+    The start is keyed as whole microseconds since the epoch, in integer
+    arithmetic, so the same instant gives the same id in any offset. A naive
+    ``started_at`` is read as UTC, so the id does not
+    depend on the process time zone."""
+    from datetime import datetime, timedelta
+    from datetime import timezone as dt_timezone
+
+    started_at = getattr(call_execution, "started_at", None)
+    if not isinstance(started_at, datetime):
+        return None
+    if started_at.utcoffset() is None:
+        started_at = started_at.replace(tzinfo=dt_timezone.utc)
+    epoch = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+    started_us = (started_at - epoch) // timedelta(microseconds=1)
+    return str(
+        uuid5(
+            _TEXT_CALL_EVENT_NAMESPACE,
+            f"simulate:{call_execution.id}:text_call:{started_us}",
+        )
+    )
 
 
 def build_eval_configs_map(call_execution) -> dict[str, "SimulateEvalConfig"]:
@@ -3701,13 +3738,6 @@ class TestExecutor:
             organization = call_execution.test_execution.run_test.organization
 
             if call_execution.simulation_call_type == SimulationCallType.TEXT:
-                api_call_type_instance, created = APICallType.objects.get_or_create(
-                    name="text_call",
-                    defaults={
-                        "description": "Text call charges based on number of turns"
-                    },
-                )
-
                 no_of_fagi_agent_turns = ChatMessageModel.objects.filter(
                     call_execution=call_execution,
                     role=ChatMessageModel.RoleChoices.USER,
@@ -3718,27 +3748,43 @@ class TestExecutor:
                     ).aggregate(total=Sum("tokens"))["total"]
                     or 0
                 )
-                config = {
-                    "call_execution_id": str(call_execution.id),
-                    "no_of_agent_turns": no_of_fagi_agent_turns,
-                    "total_tokens": total_tokens,
-                    "default_value": "0.005",
-                    "reference_id": str(call_execution.id),
-                    "source": "text_call",
-                }
-                deduct_cost_for_request(
-                    organization=organization,
-                    api_call_type="text_call",
-                    api_call_type_instance=api_call_type_instance,
-                    input_tokens=1,  # Not applicable for text calls
-                    config=config,
-                    source="text_call",
-                    source_id=str(call_execution.id),
-                    workspace=call_execution.test_execution.run_test.workspace,
-                )
-                logger.info(
-                    f"Successfully deducted cost for chat call {call_execution.id}"
-                )
+
+                # Legacy charge, kept apart from the usage event below: a
+                # failed legacy write must not drop the call's only TEXT_CALL
+                # event.
+                try:
+                    api_call_type_instance, created = APICallType.objects.get_or_create(
+                        name="text_call",
+                        defaults={
+                            "description": "Text call charges based on number of turns"
+                        },
+                    )
+                    config = {
+                        "call_execution_id": str(call_execution.id),
+                        "no_of_agent_turns": no_of_fagi_agent_turns,
+                        "total_tokens": total_tokens,
+                        "default_value": "0.005",
+                        "reference_id": str(call_execution.id),
+                        "source": "text_call",
+                    }
+                    deduct_cost_for_request(
+                        organization=organization,
+                        api_call_type="text_call",
+                        api_call_type_instance=api_call_type_instance,
+                        input_tokens=1,  # Not applicable for text calls
+                        config=config,
+                        source="text_call",
+                        source_id=str(call_execution.id),
+                        workspace=call_execution.test_execution.run_test.workspace,
+                    )
+                    logger.info(
+                        f"Successfully deducted cost for chat call {call_execution.id}"
+                    )
+                except Exception:
+                    logger.exception(
+                        "text_call_legacy_charge_failed",
+                        call_execution_id=str(call_execution.id),
+                    )
 
                 # Dual-write: emit usage event for text sim
                 try:
@@ -3755,8 +3801,12 @@ class TestExecutor:
                     except ImportError:
                         emit = None
 
+                    # This is the only TEXT_CALL event for a chat call; a
+                    # second charge of the same attempt reuses its event_id.
+                    event_id = text_call_usage_event_id(call_execution)
                     emit(
                         UsageEvent(
+                            **({"event_id": event_id} if event_id else {}),
                             org_id=str(organization.id),
                             event_type=BillingEventType.TEXT_CALL,
                             amount=total_tokens,
