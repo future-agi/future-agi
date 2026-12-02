@@ -775,6 +775,14 @@ export const COMPARE_COPY = {
   hide: "Hide",
   comparingRuns: (n) => `Comparing ${n} runs`,
   callId: "Call ID",
+  simulatorTag: "Simulator",
+  simulatorTitle: "Simulated caller · not scored",
+  simulatorFix:
+    "A caller that won't follow the scenario isn't a test. Fix the scenario's simulator policy, not the agent.",
+  environmentTag: "Environment",
+  environmentTitle: "Environment broke · not scored",
+  environmentFix:
+    "The call broke on the environment's side, so it says nothing about the agent. Fix the environment, then run it again.",
   copyCallId: "Copy call ID",
   full: "Full width",
   exitFull: "Exit full width",

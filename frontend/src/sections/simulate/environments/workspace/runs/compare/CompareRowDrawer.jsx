@@ -40,12 +40,79 @@ function CallTranscript({ callId }) {
 }
 CallTranscript.propTypes = { callId: PropTypes.string.isRequired };
 
+// A call our side broke (the simulated caller or its environment) is no test
+// of the agent, so it isn't scored: the column says so and where to fix it.
+const SIDE_NOTES = {
+  simulator: {
+    tag: COMPARE_COPY.simulatorTag,
+    title: COMPARE_COPY.simulatorTitle,
+    fix: COMPARE_COPY.simulatorFix,
+  },
+  environment: {
+    tag: COMPARE_COPY.environmentTag,
+    title: COMPARE_COPY.environmentTitle,
+    fix: COMPARE_COPY.environmentFix,
+  },
+};
+const sideNoteOf = (task) => SIDE_NOTES[task?.failureDomain] ?? null;
+
+// The design's purple: dark mode keeps it in primary.darker, not primary.main.
+const purple = (theme) =>
+  theme.palette.mode === "dark"
+    ? theme.palette.primary.darker
+    : theme.palette.primary.main;
+
+const noteSx = {
+  border: "1px solid",
+  borderColor: "primary.light",
+  bgcolor: "primary.lighter",
+  borderRadius: 1,
+  px: 1.5,
+  py: 1.25,
+};
+
+function SideNote({ note, reason }) {
+  return (
+    <Stack direction="row" spacing={1} sx={noteSx}>
+      <Iconify
+        icon="solar:shield-warning-bold"
+        width={16}
+        sx={{ color: purple, flexShrink: 0, mt: 0.25 }}
+      />
+      <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+        <Typography
+          sx={{
+            typography: "s1",
+            fontWeight: "fontWeightSemiBold",
+            color: purple,
+          }}
+        >
+          {note.title}
+        </Typography>
+        {reason && (
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {reason}
+          </Typography>
+        )}
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          {note.fix}
+        </Typography>
+      </Stack>
+    </Stack>
+  );
+}
+SideNote.propTypes = {
+  note: PropTypes.object.isRequired,
+  reason: PropTypes.string,
+};
+
 function CallColumn({
   run,
   task,
   emptyText = COMPARE_COPY.notRun,
   onOpenCall,
 }) {
+  const sideNote = sideNoteOf(task);
   return (
     <Stack
       sx={{
@@ -79,11 +146,41 @@ function CallColumn({
           {run.ordinal != null && `${COMPARE_COPY.run(run.ordinal)} · `}
           {COMPARE_COPY.runLabel(run.agentLabel, run.environmentLabel)}
         </Typography>
-        {run.isBaseline && (
+        {sideNote && (
           <Box
             component="span"
             sx={{
               ml: "auto",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 0.75,
+              py: 0.125,
+              borderRadius: 0.75,
+              typography: "s3",
+              fontWeight: "fontWeightMedium",
+              color: purple,
+              bgcolor: "primary.lighter",
+              flexShrink: 0,
+            }}
+          >
+            <Box
+              component="span"
+              sx={{
+                width: 6,
+                height: 6,
+                borderRadius: "50%",
+                bgcolor: purple,
+              }}
+            />
+            {sideNote.tag}
+          </Box>
+        )}
+        {run.isBaseline && (
+          <Box
+            component="span"
+            sx={{
+              ml: sideNote ? 0 : "auto",
               px: 0.75,
               py: 0.125,
               borderRadius: 0.75,
@@ -101,7 +198,7 @@ function CallColumn({
           <Button
             size="small"
             onClick={() => onOpenCall(task, run)}
-            sx={{ ml: run.isBaseline ? 0 : "auto", flexShrink: 0 }}
+            sx={{ ml: run.isBaseline || sideNote ? 0 : "auto", flexShrink: 0 }}
           >
             {COMPARE_COPY.openCall}
           </Button>
@@ -116,6 +213,11 @@ function CallColumn({
           flexDirection: "column",
         }}
       >
+        {sideNote && (
+          <Box sx={{ px: 2, pt: 2 }}>
+            <SideNote note={sideNote} reason={task.outcomeReason} />
+          </Box>
+        )}
         {task && isVoiceCall(task, run.agentType) ? (
           <CompareVoiceColumn callId={task.id} />
         ) : task ? (
