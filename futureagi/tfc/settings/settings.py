@@ -2055,10 +2055,11 @@ SKILLS_GITHUB_ORG_HOURLY_BUDGET = _bounded_env_int(
 # and derives the rest: the uncompressed import bound is twice the ZIP bound,
 # the multipart bound adds 1 MiB of framing to it and loose files per import
 # follow SKILLS_MAX_FILES. A download stays fixed at 50 skills and 100 MiB.
-# Writes and imports check these bounds; downloads and file paging of stored
-# skills check the larger of each bound and its default, so lowering one keeps
-# skills stored under the defaults readable. A skill stored under a raised
-# bound stops downloading if that bound is lowered below it again.
+# Writes, imports and publishing check these bounds; downloads, file paging,
+# test runs, checkpoints and context compiles of stored skills and drafts check
+# the larger of each bound and its default, so lowering one keeps content
+# stored under the defaults readable. A skill stored under a raised bound stops
+# downloading if that bound is lowered below it again.
 # Files stay within Django's 1000-file upload cap (DATA_UPLOAD_MAX_NUMBER_FILES)
 # and a version stays well below the 16 MiB test-snapshot ceiling.
 SKILLS_MAX_FILES = env_int("SKILLS_MAX_FILES", 200, minimum=1, maximum=1000)
@@ -2086,8 +2087,9 @@ SKILLS_MAX_TAGS = env_int("SKILLS_MAX_TAGS", 20, minimum=1, maximum=100)
 def _validate_skills_limits() -> None:
     """One file must fit a version, and one version must fit an import ZIP.
 
-    The migration export import packs each version into an uncompressed ZIP
-    that the ZIP bound then checks, so a version must not exceed it.
+    A version larger than the ZIP bound could not be uploaded again as one ZIP.
+    The ZIPs the migration export import packs server-side are exempt from the
+    ZIP bound, so their framing needs no headroom here.
     """
     from django.core.exceptions import ImproperlyConfigured
 

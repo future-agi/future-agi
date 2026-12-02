@@ -299,8 +299,14 @@ def require_plan_head(skill: HubSkill, item: dict) -> None:
 
 def read_upload_groups(
     uploads: list[tuple[str, bytes]],
+    *,
+    server_built: bool = False,
 ) -> tuple[list[dict], list[dict], list]:
-    """Bounded shared extraction, before kind-specific root discovery; never executes files."""
+    """Bounded shared extraction, before kind-specific root discovery; never executes files.
+
+    ``server_built`` marks ZIPs the server packed from already bounded content
+    (see packages.parse_upload).
+    """
     if len(uploads) > MAX_ZIP_ENTRIES:
         raise SkillsHubError(
             "payload_too_large", "Use at most 1000 upload parts.", status=413
@@ -322,7 +328,14 @@ def read_upload_groups(
             source = f"{index}:{filename}"
             groups.append(
                 {
-                    "files": _zip_files(filename, raw, rejected, skipped, budget),
+                    "files": _zip_files(
+                        filename,
+                        raw,
+                        rejected,
+                        skipped,
+                        budget,
+                        server_built=server_built,
+                    ),
                     "source": source,
                     "filename": filename,
                 }
@@ -397,8 +410,10 @@ def rejection_blocks(finding: dict, item: dict, items: list[dict]) -> bool:
 
 def _upload_items(
     uploads: list[tuple[str, bytes]],
+    *,
+    server_built: bool = False,
 ) -> tuple[list[dict], list[dict], list]:
-    groups, rejected, skipped = read_upload_groups(uploads)
+    groups, rejected, skipped = read_upload_groups(uploads, server_built=server_built)
     items: list[dict] = []
     for group in groups:
         start = len(rejected)
@@ -438,8 +453,13 @@ def preview_import(
     principal: SkillPrincipal,
     uploads: list[tuple[str, bytes]],
     source_identities: dict[str, dict] | None = None,
+    server_built: bool = False,
 ) -> HubSkillIntakePlan:
-    """Local-folder/ZIP preview. Source identities are versioned, client-reported receipts."""
+    """Local-folder/ZIP preview. Source identities are versioned, client-reported receipts.
+
+    ``server_built`` marks ZIPs the server packed from already bounded content
+    (see packages.parse_upload).
+    """
     from model_hub.services.skills_hub.r3.migration_receipts import (
         migration_comparison,
         source_destination,
@@ -447,7 +467,7 @@ def preview_import(
     )
 
     lock_intake_workspace(principal)
-    items, rejected, skipped = _upload_items(uploads)
+    items, rejected, skipped = _upload_items(uploads, server_built=server_built)
     identities = source_identities or {}
     unknown = set(identities) - {item["key"] for item in items}
     if unknown:

@@ -13,6 +13,7 @@ from model_hub.services.skills_hub.drafts import _tombstone
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.r3.draft_recovery import draft_recovery_digest
 from model_hub.services.skills_hub.v12 import authoring, campaigns, releases
+from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
 from model_hub.views.skills_context_foundation import IDEMPOTENCY, contract, header_uuid
 from model_hub.views.skills_hub import SkillsView, page
 
@@ -64,7 +65,9 @@ class ContextHumanView(SkillsView):
                 )
             if revision is not None:
                 authoring.require_draft_revision(draft, revision)
-            compiled = authoring.compile_owned_draft(context=context, draft=draft)
+            compiled = authoring.compile_owned_draft(
+                context=context, draft=draft, stored=True
+            )
             return self.output(
                 request,
                 s.Draft,
@@ -78,7 +81,10 @@ class ContextHumanView(SkillsView):
                     "resolved_lock": draft.resolved_lock,
                     "digest": compiled.digest,
                     "recovery_digest": draft_recovery_digest(draft),
-                    "checks": compiled.checks,
+                    # Report what publish's configured bounds will reject.
+                    "checks": with_configured_bounds(
+                        checks=compiled.checks, files=compiled.files
+                    ),
                     "updated_at": draft.updated_at,
                     "expected_head_version": draft.expected_head_version,
                     "head_acknowledged": bool(draft.head_review_fingerprint),

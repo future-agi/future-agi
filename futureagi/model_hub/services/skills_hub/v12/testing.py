@@ -536,10 +536,21 @@ def prepare_context_test_plan(
 
     if ref["kind"] == "draft":
         from model_hub.services.skills_hub.v12.authoring import get_compiled_draft
+        from model_hub.services.skills_hub.v12.compiler import with_configured_bounds
 
         compiled = get_compiled_draft(
             principal=principal, context_id=context_id, revision=ref["revision"]
         )
+        # The draft is read under the stored bounds; testing it keeps the
+        # configured bounds, as a skill draft's test run does.
+        checks = with_configured_bounds(checks=compiled.checks, files=compiled.files)
+        if checks["summary"]["errors"]:
+            raise SkillsHubError(
+                "checks_failed",
+                "Fix structural errors before testing.",
+                status=422,
+                detail=checks,
+            )
         candidate = context_bundle(
             {
                 "skill_id": str(skill.id),

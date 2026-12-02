@@ -14,8 +14,24 @@ from django.conf import settings
 from rest_framework.test import APIClient
 
 from accounts.models import OrgApiKey
-from model_hub.services.skills_hub import checks, limits, packages
+from model_hub.models.skills_hub_r3 import HubSkillDraftCheckpoint
+from model_hub.services.skills_hub import checks, drafts, limits, packages
 from model_hub.services.skills_hub.errors import SkillsHubError
+from model_hub.services.skills_hub.v12.authoring import (
+    get_compiled_draft,
+    preview_dependencies,
+    save_context_draft,
+)
+from model_hub.services.skills_hub.v12.releases import review_context_release
+from model_hub.services.skills_hub.v12.testing import (
+    HARNESS_VERSION,
+    prepare_context_test_plan,
+)
+from model_hub.tests.skills_hub.r3_l03 import conftest as context_fixtures
+
+principal = context_fixtures.principal
+context_factory = context_fixtures.context_factory
+publish_context = context_fixtures.publish_context
 
 BACKEND = Path(__file__).resolve().parents[3]
 KIB = 1024
@@ -188,6 +204,277 @@ def test_a_configured_file_count_is_enforced_by_checks(monkeypatch):
         "severity": "error",
         "message": "Keep each skill to 3 files or fewer.",
     } in checks.run_checks(files)["items"]
+
+
+def test_stored_content_is_checked_against_the_stored_bounds(monkeypatch):
+    monkeypatch.setattr(checks, "MAX_FILES", 3)
+    files = [{"path": "SKILL.md", "content": SKILL}] + [
+        {"path": f"{index}.txt", "content": "x"} for index in range(3)
+    ]
+    assert "too_many_files" in {
+        item["code"] for item in checks.run_checks(files)["items"]
+    }
+    assert "too_many_files" not in {
+        item["code"] for item in checks.run_checks(files, stored=True)["items"]
+    }
+
+
+def test_configured_settings_reach_the_request_serializers():
+    # A fresh interpreter, since the serializers bind the bounds at import.
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import django; django.setup(); "
+            "from model_hub.serializers import skills_context_authoring as a, "
+            "skills_hub_v12 as c, skills_migration as m; "
+            "files = [{'path': f'{i}.md', 'content': 'x'} for i in range(250)]; "
+            "save = c.DraftSave(data={'revision': 1, 'base_version': None, "
+            "'files': files, 'description': 'Purpose', 'note': ''}); "
+            "create = a.Create(data={'name': 'support', 'description': 'Purpose', "
+            "'tags': [f't{i}' for i in range(25)], 'files': files}); "
+            "print(save.is_valid(), create.is_valid(), "
+            "c.DraftSave().fields['files'].max_length, "
+            "a.Create().fields['files'].max_length, "
+            "a.Create().fields['tags'].max_length, "
+            "m.LangfuseExport().fields['skills'].max_length)",
+        ],
+        env={
+            **os.environ,
+            "SKILLS_MAX_FILES": "300",
+            "SKILLS_MAX_TAGS": "30",
+            "SKILLS_MAX_IMPORT_SKILLS": "60",
+        },
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "True True 300 300 30 60"
+
+
+@pytest.mark.django_db
+def test_a_lowered_bound_lets_an_author_shrink_an_over_limit_draft(
+    monkeypatch, hub_skill, user, make_skill_files
+):
+    draft = hub_skill.drafts.get(user=user)
+    over = make_skill_files(
+        extra=[{"path": f"{index}.md", "content": "x"} for index in range(4)]
+    )
+    draft = drafts.save_draft(
+        skill=hub_skill,
+        user=user,
+        files=over,
+        note="",
+        base_version=None,
+        revision=draft.revision,
+    )
+    # The operator lowers SKILLS_MAX_FILES below the stored draft's 5 files.
+    monkeypatch.setattr(drafts, "MAX_FILES", 3)
+    monkeypatch.setattr(checks, "MAX_FILES", 3)
+    with pytest.raises(SkillsHubError, match=r"^Use at most 3 files") as raised:
+        drafts.save_draft(
+            skill=hub_skill,
+            user=user,
+            files=over[:4],
+            note="",
+            base_version=None,
+            revision=draft.revision,
+        )
+    assert raised.value.status == 413
+    # Shrinking removes paths, so the stored over-limit draft is checkpointed.
+    shrunk = drafts.save_draft(
+        skill=hub_skill,
+        user=user,
+        files=over[:3],
+        note="",
+        base_version=None,
+        revision=draft.revision,
+    )
+    assert shrunk.files == over[:3]
+    checkpoint = HubSkillDraftCheckpoint.objects.get(skill=hub_skill)
+    assert checkpoint.reason == "deletion"
+    assert checkpoint.payload is not None
+    assert checkpoint.payload["files"] == over
+
+
+@pytest.mark.django_db
+def test_a_lowered_bound_reads_then_shrinks_an_over_limit_context_draft(
+    monkeypatch, principal, context_factory, publish_context
+):
+    files = [
+        {"path": "AGENTS.md", "content": "# Standing policy\n"},
+        {"path": "notes.md", "content": "Notes\n"},
+        {"path": "extra.md", "content": "Extra\n"},
+    ]
+    context = context_factory(files=files)
+    # The operator lowers SKILLS_MAX_FILES below the stored draft's 3 files.
+    monkeypatch.setattr(drafts, "MAX_FILES", 2)
+    monkeypatch.setattr(checks, "MAX_FILES", 2)
+    draft = context.drafts.get(user_id=principal.user_id)
+    compiled = get_compiled_draft(
+        principal=principal, context_id=context.pk, revision=draft.revision
+    )
+    assert sorted(file["path"] for file in compiled.files) == [
+        ".futureagi/context.json",
+        "AGENTS.md",
+        "extra.md",
+        "notes.md",
+    ]
+    # Reviews report the configured-bound error that publish raises.
+    blocker = {
+        "code": "too_many_files",
+        "severity": "error",
+        "message": "Keep each skill to 2 files or fewer.",
+    }
+    review = review_context_release(
+        principal=principal,
+        context_id=context.pk,
+        operation="publish",
+        revision=draft.revision,
+    )
+    assert blocker in review["checks"]["items"]
+    assert review["checks"]["summary"]["errors"] >= 1
+    plan = preview_dependencies(
+        principal=principal,
+        context_id=context.pk,
+        revision=draft.revision,
+        links=[],
+        refresh_skill_ids=[],
+    )
+    assert blocker in plan["checks"]["items"]
+    # Publishing writes a new version, so it keeps the configured bound.
+    with pytest.raises(SkillsHubError) as raised:
+        publish_context(context)
+    assert raised.value.code == "checks_failed"
+    draft = context.drafts.get(user_id=principal.user_id)
+    save_context_draft(
+        principal=principal,
+        context_id=context.pk,
+        revision=draft.revision,
+        base_version=draft.base_version,
+        files=files[:1],
+        description=draft.context_spec["description"],
+        note="",
+    )
+    checkpoint = HubSkillDraftCheckpoint.objects.get(skill=context)
+    assert checkpoint.payload is not None
+    assert checkpoint.payload["files"] == files
+    result = publish_context(context)
+    assert result.version.number == 1
+
+
+@pytest.mark.django_db
+def test_a_lowered_bound_refuses_to_test_an_over_limit_context_draft(
+    monkeypatch, principal, context_factory
+):
+    files = [
+        {"path": "AGENTS.md", "content": "# Standing policy\n"},
+        {"path": "notes.md", "content": "Notes\n"},
+        {"path": "extra.md", "content": "Extra\n"},
+    ]
+    context = context_factory(files=files)
+    # The operator lowers SKILLS_MAX_FILES below the stored draft's 3 files.
+    monkeypatch.setattr(drafts, "MAX_FILES", 2)
+    monkeypatch.setattr(checks, "MAX_FILES", 2)
+    draft = context.drafts.get(user_id=principal.user_id)
+    compiled = get_compiled_draft(
+        principal=principal, context_id=context.pk, revision=draft.revision
+    )
+    configuration = {
+        "harness": HARNESS_VERSION,
+        "candidate": {
+            "kind": "draft",
+            "revision": draft.revision,
+            "digest": compiled.digest,
+        },
+        "cases": {
+            "kind": "ad_hoc",
+            "cases": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "title": "Refund request",
+                    "source_group_id": "synthetic",
+                    "prompt": "Explain the refund policy.",
+                    "fixtures": [],
+                    "expected_trigger": None,
+                    "checks": [
+                        {
+                            "id": str(uuid.uuid4()),
+                            "kind": "contains",
+                            "critical": True,
+                            "config": {"text": "refund", "case_sensitive": False},
+                        }
+                    ],
+                    "reviewed": True,
+                }
+            ],
+        },
+        "baselines": [{"kind": "without_context"}],
+        "competitors": [],
+        "model": {
+            "model_id": "gpt-4o-mini",
+            "temperature": 0,
+            "max_output_tokens": 1024,
+        },
+        "judge": None,
+        "profile": "quick",
+        "repetitions": 1,
+        "limits": {"max_total_tokens": 10000, "max_estimated_cost_usd": "1.00"},
+        "purpose": "regression",
+        "parent_run_id": None,
+    }
+    # Starting a run prepares this plan under lock. A paid run keeps the
+    # configured bound, as a skill draft's run does.
+    with pytest.raises(SkillsHubError) as raised:
+        prepare_context_test_plan(
+            principal=principal,
+            context_id=context.pk,
+            configuration=configuration,
+            lock=True,
+        )
+    assert raised.value.code == "checks_failed"
+    assert raised.value.status == 422
+    assert {
+        "code": "too_many_files",
+        "severity": "error",
+        "message": "Keep each skill to 2 files or fewer.",
+    } in raised.value.detail["items"]
+
+
+@pytest.mark.django_db
+def test_a_raised_bound_creates_and_saves_a_context_draft_over_200_files(
+    monkeypatch, principal, context_factory
+):
+    # The operator raises SKILLS_MAX_FILES; drafts and checks bind it at import.
+    raised = limits.derive(SimpleNamespace(SKILLS_MAX_FILES=300))
+    for module in (drafts, checks):
+        for name in ("MAX_FILES", "STORED_MAX_FILES"):
+            monkeypatch.setattr(module, name, raised[name])
+    files = [{"path": "AGENTS.md", "content": "# Standing policy\n"}] + [
+        {"path": f"notes/{index}.md", "content": "Notes\n"} for index in range(249)
+    ]
+    context = context_factory(files=files)
+    draft = context.drafts.get(user_id=principal.user_id)
+    assert draft.files == files
+    edited = [*files[:-1], {"path": "notes/248.md", "content": "Edited\n"}]
+    saved = save_context_draft(
+        principal=principal,
+        context_id=context.pk,
+        revision=draft.revision,
+        base_version=draft.base_version,
+        files=edited,
+        description=draft.context_spec["description"],
+        note="",
+    )
+    saved.refresh_from_db()
+    assert len(saved.files) == 250
+    assert saved.files == edited
+    compiled = get_compiled_draft(
+        principal=principal, context_id=context.pk, revision=saved.revision
+    )
+    assert len(compiled.files) == 251
 
 
 def test_a_configured_import_skill_count_is_enforced_on_upload(monkeypatch):

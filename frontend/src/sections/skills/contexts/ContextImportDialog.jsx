@@ -2,6 +2,9 @@ import { useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Button, Checkbox, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
+import { useSkillsLimits } from "src/api/skills";
+import { effectiveLimits } from "src/sections/skills/constants";
+import { formatBytes } from "src/sections/skills/utils/format";
 import CompatibilityInventory from "../library/CompatibilityInventory";
 import { AuthoringError, useAuthoringOperation, useExpired } from "../editor/HotfixHeadReview";
 
@@ -21,6 +24,7 @@ function ImportContext({ scopeKey, open, onClose, onPreview, onImport, onCreate,
   const [uploadError, setUploadError] = useState(null);
   const operation = useAuthoringOperation(scopeKey);
   const expired = useExpired(preview?.expiresAt);
+  const limits = effectiveLimits(useSkillsLimits().data);
   const roots = (preview?.roots || []).map((root) => ({ ...root, blocked: Boolean(root.blocked || root.checks?.summary?.errors || root.kind !== "agent_context") }));
   const root = roots.find((entry) => entry.key === rootKey);
   const nameValid = /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) && name.length <= 64;
@@ -29,14 +33,14 @@ function ImportContext({ scopeKey, open, onClose, onPreview, onImport, onCreate,
     setPreview(null); setRootKey(""); setRights(false); setUploadError(null);
     const list = Array.from(files || []);
     if (!list.length) return;
-    if (list.length > 200 || list.some((file) => file.size > 10 * 1024 * 1024)) { setUploadError("Upload at most 200 files; each ZIP must be at most 10 MiB. The server checks complete archive and compiled limits."); return; }
+    if (list.length > limits.MAX_LOOSE_FILES || list.some((file) => file.size > limits.MAX_ZIP_BYTES)) { setUploadError(`Upload at most ${limits.MAX_LOOSE_FILES} files; each ZIP must be at most ${formatBytes(limits.MAX_ZIP_BYTES)}. The server checks complete archive and compiled limits.`); return; }
     const form = new FormData();
     list.forEach((file) => form.append("files", file, file.webkitRelativePath || file.name));
     const result = await operation.run(() => onPreview(form), { action: "preview", selection: crypto.randomUUID() }, { retainUnknown: false });
     if (result) setPreview(result);
   };
   const input = mode === "upload" ? { previewId: preview?.previewId, expectedFingerprint: preview?.fingerprint, rootKey, name, description, tags: [], rightsConfirmed: true } : { name, description, tags: [], files: [{ path: "AGENTS.md", content: body }] };
-  const canSubmit = nameValid && descriptionValid && (mode === "upload" ? root && !root.blocked && !preview.closure?.blocked && (!expired || operation.canRetry(input)) && rights && Boolean(onImport) : Boolean(body.trim()) && new TextEncoder().encode(body).length <= 512 * 1024 && Boolean(onCreate));
+  const canSubmit = nameValid && descriptionValid && (mode === "upload" ? root && !root.blocked && !preview.closure?.blocked && (!expired || operation.canRetry(input)) && rights && Boolean(onImport) : Boolean(body.trim()) && new TextEncoder().encode(body).length <= limits.MAX_FILE_BYTES && Boolean(onCreate));
   const submit = async () => {
     if (!canSubmit) return;
     setSubmitted(true);

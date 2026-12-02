@@ -190,9 +190,18 @@ def decode_text_file(path: str, raw: bytes, rejected: list[dict]) -> str | None:
 
 
 def _zip_files(
-    filename: str, raw: bytes, rejected: list[dict], skipped: list[str], budget: dict
+    filename: str,
+    raw: bytes,
+    rejected: list[dict],
+    skipped: list[str],
+    budget: dict,
+    *,
+    server_built: bool = False,
 ) -> dict[str, str]:
-    if len(raw) > limits.MAX_ZIP_BYTES:
+    # A server-built archive wraps content the caller has already bounded by
+    # file count and version bytes; its ZIP framing must not count against the
+    # uploaded-ZIP bound. Entry, member and uncompressed bounds still apply.
+    if not server_built and len(raw) > limits.MAX_ZIP_BYTES:
         _reject(rejected, filename, "compressed_too_large")
         return {}
     files: dict[str, str] = {}
@@ -350,11 +359,15 @@ def _bundles(
     return bundles
 
 
-def parse_upload(uploads: list[tuple[str, bytes]]) -> dict:
+def parse_upload(
+    uploads: list[tuple[str, bytes]], *, server_built: bool = False
+) -> dict:
     """Read ZIPs and loose paths with shared limits and outermost bundle roots.
 
     Malformed members are reported without opening them. Import-wide count/size
     limits fail the whole request rather than returning a silently partial import.
+    ``server_built`` marks ZIPs the server packed from already bounded content,
+    which the uploaded-ZIP size bound does not apply to.
     """
     rejected: list[dict] = []
     skipped: list[str] = []
@@ -370,7 +383,9 @@ def parse_upload(uploads: list[tuple[str, bytes]]) -> dict:
             continue
         if filename.lower().endswith(".zip") or raw.startswith(_ZIP_MAGIC):
             rejection_start = len(rejected)
-            files = _zip_files(filename, raw, rejected, skipped, budget)
+            files = _zip_files(
+                filename, raw, rejected, skipped, budget, server_built=server_built
+            )
             bundles.extend(
                 _bundles(
                     files,
@@ -410,9 +425,7 @@ def parse_upload(uploads: list[tuple[str, bytes]]) -> dict:
         )
     )
     if len(bundles) > limits.MAX_IMPORT_SKILLS:
-        raise _too_large(
-            f"Import at most {limits.MAX_IMPORT_SKILLS} skills at a time."
-        )
+        raise _too_large(f"Import at most {limits.MAX_IMPORT_SKILLS} skills at a time.")
     return {"bundles": bundles, "rejected": rejected, "skipped": skipped}
 
 

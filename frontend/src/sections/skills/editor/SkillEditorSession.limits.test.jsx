@@ -6,7 +6,8 @@ import SkillEditorSession from './SkillEditorSession';
 
 const server = vi.hoisted(() => ({ maxFiles: undefined }));
 vi.mock('src/api/skills', () => ({
-  useSaveSkillDraft: () => ({ mutateAsync: vi.fn() }), useDiscardSkillDraft: () => ({ mutateAsync: vi.fn() }),
+  // A real mutation reports isPending: false. Without it the session's `locked` is undefined and FileTree's readOnly default (true) hides the file actions.
+  useSaveSkillDraft: () => ({ mutateAsync: vi.fn(), isPending: false }), useDiscardSkillDraft: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSkillsLimits: () => ({ data: server.maxFiles ? { MAX_FILES: server.maxFiles } : undefined }),
   getSkillErrorCode: (error) => error.code,
 }));
