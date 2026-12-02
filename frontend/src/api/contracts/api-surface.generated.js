@@ -1051,6 +1051,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/": [
         "post",
       ],
+      "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": [
+        "get",
+      ],
       "/simulate/agents/connect/": ["post"],
       "/simulate/agents/connect/availability/": ["get"],
       "/simulate/agents/scan/": ["post"],
@@ -2762,6 +2765,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/": [
     "post",
+  ],
+  "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": [
+    "get",
   ],
   "/simulate/agents/connect/": ["post"],
   "/simulate/agents/connect/availability/": ["get"],
