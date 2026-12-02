@@ -303,10 +303,6 @@ def is_production(evidence_import: EvidenceImport) -> bool:
     """Whether the import is production evidence: an Observe project's that is
     not a simulation agent's, or transcripts or dataset rows the person said
     come from production."""
-    if is_dataset(evidence_import):
-        # The dataset's Production tag as it is now, for every import of it.
-        dataset = evidence_import.dataset
-        return dataset.is_production if dataset is not None else False
     if is_declared(evidence_import):
         return evidence_import.declared_production
     return not is_simulated(evidence_import)
@@ -347,20 +343,26 @@ class OpenEvidenceImport:
     can_discard: bool
 
 
-def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImport]:
+def open_evidence_imports(
+    environment: HostedHarnessJob, *, readable: frozenset[str] | None = None
+) -> list[OpenEvidenceImport]:
     """The environment's imports a person can still finish, newest first: those
     with a case to draft, add or retry, or being drafted. An Error Feed issue's
     import is finished on its epoch's page, so it is not listed. Read from what the
-    import stores only: no source is read again and nothing is redacted."""
+    import stores only: no source is read again and nothing is redacted.
+    ``readable``: for a coding agent, as import_bundle; its counts and names leave out
+    the cases added as scenarios it cannot read."""
+    counted = _shown_cases(readable, "cases__")
     imports = (
         EvidenceImport.no_workspace_objects.filter(
             environment=environment, deleted=False, source_issue__isnull=True
         )
         .annotate(
-            case_count=Count("cases"),
+            case_count=Count("cases", filter=counted),
             open_count=Count("cases", filter=Q(cases__status__in=OPEN_CASE_STATUSES)),
             added_count=Count(
-                "cases", filter=Q(cases__status=EvidenceImportCase.Status.ADDED)
+                "cases",
+                filter=Q(cases__status=EvidenceImportCase.Status.ADDED) & counted,
             ),
             drafted_count=Count(
                 "cases", filter=Q(cases__status=EvidenceImportCase.Status.DRAFTED)
@@ -374,7 +376,7 @@ def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImp
             # The first transcript's name, as the person gave it (redacted).
             transcript_name=Subquery(
                 EvidenceImportCase.no_workspace_objects.filter(
-                    evidence_import=OuterRef("pk")
+                    _shown_cases(readable), evidence_import=OuterRef("pk")
                 )
                 .order_by("position")
                 .annotate(given=KeyTextTransform("name", "transcript"))
@@ -403,6 +405,18 @@ def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImp
         )
         for one in imports
     ]
+
+
+def _shown_cases(readable: frozenset[str] | None, prefix: str = "") -> Q:
+    """The cases a reader may read (import_bundle): every case, or for a coding agent
+    every case but those added as a scenario it cannot read (``readable``)."""
+    if readable is None:
+        return Q()
+    added = EvidenceImportCase.Status.ADDED
+    others = [one for one in EvidenceImportCase.Status if one != added]
+    return Q(**{f"{prefix}status__in": others}) | Q(
+        **{f"{prefix}status": added, f"{prefix}scenario_key__in": readable}
+    )
 
 
 def _open_status(evidence_import) -> OpenStatus:
@@ -757,13 +771,35 @@ def redacted_texts(texts: list[str]) -> list[str]:
 def import_bundle(
     evidence_import: EvidenceImport,
     evidence: dict[str, SourceEvidence] | None = None,
+    *,
+    readable: frozenset[str] | None = None,
 ) -> ImportBundle:
     """The import as the review shows it. ``evidence`` is what its sources hold
     now (``current_evidence``); it is read when not given. A case repeating another
-    of this import is left out: that one is proposed, and counts it as a source."""
+    of this import is left out: that one is proposed, and counts it as a source.
+    ``readable``: for a coding agent, the environment's cases it may read
+    (agent_fix_outside.cases_readable). A case added to the suite as any other
+    scenario is left out, and so is one repeating a case that was: it holds the same
+    evidence. A case not added yet is no scenario of the environment, so it stays."""
     every = list(evidence_import.cases.all())
     own = {case.id for case in every}
     cases = [case for case in every if case.duplicate_of_id not in own]
+    if readable is not None:
+        added = EvidenceImportCase.Status.ADDED
+        unreadable = {
+            case_id
+            for case_id, key in EvidenceImportCase.no_workspace_objects.filter(
+                id__in=[case.duplicate_of_id for case in cases if case.duplicate_of_id],
+                status=added,
+            ).values_list("id", "scenario_key")
+            if key not in readable
+        }
+        cases = [
+            case
+            for case in cases
+            if (case.status != added or case.scenario_key in readable)
+            and case.duplicate_of_id not in unreadable
+        ]
     also, repeated = _provenance(cases)
     if evidence is None:
         # A source not read yet is read when its batch drafts, never here.

@@ -165,8 +165,6 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
         EvidenceImport.SourceKind.CALL: ("ids", "selection", "goal"),
         EvidenceImport.SourceKind.TRACE: ("ids", "selection", "goal"),
         EvidenceImport.SourceKind.TRANSCRIPT: ("production", "goal"),
-        # production: accepted from older clients and ignored; the dataset's
-        # Production tag decides.
         EvidenceImport.SourceKind.DATASET: ("ids", "selected_all_rows", "production"),
     }
     SOURCE_FIELDS = (
@@ -225,9 +223,8 @@ class EvidenceImportCreateSerializer(serializers.Serializer):
     )
     production = serializers.BooleanField(
         required=False,
-        help_text="Transcript imports: the person says they come from production. "
-        "Unsaid, they are not called production evidence. A dataset import "
-        "reads its dataset's Production tag instead and ignores this.",
+        help_text="Transcript and dataset imports: the person says they come from "
+        "production. Unsaid, they are not called production evidence.",
     )
     goal = serializers.ChoiceField(
         choices=EvidenceImport.Goal.choices,

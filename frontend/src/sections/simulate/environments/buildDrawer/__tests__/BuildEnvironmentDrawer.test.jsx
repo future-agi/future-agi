@@ -539,6 +539,10 @@ describe("BuildEnvironmentDrawer setup", () => {
       }),
     );
     render({ way: "github" });
+    expect(screen.getByTestId("build-files")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Select Knowledge Base" }),
+    ).toBeEnabled();
     expect(
       screen.getByRole("button", { name: "Run preflight" }),
     ).toBeDisabled();
@@ -547,6 +551,28 @@ describe("BuildEnvironmentDrawer setup", () => {
     expect(
       screen.getByText("0 of 1 set", { exact: false }),
     ).toBeInTheDocument();
+  });
+
+  it("can attach supporting files after choosing an agent code folder", () => {
+    sessionStorage.setItem(
+      "environments.build.upload.form",
+      JSON.stringify({
+        picked: {
+          folderName: "support-agent",
+          source: { archive_artifact_id: "archive-1" },
+          entry: "agent.py",
+          envNames: [],
+          name: "Support",
+        },
+        form: { name: "Support" },
+      }),
+    );
+    render({ way: "upload" });
+    expect(screen.getByDisplayValue("Support")).toBeInTheDocument();
+    expect(screen.getByTestId("build-files")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Select Knowledge Base" }),
+    ).toBeEnabled();
   });
 
   it("starts a way afresh when it is picked from the list", () => {
@@ -592,6 +618,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     render();
     fireEvent.click(screen.getByRole("tab", { name: /Hosted platforms/ }));
     connect("Vapi");
+    expect(screen.getByTestId("build-files")).toBeInTheDocument();
     expect(screen.getByText("Vapi API key")).toBeInTheDocument();
     expect(screen.queryByText("Agent type")).toBeNull();
     expect(screen.queryByText("Platform")).toBeNull();

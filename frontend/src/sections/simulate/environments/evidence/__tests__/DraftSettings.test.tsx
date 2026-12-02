@@ -1,16 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "src/utils/test-utils";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
-  endpoints: {
-    develop: { updateDataset: (id: string) => `/datasets/${id}/edit/` },
-  },
-}));
-vi.mock("src/auth/hooks", () => ({
-  useAuthContext: () => ({ role: "Owner" }),
+  endpoints: {},
 }));
 
 const { default: axios } = await import("src/utils/axios");
@@ -52,12 +47,13 @@ const observe = (count: number, extra = {}) => {
       }}
       onCreated={onCreated}
       onBack={onBack}
+      footer={document.body}
     />,
   );
   return { onCreated, onBack };
 };
 
-const dataset = (count: number, isProduction = false) => {
+const dataset = (count: number) => {
   const onCreated = vi.fn();
   wrap(
     <DraftSettings
@@ -67,13 +63,13 @@ const dataset = (count: number, isProduction = false) => {
         count,
         datasetId: "d1",
         datasetName: "Support transcripts",
-        isProduction,
         rowIds: [],
         selectedAllRows: true,
         roles: { c1: "request", c2: "expected" },
       }}
       onCreated={onCreated}
       onBack={vi.fn()}
+      footer={document.body}
     />,
   );
   return { onCreated };
@@ -107,6 +103,31 @@ describe("DraftSettings", () => {
     expect(
       screen.getByText("Drafts 3 sessions in one batch. It uses credits."),
     ).toBeInTheDocument();
+  });
+
+  it("names ticked dataset rows by their count and dataset, never by their ids", () => {
+    wrap(
+      <DraftSettings
+        env={ENV}
+        kind="dataset"
+        picks={{
+          count: 2,
+          datasetId: "d1",
+          datasetName: "Support transcripts",
+          rowIds: ["row-id-one", "row-id-two"],
+          selectedAllRows: false,
+          roles: { c1: "request" },
+        }}
+        onCreated={vi.fn()}
+        onBack={vi.fn()}
+        footer={document.body}
+      />,
+    );
+
+    expect(
+      screen.getByText("2 rows from Support transcripts"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/row-id-one/)).toBeNull();
   });
 
   it("keeps the goals that come later disabled", () => {
@@ -205,7 +226,7 @@ describe("DraftSettings", () => {
     expect(body).not.toHaveProperty("ids");
   });
 
-  it("sends a dataset's roles and select-all, with no goal and no production", async () => {
+  it("sends a dataset's roles and select-all, with no goal, and not from production unless ticked", async () => {
     post.mockResolvedValue({ data: { id: IMPORT } });
     dataset(12);
 
@@ -221,7 +242,7 @@ describe("DraftSettings", () => {
       columns: { roles: { c1: "request", c2: "expected" } },
     });
     expect(body).not.toHaveProperty("goal");
-    expect(body).not.toHaveProperty("production");
+    expect(body.production).toBe(false);
   });
 
   it("keeps a created import when drafting fails, and Retry only drafts", async () => {
@@ -268,35 +289,109 @@ describe("DraftSettings", () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
-  it("goes back to the picks from Change selection and Back", () => {
+  // A 402 (credits used up) and a 429 (too many requests), as the API sends them.
+  it.each([
+    [
+      402,
+      {
+        error: "usage_limit",
+        message: "Your organization's AI credits are used up for this month.",
+      },
+    ],
+    [429, { message: "Too many requests. Try again in a minute." }],
+  ])(
+    "says why a %s stopped drafting, under the saved line",
+    async (_status, refusal) => {
+      post
+        .mockResolvedValueOnce({ data: { id: IMPORT } })
+        .mockRejectedValueOnce(refusal);
+      observe(1);
+
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Create 1 draft · reproduce the failure",
+        }),
+      );
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(
+        "The import is saved, but drafting didn't start. It waits in Draft imports.",
+      );
+      expect(alert).toHaveTextContent(refusal.message);
+    },
+  );
+
+  it("goes back to the picks from Change selection", () => {
     const { onBack } = observe(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Change selection" }));
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
-    expect(onBack).toHaveBeenCalledTimes(2);
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it("tags an untagged dataset as production in place", async () => {
-    put.mockResolvedValue({ data: {} });
-    dataset(4);
+  it("keeps Change selection shut once the import exists, so Retry can't make a second", async () => {
+    post
+      .mockResolvedValueOnce({ data: { id: IMPORT } })
+      .mockRejectedValueOnce({ message: "busy" });
+    const { onBack } = observe(1);
 
-    expect(
-      screen.getByText("Not tagged as production — these become tests"),
-    ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Tag Support transcripts as production",
+        name: "Create 1 draft · reproduce the failure",
       }),
+    );
+    await screen.findByRole("button", { name: "Retry" });
+    const change = screen.getByRole("button", { name: "Change selection" });
+    fireEvent.click(change);
+
+    expect(change).toBeDisabled();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(post.mock.calls.filter(([url]) => url === BASE)).toHaveLength(1);
+  });
+
+  it("puts its one primary action in the drawer's footer", () => {
+    const slot = document.createElement("div");
+    document.body.appendChild(slot);
+    wrap(
+      <DraftSettings
+        env={ENV}
+        kind="session"
+        picks={{ count: 1, projectId: "p1", projectName: "Support prod" }}
+        onCreated={vi.fn()}
+        onBack={vi.fn()}
+        footer={slot}
+      />,
     );
 
     expect(
-      await screen.findByText(
-        "From production — these become regression tests",
-      ),
+      within(slot).getByRole("button", {
+        name: "Create 1 draft · reproduce the failure",
+      }),
     ).toBeInTheDocument();
-    expect(put).toHaveBeenCalledWith("/datasets/d1/edit/", {
-      is_production: true,
+    slot.remove();
+  });
+
+  it("says these rows come from production on the import, tags no dataset, and keeps the choice once created", async () => {
+    post
+      .mockResolvedValueOnce({ data: { id: IMPORT } })
+      .mockRejectedValueOnce({ message: "busy" });
+    dataset(4);
+
+    const production = screen.getByRole("checkbox", {
+      name: "From production",
     });
+    fireEvent.click(production);
+    expect(
+      screen.getByText("Makes them regression tests. Can't be changed later."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Create 4 drafts" }));
+
+    await screen.findByRole("button", { name: "Retry" });
+    expect(post.mock.calls[0][1]).toMatchObject({
+      source_kind: "dataset",
+      production: true,
+    });
+    expect(production).toBeDisabled();
+    expect(put).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import type {
   ColumnRole,
   DraftGoal,
@@ -9,7 +10,8 @@ import type {
 // Goal and starting-data words follow the design; the rest is ours.
 
 export const DRAFT_BATCH = 20;
-export const MAX_IMPORT_CASES = 2000;
+export const MAX_IMPORT_CASES =
+  simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax;
 
 const count = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, one: string, many = `${one}s`) =>
@@ -151,11 +153,6 @@ export const SETTINGS_COPY = {
   tags: "Tags",
   tagsPlaceholder: "from-production, refunds",
   tagsHelp: "Comma-separated",
-  production: "From production — these become regression tests",
-  notProduction: "Not tagged as production — these become tests",
-  tagProduction: (name: string) => `Tag ${name} as production`,
-  tagFailed: "Couldn't tag the dataset. Try again in a moment.",
-  back: "Back",
   create: (drafts: number, goal: GoalOption | null) =>
     goal
       ? `Create ${count(drafts)} ${plural(drafts, "draft")} · ${goal.label.toLowerCase()}`
@@ -198,7 +195,6 @@ export const DATASET_COPY = {
   searchDatasets: "Search datasets",
   datasetLine: (rows: number, tag: string) =>
     `${count(rows)} ${plural(rows, "row")} · ${tag}`,
-  production: "Production",
   // Dataset.source as a word.
   sourceTags: {
     build: "Created",
@@ -221,7 +217,8 @@ export const DATASET_COPY = {
   copiedIn: "copied in when added",
   copiedInHelp:
     "Copies these rows in; later dataset edits don't change the scenarios.",
-  pickRows: "Pick rows",
+  continue: (n: number) =>
+    n ? `Continue with ${count(n)} ${plural(n, "row")}` : "Pick rows",
   searchRows: "Search rows",
   rowCount: (n: number) => `${count(n)} ${plural(n, "row")}`,
   rowMatch: (m: number, n: number) =>
@@ -241,6 +238,7 @@ export const DATASET_COPY = {
   noMatch: "No datasets match.",
   noRows: "This dataset has no rows yet.",
   noRowsMatch: "No rows match.",
+  moreRows: (n: number) => `Show ${count(n)} more`,
   loadError: "Couldn't load the datasets.",
   rowsError: "Couldn't load this dataset's rows.",
   retry: "Retry",

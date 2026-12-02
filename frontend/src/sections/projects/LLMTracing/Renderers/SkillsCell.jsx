@@ -13,6 +13,7 @@ import {
   askedFor,
   failedLoadChip,
   versionName,
+  ownName,
 } from "src/sections/skills/runtime/runtimeCopy";
 import {
   OBSERVE_SKILL_COPY,
@@ -184,7 +185,7 @@ export function skillsCellModel(entry, max = MAX_SKILL_CHIPS) {
       tooltip: [
         skill.requested_label ? askedFor(skill.requested_label) : null,
         skill.agent || null,
-        skill.evidence ? EVIDENCE[skill.evidence] || null : null,
+        skill.evidence ? ownName(EVIDENCE, skill.evidence, null) : null,
         skill.digest_status === "mismatch" ? CONTENTS_MISMATCH : null,
       ].filter(Boolean).join(" · "),
       skill,

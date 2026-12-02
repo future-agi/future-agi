@@ -33,6 +33,8 @@ export function buildEnvironmentColumns({ onRowActions }) {
         <StatusPill
           status={getValue()}
           progress={row?.original?.buildProgress}
+          awaitingApproval={row?.original?.awaitingApproval}
+          designing={row?.original?.designing}
         />
       ),
     },

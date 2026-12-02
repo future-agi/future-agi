@@ -135,7 +135,13 @@ export default function ScenariosStep({
   // An evidence import opened from Observe or a dataset, or a transcript added
   // here, lands as `?import=`.
   const [searchParams, setSearchParams] = useSearchParams();
-  const importId = searchParams.get(IMPORT_PARAM);
+  const evidenceEnvId =
+    env?.supportsEvidenceImports === false ||
+    env?.designBuild ||
+    env?.composition
+      ? null
+      : env?.id;
+  const importId = evidenceEnvId ? searchParams.get(IMPORT_PARAM) : null;
   const closeImport = () => {
     const next = new URLSearchParams(searchParams);
     next.delete(IMPORT_PARAM);
@@ -159,7 +165,11 @@ export default function ScenariosStep({
     : !canEdit
       ? WORKSPACE_COPY.viewer.scenarios
       : editHint;
-  const addLockReason = editLocked ? rowsLockTooltip : undefined;
+  const addLockReason = editLocked
+    ? rowsLockTooltip
+    : evidenceEnvId
+      ? undefined
+      : "Evidence imports are unavailable for this environment.";
   const [view, setView] = useState("table");
   const [rowHeight, setRowHeight] = useState("Short");
   // Repeats (k) for a selection run — how many times each selected scenario is
@@ -182,7 +192,7 @@ export default function ScenariosStep({
   const [adding, setAdding] = useState(false);
   // The Observe and Datasets shortcuts land with `?add=`: the drawer opens on
   // it for anyone who may add scenarios here, as the button would.
-  const addOpen = (adding || searchParams.has(ADD_PARAM)) && !editLocked;
+  const addOpen = (adding || searchParams.has(ADD_PARAM)) && !addLockReason;
   // Resume on an import still drafting opens its progress in the drawer.
   const [resumeId, setResumeId] = useState(null);
   const resumeImport = (id, state) => {
@@ -201,6 +211,12 @@ export default function ScenariosStep({
     if (next.toString() !== searchParams.toString())
       setSearchParams(next, { replace: !reviewId });
   };
+  // A hand-off this person can't act on would sit in the URL: drop it.
+  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  useEffect(() => {
+    if (staleHandoff) closeAdding();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleHandoff]);
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -830,8 +846,8 @@ export default function ScenariosStep({
                 overflow: "hidden",
               }}
             >
-              {!editLocked && env?.id ? (
-                <DraftImports envId={env.id} onResume={resumeImport} />
+              {!editLocked && evidenceEnvId ? (
+                <DraftImports envId={evidenceEnvId} onResume={resumeImport} />
               ) : null}
               <PagedScenarioViews
                 pageData={pageData}
@@ -870,9 +886,9 @@ export default function ScenariosStep({
         </ClickAwayListener>
       )}
 
-      {importId && env?.id ? (
+      {importId && evidenceEnvId ? (
         <EvidenceReviewDrawer
-          envId={env.id}
+          envId={evidenceEnvId}
           importId={importId}
           open
           onClose={closeImport}

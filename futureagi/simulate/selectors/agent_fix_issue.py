@@ -581,9 +581,16 @@ def launch_defaults(environment: HostedHarnessJob | None) -> dict[str, Any]:
     }
 
 
-def issue_job_view(job: AgentFixIssueJob, *, detail: bool = False) -> dict[str, Any]:
+def issue_job_view(
+    job: AgentFixIssueJob,
+    *,
+    detail: bool = False,
+    readable: frozenset[str] | None = None,
+) -> dict[str, Any]:
     """The job as the issue page and the CLI read it: its phase, its issue as the feed
-    shows it now, its sample, and its baseline and newest epoch once it has them."""
+    shows it now, its sample, and its baseline and newest epoch once it has them.
+    ``readable``: for a coding agent, the environment's cases it may read; its import
+    leaves out the others (import_bundle)."""
     baseline = job.baseline_run
     epoch = job_epoch(job)
     view: dict[str, Any] = {
@@ -609,7 +616,7 @@ def issue_job_view(job: AgentFixIssueJob, *, detail: bool = False) -> dict[str, 
         "created_at": job.created_at,
     }
     if detail:
-        view["evidence_import"] = import_bundle(job.evidence_import)
+        view["evidence_import"] = import_bundle(job.evidence_import, readable=readable)
         view["defaults"] = launch_defaults(job.environment)
     return view
 

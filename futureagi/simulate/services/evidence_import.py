@@ -284,6 +284,7 @@ def create_dataset_import(
     dataset: Dataset,
     columns: DatasetColumns,
     row_ids: list[str],
+    production: bool,
     user,
     all_rows: bool = False,
     settings: ImportSettings | None = None,
@@ -291,9 +292,9 @@ def create_dataset_import(
     """Freeze ``row_ids`` of ``dataset`` (with ``all_rows``, every row but them)
     as an import for ``environment``, read through ``columns``, the first batch
     with a fingerprint of what it holds now, as an Observe import's sources are.
-    Nothing of the rows is stored: they are read again on every view. Whether
-    they are production is the dataset's tag. A column that is not the
-    dataset's, or holds media, refuses the import. Each row is a request, not a
+    Nothing of the rows is stored: they are read again on every view.
+    ``production`` is what the person said about where they come from. A column
+    that is not the dataset's, or holds media, refuses the import. Each row is a request, not a
     recording, so a dataset import drafts no variants."""
     _check_columns(dataset, columns)
     if all_rows:
@@ -317,8 +318,7 @@ def create_dataset_import(
             dataset_columns=columns.model_dump(mode="json"),
             agent_version_id=environment.agent_version_id,
             source_kind=EvidenceImport.SourceKind.DATASET,
-            # What the tag said then; is_production reads the tag as it is now.
-            declared_production=dataset.is_production,
+            declared_production=production,
             created_by=user,
             **fields,
         )

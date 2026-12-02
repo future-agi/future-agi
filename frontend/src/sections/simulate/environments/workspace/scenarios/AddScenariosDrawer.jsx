@@ -5,9 +5,11 @@ import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
-import { readHandoff } from "../../evidence/sourcePanel";
+import DatasetPanel from "../../evidence/DatasetPanel";
 import DraftingProgress from "../../evidence/DraftingProgress";
 import ObservePanel from "../../evidence/ObservePanel";
+import UploadPanel from "../../evidence/UploadPanel";
+import { readHandoff } from "../../evidence/sourcePanel";
 import { focusRing } from "../../buildDrawer/drawerStyles";
 import { SCENARIOS_COPY } from "./scenarios.constants";
 
@@ -29,12 +31,14 @@ const SOURCES = [
     label: "From a dataset",
     blurb: "Each row becomes a draft",
     icon: "solar:database-linear",
+    Panel: DatasetPanel,
   },
   {
     id: "files",
     label: "Upload transcript or file",
     blurb: "Transcripts, CSV or JSON",
     icon: "solar:upload-minimalistic-linear",
+    Panel: UploadPanel,
   },
 ];
 
@@ -53,6 +57,8 @@ export default function AddScenariosDrawer({
 }) {
   const [searchParams] = useSearchParams();
   const location = useLocation();
+  // The pinned footer's slot, where the open panel puts its primary action.
+  const [footer, setFooter] = useState(null);
   // The open panel: its source, what it starts with, and a key that remounts
   // it when another panel hands it new picks.
   const [panel, setPanel] = useState(null);
@@ -166,6 +172,7 @@ export default function AddScenariosDrawer({
                   onCreated={setDraftingId}
                   onSelectSource={selectSource}
                   onClose={onClose}
+                  footer={footer}
                 />
               </Box>
             ) : null}
@@ -177,6 +184,7 @@ export default function AddScenariosDrawer({
           <Stack
             direction="row"
             justifyContent="flex-end"
+            gap={1}
             sx={{
               px: 2.5,
               py: 1.75,
@@ -192,6 +200,8 @@ export default function AddScenariosDrawer({
             >
               Cancel
             </Button>
+            {/* No box of its own: the panel's button sits beside Cancel. */}
+            <Box ref={setFooter} sx={{ display: "contents" }} />
           </Stack>
         )}
       </Stack>

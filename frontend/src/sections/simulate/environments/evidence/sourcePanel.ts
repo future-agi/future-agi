@@ -1,9 +1,19 @@
 // The contract between the Add scenarios drawer and each source's panel. A
 // panel picks its sources, then shows the shared Draft settings step; the
 // drawer owns the hand-off from the outside shortcuts (Observe, Datasets).
+// The create body's own types come from the generated contract.
 
-export type ObserveKind = "session" | "trace" | "call";
-export type ImportKind = ObserveKind | "dataset" | "transcript";
+import type {
+  EvidenceDatasetColumnsApiRoles,
+  EvidenceImportCreateApiGoal,
+  EvidenceImportCreateApiSourceKind,
+  EvidenceImportCreateApiStartingData,
+  EvidenceSelectionApi,
+  EvidenceTranscriptInputApi,
+} from "src/generated/api-contracts/api.schemas";
+
+export type ImportKind = EvidenceImportCreateApiSourceKind;
+export type ObserveKind = Exclude<ImportKind, "dataset" | "transcript">;
 
 // The tiles of the drawer, by id.
 export type SourceId = "observe" | "dataset" | "files";
@@ -15,15 +25,8 @@ export interface SourcePanelEnv {
   testSubject?: { id: string; name: string | null } | null;
 }
 
-// Every source matching an Observe filter (model_hub SelectionSerializer),
-// sent as is in place of ids.
-export interface ObserveSelection {
-  mode: string;
-  source_type: string;
-  project_id: string;
-  filter: unknown[];
-  exclude_ids: string[];
-}
+// Every source matching an Observe filter, sent as is in place of ids.
+export type ObserveSelection = EvidenceSelectionApi;
 
 export interface ObservePreselect {
   kind?: ObserveKind;
@@ -48,22 +51,15 @@ export interface SourcePanelProps<P = unknown> {
   // Shows another tile's panel in place of this one, still in the drawer.
   onSelectSource: (id: SourceId, preselected?: unknown) => void;
   onClose: () => void;
+  // The drawer's pinned footer: the panel's one primary action renders there
+  // through PanelFooter.
+  footer: HTMLElement | null;
 }
 
 // What each column of a dataset becomes in the scenario.
-export type ColumnRole =
-  | "request"
-  | "account"
-  | "persona"
-  | "expected"
-  | "record"
-  | "ignore";
+export type ColumnRole = EvidenceDatasetColumnsApiRoles[string];
 
-export interface TranscriptInput {
-  name: string;
-  format: "json" | "text" | "csv";
-  text: string;
-}
+export type TranscriptInput = EvidenceTranscriptInputApi;
 
 export interface ObservePicks {
   count: number;
@@ -78,7 +74,6 @@ export interface DatasetPicks {
   count: number;
   datasetId: string;
   datasetName: string;
-  isProduction: boolean;
   // With selectedAllRows, the rows left out.
   rowIds: string[];
   selectedAllRows: boolean;
@@ -92,8 +87,8 @@ export interface TranscriptPicks {
   production: boolean;
 }
 
-export type DraftGoal = "reproduce" | "preserve" | "variants";
-export type StartingData = "synthetic" | "conversation" | "blocked";
+export type DraftGoal = EvidenceImportCreateApiGoal;
+export type StartingData = EvidenceImportCreateApiStartingData;
 
 // The hand-off from the outside shortcuts: `?add=` names the tile, and the
 // picks travel in router state, so a reload keeps the tile but not the picks.

@@ -257,21 +257,25 @@ describe("evidence request bodies match the published contract", () => {
     });
   });
 
-  it("accepts a dataset create body, with or without an expected column", async () => {
+  it("accepts a dataset create body: column roles, select-all, draft settings and production", async () => {
     axios.post.mockResolvedValue({ data: bundle() });
     const { result: create } = renderHook(() => useCreateEvidenceImport(), {
       wrapper,
     });
 
-    for (const expected of [null, SUITE]) {
+    for (const selectedAllRows of [false, true]) {
       await act(() =>
         create.current.mutateAsync({
           envId: ENV,
           datasetId: "55555555-5555-5555-5555-555555555555",
           sourceKind: "dataset",
           ids: [CASE],
-          columns: { conversation: SUITE, labels: [], expected },
-          production: false,
+          selectedAllRows,
+          roles: { [SUITE]: "request", [CASE]: "expected" },
+          production: selectedAllRows,
+          startingData: "synthetic",
+          suite: "Refund regressions",
+          tags: ["refunds"],
         }),
       );
     }
@@ -281,9 +285,14 @@ describe("evidence request bodies match the published contract", () => {
       source_kind: "dataset",
       dataset_id: "55555555-5555-5555-5555-555555555555",
       ids: [CASE],
-      columns: { conversation: SUITE, labels: [], expected: null },
+      selected_all_rows: false,
+      columns: { roles: { [SUITE]: "request", [CASE]: "expected" } },
       production: false,
+      starting_data: "synthetic",
+      suite: "Refund regressions",
+      tags: ["refunds"],
     });
+    expect(axios.post.mock.calls[1][1].production).toBe(true);
     axios.post.mock.calls.forEach(([url, data]) => {
       expect(
         validateContractedRequestConfig({ url, method: "post", data }).ok,
