@@ -2749,12 +2749,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         # the caller supplied are time bounds (the rollup is itself keyed by
         # hour so the time range applies natively). Search/project_version
         # and any attribute filter still require raw scan.
-        non_time_filters = [
-            f
-            for f in (self.filters or [])
-            if (f.get("column_id") or f.get("columnId"))
-            not in ("created_at", "start_time")
-        ]
+        non_time_filters = self._active_non_time_filters()
         if not non_time_filters and not self.search and not self.project_version_id:
             # Ensure start_date / end_date are bound even if build() wasn't
             # called first (count is sometimes invoked standalone, e.g. for

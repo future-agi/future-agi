@@ -27,7 +27,10 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    attribute_filter_window_statement,
+)
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
 from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
@@ -995,7 +998,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         OFFSET %(offset)s
         """
-        return query, self.params
+        return attribute_filter_window_statement(query, self.params, self.filters)
 
     def build_id_query(
         self,
@@ -1047,7 +1050,12 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         ORDER BY start_time DESC
         LIMIT 1 BY trace_id
         """
-        return query, self.params
+        return attribute_filter_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -1189,7 +1197,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
           {filter_fragment}
           {simulation_filter}
         """
-        return query, params
+        return attribute_filter_window_statement(query, params, self.filters)
 
     def _build_simulation_filter(self) -> str:
         """Build SQL fragment to exclude simulator calls.

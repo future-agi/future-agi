@@ -393,8 +393,7 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
 
     def build(self) -> tuple[str, dict[str, Any]]:
         if any(
-            (item.get("column_id") or item.get("columnId"))
-            not in {"created_at", "start_time"}
+            not self.is_datetime_filter(item)
             or self.is_datetime_complement_filter(item)
             for item in self.filters
         ):

@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.clickhouse import exact_graph_reads
+from tracer.services.clickhouse import exact_graph_reads, session_graph
 from tracer.services.clickhouse.query_builders.base import (
     _unix_microseconds,
     exact_datetime_bounds_in_sql,
@@ -30,6 +30,18 @@ from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import rewrite_v1_sql_to_v2
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    SpanListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.user_time_series import (
+    UserDetailTimeSeriesQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
+    VoiceCallListQueryBuilderV2,
+)
 from tracer.tests import test_graph_native_cost_coverage as graph_fixtures
 from tracer.tests.test_graph_native_cost_coverage import (
     ORG,
@@ -478,3 +490,91 @@ def test_eval_graph_counts_empty_text_in_the_exact_window(
 
     assert graph["query_status"] == "complete"
     assert sum(point["primary_traffic"] for point in graph["data"]) == len(expected)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("route", ["exact-trace", "user-detail"])
+def test_graph_counts_stored_empty_text_in_one_microsecond(native_graph_db, route):
+    _seed(native_graph_db)
+    analytics = NativeAnalytics(native_graph_db)
+    filters = [_window_filter(E, E + US), _empty_text_filter()]
+    if route == "exact-trace":
+        # The original false complete-zero regression: enumerate matching
+        # trace IDs, aggregate their contributions, then format the graph.
+        graph = exact_graph_reads.read_exact_system_graph(
+            analytics=analytics,
+            project_id=PROJECT,
+            filters=filters,
+            interval="hour",
+            metric_id="latency",
+            observe_type="trace",
+        )
+        assert graph["query_complete"] is True
+        assert sum(point["primary_traffic"] for point in graph["data"]) == 1
+    else:
+        query, params = UserDetailTimeSeriesQueryBuilderV2(
+            project_id=PROJECT,
+            organization_id=ORG,
+            end_user_id=USER,
+            filters=filters,
+            interval="hour",
+        ).build()
+        rows = analytics.execute_ch_query(query, params).data
+        assert [row["trace_count"] for row in rows] == [1]
+
+
+@pytest.mark.unit
+def test_raw_time_named_attribute_is_not_a_session_window():
+    filters = [
+        _window_filter(E, E + US),
+        {**_empty_text_filter(), "column_id": "start_time"},
+    ]
+    assert not session_graph._has_only_positive_window_filters(filters)
+    with pytest.raises(ValueError, match="positive datetime filters"):
+        session_graph.SessionRollupTimeSeriesQueryBuilder(
+            project_id=PROJECT,
+            filters=filters,
+            metric_id="session_count",
+        ).build()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("reader", ["span", "trace", "voice"])
+def test_filtered_list_page_count_and_id_windows(native_graph_db, reader):
+    # A raw text attribute can have the same spelling as a native time bound.
+    # Its presence must also keep the trace count off the time-only rollup.
+    key = "start_time"
+    filters = [_window_filter(E, E + US), {**_empty_text_filter(), "column_id": key}]
+    cls = {
+        "span": SpanListQueryBuilderV2,
+        "trace": TraceListQueryBuilderV2,
+        "voice": VoiceCallListQueryBuilderV2,
+    }[reader]
+    builder = cls(project_id=PROJECT, filters=filters)
+    client = native_graph_db
+    client.execute("ALTER TABLE spans ADD COLUMN created_at DateTime64(6, 'UTC')")
+    for span, event, arrival, attrs in [
+        ("event", E, E + US, {key: ""}),
+        ("arrival", E - US, E, {key: ""}),
+        ("late", E + US, E + US, {key: ""}),
+        ("missing", E, E, {}),
+        ("non-empty", E, E, {key: "prod"}),
+    ]:
+        client.execute(
+            "INSERT INTO spans (project_id, observation_type, trace_id, id, start_time, created_at, attrs_string, _version) VALUES",
+            [(PROJECT, "conversation", span, span, event, arrival, attrs, 1)],
+        )
+    rows = NativeAnalytics(client).execute_ch_query(*builder.build()).data
+    assert [row["trace_id"] for row in rows] == ["event"]
+    assert client.execute(*builder.build_count_query()) == [(1,)]
+    assert client.execute(*builder.build_id_query()) == [("event",)]
+    assert client.execute(
+        *builder.build_id_query(created_at_floor=E, created_at_ceiling=E + US)
+    ) == [("arrival",)]
+    if reader == "span":
+        # Progressive list pages add a separate lower bound to the base window.
+        wider = cls(
+            project_id=PROJECT, filters=[_window_filter(E - US, E + US), filters[1]]
+        )
+        page = NativeAnalytics(client).execute_ch_query(*wider.build(since=E)).data
+        assert [row["id"] for row in page] == ["event"]
