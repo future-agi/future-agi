@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -41,9 +42,11 @@ from simulate.services.ask_engine import (
 from simulate.services.ask_selection import (
     LaunchRefused,
     SelectionKind,
+    check_before_launch,
     freeze_selection,
 )
 from simulate.services.call_evidence import Kind
+from simulate.services.canonical_json import canonical_digest
 
 # The grading runs the real decision-model evaluator, which ships in ee/.
 pytest.importorskip("ee.jev.client")
@@ -1672,3 +1675,75 @@ def test_re_saving_the_same_instructions_keeps_the_question_as_launched(
     # Other inputs are another question.
     template.config["required_keys"] = keys[:2]
     assert engine.template_digest(template) != launched
+
+
+# --- the kept columns: what is written to each ---------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_launch_keeps_the_check_as_shown_and_the_queued_jobs_own_id(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    queued.return_value = SimpleNamespace(id="job-7f3a")
+    question = _question()
+    seen = check_before_launch(
+        selection,
+        [question.as_question()],
+        organization=organization,
+        workspace_id=workspace.id,
+    )
+
+    ask = _launch(selection, organization, workspace, user, question)
+
+    ask.refresh_from_db()
+    assert set(ask.shown) == {
+        "requested",
+        "questions",
+        "answers",
+        "credits_estimate",
+        "priced_by_use",
+    }
+    assert ask.shown == json.loads(json.dumps(seen))
+    assert (ask.shown["requested"], ask.shown["answers"]) == (2, 2)
+    assert (
+        ask.credits_estimate
+        == ask.shown["credits_estimate"]
+        == seen["credits_estimate"]
+    )
+    assert ask.engine_run_id == "job-7f3a"
+
+
+@pytest.mark.django_db
+def test_the_jobs_id_is_blank_until_a_queue_accepts_the_job(
+    organization, workspace, user, selection, gate_passes
+):
+    with patch.object(
+        engine.run_ask, "apply_async", side_effect=RuntimeError("queue down")
+    ):
+        ask = _launch(selection, organization, workspace, user)
+
+    ask.refresh_from_db()
+    assert ask.engine_run_id == ""
+
+
+@pytest.mark.django_db
+def test_a_graded_row_keeps_what_each_kind_it_read_gave_and_never_the_content(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+    _grade_all(ask)
+
+    text = "You are a refunds agent. Never refund over 100."
+    for row in _rows(ask):
+        assert row.evidence == {
+            "agent_instructions": {
+                "state": "present",
+                "cause": None,
+                "source": "stated_by_the_user",
+                "digest": canonical_digest(text),
+                "cut": None,
+                "marks": [],
+                "note": None,
+            }
+        }
+        assert text not in json.dumps(row.evidence)
