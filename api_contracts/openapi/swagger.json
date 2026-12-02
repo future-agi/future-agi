@@ -23529,6 +23529,15 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "1-based page number. The URL also accepts `last`.",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
                     }
                 ],
                 "responses": {
