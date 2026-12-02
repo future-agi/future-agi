@@ -87,7 +87,11 @@ from simulate.services.agent_fix_runs import (
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
 from simulate.services.evidence_drafts import scenario_key_for
-from simulate.services.evidence_import import TranscriptInput, create_transcript_import
+from simulate.services.evidence_import import (
+    ImportSettings,
+    TranscriptInput,
+    create_transcript_import,
+)
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
 from simulate.services.harness_verify import ensure_held_back, start_verify
 from simulate.services.harness_versioning.versions import record_authoring
@@ -3665,11 +3669,118 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         ).exists()
 
 
+def _transcripts(user, environment, names, goal=EvidenceImport.Goal.REPRODUCE):
+    """A person's transcript import with one case for each of ``names``, its text
+    naming it too."""
+    return create_transcript_import(
+        environment=environment,
+        transcripts=[
+            TranscriptInput(name, "text", f"User: {name}\nAgent: ok.") for name in names
+        ],
+        production=True,
+        user=user,
+        settings=ImportSettings(goal=goal),
+    )
+
+
+def _set_case(case, **fields):
+    EvidenceImportCase.no_workspace_objects.filter(id=case.id).update(**fields)
+
+
+def _added_as_held(case):
+    """``case`` added to the suite as HELD, which the environment holds back."""
+    _set_case(
+        case,
+        status=EvidenceImportCase.Status.ADDED,
+        scenario_key=HELD,
+        scenario_name=f"named {HELD}",
+    )
+
+
+def _tied_cases(evidence_import, tied, shown):
+    """An import to read, the ids of its cases tied to HELD and of those not (in
+    review order), and the stored name of its first case not tied to it."""
+    shown = list(shown)
+    return SimpleNamespace(
+        evidence_import=evidence_import,
+        tied={str(case.id) for case in tied},
+        shown={str(case.id) for case in shown},
+        shown_name=shown[0].transcript["name"],
+    )
+
+
+def _a_repeat(user, environment):
+    """Another import's case added as HELD, and a case of this import repeating it."""
+    added = _transcripts(user, environment, [f"chat about {HELD}"]).cases.get()
+    _added_as_held(added)
+    made = _transcripts(user, environment, [f"again about {HELD}", "second waiting"])
+    repeat, waiting = made.cases.order_by("position")
+    _set_case(
+        repeat, status=EvidenceImportCase.Status.DUPLICATE, duplicate_of_id=added.id
+    )
+    return _tied_cases(made, [repeat], [waiting])
+
+
+def _a_merge_chain(user, environment):
+    """A case added as HELD, a case merged into it and a case merged into that one."""
+    made = _transcripts(
+        user,
+        environment,
+        [
+            f"chat about {HELD}",
+            f"merged into {HELD}",
+            f"merged twice into {HELD}",
+            "first waiting",
+        ],
+    )
+    kept, once, twice, waiting = made.cases.order_by("position")
+    _added_as_held(kept)
+    _set_case(once, status=EvidenceImportCase.Status.MERGED, merged_into_id=kept.id)
+    _set_case(twice, status=EvidenceImportCase.Status.MERGED, merged_into_id=once.id)
+    return _tied_cases(made, [kept, once, twice], [waiting])
+
+
+def _variants_of(user, environment, held_variant):
+    """A variants import of two sources: ``held_variant`` of the first added as HELD,
+    its other cases pending, and every case of the second pending."""
+    made = _transcripts(
+        user,
+        environment,
+        [f"chat about {HELD}", "first waiting"],
+        goal=EvidenceImport.Goal.VARIANTS,
+    )
+    _added_as_held(made.cases.get(position=0, variant=held_variant))
+    return _tied_cases(
+        made,
+        made.cases.filter(position=0),
+        made.cases.filter(position=1).order_by("variant"),
+    )
+
+
+def _variants_of_a_held_source(user, environment):
+    return _variants_of(user, environment, held_variant=0)
+
+
+def _source_of_a_held_variant(user, environment):
+    return _variants_of(user, environment, held_variant=1)
+
+
+# Each import whose cases hold the same evidence as a case held back, by name.
+TIED_IMPORTS = {
+    "repeat": _a_repeat,
+    "merge-chain": _a_merge_chain,
+    "variants-of-a-held-source": _variants_of_a_held_source,
+    "source-of-a-held-variant": _source_of_a_held_variant,
+}
+
+
 class TestADraftAnswersAsTheImportReads:
     """The answer to a draft of a person's import reads the import as its caller may:
     an epoch-only sign-in's leaves out the case added as a scenario its environment
-    holds back, and the waiting cases it names join the cases shown to it before it is
-    sent. A person's session reads every case."""
+    holds back, with every case holding the same evidence (a repeat, a case merged
+    into it however many steps away, the other cases of its source), and the waiting
+    cases it names join the cases shown to it before it is sent. Its import read and
+    import list leave out the same cases. A person's session reads every case."""
 
     @pytest.fixture
     def persons_import(self, user, environment):
@@ -3770,6 +3881,122 @@ class TestADraftAnswersAsTheImportReads:
         }
         assert len(drafted.json()["cases"]) == 3
         assert f"named {HELD}" in drafted.content.decode()
+        environment.refresh_from_db()
+        assert held_back(environment) == before
+
+    @pytest.fixture(params=sorted(TIED_IMPORTS))
+    def tied_import(self, request, user, environment):
+        """A person's import with cases holding the same evidence as a case added as
+        HELD, which the environment holds back, each naming HELD, beside waiting
+        cases that hold none of it."""
+        _key_holds_back(environment, [HELD])
+        return TIED_IMPORTS[request.param](user, environment)
+
+    def test_a_draft_leaves_out_every_case_tied_to_a_held_back_case(
+        self, auth_client, user, workspace, environment, tied_import
+    ):
+        persons = auth_client.get(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{tied_import.evidence_import.id}/review/"
+        )
+        # A person's review shows every case and names HELD: each is really there.
+        assert persons.status_code == 200, persons.content
+        assert {str(one["id"]) for one in persons.json()["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in persons.content.decode()
+
+        body = self._draft(user, workspace, environment, tied_import.evidence_import)
+
+        text = json.dumps(body, default=str)
+        assert {str(one["id"]) for one in body["cases"]} == tied_import.shown
+        assert HELD not in text
+        for case_id in tied_import.tied:
+            assert case_id not in text
+        assert body["source_name"] == tied_import.shown_name
+        assert body["progress"]["total"] == len(tied_import.shown)
+        assert body["progress"]["added"] == 0
+        # A tied case is not shown, so it is not marked as shown either: once
+        # added, it stays held back.
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+        tied_keys = {
+            scenario_key_for(case)
+            for case in EvidenceImportCase.no_workspace_objects.filter(
+                id__in=tied_import.tied
+            ).exclude(status=EvidenceImportCase.Status.ADDED)
+        }
+        assert not tied_keys & seen
+
+    def test_an_import_read_leaves_out_every_case_tied_to_a_held_back_case(
+        self, user, workspace, environment, tied_import
+    ):
+        arguments = {
+            "id": str(environment.id),
+            "import_id": str(tied_import.evidence_import.id),
+        }
+
+        full = _tool(user, workspace, "get_evidence_import", None, **arguments)
+        shown = _tool(user, workspace, "get_evidence_import", _grant(), **arguments)
+
+        assert {str(one["id"]) for one in full["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in json.dumps(full, default=str)
+        text = json.dumps(shown, default=str)
+        assert {str(one["id"]) for one in shown["cases"]} == tied_import.shown
+        assert HELD not in text
+        for case_id in tied_import.tied:
+            assert case_id not in text
+
+    def test_the_import_list_counts_and_names_only_the_cases_shown(
+        self, user, workspace, environment, tied_import
+    ):
+        def listed(scopes):
+            body = _tool(
+                user,
+                workspace,
+                "list_evidence_imports",
+                scopes,
+                id=str(environment.id),
+            )
+            [one] = [
+                one
+                for one in body
+                if str(one["id"]) == str(tied_import.evidence_import.id)
+            ]
+            return json.dumps(body, default=str), one
+
+        full_text, full = listed(None)
+        shown_text, shown = listed(_grant())
+
+        assert full["case_count"] == len(tied_import.tied | tied_import.shown)
+        assert HELD in full["source_name"]
+        assert HELD in full_text
+        assert shown["case_count"] == len(tied_import.shown)
+        assert shown["added_count"] == 0
+        assert shown["drafted_count"] == 0
+        assert shown["source_name"] == tied_import.shown_name
+        assert HELD not in shown_text
+
+    def test_a_persons_draft_still_reads_every_case_tied_to_a_held_back_case(
+        self, auth_client, environment, tied_import
+    ):
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        drafted = auth_client.post(
+            f"/simulate/api/harness-environments/{environment.id}"
+            f"/evidence-imports/{tied_import.evidence_import.id}/draft/",
+            {"all_pending": True},
+            format="json",
+        )
+
+        assert drafted.status_code == 202, drafted.content
+        assert {one["id"] for one in drafted.json()["cases"]} == (
+            tied_import.tied | tied_import.shown
+        )
+        assert HELD in drafted.content.decode()
         environment.refresh_from_db()
         assert held_back(environment) == before
 

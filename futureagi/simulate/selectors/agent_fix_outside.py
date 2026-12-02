@@ -60,7 +60,7 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     verdict_tiers,
 )
-from simulate.selectors.evidence_import import evidence_origins
+from simulate.selectors.evidence_import import evidence_origins, unreadable_case_ids
 from simulate.selectors.held_back import coding_agent_reader
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
@@ -182,14 +182,21 @@ def import_readable(
     suite version nothing can be marked, so the read is refused."""
     if coding_agent_reader(request) is None:
         return None
+    # A case tied to a held-back one (a variant of its source, a repeat, a case
+    # merged into it) is never shown, so it is never marked either: marking it
+    # would make it readable once it is added.
+    hidden = unreadable_case_ids(
+        environment.id, frozenset(require_held_back(environment).seen_keys)
+    )
     pending = evidence_import.cases.exclude(
         status=EvidenceImportCase.Status.ADDED
     ).select_related("duplicate_of")
     keys = [
         scenario_key_for(one)
         for case in pending
+        if case.id not in hidden
         for one in (case, case.duplicate_of)
-        if one is not None
+        if one is not None and one.id not in hidden
     ]
     return frozenset(require_held_back(environment, keys).seen_keys)
 

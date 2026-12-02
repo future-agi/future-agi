@@ -116,7 +116,8 @@ def import_review(
     ``epoch_blocker`` is why Run Epoch cannot start now, the caller's to judge.
     ``readable``: for a coding agent, the environment's cases it may read, as
     import_bundle: a case added as a scenario it cannot read is left out of the cases
-    and every count, with the cases repeating it and those merged into it."""
+    and every count, with every case holding the same evidence
+    (readable_import_cases)."""
     from simulate.selectors.agent_fix_issue import issue_job_phase, launch_defaults
 
     every = list(
@@ -124,10 +125,8 @@ def import_review(
         .defer("transcript", "new_sub_goals", "parts", "draft_notes")
         .order_by("position", "variant")
     )
-    shown = readable_import_cases(every, readable)
-    left_out = {case.id for case in every} - {case.id for case in shown}
-    cases = [case for case in shown if case.merged_into_id not in left_out]
-    left_out |= {case.id for case in shown} - {case.id for case in cases}
+    cases = readable_import_cases(evidence_import, every, readable)
+    left_out = {case.id for case in every} - {case.id for case in cases}
     flying = in_flight_case_ids(evidence_import)
     counts = Counter(case.status for case in cases)
     drafting = sum(
