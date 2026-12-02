@@ -2050,7 +2050,7 @@ class HostedHarnessProvider:
                 name=data["name"],
                 requirements=data["requirements"],
                 personal_data_mode=data.get("personal_data_mode"),
-                modality=data["modality"],
+                modality=data.get("modality"),
                 template_suite=(
                     visible_suite(organization, data["template_suite_id"])
                     if data.get("template_suite_id")

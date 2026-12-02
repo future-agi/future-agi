@@ -309,8 +309,10 @@ def _voice_q() -> Q:
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
-    return Q(list_connector__in=_VOICE_CONNECTORS) | (
-        Q(list_connector__in=("", "auto")) & contract_says_voice
+    return (
+        Q(payload__metadata__design__modality=AGENT_TYPE_VOICE)
+        | Q(list_connector__in=_VOICE_CONNECTORS)
+        | (Q(list_connector__in=("", "auto")) & contract_says_voice)
     )
 
 
@@ -603,14 +605,24 @@ def status_for(job: HostedHarnessJob) -> str:
     return STATUS_BUILDING
 
 
-def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) -> str:
-    """Voice or chat, from the strongest evidence available.
+def agent_type(
+    job: HostedHarnessJob, contract: dict[str, Any] | None = None
+) -> str | None:
+    """Voice or chat, from the strongest evidence available; ``None`` for a design whose
+    builder has not decided yet.
+
+    A design (or copy) records its type in ``metadata.design.modality``: set at creation or
+    approved by the builder.
 
     The user's explicit connector wins. Under ``auto`` it is genuinely unknown
     until authoring reports a modality, and chat is the safe default: a chat run
     rendered as chat merely looks plainer, whereas a voice run rendered as chat
     loses its recordings.
     """
+    design = ((job.payload or {}).get("metadata") or {}).get("design")
+    if isinstance(design, dict):
+        decided = str(design.get("modality") or "").strip().lower()
+        return decided if decided in (AGENT_TYPE_VOICE, AGENT_TYPE_CHAT) else None
     agent = (job.payload or {}).get("agent") or {}
     connector = str(agent.get("connector") or "").strip().lower()
     if connector in _VOICE_CONNECTORS:

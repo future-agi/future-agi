@@ -209,7 +209,9 @@ class HarnessDesignRequestSerializer(serializers.Serializer):
     personal_data_mode = serializers.ChoiceField(
         choices=("none", "synthetic_replace", "keep"), required=False
     )
-    modality = serializers.ChoiceField(choices=("chat", "voice"), default="chat")
+    modality = serializers.ChoiceField(
+        choices=("chat", "voice"), required=False, allow_null=True, default=None
+    )
     template_suite_id = serializers.UUIDField(required=False, allow_null=True)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     target_table = serializers.CharField(required=False, max_length=255)
