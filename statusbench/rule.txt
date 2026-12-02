@@ -1,0 +1,114 @@
+TH-8459 status-seed bench (PR #5342) - pre-declared rule (copied to results/RULE.txt before any walk, dry walks
+included; summarize.py computes the outcome from it)
+
+Change under test: HEAD = PR #5342 head (perf/span-list-status-seed, sha prefix f2c3fefeb, THREE commits on BASE; the third is test-only):
+native status equals/in joins the ordinary CH25 span seed after the latest-state collapse
+(latest_filter_predicates.py post_collapse_seed_admissible), the status lane takes the row-budgeted seed width
+policy and issues no population_time_discovery. BASE = the explicit base sha given to run_all.sh (prefix
+5c416a54e, origin/dev = merge-base of the PR with dev; it already contains #5251's carry change).
+
+Cells (fixture database, request filter; every request also carries created_at between the fixture window):
+  S_eq   sb_s  status equals ERROR                                   (S sparse, window 7 d)
+  S_in   sb_s  status in [ERROR]                                     (S sparse, window 7 d)
+  S_lat  sb_s  status equals ERROR AND latency greater_than 500      (control: indexed anchor, SQL must not change)
+  G_eq   sb_g  status equals ERROR                                   (G sparse over 30 d, window 31 d)
+  C_eq   sb_c  status equals ERROR                                   (C control: ERROR only, window 7 d)
+  D_eq   sb_d  status equals ERROR                                   (D: 20,000 spans / 24 h, 20 % ERROR; dense
+                                                                      in ERROR mix only, not at the IO level: see
+                                                                      "Reported, not gated")
+  M_eq   sb_m  status equals ERROR                                   (M mixed: dense last 6 h, none for 3 d, older)
+  Status-only cells: S_eq S_in G_eq C_eq D_eq M_eq.
+
+Definitions (per walk = one cell, one state, one rep, fresh pytest process, caches dropped before the walk):
+  response        one POST /tracer/observation-span/list_spans_observe/ (page_size 25, cursor_mode true); a
+                  continuation sends the same body with cursor = metadata.next_cursor instead of page_number.
+  walk            responses from the first one until has_more is false (completed) or until the published rows
+                  reach ROW_CAP = 500 (row-capped; only D can reach it), loop guard 200 responses (INVALID).
+  page 1          the first response plus every continuation followed until the published rows reach 25 or
+                  has_more is false (cap 40 responses: page1_capped).
+  total           every response of the walk.
+  statements      rows in system.query_log (type != 'QueryStart') whose current_database is the cell's database
+                  and whose query_start_time_microseconds falls inside one of the part's requests.
+  statement kind  each attributed row is paired, in start order, with the app's captured execute_ch_query
+                  calls; a call made inside read_bounded_filter_page takes the kind of the selector attempt it
+                  produced (attempts are appended one per call, in call order); a call outside the selector is
+                  the view's page read. Buckets: seed, seed_density_probe, population_time_discovery,
+                  classifier (= attempt kind classify), hydration (= attempt kind hydrate, plus the view's page
+                  reads), other (every other attempt kind; raw kinds are recorded).
+  server ms       sum over the statements of (event_time_microseconds - query_start_time_microseconds) / 1000;
+                  the query_duration_ms sum is recorded beside it.
+  read_rows       sum of query_log read_rows over the statements (read_bytes recorded beside it).
+  published ids   the concatenation, in response order, of every published row's span_id; logical page k is
+                  ids[25k : 25k + 25].
+  median          median over the N = 6 reps of one (cell, state).
+  order           N is even; in rep i the cell with index j (S_eq=0 ... M_eq=6) runs base then head when i + j is
+                  odd and head then base when it is even, so per cell each state runs first in exactly 3 reps
+                  and within a rep the first state alternates cell by cell (ABBA).
+
+STOP before the seed (the step fails, the run ends FAILED via finish: nothing is seeded, no walk runs, no verdict):
+  * a SHA-contract check in bootstrap.sh (see README.md);
+  * a wrong argument count to run_all.sh;
+  * a per-step disk check below its minimum, or a dry walk or the seed would start after SEED_START_LIMIT_S
+    (run_all.sh: WALK_DEADLINE_S - WALK_LIMIT_S - (84 - 1) x 75 s - seed timeout 1200 s = 3975 s);
+  * cache-drop preflight error (any of the five SYSTEM DROP ... CACHE statements or the page-cache drop);
+  * SQL dry run error, on the EMPTY databases: seed_fixtures.py SEED_DRYRUN=1 (every seed read, no insert), then
+    one dry walk per cell on BOTH trees (14) running every driver statement and a real cursor walk on the empty
+    schema: any ClickHouse error (HTTP error or a non-zero exception_code on any attributed app statement), any
+    non-200 response, a walk that does not complete with zero rows, a statement-kind attribution mismatch, a head
+    status-only walk whose builder is not on the status lane (_post_collapse_status_seed_lane() True on every
+    response), a base walk whose builder reports the status lane, or a failed EXPLAIN PLAN of the head seed; then
+    summarize.py --dry over the 14 dry JSONs must run to its end (SUMMARIZE_DRY_OK).
+
+INVALID (exit 1, FAILED marker; no SHIP / DO NOT SHIP is read):
+  * any (cell, state) with fewer than 6 valid walks of this bench_run (missing, killed, or invalid), or an
+    unexpected / duplicate walk, or BENCH_RUN unset;
+  * a walk is invalid when: target proof fails (app CH25 config is not 127.0.0.1 / native 19000 / http 18123 /
+    the cell's database, or getMacro('replica') != 'test-01' through the app's native client or the harness HTTP
+    connection); the unrecorded warm-up or any response is not HTTP 200; a cache drop failed; the server's
+    use_query_condition_cache is not off or an app call sets it; a response's attributed query_log rows differ
+    from the app's captured calls, or the in-selector calls differ from the selector's attempts, or an EXPLAIN row
+    is paired with anything other than a seed_density_probe attempt, or a seed_density_probe attempt is paired
+    with a non-EXPLAIN row; a response did not call the selector exactly once; state proof fails
+    (view/selector/compiler modules not imported from that state's worktree; the marker post_collapse_seed_admissible not present in head's compiler source or present in base's; a head
+    status-only response whose builder is not on the status lane; a base builder that reports the status
+    lane); the recorded git ref is not 40 lowercase hex or differs from that state's line in states.txt; a
+    flip span (S, C) no longer holds 2 physical versions before or after the walk; the walk neither completed
+    nor row-capped (loop guard); a BASE walk failed exactness.
+  * exactness (per walk): no duplicate id, every published row ERROR, every id in the fixture's expected set
+    for that request; a completed walk published exactly the expected set; a row-capped walk published at least
+    500 ids and its first 500 ids equal the fixture's first 500 expected ids in the published order (start_time
+    DESC, id DESC; D's start times are all distinct, so that order is fully determined).
+
+FAIL-EQUALITY (exit 1, FAILED marker; checked first and reported even when the run is also INVALID):
+  * for any cell and rep where both states produced a final walk JSON, the published id lists differ (completed
+    walks: the whole list; a row-capped walk: the first 500 ids of each), i.e. any logical page differs;
+  * a HEAD walk that completed or row-capped failed exactness (wrong, missing, duplicate or non-ERROR rows, or a
+    row-capped first 500 that is not the expected first 500 in order);
+  * S_lat (status + latency control): for any rep, the sequence of sha256 of the whitespace-normalized
+    statement texts (every attributed statement, in order, all responses) or the sequence of statement kinds
+    differs between base and head.
+
+SHIP (only on a run that is neither FAIL-EQUALITY nor INVALID) only if all of:
+  S1  median(head S_eq page-1 statements) <= 0.75 x median(base S_eq page-1 statements);
+  S2  median(head S_eq page-1 server ms)  <= 0.75 x median(base S_eq page-1 server ms);
+  G1  median(head G_eq total statements)  <= 0.75 x median(base G_eq total statements);
+  D1  median(head D_eq total server ms)   <= 1.10 x median(base D_eq total server ms);
+  D2  median(head D_eq total read_rows)   <= 1.25 x median(base D_eq total read_rows);
+  M1  median(head M_eq total responses)   <= median(base M_eq total responses);
+  C1  0.90 x median(base C_eq total server ms) <= median(head C_eq total server ms)
+                                               <= 1.10 x median(base C_eq total server ms);
+  P0  every head walk of every status-only cell issued 0 population_time_discovery statements.
+  An improvement clause whose base median is 0 or missing fails; a not-worse / within clause with a base median
+  of 0 passes only if the head median is 0.
+Otherwise DO NOT SHIP, printing every failing clause with its numbers.
+
+Reported, not gated: S_in and S_lat medians; per-kind statements / server ms / read_rows per cell and state;
+every seed statement's read_rows distribution (n, min, p50, p90, max, count above, max / target) against
+FILTER_SELECTOR_SPAN_SEED_TARGET_READ_ROWS = 500,000; EXPLAIN PLAN of the head seed statement once per
+status-only cell (head r1); wall ms; page1_capped and row_capped counts.
+Known limit of the fixtures (stated before any walk): the largest fixture, D, holds 20,000 physical rows (about
+3 granules at index_granularity 8192), so no seed statement can read anywhere near 500,000 rows. Every density
+probe returns far below the target, the row budget never narrows a seed slice, and the probe fit/refine path is
+not exercised. The seed read_rows report is therefore uninformative for calibrating a status-specific target
+(expect above_500000 = 0 and max/target far below 1), and D1/D2 compare per-statement overhead on a denser
+ERROR mix only, not cost under real IO density.
