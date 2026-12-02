@@ -521,6 +521,44 @@ class LiveCallListenerTokenView(APIView):
             )
 
 
+def _dispatch_failure_message(err: Exception, agent_name: str, livekit_url: str) -> str:
+    """Build the not-valid message for a failed agent dispatch.
+
+    The raw error text is never echoed back, so nothing the server sent
+    (or anything sensitive inside it) reaches the client.
+    """
+    err_str = str(err).lower()
+    if "not found" in err_str or "no agent" in err_str or "unavailable" in err_str:
+        return (
+            f"agent_not_found:No agent worker with name '{agent_name}' "
+            f"is registered on {livekit_url}"
+        )
+    # LiveKit client errors carry a code such as "permission_denied" or
+    # "deadline_exceeded" next to the message, so check both.
+    detail = f"{getattr(err, 'code', '')} {err_str}".lower()
+    if isinstance(err, TimeoutError) or any(
+        word in detail for word in ("timeout", "timed out", "deadline")
+    ):
+        return (
+            f"dispatch_timeout:Dispatching agent '{agent_name}' on {livekit_url} "
+            "timed out, so the agent could not be confirmed. Check that the "
+            "agent worker is running and try again."
+        )
+    if any(
+        word in detail
+        for word in ("permission", "forbidden", "unauthorized", "unauthenticated")
+    ):
+        return (
+            "dispatch_permission_denied:These credentials are not allowed to "
+            f"dispatch agent '{agent_name}' on {livekit_url}. Check that the API "
+            "key has agent dispatch permission."
+        )
+    return (
+        f"dispatch_failed:Could not dispatch agent '{agent_name}' on "
+        f"{livekit_url}, so the agent could not be confirmed. Try again."
+    )
+
+
 class ValidateLiveKitCredentialsView(APIView):
     """Validate customer-provided LiveKit credentials.
 
@@ -625,7 +663,9 @@ class ValidateLiveKitCredentialsView(APIView):
                 await lkapi.room.create_room(
                     CreateRoomRequest(name=room_name, empty_timeout=5)
                 )
-                # If agent name provided, verify it can be dispatched
+                # Creating the room proves the credentials and room access.
+                # If an agent name was given, also check that the agent can
+                # be reached by dispatching it into the room.
                 if agent_name:
                     try:
                         await lkapi.agent_dispatch.create_dispatch(
@@ -635,18 +675,13 @@ class ValidateLiveKitCredentialsView(APIView):
                             )
                         )
                     except Exception as dispatch_err:
-                        err_str = str(dispatch_err).lower()
-                        if (
-                            "not found" in err_str
-                            or "no agent" in err_str
-                            or "unavailable" in err_str
-                        ):
-                            raise RuntimeError(
-                                f"agent_not_found:No agent worker with name '{agent_name}' "
-                                f"is registered on {livekit_url}"
-                            ) from dispatch_err
-                        # Other dispatch errors — agent might still be valid,
-                        # just not available right now
+                        # Any dispatch failure means the agent was not
+                        # reached, so the setup must not be reported valid.
+                        raise RuntimeError(
+                            _dispatch_failure_message(
+                                dispatch_err, agent_name, livekit_url
+                            )
+                        ) from dispatch_err
             finally:
                 # Always delete the room to kill any dispatched agent session
                 try:
@@ -661,6 +696,7 @@ class ValidateLiveKitCredentialsView(APIView):
             logger.warning(
                 "livekit_validate_credentials_failed",
                 error=str(exc),
+                error_type=type(exc.__cause__ or exc).__name__,
                 url=livekit_url,
             )
             return self.gm.success_response({"valid": False, "error": str(exc)})

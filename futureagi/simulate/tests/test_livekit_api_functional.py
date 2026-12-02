@@ -234,3 +234,119 @@ class TestValidateCredentials:
         # Even on failure the view still calls aclose so the SDK does not
         # leak a client session.
         aclose.assert_awaited_once()
+
+
+class _FakeTwirpError(Exception):
+    """Stands in for the LiveKit client error, which carries a code."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestValidateCredentialsAgentDispatch:
+    """Room creation succeeds; the result depends on the agent dispatch."""
+
+    URL = "/simulate/api/livekit/validate-credentials/"
+    SECRET = "customer-plaintext-secret-32chars"
+
+    def _payload(self):
+        return {
+            "livekit_url": "wss://customer.example.livekit.cloud",
+            "api_key": "APIcustomer-key",
+            "api_secret": self.SECRET,
+            "agent_name": "support-agent",
+        }
+
+    def _post(self, auth_client, dispatch_side_effect=None):
+        fake_lk_api = MagicMock()
+        fake_lk_api.room.create_room = AsyncMock()
+        fake_lk_api.room.delete_room = AsyncMock()
+        fake_lk_api.agent_dispatch.create_dispatch = AsyncMock(
+            side_effect=dispatch_side_effect
+        )
+        fake_lk_api.aclose = AsyncMock()
+
+        with patch("livekit.api.LiveKitAPI", MagicMock(return_value=fake_lk_api)):
+            response = auth_client.post(self.URL, self._payload(), format="json")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] is True
+        # The probe room is always torn down and the client closed.
+        fake_lk_api.room.create_room.assert_awaited_once()
+        fake_lk_api.agent_dispatch.create_dispatch.assert_awaited_once()
+        fake_lk_api.room.delete_room.assert_awaited_once()
+        fake_lk_api.aclose.assert_awaited_once()
+        return body["result"], fake_lk_api
+
+    def test_dispatch_timeout_is_not_valid(self, auth_client):
+        result, _ = self._post(auth_client, TimeoutError())
+
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_timeout:")
+        assert "support-agent" in result["error"]
+        assert "timed out" in result["error"]
+
+    def test_dispatch_deadline_exceeded_code_is_not_valid(self, auth_client):
+        error = _FakeTwirpError("deadline_exceeded", "request did not finish")
+        result, _ = self._post(auth_client, error)
+
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_timeout:")
+
+    def test_dispatch_permission_denied_is_not_valid(self, auth_client):
+        error = _FakeTwirpError("permission_denied", "access denied")
+        result, _ = self._post(auth_client, error)
+
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_permission_denied:")
+        assert "support-agent" in result["error"]
+
+    def test_dispatch_error_text_is_not_returned(self, auth_client):
+        # The raw server error must not be echoed back to the client.
+        error = RuntimeError(f"permission denied for secret {self.SECRET}")
+        result, _ = self._post(auth_client, error)
+
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_permission_denied:")
+        assert self.SECRET not in result["error"]
+
+    def test_unrecognised_dispatch_error_is_not_valid(self, auth_client):
+        result, _ = self._post(auth_client, RuntimeError("connection reset"))
+
+        assert result["valid"] is False
+        assert result["error"].startswith("dispatch_failed:")
+        assert "support-agent" in result["error"]
+        assert "connection reset" not in result["error"]
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "agent not found",
+            "no agent workers available",
+            "service unavailable",
+        ],
+    )
+    def test_recognised_missing_agent_phrases_still_report_not_found(
+        self, auth_client, message
+    ):
+        result, _ = self._post(auth_client, RuntimeError(message))
+
+        assert result["valid"] is False
+        assert result["error"] == (
+            "agent_not_found:No agent worker with name 'support-agent' "
+            "is registered on wss://customer.example.livekit.cloud"
+        )
+
+    def test_successful_dispatch_is_valid(self, auth_client):
+        result, fake_lk_api = self._post(auth_client)
+
+        assert result == {"valid": True}
+        create_req = fake_lk_api.room.create_room.await_args.args[0]
+        dispatch_req = fake_lk_api.agent_dispatch.create_dispatch.await_args.args[0]
+        assert dispatch_req.agent_name == "support-agent"
+        assert dispatch_req.room == create_req.name
