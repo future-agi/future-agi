@@ -338,7 +338,8 @@ def _episode(run: HostedHarnessJob, execution) -> dict[str, Any]:
             "detail": failure.get("message") or body.get("reason"),
             "reward_definition": REWARD_DEFINITION,
             "provenance": _provenance(run, task),
-            "observations": _observations(body),
+            # An episode with no label has no sub-goal outcomes to shape from either.
+            "observations": _observations(body if value is not None else {}),
         },
         transcript=[
             {"role": line.speaker_role, "content": line.content}
