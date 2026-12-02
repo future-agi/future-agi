@@ -599,6 +599,18 @@ def test_a_rewrite_writes_the_same_index_whatever_order_the_suite_keys_are_in():
     assert once == again
 
 
+def _unpinned(environment):
+    """The pre-versioning shape: no version pair, so a new Run is not pinned and its
+    replay is decided by the stored request digest, not by _replayed_run."""
+    from simulate.services.hosted_harness import resolve_run_pins
+
+    environment.environment_version_id = None
+    environment.suite_version_id = None
+    environment.save(update_fields=["environment_version_id", "suite_version_id"])
+    environment.refresh_from_db()
+    assert resolve_run_pins(environment) is None
+
+
 @pytest.mark.django_db
 def test_an_unversioned_run_replays_its_key_after_the_archive_is_rewritten(
     user, workspace, storage, settings
@@ -607,6 +619,7 @@ def test_an_unversioned_run_replays_its_key_after_the_archive_is_rewritten(
 
     settings.HARNESS_VERSIONING_ENABLED = False
     environment = _run_environment(user, workspace, "replay-after-amend")
+    _unpinned(environment)
     old_key = environment.payload["metadata"]["authoring_object_key"]
     storage.objects[old_key] = _archive()
 
@@ -664,6 +677,7 @@ def test_a_run_stored_with_its_payload_digest_still_replays(
 
     settings.HARNESS_VERSIONING_ENABLED = False
     environment = _run_environment(user, workspace, "payload-digest")
+    _unpinned(environment)
     original = hosted_harness.create_hosted_job
 
     def keyed_by_payload(*args, **kwargs):
