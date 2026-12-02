@@ -38,6 +38,7 @@ from simulate.services.harness_agent_versions import (
     record_hand_move,
     retry_preflight,
     stamp_requested_at,
+    uploaded_fingerprint,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -166,20 +167,19 @@ def _branch_head(definition: AgentDefinition, source: dict[str, Any]) -> str:
 
 def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, Any]):
     """The commit a source's branch points at now; a private repository is read
-    through the workspace's GitHub installation, a public one with the workspace's
-    read credential."""
+    through its installation, and a public one can be read anonymously."""
     from simulate.services.harness_agent_changes import github_head
     from simulate.services.harness_github import read_credential, read_refused
 
     installation_id = source.get("installation_id")
-    if source.get("visibility") == "private" and installation_id:
+    if source.get("visibility") == "private":
         from integrations.services.github_app import (
             GitHubAppError,
             branch_head,
             installation_connected,
         )
 
-        if not installation_connected(
+        if not installation_id or not installation_connected(
             organization_id=organization_id,
             workspace_id=workspace_id,
             installation_id=str(installation_id),
@@ -202,7 +202,9 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
         if sha is None:
             raise _source_gone()
         return sha
-    with read_credential(organization_id, workspace_id) as credential:
+    with read_credential(
+        organization_id, workspace_id, allow_public=True
+    ) as credential:
         head = github_head(
             str(source["repository"]),
             source.get("ref"),
@@ -483,13 +485,15 @@ def upload_version(
     existing = _same_upload_version(definition, archive_artifact_id, runtime)
     if existing is not None:
         return existing
+    source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
-        source={"kind": "archive", "archive_artifact_id": str(archive_artifact_id)},
+        source=source,
         trigger=Trigger.UPLOAD,
         user=user,
+        source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
 

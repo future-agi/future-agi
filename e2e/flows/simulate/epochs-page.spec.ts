@@ -89,7 +89,7 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-050', area: 'simulate',
-    userGoal: 'A developer opens Epochs from the Simulate menu, sees the epochs of every environment under their environment, narrows them to one environment, opens one, and picks an agent in New epoch to reach its Run Epoch form',
+    userGoal: 'A developer opens Epochs from the Simulate menu, sees the epochs of every environment under their environment, narrows them to one environment, opens one, and starts a new one from New epoch without leaving the page: the Run Epoch setup appears under the agent they pick',
     steps: ['read the Simulate menu\'s Epochs item', 'open it', 'read the groups and rows', 'choose Booking Assistant, All environments, then Customer Support Line',
             'open the newest epoch', 'return through the menu', 'press New epoch', 'choose the agent', 'press Run Epoch'],
     browserChecks: [
@@ -105,8 +105,8 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
       'the epoch page\'s Epochs crumb returns to the Epochs page with the Customer Support Line filter still applied: its two rows only',
       'the Epochs menu item returns to the page with the five rows',
       'New epoch opens a drawer whose Run Epoch is disabled until an agent is chosen',
-      'choosing the agent reads the launch options of its environment\'s newest run and enables Run Epoch',
-      'Run Epoch opens the Run Epoch form for that agent, and no epoch is launched',
+      'choosing the agent reads the launch options of its environment\'s newest run and shows the Run Epoch setup in the same drawer, with Run Epoch enabled',
+      'Run Epoch sends one launch for that run from the same drawer; the test stops it before it reaches the server',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
@@ -223,7 +223,8 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     await expect(rows).toHaveText([name(a1), name(a2), name(b1), name(b2), name(b3)], { timeout: UI_READY });
   }, { timeout: UI_READY });
 
-  const drawer = page.getByRole('dialog').filter({ hasText: 'Pick the agent to improve.' });
+  // The New epoch drawer, before and after an agent is picked: its title stays.
+  const drawer = page.getByRole('dialog').filter({ has: page.getByText('New epoch', { exact: true }) });
   const runEpoch = drawer.getByRole('button', { name: 'Run Epoch', exact: true });
   await test.step('ui: check 9, New epoch holds Run Epoch until an agent is chosen', async () => {
     await page.getByRole('button', { name: 'New epoch', exact: true }).click();
@@ -232,21 +233,23 @@ test('SIM-E2E-050: a developer finds every Epoch of the workspace on one page, n
     expect(seen.optionsFor).toEqual([]);
   }, { timeout: UI_READY });
 
-  await test.step('ui: check 10, choosing the agent enables Run Epoch from its newest run', async () => {
+  await test.step('ui: check 10, choosing the agent sets the epoch up in the same drawer', async () => {
     await drawer.getByRole('combobox', { name: 'Agent' }).click();
-    await page.getByRole('option', { name: ENV_A.agent, exact: true }).click();
+    await page.getByRole('option').filter({ hasText: ENV_A.agent }).click();
     await expect(runEpoch).toBeEnabled({ timeout: UI_READY });
+    // The Run Epoch setup, under the agent field: its Runs in row and its cases.
     await expect(
-      drawer.getByText(`Starts from Run ${SOURCE_RUN_NUMBER}, the newest run, in ${ENV_A.name}, to see what fails.`, { exact: true }),
+      drawer.getByText(`${ENV_A.name} · from Run ${SOURCE_RUN_NUMBER}`, { exact: true }),
     ).toBeVisible({ timeout: UI_READY });
+    await expect(drawer.getByRole('button', { name: 'Choose cases' })).toBeVisible({ timeout: UI_READY });
     expect(new Set(seen.optionsFor)).toEqual(new Set([SOURCE_RUN_ID]));
   }, { timeout: UI_READY });
 
-  await test.step('ui: check 11, Run Epoch opens the launch form and starts nothing', async () => {
+  await test.step('ui: check 11, Run Epoch starts it from the drawer, from that run', async () => {
     await runEpoch.click();
-    const form = page.getByRole('dialog').filter({ hasText: `Run Epoch on ${ENV_A.agent}` });
-    await expect(form).toBeVisible({ timeout: UI_READY });
-    await expect(form.getByRole('button', { name: 'Run Epoch', exact: true })).toBeVisible({ timeout: UI_READY });
-    expect(seen.launched).toEqual([]);
+    await expect.poll(() => seen.launched.length, { timeout: UI_READY }).toBe(1);
+    expect(seen.launched[0]).toMatchObject({ source_run_id: SOURCE_RUN_ID });
+    // No second drawer: the setup was this one.
+    await expect(page.getByRole('dialog').filter({ hasText: `Run Epoch on ${ENV_A.agent}` })).toHaveCount(0);
   }, { timeout: UI_READY });
 });

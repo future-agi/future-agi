@@ -294,6 +294,42 @@ describe("ReadyToRunSection", () => {
     expect(recheck).toHaveBeenCalledWith(picks);
   });
 
+  it("counts a failed check that names no row as a blocker, with what to do and a re-check", async () => {
+    report = blockedReport("pair");
+    report.areas = [];
+    report.rows = [];
+    report.validation = {
+      state: "failed",
+      finished_at: null,
+      error: {
+        reason: "the agent did not pass this environment's checks",
+        fix: {
+          type: "pair_failed",
+          action: "Re-check these versions. If it fails again, rebuild.",
+          would: "These versions pass their check together",
+          recheck: { scope: "pair", method: "POST", path: "/x/" },
+        },
+      },
+    };
+    render(<Section picks={picks} />);
+    expect(screen.getByText("· 1 blocker to fix")).toBeVisible();
+    expect(screen.getByText("Versions work together")).toBeVisible();
+    // The note leaves the reason to the line.
+    expect(
+      screen.getByText("Last check failed · runs wait until a check passes"),
+    ).toBeVisible();
+    expect(screen.getByText("10 blocked")).toBeVisible();
+
+    await userEvent.click(details("Details for Versions work together"));
+    expect(
+      screen.getByText("Re-check these versions. If it fails again, rebuild."),
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Re-check this pair" }),
+    );
+    expect(recheck).toHaveBeenCalledWith(picks);
+  });
+
   it("retries the agent version when the fix is the agent's own startup, holding Run until it reads again", async () => {
     report = blockedReport("agent");
     let reread;
