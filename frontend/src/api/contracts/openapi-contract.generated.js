@@ -138987,13 +138987,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "uuid",
         },
-        tags: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
         scenario_id: {
           title: "Scenario id",
           type: "string",
@@ -139098,6 +139091,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           description:
             "The named suite a person put it in when adding it; blank for none.",
           type: "string",
+        },
+        tags: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
         group: {
           title: "Group",

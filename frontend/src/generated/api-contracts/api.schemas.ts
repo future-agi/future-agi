@@ -37325,7 +37325,6 @@ export const HarnessScenarioRowApiDraftChange = {
 export interface HarnessScenarioRowApi {
   source_citations?: HarnessScenarioSourceCitationApi[];
   id: string;
-  tags: string[];
   scenario_id: string;
   /** @minLength 1 */
   scenario_key: string;
@@ -37353,6 +37352,7 @@ export interface HarnessScenarioRowApi {
   call_execution_id: string;
   /** The named suite a person put it in when adding it; blank for none. */
   suite: string;
+  tags: string[];
   /**
    * Its section on this page, when the page is grouped.
    * @minLength 1

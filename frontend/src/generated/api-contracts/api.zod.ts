@@ -88722,7 +88722,6 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
         )
         .optional(),
       id: zod.string().uuid(),
-      tags: zod.array(zod.string().min(1)),
       scenario_id: zod.string().uuid(),
       scenario_key: zod.string().min(1),
       number: zod.number(),
@@ -88926,6 +88925,7 @@ export const SimulateApiHarnessJobsScenariosResponse = zod.object({
         .describe(
           "The named suite a person put it in when adding it; blank for none.",
         ),
+      tags: zod.array(zod.string().min(1)),
       group: zod
         .string()
         .min(1)

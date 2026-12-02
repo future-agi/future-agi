@@ -211646,14 +211646,6 @@
                     "type": "string",
                     "format": "uuid"
                 },
-                "tags": {
-                    "description": "The free-text tags people put on the scenario; never versioned.",
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "minLength": 1
-                    }
-                },
                 "scenario_id": {
                     "title": "Scenario id",
                     "type": "string",
