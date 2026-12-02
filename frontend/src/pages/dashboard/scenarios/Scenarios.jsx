@@ -1,6 +1,13 @@
 /* eslint-disable react/prop-types */
 import { ROW_HEIGHT } from "src/theme/sizes";
-import { Box, Button, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
@@ -18,6 +25,7 @@ import ScenarioActionMenu from "src/components/scenarios/ScenariosActionMenu";
 import { getChipConfig } from "src/components/scenarios/CustomCellRenderers/ChipCellRenderer";
 import ScenarioStatusChip from "src/components/scenarios/CustomCellRenderers/ScenarioStatusCellRenderer";
 import { isScenarioInProgress } from "src/utils/scenarioStatus";
+import { AGENT_TYPES } from "src/sections/agents/constants";
 
 import { useAuthContext } from "src/auth/hooks";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -94,6 +102,8 @@ function Scenarios() {
   const queryClient = useQueryClient();
 
   const [searchQuery, setSearchQuery] = useState("");
+  // null = every agent type; otherwise "voice" or "text" (chat).
+  const [typeFilter, setTypeFilter] = useState(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
 
@@ -105,13 +115,15 @@ function Scenarios() {
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery],
+    queryKey: ["scenarios", page, pageSize, debouncedSearchQuery, typeFilter],
     queryFn: () =>
       axios.get(endpoints.scenarios.list, {
         params: {
           page: page + 1,
           limit: pageSize,
           search: debouncedSearchQuery,
+          // The list endpoint rejects a blank agent_type, so "All" omits it.
+          ...(typeFilter ? { agent_type: typeFilter } : {}),
         },
       }),
     select: (d) => d.data,
@@ -128,8 +140,14 @@ function Scenarios() {
   const items = useMemo(() => data?.results ?? [], [data]);
   const total = data?.count ?? 0;
 
+  // A filter that matches nothing keeps the toolbar and the table's empty
+  // message; only an unfiltered empty list shows the first-run screen.
   const showEmptyScreen =
-    !isLoading && data && total === 0 && debouncedSearchQuery === "";
+    !isLoading &&
+    data &&
+    total === 0 &&
+    debouncedSearchQuery === "" &&
+    !typeFilter;
 
   const handleRowClick = useCallback(
     (row) => {
@@ -309,7 +327,7 @@ function Scenarios() {
               }
             />
 
-            {/* Search */}
+            {/* Search + agent type filter */}
             <Box
               sx={{
                 display: "flex",
@@ -317,19 +335,43 @@ function Scenarios() {
                 alignItems: "center",
               }}
             >
-              <FormSearchField
-                size="small"
-                placeholder="Search"
-                sx={{
-                  minWidth: "250px",
-                  "& .MuiOutlinedInput-root": { height: "30px" },
-                }}
-                searchQuery={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(0);
-                }}
-              />
+              <Stack direction="row" spacing={1} alignItems="center">
+                <FormSearchField
+                  size="small"
+                  placeholder="Search"
+                  sx={{
+                    minWidth: "250px",
+                    "& .MuiOutlinedInput-root": { height: "30px" },
+                  }}
+                  searchQuery={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(0);
+                  }}
+                />
+                <TextField
+                  select
+                  size="small"
+                  value={typeFilter ?? "all"}
+                  onChange={(e) => {
+                    setTypeFilter(
+                      e.target.value === "all" ? null : e.target.value,
+                    );
+                    setPage(0);
+                  }}
+                  SelectProps={{
+                    SelectDisplayProps: { "aria-label": "Agent type" },
+                  }}
+                  sx={{
+                    minWidth: 160,
+                    "& .MuiOutlinedInput-root": { height: "30px" },
+                  }}
+                >
+                  <MenuItem value="all">All agent types</MenuItem>
+                  <MenuItem value={AGENT_TYPES.VOICE}>Voice</MenuItem>
+                  <MenuItem value={AGENT_TYPES.CHAT}>Chat</MenuItem>
+                </TextField>
+              </Stack>
             </Box>
 
             {/* Table */}
