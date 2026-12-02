@@ -103,7 +103,7 @@ describe("DesignForm", () => {
     expect(screen.getByText(/· Reference/)).toBeInTheDocument();
     fireEvent.click(policy);
     expect(screen.getByText(/· Policy/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("Channel")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Channel")).toHaveTextContent("Chat");
     expect(screen.getByLabelText("Replace with stand-ins")).toBeChecked();
     fireEvent.click(screen.getByLabelText("Keep as is"));
     fireEvent.click(screen.getByRole("button", { name: "Build environment" }));

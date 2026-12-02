@@ -107,7 +107,9 @@ beforeEach(() => {
 describe("DesignReviewStage with sources", () => {
   it("lists the files under Sources, below the Brief", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
-    expect(screen.getByText(REVIEW_COPY.sourcesValue)).toBeInTheDocument();
+    expect(
+      screen.getByText(REVIEW_COPY.sourcesWithFiles(items.length)),
+    ).toBeInTheDocument();
     expect(screen.getAllByText(REVIEW_COPY.sources.label)).toHaveLength(2);
     expect(screen.queryByText(REVIEW_COPY.sources.read)).toBeNull();
     expect(screen.getByText("Source details")).toBeInTheDocument();
