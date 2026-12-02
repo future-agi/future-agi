@@ -1609,6 +1609,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.granian.threads` | `2` | Runtime threads per Granian worker. |
 | `backend.granian.accessLog` | `false` | Log every request. |
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
+| `backend.trajectoryStore.readMode` | `"auto"` | [FI_TRAJECTORY_STORE_READ_ENABLED] `auto` (unset: hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (honoured only while trajectory_items is empty). |
+| `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
+| `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |
 | `backend.service.annotations` | `{}` | Service annotations. |
@@ -1722,6 +1725,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.maxBodyMiB` | `0` | [FI_OTLP_MAX_BODY_MIB] largest OTLP/HTTP body, in MiB, as sent and after gzip decompression (413 above it). 0: 16, lowered when the ingest budget cannot hold a body that size. |
 | `fiCollector.grpcMaxRecvMiB` | `0` | [FI_GRPC_MAX_RECV_MIB] largest OTLP/gRPC message, in MiB (INVALID_ARGUMENT above it). 0: the OTLP/HTTP body cap, lowered like it. |
 | `fiCollector.maxConnections` | `0` | [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap. |
+| `fiCollector.trajectory.dedupMode` | `"off"` | [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`. |
+| `fiCollector.trajectory.canaryProjects` | `""` | [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used). |
+| `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
+| `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
+| `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |

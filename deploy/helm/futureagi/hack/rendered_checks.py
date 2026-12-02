@@ -1708,6 +1708,124 @@ def check_native_tls(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
+# The trajectory store's variables: every default renders none of them.
+TRAJECTORY_VARS = (
+    "FI_TRAJECTORY_DEDUP_MODE",
+    "FI_TRAJECTORY_DEDUP_PROJECTS",
+    "FI_TRAJECTORY_MAX_REUSE_AGE",
+    "FI_BILL_DEDUPED_BYTES",
+    "FI_REDIS_TLS",
+    "FI_TRAJECTORY_STORE_READ_ENABLED",
+    "FI_TRAJECTORY_READ_PROBE_CLUSTER",
+    "FI_TRAJECTORY_CANARY_PROJECTS",
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ",
+    "FI_TRAJECTORY_COLLECTOR_MIN_PODS",
+)
+TRAJECTORY_PODS_SERVICE = "futureagi-fi-collector-pods"
+
+
+def check_trajectory_dormant(name: str, docs: list[dict]) -> list[str]:
+    """With the trajectory values unset, no container gets a trajectory
+    variable, the collector gets no Redis over TLS, and no Service is added."""
+    failed = []
+    for doc in (d for d in docs if d["kind"] in WORKLOADS):
+        for container in containers(doc):
+            extra = sorted(set(env_values(container)) & set(TRAJECTORY_VARS))
+            if extra:
+                failed.append(
+                    f"{name}: {doc['metadata']['name']}/{container['name']} sets {extra} by default"
+                )
+    if TRAJECTORY_PODS_SERVICE in by_name(docs, "Service"):
+        failed.append(f"{name}: renders {TRAJECTORY_PODS_SERVICE} with dedup off")
+    return failed
+
+
+def check_trajectory_redis_tls_dormant(name: str, docs: list[dict]) -> list[str]:
+    """Redis over TLS with dedup off: the collector stays without Redis, as
+    before (no quota or metering change)."""
+    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
+    if collector is None:
+        return [f"{name}: no collector Deployment"]
+    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
+    # env_values lists secret-backed variables too (value None).
+    present = sorted(
+        {"FI_AUTH_REDIS_ADDR", "FI_AUTH_REDIS_PASSWORD", "FI_REDIS_TLS"}
+        & set(env_values(container))
+    )
+    if present:
+        return [f"{name}: collector gets {present} with Redis over TLS and dedup off"]
+    return []
+
+
+def check_trajectory(docs: list[dict]) -> list[str]:
+    """ci/trajectory.yaml: canary dedup over external Redis with TLS."""
+    failed = []
+    collector = by_name(docs, "Deployment").get("futureagi-fi-collector")
+    if collector is None:
+        return ["trajectory: no collector Deployment"]
+    (container,) = [c for c in containers(collector) if c["name"] == "fi-collector"]
+    values = env_values(container)
+    want = {
+        "FI_TRAJECTORY_DEDUP_MODE": "canary",
+        "FI_TRAJECTORY_DEDUP_PROJECTS": "11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222",
+        "FI_TRAJECTORY_MAX_REUSE_AGE": "24h",
+        # false is the billing kill switch: a dropped false would bill dedup.
+        "FI_BILL_DEDUPED_BYTES": "false",
+        "FI_REDIS_TLS": "true",
+        "FI_AUTH_REDIS_ADDR": "redis.example.internal:6379",
+    }
+    for key, expected in want.items():
+        if values.get(key) != expected:
+            failed.append(
+                f"trajectory: collector {key}={values.get(key)!r}, want {expected!r}"
+            )
+    if "FI_AUTH_REDIS_PASSWORD" not in secret_refs(container):
+        failed.append(
+            "trajectory: collector has no FI_AUTH_REDIS_PASSWORD for the TLS Redis"
+        )
+    python_want = {
+        "FI_TRAJECTORY_READ_PROBE_CLUSTER": "prod",
+        "FI_TRAJECTORY_CANARY_PROJECTS": want["FI_TRAJECTORY_DEDUP_PROJECTS"],
+        "FI_TRAJECTORY_COLLECTOR_HEALTHZ": f"{TRAJECTORY_PODS_SERVICE}.futureagi.svc:9464",
+        # fiCollector.replicas (examples/external.yaml leaves it at 1).
+        "FI_TRAJECTORY_COLLECTOR_MIN_PODS": "1",
+    }
+    pythons = [d for d in app_workloads(docs) if is_python(d)]
+    if not pythons:
+        failed.append("trajectory: no Python workload")
+    for doc in pythons:
+        for container in containers(doc):
+            values = env_values(container)
+            if "DJANGO_SETTINGS_MODULE" not in values:
+                continue
+            for key, expected in python_want.items():
+                if values.get(key) != expected:
+                    failed.append(
+                        f"trajectory: {doc['metadata']['name']}/{container['name']} {key}={values.get(key)!r}, want {expected!r}"
+                    )
+            # auto is the default: the read flag stays unset.
+            if "FI_TRAJECTORY_STORE_READ_ENABLED" in values:
+                failed.append(
+                    f"trajectory: {doc['metadata']['name']} sets FI_TRAJECTORY_STORE_READ_ENABLED for readMode auto"
+                )
+    service = by_name(docs, "Service").get(TRAJECTORY_PODS_SERVICE)
+    if service is None:
+        failed.append(f"trajectory: no {TRAJECTORY_PODS_SERVICE} Service")
+    elif service["spec"].get("clusterIP") != "None" or [
+        p.get("targetPort") for p in service["spec"]["ports"]
+    ] != ["admin"]:
+        failed.append(
+            f"trajectory: {TRAJECTORY_PODS_SERVICE} must be headless on the admin port"
+        )
+    elif service["spec"].get("publishNotReadyAddresses") is not True:
+        # A pod whose /healthz answers 503 fails readiness: the report must
+        # still resolve and read it.
+        failed.append(
+            f"trajectory: {TRAJECTORY_PODS_SERVICE} must publish not-ready pods"
+        )
+    return failed
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     compose = Path(sys.argv[3]) if sys.argv[2:3] == ["--compose"] else None
@@ -1766,6 +1884,15 @@ def main() -> int:
     for render in ("bundled", "external", "local"):
         if render in renders:
             failed += check_defaults_opt_in(render, renders[render])
+    for render in ("bundled", "external", "local", "all-components", "cloud-aks"):
+        if render in renders:
+            failed += check_trajectory_dormant(render, renders[render])
+    # Redis over TLS (ci/all-components.yaml, examples/cloud/aks.yaml).
+    for render in ("all-components", "cloud-aks"):
+        if render in renders:
+            failed += check_trajectory_redis_tls_dormant(render, renders[render])
+    if "trajectory" in renders:
+        failed += check_trajectory(renders["trajectory"])
     for render, check in (
         ("enterprise", check_enterprise),
         ("license-legacy", check_license_legacy),

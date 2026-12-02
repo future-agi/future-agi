@@ -279,6 +279,29 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* Trajectory store: dedup writes rows only readers that hydrate can
+show in full, so it never renders with readers switched off. */ -}}
+{{- $trajMode := include "futureagi.trajectory.mode" . -}}
+{{- $trajRead := include "futureagi.trajectory.readMode" . -}}
+{{- $traj := dig "trajectory" dict ($v.fiCollector | default dict) -}}
+{{- if and (ne $trajMode "off") (eq $trajRead "false") -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s needs backend.trajectoryStore.readMode auto or true: with readers off, deduplicated spans would show only their previews" $trajMode) -}}
+{{- end -}}
+{{- if and (eq $trajMode "canary") (not (dig "canaryProjects" "" $traj | toString | trim)) -}}
+{{- $errors = append $errors "fiCollector.trajectory.dedupMode=canary needs fiCollector.trajectory.canaryProjects: the project UUIDs to deduplicate" -}}
+{{- end -}}
+{{- if and (eq $trajMode "off") (eq (dig "billDedupedBytes" "" $traj | toString | lower) "true") -}}
+{{- $errors = append $errors "fiCollector.trajectory.billDedupedBytes=true does nothing with dedupMode=off, and this collector refuses it at startup: leave it empty (false, the billing kill switch, is accepted)" -}}
+{{- end -}}
+{{- /* The collector has no Redis with redis.external.tls today, so it
+neither enforces quotas nor meters usage. Dedup gives it that Redis (for the
+gate key and the seen store), which turns both on: never as a side effect. */ -}}
+{{- if and (ne $trajMode "off") (eq $v.redis.mode "external") $v.redis.external.tls (ne (dig "acceptCollectorRedisMetering" false $traj | toString) "true") -}}
+{{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s with redis.external.tls gives the collector a Redis connection, which also turns on its quota enforcement and usage metering (off on this install today): set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that" $trajMode) -}}
+{{- end -}}
+{{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
+{{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

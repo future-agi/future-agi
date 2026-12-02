@@ -34,6 +34,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"syscall"
@@ -576,6 +577,48 @@ type admissionReporter interface {
 	Admission() server.Admission
 }
 
+// trajectoryReporter is the part of the server the /healthz trajectory
+// section reads.
+type trajectoryReporter interface {
+	TrajectoryStats() (server.TrajectoryStats, bool)
+}
+
+// trajectoryHealth is the /healthz "trajectory" section: the store's
+// cumulative counters, the Go runtime's mapped memory next to its limit, and
+// the dead-letter file's size. wired is false while the store is not wired
+// (dedup off), and the section is then left out, so the body is unchanged.
+func trajectoryHealth(traj trajectoryReporter, w *chwriter.Writer) (section map[string]any, wired bool) {
+	stats, ok := traj.TrajectoryStats()
+	if !ok {
+		return nil, false
+	}
+	section = map[string]any{
+		"stats":                 stats,
+		"process_start_unix":    processStart.Unix(),
+		"go_memory_total_bytes": goMappedMemoryBytes(),
+		"dead_letter_bytes":     w.DeadLetterBytes(),
+	}
+	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
+		section["go_memory_limit_bytes"] = limit
+	}
+	return section, true
+}
+
+// goMappedMemoryBytes is the memory the Go runtime has mapped and not
+// returned to the OS: what GOMEMLIMIT bounds, and close to the RSS of a
+// collector, which has no cgo.
+func goMappedMemoryBytes() int64 {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+	}
+	metrics.Read(samples)
+	if samples[0].Value.Kind() != metrics.KindUint64 || samples[1].Value.Kind() != metrics.KindUint64 {
+		return -1
+	}
+	return int64(samples[0].Value.Uint64() - samples[1].Value.Uint64())
+}
+
 type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
@@ -604,6 +647,11 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		if admission != nil {
 			body["limits"] = admission.Limits()
 			body["admission"] = admission.Admission()
+		}
+		if traj, ok := admission.(trajectoryReporter); ok {
+			if section, wired := trajectoryHealth(traj, w); wired {
+				body["trajectory"] = section
+			}
 		}
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)

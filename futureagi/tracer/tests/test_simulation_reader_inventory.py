@@ -586,6 +586,20 @@ _LEGACY_PAGE_STATEMENT = filed(
     PROJECT_SET,
     why="legacy page statement for the project ids of the list view",
 )
+_TRAJECTORY_CANARY_REPORT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "hourly trajectory canary report (schedule and operator command): "
+        "SELECT-only counts and samples of the canary projects; no view"
+    ),
+)
+_TRAJECTORY_PREFLIGHT = filed(
+    NOT_A_USER_READ,
+    why=(
+        "trajectory_store_preflight operator command checks the spans table's "
+        "engine, parts, mutations, disk and columns before the 040 apply"
+    ),
+)
 _MIGRATION_PARITY_CHECK = filed(
     NOT_A_USER_READ,
     why=(
@@ -2004,6 +2018,23 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.v2.trajectory_canary": {
+        "encoding_counts": _TRAJECTORY_CANARY_REPORT,
+        "hydration_queries": _TRAJECTORY_CANARY_REPORT,
+        "hydration_sample": _TRAJECTORY_CANARY_REPORT,
+        "replica_delay": _TRAJECTORY_CANARY_REPORT,
+        "unresolved_refs": _TRAJECTORY_CANARY_REPORT,
+    },
+    "tracer.services.clickhouse.v2.trajectory_preflight": {
+        "_columns_by_host": _TRAJECTORY_PREFLIGHT,
+        "check_free_disk": _TRAJECTORY_PREFLIGHT,
+        "check_items_engine": _TRAJECTORY_PREFLIGHT,
+        "check_no_spans_mutations": _TRAJECTORY_PREFLIGHT,
+        "check_spans_engine": _TRAJECTORY_PREFLIGHT,
+        "check_version": _TRAJECTORY_PREFLIGHT,
+        "spans_mutation_ids": _TRAJECTORY_PREFLIGHT,
+        "spans_parts": _TRAJECTORY_PREFLIGHT,
+    },
     "tracer.services.clickhouse.v2.validate": {
         "_DEFAULT_QUERIES": _MIGRATION_PARITY_CHECK,
         "layer_a_counts": _MIGRATION_PARITY_CHECK,
@@ -2932,6 +2963,10 @@ def operator_tooling(module):
         or module == "ee.cloud.tasks.retention"
         # The report-only trajectory_audit command; no request imports it.
         or module == "tracer.services.clickhouse.v2.trajectory_lifecycle"
+        # The hourly trajectory canary report and the 040 preflight: an
+        # operator command and a schedule; no request imports them.
+        or module == "tracer.services.clickhouse.v2.trajectory_canary"
+        or module == "tracer.services.clickhouse.v2.trajectory_preflight"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
     )

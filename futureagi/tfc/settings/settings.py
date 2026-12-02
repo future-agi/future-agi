@@ -1928,6 +1928,29 @@ FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
     "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
 ).strip()
 
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
 # Cluster the trajectory reference audit (manage.py trajectory_audit) reads
 # every replica through. Empty means discover it from system.clusters (the
 # single-shard cluster whose replica count matches system.replicas); the audit
