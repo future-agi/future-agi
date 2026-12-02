@@ -205,8 +205,10 @@ export default function EnvironmentWorkspace() {
       metadata.source_review?.state,
     );
   const designReviewStatus = metadata.design_review?.status;
+  const reviewSources = metadata.review_sources || [];
   const sourcedReview =
     Boolean(reviewId) &&
+    reviewSources.length > 0 &&
     !metadata.design &&
     (["reading", "awaiting_approval"].includes(designReviewStatus) ||
       (designReviewStatus === "approved" &&
@@ -669,7 +671,7 @@ export default function EnvironmentWorkspace() {
               }}
               sources={
                 sourcedReview
-                  ? { reviewId, items: metadata.review_sources || [] }
+                  ? { reviewId, items: reviewSources }
                   : null
               }
             />

@@ -1250,6 +1250,74 @@ describe("EnvironmentWorkspace route shell", () => {
     },
   );
 
+  it("keeps the build strip while an agent build without sources is read", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "reading" },
+          source_review: { id: "review-1", state: "reading", revision: 1 },
+        },
+      },
+      status: { stage: "understanding_agent", created_at: NOW },
+    });
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    expect(await screen.findByTestId("build-strip")).toHaveTextContent(
+      "Reading the agent",
+    );
+    expect(screen.queryByText("Review the design")).toBeNull();
+    expect(screen.queryByTestId("design-reading")).toBeNull();
+  });
+
+  it("opens the plain design review for an agent build without sources", async () => {
+    getHarnessJob.mockResolvedValue({
+      ...BUILDING_JOB,
+      job: {
+        ...BUILDING_JOB.job,
+        metadata: {
+          ...BUILDING_JOB.job.metadata,
+          design_review: { status: "awaiting_approval" },
+          source_review: { id: "review-1", state: "accepted", revision: 1 },
+        },
+      },
+      status: { stage: "awaiting_approval", created_at: NOW },
+    });
+    const fallback = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/design-review/")
+        ? Promise.resolve({
+            data: {
+              status: "awaiting_approval",
+              created_at: new Date().toISOString(),
+              tables: [],
+              tools: [],
+              rules: [{ id: "r1", text: "Greet the caller." }],
+              use_cases: [{ id: "u1", text: "Check an order." }],
+              actors: [],
+              unsupported: [],
+              edits: [],
+              brief: {},
+              revision: "a".repeat(64),
+            },
+          })
+        : fallback(url),
+    );
+
+    renderWorkspace("/dashboard/simulate/environments/job-build");
+
+    expect(await screen.findByText("Review the design")).toBeInTheDocument();
+    expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
+    expect(screen.queryByText(/Read alongside the agent/)).toBeNull();
+    expect(screen.queryByText("Reading sources")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+  });
+
   it("keeps the build layout but freezes it on a terminal-failed job", async () => {
     getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,

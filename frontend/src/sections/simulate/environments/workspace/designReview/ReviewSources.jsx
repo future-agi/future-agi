@@ -73,12 +73,12 @@ function SourceRow({ row, editable, busy, onRemove }) {
         spacing={1}
         sx={{ minWidth: 0, flexShrink: 1 }}
       >
-        {row.status === "reading" && <Spinner />}
         <StatusBadge
           status={badge.status}
           label={badge.label}
           variant="dot"
           role={row.status === "failed" ? "danger" : undefined}
+          icon={row.status === "reading" ? <Spinner /> : undefined}
         />
         {detail && (
           <Typography

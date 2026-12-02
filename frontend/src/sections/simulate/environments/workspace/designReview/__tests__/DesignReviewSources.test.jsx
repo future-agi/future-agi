@@ -172,7 +172,11 @@ describe("DesignReviewStage with sources", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
-    expect(screen.getByText(REVIEW_COPY.sources.reading)).toBeInTheDocument();
+    const readingLabel = screen.getByText(REVIEW_COPY.sources.reading);
+    expect(readingLabel).toBeInTheDocument();
+    const readingBadge = readingLabel.parentElement;
+    expect(readingBadge.children).toHaveLength(2);
+    expect(readingBadge.children[0].children).toHaveLength(1);
     expectSectionsReading("Reading Concierge…");
     expect(approveButton()).toBeDisabled();
     expect(approveButton().parentElement).toHaveAttribute(
