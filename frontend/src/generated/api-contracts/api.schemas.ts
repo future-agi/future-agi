@@ -37804,12 +37804,6 @@ export interface HarnessGitHubPushApi {
   repository: HarnessGitHubPushRepositoryApi;
 }
 
-export type HarnessIngressProxyRequestApiPayload = { [key: string]: unknown };
-
-export interface HarnessIngressProxyRequestApi {
-  payload?: HarnessIngressProxyRequestApiPayload;
-}
-
 export type LiveKitCallConfigResponseApiCallMetadata = {
   [key: string]: { [key: string]: unknown };
 };
@@ -40995,6 +40989,11 @@ export interface RerunCallsResponseApi {
   failure_count: number;
   /** @minLength 1 */
   dispatch_error?: string;
+}
+
+export interface ExecutionStatusOnlyApi {
+  /** @minLength 1 */
+  readonly status?: string;
 }
 
 export interface TestExecutionTranscriptCallApi {

@@ -87952,10 +87952,6 @@ export const SimulateApiHarnessIngressCreateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressCreateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressCreateResponse = zod.instanceof(File);
 
 /**
@@ -87966,10 +87962,6 @@ export const SimulateApiHarnessIngressUpdateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 
 /**
@@ -87978,10 +87970,6 @@ export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 export const SimulateApiHarnessIngressPartialUpdateParams = zod.object({
   token: zod.string(),
   target_path: zod.string(),
-});
-
-export const SimulateApiHarnessIngressPartialUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
 });
 
 export const SimulateApiHarnessIngressPartialUpdateResponse =
@@ -96654,6 +96642,17 @@ export const SimulateTestExecutionsRerunCallsCreateResponse = zod.object({
   success_count: zod.number(),
   failure_count: zod.number(),
   dispatch_error: zod.string().min(1).optional(),
+});
+
+/**
+ * Read this execution's grading status without loading call results.
+ */
+export const SimulateTestExecutionsStatusListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateTestExecutionsStatusListResponse = zod.object({
+  status: zod.string().min(1).optional(),
 });
 
 /**

@@ -55,6 +55,7 @@ from simulate.services.harness_environment import (
     annotate_for_list,
     environment_name,
     environment_row,
+    environment_run_counts,
     run_summaries,
 )
 from simulate.services.hosted_harness import hash_secret
@@ -3632,8 +3633,8 @@ class TestCheckRunsStayOutOfTheUsersRuns:
         annotated = annotate_for_list(
             HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
         ).get()
-
         assert annotated.simulation_run_count == 2
+        assert environment_run_counts([environment.id]) == {environment.id: 2}
         assert environment_row(environment)["runs_count"] == 2
 
     def test_the_run_history(self, auth_client, environment, runs):
