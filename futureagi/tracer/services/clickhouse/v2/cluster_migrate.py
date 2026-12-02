@@ -1023,18 +1023,28 @@ def backfill(
             clock=clock,
             sleep=pause,
         )
+        waited = round(sum(paused), 3)
         if paused:
-            waits.append(sum(paused))
+            waits.append(waited)
         if after != expected:
             raise MigrationError(
                 f"{chunk}: target fingerprint differs after copy; stopped"
             )
+        # Per-chunk visibility evidence: reads taken and seconds waited.
         checkpoint.record(
-            chunk, rows=expected[0], source=list(expected), status="copied"
+            chunk,
+            rows=expected[0],
+            source=list(expected),
+            status="copied",
+            visibility_polls=len(paused) + 1,
+            visibility_wait_s=waited,
         )
         stats["inserted_chunks"] += 1
         stats["rows"] += expected[0]
-        log(f"copied {chunk} rows={expected[0]}")
+        log(
+            f"copied {chunk} rows={expected[0]} "
+            f"visibility_polls={len(paused) + 1} visibility_wait_s={waited}"
+        )
     # Replica lag at volume: how many copies had to wait to become visible.
     stats["visibility_waits"] = len(waits)
     stats["visibility_wait_max_s"] = round(max(waits), 3) if waits else 0.0
