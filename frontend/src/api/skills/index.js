@@ -36,8 +36,18 @@ function useSkillsQuery(queryKey, url, mapper, params, enabled = true) {
   return useSkillV11Query({ parts: ['legacy', ...queryKey.slice(1)], url, mapper, params, enabled });
 }
 
+// Frontmatter params travel only with a key; the server rejects an op or value alone.
+const listParams = ({ frontmatterKey, frontmatterOp, frontmatterValue, ...params } = {}) => ({
+  ...pageParams(params),
+  ...(frontmatterKey ? {
+    frontmatter_key: frontmatterKey,
+    ...(frontmatterOp ? { frontmatter_op: frontmatterOp } : {}),
+    ...(frontmatterValue ? { frontmatter_value: frontmatterValue } : {}),
+  } : {}),
+});
+
 export function useSkillsList(params = {}) {
-  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), pageParams(params));
+  return useSkillsQuery(skillsKeys.list(params), endpoints.list, (data) => mapPage(data, mapSkill), listParams(params));
 }
 export function useSkill(id) {
   return useSkillsQuery(skillsKeys.detail(id), () => endpoints.detail(id), mapSkill, undefined, Boolean(id));
