@@ -18,13 +18,14 @@ import {
 } from "../workspace/designReview/designReview.constants";
 import useScratchDesignEdits, {
   SCRATCH_COPY,
-  isApproveAnswer,
+  answersApprove,
 } from "./useScratchDesignEdits";
 
 const shortName = (item) => String(item).split("(")[0].trim();
 const NAMED = new Set(["records", "tools", "people"]);
 
-function withApproveRoutedTo(turns, questionId, approve) {
+function withApproveRoutedTo(turns, question, approve) {
+  const questionId = question?.message_id;
   if (!Array.isArray(turns) || !questionId) return turns;
   return turns.map((turn) =>
     turn.steps?.some(
@@ -40,7 +41,7 @@ function withApproveRoutedTo(turns, questionId, approve) {
               ? {
                   ...step,
                   onSubmit: (answers) =>
-                    isApproveAnswer((answers || []).join(", "))
+                    answersApprove(question, (answers || []).join(", "))
                       ? approve()
                       : step.onSubmit(answers),
                 }
@@ -143,7 +144,9 @@ function ProposedPlan({
         : "The builder is drafting the design. Nothing is built until you approve it.",
     sources,
     unusable: [],
-    approveBlocked: Boolean(proposal?.dependencies?.length),
+    approveBlocked:
+      Boolean(proposal?.dependencies?.length) ||
+      (Boolean(question) && !edits.canApprove),
   };
   const keptUseCases = summary.scenarios.length;
   const rowActions = (section, item) => {
@@ -253,13 +256,10 @@ export default function DesignWorkspace({
   approveRef.current = edits.approve;
   const approve = useCallback(() => approveRef.current(), []);
   const { offered } = edits;
-  const questionId = question?.message_id;
   const turns = useMemo(
     () =>
-      offered
-        ? withApproveRoutedTo(chat.turns, questionId, approve)
-        : chat.turns,
-    [offered, chat.turns, questionId, approve],
+      offered ? withApproveRoutedTo(chat.turns, question, approve) : chat.turns,
+    [offered, chat.turns, question, approve],
   );
   return (
     <Box sx={{ flex: 1, minHeight: 0 }}>

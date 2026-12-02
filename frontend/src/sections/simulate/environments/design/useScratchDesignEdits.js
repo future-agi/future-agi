@@ -9,11 +9,12 @@ import {
   useDesignEdits,
   useUndoDesignEditLine,
 } from "src/api/simulate-environments/designEdits";
-
-export const APPROVE_ANSWER = "Build this";
+import { approveOption, optionAnswer, optionWords } from "./designQuestion";
 
 export const SCRATCH_COPY = {
   keepOneUseCase: "Keep at least one use case",
+  designChanged:
+    "This design changed since you opened it. Look it over again, then approve.",
   kind: {
     records: "Record",
     tools: "Tool",
@@ -30,13 +31,9 @@ const keyOf = (section, index) => `${section}:${index}`;
 const showError = (error) =>
   enqueueSnackbar(errorMessage(error), { variant: "error" });
 
-export function isApproveAnswer(text) {
-  const said = String(text || "").trim();
-  return (
-    said === "approve" ||
-    said === APPROVE_ANSWER ||
-    said.startsWith(`${APPROVE_ANSWER}:`)
-  );
+export function answersApprove(question, text) {
+  const option = approveOption(question);
+  return Boolean(option) && optionWords(option).includes(String(text).trim());
 }
 
 export function foldEdits(edits = []) {
@@ -75,6 +72,7 @@ export default function useScratchDesignEdits({
   const questionId = question?.message_id || null;
   const proposal = question?.design_proposal || null;
   const offered = Boolean(question?.design_edits?.accepted && proposal);
+  const approveWith = approveOption(question);
   const query = useDesignEdits(envId, questionId, { enabled: offered });
   const addEdit = useAddDesignEditLine(envId, questionId);
   const undoEdit = useUndoDesignEditLine(envId, questionId);
@@ -134,15 +132,20 @@ export default function useScratchDesignEdits({
   const undo = (editId) => undoEdit.mutate(editId, { onError: showError });
 
   const approve = async () => {
+    if (!approveWith) return;
     if (!offered) {
-      send(APPROVE_ANSWER);
+      send(optionAnswer(approveWith));
       return;
     }
     if (approving.current) return;
+    if (!data?.revision) {
+      enqueueSnackbar(SCRATCH_COPY.designChanged, { variant: "info" });
+      query.refetch();
+      return;
+    }
     approving.current = true;
     try {
-      const revision = data?.revision || (await query.refetch()).data?.revision;
-      await approveEdits.mutateAsync(revision);
+      await approveEdits.mutateAsync(data.revision);
     } catch (error) {
       if (!isDesignEditsClosed(error)) showError(error);
     } finally {
@@ -152,6 +155,7 @@ export default function useScratchDesignEdits({
 
   return {
     offered,
+    canApprove: Boolean(approveWith),
     editable,
     pending,
     removed,
