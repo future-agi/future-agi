@@ -196,6 +196,17 @@ class SpanListQueryBuilder(BaseQueryBuilder):
 
         return plan.raw_witness_predicate or plan.seed_predicate
 
+    def _filter_post_collapse_seed_plans(
+        self, plans: list[Any], *, ordinary_seed: bool
+    ) -> list[Any]:
+        """Unindexed plans an ordinary seed may compare after its collapse.
+
+        The legacy seed reads raw rows with no latest-state collapse, so it
+        admits none: an unindexed native leaf keeps seeding as ``1 = 1`` there.
+        """
+
+        return []
+
     def _filter_population_plan_predicate(
         self, plan: Any, *, ordinary_seed: bool
     ) -> str | None:
@@ -1265,6 +1276,22 @@ class SpanListQueryBuilder(BaseQueryBuilder):
                 if indexed_seed_plans and not self._bounded_anchor_probe
                 else indexed_seed_plans
             )
+            # A builder whose ordinary seed collapses to latest state before
+            # its outer WHERE may also compare compiler-admitted unindexed
+            # leaves there (TH-8459: native status equality/IN). They never
+            # join ``indexed_seed_plans``, so they cannot switch on the raw
+            # witness conjunction above. Non-ordinary seeds and the legacy raw
+            # seed admit none and keep their existing statement.
+            seed_plans = [
+                *seed_plans,
+                *(
+                    plan
+                    for plan in self._filter_post_collapse_seed_plans(
+                        plans, ordinary_seed=ordinary_seed
+                    )
+                    if not any(plan is seeded for seeded in seed_plans)
+                ),
+            ]
             seed_predicates = [
                 self._filter_seed_plan_predicate(
                     plan,
