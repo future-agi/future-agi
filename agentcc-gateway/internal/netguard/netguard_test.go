@@ -28,6 +28,7 @@ func TestCheck(t *testing.T) {
 		{"100.100.100.200:80", true, true},
 		{"168.63.129.16:80", true, true},
 		{"[fd00:ec2::254]:80", true, true},
+		{"[fd20:ce::254]:80", true, true},
 		{"255.255.255.255:80", true, true},
 		{"0.0.0.0:80", true, true},
 		{"not-an-ip:80", true, true},

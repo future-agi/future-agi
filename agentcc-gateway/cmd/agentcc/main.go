@@ -324,6 +324,9 @@ func main() {
 		// addresses follow the org provider setting
 		// (AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS); loopback never passes.
 		orgAllowPrivate := cfg.OrgProviders.AllowPrivateURLs
+		// The platform's own evaluation API, which the control plane names in
+		// an organization's Future AGI check (see OrgProvidersConfig).
+		platformEvalOrigins := append([]string{cfg.ControlPlane.URL}, cfg.OrgProviders.PlatformEvalOrigins...)
 		dynamicFactory := func(name string, cfg map[string]interface{}) guardrails.Guardrail {
 			switch name {
 			case "pii-detection":
@@ -350,7 +353,7 @@ func main() {
 				return leakage.New(cfg)
 			}
 			if futureagi.IsFutureAGIConfig(cfg) {
-				return futureagi.NewForOrg(name, cfg, orgAllowPrivate)
+				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
 			}
 			if webhook.IsWebhookConfig(cfg) {
 				return webhook.NewForOrg(name, cfg, orgAllowPrivate)

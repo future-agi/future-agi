@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -83,8 +84,71 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 // gateway's own keys. Requests go through netguard: a base_url that is or
 // resolves to a loopback, link-local or metadata address (or a private one,
 // unless allowPrivate) is refused before anything is sent, redirects included.
-func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *FutureAGIGuardrail {
-	return newGuardrail(name, cfg, false, netguard.SharedTransport(allowPrivate))
+//
+// The one exception is the platform's own evaluation API. The control plane
+// fills an organization's check with its own base URL, which on a self-hosted
+// install is often http://localhost:8000. When base_url is exactly one of
+// platformOrigins or https://api.futureagi.com (scheme, host and port, with no
+// path, user information, query or fragment), the check connects the way the
+// operator's checks do, and FI_BASE_URL replaces https://api.futureagi.com as
+// it does for them. The keys are still only the organization's own.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool, platformOrigins ...string) *FutureAGIGuardrail {
+	g := newGuardrail(name, cfg, false, netguard.SharedTransport(allowPrivate))
+	if isPlatformOrigin(g.baseURL, append([]string{defaultBaseURL}, platformOrigins...)) {
+		g.client.Transport = nil
+		if g.baseURL == defaultBaseURL {
+			if envURL := os.Getenv("FI_BASE_URL"); envURL != "" {
+				g.baseURL = envURL
+			}
+		}
+	}
+	return g
+}
+
+// isPlatformOrigin reports whether raw names exactly one of origins: the same
+// scheme, host and port, with nothing else in raw but an optional "/" path.
+// Loopback hosts (localhost, 127.0.0.0/8, ::1) count as one host.
+func isPlatformOrigin(raw string, origins []string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		(u.Path != "" && u.Path != "/") || u.Opaque != "" {
+		return false
+	}
+	key, ok := originKey(u)
+	if !ok {
+		return false
+	}
+	for _, origin := range origins {
+		o, err := url.Parse(strings.TrimSpace(origin))
+		if err != nil || o.User != nil {
+			continue
+		}
+		if k, ok := originKey(o); ok && k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// originKey is scheme://host:port with the scheme's default port filled in,
+// the host lower-cased without a trailing dot, and any loopback host written
+// as "loopback".
+func originKey(u *url.URL) (string, bool) {
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if (scheme != "http" && scheme != "https") || host == "" {
+		return "", false
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	if host == "localhost" {
+		host = "loopback"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		host = "loopback"
+	}
+	return scheme + "://" + host + ":" + port, true
 }
 
 // newGuardrail builds the guardrail from cfg. operator says cfg is the

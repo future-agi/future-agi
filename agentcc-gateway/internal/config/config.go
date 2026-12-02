@@ -1089,6 +1089,15 @@ type OrgProvidersConfig struct {
 	// without an endpoint (default http://localhost:5001) is refused either
 	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
+
+	// PlatformEvalOrigins are the origins (scheme://host[:port]) of this
+	// platform's own evaluation API. The control plane fills an organization's
+	// Future AGI check with its own base URL (often http://localhost:8000 on a
+	// self-hosted install), so a check whose base_url is exactly one of these
+	// origins connects like the operator's checks do, with the organization's
+	// own keys only. The control plane URL and https://api.futureagi.com are
+	// always included. Set with AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
+	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
 // EdgeRegionConfig defines a backend region for edge routing.
@@ -1517,6 +1526,13 @@ func loadFromEnv(cfg *Config) {
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
+	}
+	if v := os.Getenv("AGENTCC_PLATFORM_EVAL_ORIGINS"); v != "" {
+		for _, origin := range strings.Split(v, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
+			}
+		}
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.

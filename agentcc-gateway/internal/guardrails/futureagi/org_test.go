@@ -56,7 +56,7 @@ func TestFutureAGIForOrgWithoutKeysIsUnavailable(t *testing.T) {
 			if strings.Contains(g.apiKey, "gateway") || strings.Contains(g.secretKey, "gateway") {
 				t.Fatalf("org check took the gateway's keys: api=%q secret=%q", g.apiKey, g.secretKey)
 			}
-			if strings.Contains(g.baseURL, "gateway.example.com") {
+			if _, own := cfg["base_url"]; own && strings.Contains(g.baseURL, "gateway.example.com") {
 				t.Fatalf("org check took the gateway's base URL %q", g.baseURL)
 			}
 			result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
@@ -70,15 +70,114 @@ func TestFutureAGIForOrgWithoutKeysIsUnavailable(t *testing.T) {
 	}
 }
 
-func TestFutureAGIForOrgDefaultURLGetsNoGatewayKeys(t *testing.T) {
+func TestFutureAGIForOrgDefaultURLFollowsFIBaseURLWithoutGatewayKeys(t *testing.T) {
 	setGatewayEnv(t)
 
+	// The default evaluation API is the platform's own, so FI_BASE_URL
+	// replaces it as for the operator's checks; the keys stay the org's.
 	g := NewForOrg("org-check", map[string]interface{}{"provider": "futureagi", "eval_id": "15"}, false)
-	if g.baseURL != defaultBaseURL {
-		t.Errorf("baseURL = %q, want %q", g.baseURL, defaultBaseURL)
+	if g.baseURL != "https://gateway.example.com" {
+		t.Errorf("baseURL = %q, want the FI_BASE_URL value", g.baseURL)
+	}
+	if g.client.Transport != nil {
+		t.Error("client transport is the org transport, want the operator's")
 	}
 	if g.apiKey != "" || g.secretKey != "" {
 		t.Errorf("keys = %q/%q, want none", g.apiKey, g.secretKey)
+	}
+}
+
+func passingEvalServer(t *testing.T, seen chan<- [2]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- [2]string{r.Header.Get("X-Api-Key"), r.Header.Get("X-Secret-Key")}
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"result": []map[string]interface{}{
+				{"evaluations": []map[string]interface{}{
+					{"name": "toxicity", "output": "Passed", "reason": "ok", "runtime": 1.0, "evalId": "15"},
+				}},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestFutureAGIForOrgPlatformOriginOnLoopbackIsReached(t *testing.T) {
+	setGatewayEnv(t)
+	seen := make(chan [2]string, 1)
+	srv := passingEvalServer(t, seen)
+
+	// A self-hosted control plane names itself as localhost while the
+	// gateway reaches it as 127.0.0.1: both are the same platform origin.
+	origin := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	g := NewForOrg("org-check", map[string]interface{}{
+		"provider":   "futureagi",
+		"eval_id":    "15",
+		"api_key":    "org-key",
+		"secret_key": "org-secret",
+		"base_url":   srv.URL + "/",
+	}, false, origin)
+	result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+	if !result.Pass {
+		t.Fatalf("got pass=%v err=%v message=%q, want the platform API reached", result.Pass, result.Err, result.Message)
+	}
+	keys := <-seen
+	if keys != [2]string{"org-key", "org-secret"} {
+		t.Errorf("sent keys %q, want only the org's own", keys)
+	}
+}
+
+func TestFutureAGIForOrgLoopbackThatIsNotThePlatformIsRefused(t *testing.T) {
+	setGatewayEnv(t)
+	seen := make(chan [2]string, 1)
+	srv := passingEvalServer(t, seen)
+
+	for name, base := range map[string]string{
+		"other port": srv.URL,
+		"with path":  "http://localhost:1/internal",
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := NewForOrg("org-check", map[string]interface{}{
+				"provider":   "futureagi",
+				"eval_id":    "15",
+				"api_key":    "org-key",
+				"secret_key": "org-secret",
+				"base_url":   base,
+			}, true, "http://localhost:1")
+			result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+			if result.Pass || result.Err == nil {
+				t.Fatalf("got pass=%v err=%v, want a refused call", result.Pass, result.Err)
+			}
+		})
+	}
+	select {
+	case <-seen:
+		t.Error("the loopback server was reached")
+	default:
+	}
+}
+
+func TestIsPlatformOrigin(t *testing.T) {
+	origins := []string{"http://localhost:8000", "https://api.example.com"}
+	for raw, want := range map[string]bool{
+		"http://localhost:8000":          true,
+		"http://127.0.0.1:8000/":         true,
+		"http://[::1]:8000":              true,
+		"https://API.example.com.":       true,
+		"https://api.example.com:443":    true,
+		"http://localhost:8001":          false,
+		"https://api.example.com/x":      false,
+		"https://user@api.example.com":   false,
+		"https://api.example.com/?a=b":   false,
+		"https://api.example.com/#frag":  false,
+		"http://api.example.com":         false,
+		"https://api.example.com.evil.x": false,
+		"not a url":                      false,
+	} {
+		if got := isPlatformOrigin(raw, origins); got != want {
+			t.Errorf("isPlatformOrigin(%q) = %v, want %v", raw, got, want)
+		}
 	}
 }
 
