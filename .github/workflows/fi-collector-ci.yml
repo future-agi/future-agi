@@ -192,6 +192,13 @@ jobs:
               TestRoutingColumnStateIsSharedThroughNew \
               TestEnsureSimulationProject \
               TestPostgresColdBillingModeWaitsForAuthoritativeResult \
+              TestPostgresPIINameWideAcrossTraceTypes \
+              TestPostgresPIIDeletedOrMissingIsUnknown \
+              TestPostgresPIIHiddenProjectSources \
+              TestPostgresPIIRebindLandsOnNextRead \
+              TestPostgresPIIFallsBackWithoutLinkColumns \
+              TestPostgresPIIRefreshNeverWaitsForTheWritePool \
+              TestPostgresPIIBoundAcrossCommit \
               TestClickHouseTrajectoryByteExactRoundTrip
       - name: Collect isolated fixture logs
         if: always()

@@ -74,6 +74,9 @@ auth:
   pg_read: ""
   cache_ttl: 5m
   warm_ttl: 1h
+  # Longest a project's PII redaction setting is served after it was read
+  # from pg_write; older readings redact. Unset: 30s. Clamped to 1s..cache_ttl.
+  # pii_max_age: 30s
   # Redis for rate limiting + usage event emission. Empty disables both.
   redis_addr: ""
   # Billing events on the usage:events stream (USAGE_EVENTS_ENABLED, on when
