@@ -641,7 +641,20 @@ reconcile. Before copying from a cluster source, confirm it is quiet with
   bucket is written both sides are fingerprinted: equal means done without
   writing; empty means one INSERT with a stable ``insert_deduplication_token``
   and the cluster durability settings; partial presence is refused where a
-  replay could double-count (MV sources, aggregates, plain MergeTree). The
+  replay could double-count (MV sources, aggregates, plain MergeTree). With an
+  insert quorum below the replica count the INSERT is acknowledged by one
+  replica per shard, so the post-copy check re-reads for up to 120 seconds while
+  the target shows *fewer* rows than the source; more rows, or the same count
+  with another hash, stops at once. Each copied bucket's checkpoint line
+  records its reads (``visibility_polls``) and measured wait
+  (``visibility_wait_s``). The pre-copy and resume reads do not wait: a sibling
+  still replicating a just-acknowledged bucket can make them refuse (a false
+  stop, never a skipped or double copy); after the replicas converge, rerun
+  with the same checkpoint. A target that carries a later packaged additive
+  schema the source never applied (for example 040's span columns) is accepted
+  only where each target-only column has a plain ``DEFAULT`` that reads copied
+  columns and sits outside every key; ``--plan`` lists them as
+  ``defaults=(...)`` and the copy leaves them to those defaults. The
   JSON-lines checkpoint binds both stores' live table UUIDs (including the
   physical tables on every routed replica), scope and window layout. Keep the
   source paused and the same checkpoint file. Each resumed bucket must still

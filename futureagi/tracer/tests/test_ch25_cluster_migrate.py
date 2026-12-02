@@ -6,6 +6,7 @@ test_ch25_cluster_migrate_clickhouse.py; cluster-only checks use doubles here.
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -768,9 +769,117 @@ def test_more_rows_or_another_digest_is_returned_without_waiting(after):
     assert got == after and clock.now == 0
 
 
-def test_a_copy_that_never_becomes_visible_stops_at_the_deadline():
+def test_a_copy_that_never_becomes_visible_stops_exactly_at_the_deadline():
     clock = _Clock()
     got = migrate._await_visible(
         lambda: (3, 1), (10, 99), clock=clock, sleep=clock.sleep, limit=30
     )
-    assert got == (3, 1) and 30 <= clock.now < 40
+    # The last pause is clamped: the wait never runs past its deadline.
+    assert got == (3, 1) and clock.now == 30
+
+
+_SPEC = migrate.TableSpec(
+    name="traces",
+    columns=("project_id", "id", "created_at", "_version", "is_deleted"),
+    sorting_key="project_id, id",
+    mode="latest",
+    version="_version",
+    project_column="project_id",
+    time_column="created_at",
+    mv_source=False,
+)
+
+
+def _one_chunk_plan():
+    plan = migrate.MigrationPlan("src", "dst", 24, 10_000)
+    plan.tables["traces"] = _SPEC
+    plan.windows = [migrate.Window("traces", "p1", 1_792_195_200, 5, 1)]
+    return plan
+
+
+def _wired_backfill(monkeypatch, tmp_path, target_reads):
+    """Run backfill over one chunk whose source print is (5, 77).
+
+    The target answers (0, 0) before the copy, then ``target_reads`` in order
+    (the last one repeats). The copy itself is a no-op.
+    """
+    source = SimpleNamespace(raw_query=lambda *a, **k: b"")
+    target = object()
+    reads = iter(target_reads)
+    state = {"copied": False, "last": None}
+
+    def fake_fingerprint(client, spec, database, plan, window=None, bucket=None):
+        if client is source:
+            return (5, 77)
+        if not state["copied"]:
+            return (0, 0)
+        state["last"] = next(reads, state["last"])
+        return state["last"]
+
+    def fake_insert(*args, **kwargs):
+        state["copied"] = True
+
+    monkeypatch.setattr(migrate, "fingerprint", fake_fingerprint)
+    monkeypatch.setattr(migrate, "durable_raw_insert", fake_insert)
+    monkeypatch.setattr(migrate, "_selection", lambda *a, **k: ("SELECT 1", {}))
+    plan = _one_chunk_plan()
+    checkpoint = migrate.Checkpoint(tmp_path / "ckpt.jsonl", plan.identity)
+    clock = _Clock()
+    return (
+        plan,
+        checkpoint,
+        clock,
+        lambda: migrate.backfill(
+            source,
+            target,
+            plan,
+            checkpoint,
+            log=lambda _line: None,
+            clock=clock,
+            sleep=clock.sleep,
+        ),
+    )
+
+
+def test_backfill_waits_for_a_partly_visible_copy_and_receipts_it(
+    monkeypatch, tmp_path
+):
+    plan, checkpoint, clock, run = _wired_backfill(
+        monkeypatch, tmp_path, [(3, 11), (5, 77)]
+    )
+    stats = run()
+    assert stats["inserted_chunks"] == 1 and stats["visibility_waits"] == 1
+    assert stats["visibility_wait_max_s"] == stats["visibility_wait_p50_s"] == 0.25
+    (receipt,) = [r for r in checkpoint.done.values() if r["status"] == "copied"]
+    # Measured pause (fake clock), two reads.
+    assert (receipt["visibility_polls"], receipt["visibility_wait_s"]) == (2, 0.25)
+
+
+def test_backfill_refuses_a_copy_that_never_becomes_visible(monkeypatch, tmp_path):
+    plan, checkpoint, clock, run = _wired_backfill(monkeypatch, tmp_path, [(3, 11)])
+    with pytest.raises(migrate.MigrationError, match="differs after copy") as refused:
+        run()
+    message = str(refused.value)
+    assert "source=[5, 77]" in message and "target=[3, 11]" in message
+    assert f"over {migrate.VISIBILITY_WAIT_S}s" in message
+    assert clock.now == migrate.VISIBILITY_WAIT_S  # stopped exactly at the cap
+    assert not [r for r in checkpoint.done.values() if r.get("status") == "copied"]
+
+
+def test_plan_output_names_target_default_columns():
+    from io import StringIO
+
+    from tracer.management.commands.ch25_cluster_migrate import Command
+
+    plan = _one_chunk_plan()
+    plan.tables["traces"] = dataclasses.replace(
+        _SPEC, target_defaults=("payload_encoding", "item_scope_id")
+    )
+    command = Command(stdout=StringIO())
+    command._run("plan", migrate, plan, None, None, None, {}, None, None)
+    lines = command.stdout.getvalue().splitlines()
+    assert any(
+        line.startswith("  copy traces:")
+        and line.endswith(" defaults=(payload_encoding, item_scope_id)")
+        for line in lines
+    ), lines

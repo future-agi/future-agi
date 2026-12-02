@@ -274,10 +274,15 @@ class Command(BaseCommand):
             )
             for name, spec in plan.tables.items():
                 windows = [w for w in plan.windows if w.table == name]
+                defaults = (
+                    f" defaults=({', '.join(spec.target_defaults)})"
+                    if spec.target_defaults
+                    else ""
+                )
                 out(
                     f"  copy {name}: mode={spec.mode} key=({spec.sorting_key}) "
                     f"windows={len(windows)} rows={sum(w.rows for w in windows)} "
-                    f"chunks={sum(w.buckets for w in windows)}"
+                    f"chunks={sum(w.buckets for w in windows)}{defaults}"
                 )
             for name, why in sorted(plan.excluded.items()):
                 out(f"  skip {name}: {why}")

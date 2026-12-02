@@ -928,9 +928,11 @@ def _await_visible(read, expected, *, clock, sleep, limit=None):
     delay = 0.25
     while True:
         after = read()
-        if after == expected or after[0] >= expected[0] or clock() >= deadline:
+        remaining = deadline - clock()
+        if after == expected or after[0] >= expected[0] or remaining <= 0:
             return after
-        sleep(delay)
+        # Never sleep past the deadline: the last pause is clamped to it.
+        sleep(min(delay, remaining))
         delay = min(delay * 2, 5.0)
 
 
@@ -1012,8 +1014,10 @@ def backfill(
         paused: list[float] = []
 
         def pause(seconds, _paused=paused):
-            _paused.append(seconds)
+            # Record the measured pause, not the requested one.
+            started = clock()
             sleep(seconds)
+            _paused.append(clock() - started)
 
         after = _await_visible(
             lambda spec=spec, window=window, bucket=bucket: fingerprint(
@@ -1028,7 +1032,9 @@ def backfill(
             waits.append(waited)
         if after != expected:
             raise MigrationError(
-                f"{chunk}: target fingerprint differs after copy; stopped"
+                f"{chunk}: target fingerprint differs after copy "
+                f"(source={list(expected)} target={list(after)}, "
+                f"{len(paused) + 1} read(s) over {waited}s); stopped"
             )
         # Per-chunk visibility evidence: reads taken and seconds waited.
         checkpoint.record(
