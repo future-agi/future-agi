@@ -11,10 +11,12 @@ import pytest
 import structlog
 from structlog.testing import LogCapture
 
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from ee.evals.llm.agent_evaluator.evaluator import (
     AgentEvaluator,
     USER_FACING_EVAL_FAILED,
     GradingError,
+    _build_openai_media_blocks,
 )
 
 
@@ -646,3 +648,21 @@ def test_auto_mode_exhaustion_without_verdict_is_ungraded(
         evaluator._build_result(result, runtime_ms=10)
     assert exc.value.code == code
     assert exc.value.__cause__ is None
+
+
+def test_unreadable_audio_input_fails_with_a_clear_message():
+    pytest.importorskip("av")
+    uri = "data:audio/wav;base64,bm90IGF1ZGlv"  # b"not audio"
+    media = ([uri], {uri: "audio"}, {uri: "input_audio"}, True)
+    assert _build_openai_media_blocks(*media[:3])[0]["type"] == "input_audio"
+    judge = AgentEvaluator(rule_prompt="Check {{x}}", model="turing_large")
+    with (
+        patch.object(judge, "_build_llm_override", return_value={}),
+        patch.object(
+            judge,
+            "_run_agent",
+            side_effect=lambda *a, **k: _build_openai_media_blocks(*media),
+        ),
+        pytest.raises(EvalConfigError, match="'input_audio' could not be read"),
+    ):
+        judge.run(x="hello", required_keys=["x"])
