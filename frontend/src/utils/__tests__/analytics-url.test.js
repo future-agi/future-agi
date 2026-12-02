@@ -98,6 +98,12 @@ describe("analyticsUrl", () => {
     );
   });
 
+  it("removes the one-time code from the support sign-in page fragment", () => {
+    expect(analyticsUrl(`https://app.example.test/sos#code=${CODE}`)).toBe(
+      "https://app.example.test/sos",
+    );
+  });
+
   it("cleans a hashbang route and a query inside a plain fragment", () => {
     expect(analyticsUrl(`https://app.example.test/#!/shared/${CODE}`)).toBe(
       "https://app.example.test/#!/shared/:token",
