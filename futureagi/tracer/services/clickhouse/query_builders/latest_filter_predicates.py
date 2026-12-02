@@ -1557,6 +1557,8 @@ def compile_exact_graph_filter_predicates(
     project_id: str,
     observe_type: str,
     annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+    exact_trace_membership: bool = True,
+    trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Compile exact graph filters, including overflow JSON arrays/maps.
 
@@ -1566,9 +1568,12 @@ def compile_exact_graph_filter_predicates(
     domains (missing/null/wrong-type never masquerade as an empty value).
 
     Span graphs apply each structured predicate to the contributing physical
-    row. Trace graphs wrap each predicate in its own latest-live full-window
-    trace-membership selector, matching the scalar any-span contract even when
-    separate filters are satisfied by different sibling spans.
+    row. Trace graphs can wrap each predicate in its own latest-live
+    full-window trace-membership selector, matching the scalar any-span
+    contract even when separate filters are satisfied by different sibling
+    spans. ``exact_trace_membership=False`` retains the historical direct
+    scalar subquery for whole-second graph requests; callers enable the replay
+    only when fractional bounds need the corrected winner semantics.
     """
 
     normalized_observe_type = str(observe_type or "trace").strip().lower()
@@ -1620,19 +1625,27 @@ def compile_exact_graph_filter_predicates(
                 continue
         ordinary_filters.append(item)
 
+    use_exact_trace_membership = (
+        normalized_observe_type == "trace" and exact_trace_membership
+    )
     builder_cls = (
         ExactGraphTraceFilterBuilderV2
-        if normalized_observe_type == "trace"
+        if use_exact_trace_membership
         else ClickHouseFilterBuilderV2
     )
-    builder = builder_cls(
-        table="spans",
-        project_id=project_id,
-        query_mode=normalized_observe_type,
-        span_date_scope=True,
-        annotation_label_ids=list(annotation_label_ids or ()),
-        annotation_label_set_known=annotation_label_ids is not None,
-    )
+    builder_kwargs: dict[str, Any] = {
+        "table": "spans",
+        "project_id": project_id,
+        "query_mode": normalized_observe_type,
+        "span_date_scope": True,
+        "annotation_label_ids": list(annotation_label_ids or ()),
+        "annotation_label_set_known": annotation_label_ids is not None,
+    }
+    if use_exact_trace_membership:
+        builder_kwargs["trace_membership_identity_scope"] = (
+            trace_membership_identity_scope
+        )
+    builder = builder_cls(**builder_kwargs)
     ordinary_clause, params = builder.translate(ordinary_filters)
     clauses = [ordinary_clause] if ordinary_clause else []
     params = dict(params)

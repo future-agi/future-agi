@@ -2364,7 +2364,11 @@ def read_exact_eval_graph(
     user_membership_sql = None
     user_membership_params = None
     candidate_eval_trace_ids_sql = None
-    if aggregation_context in {"session", "user"} and not empty:
+    if not empty:
+        # The eval rows are the finite owning-trace population for a trace
+        # graph. Fractional scalar replay can therefore constrain every
+        # physical winner lookup to these IDs instead of rescanning the whole
+        # padded project window.
         candidate_eval_trace_ids_sql = _eval_partition_trace_ids_sql()
     if aggregation_context == "session" and not empty:
         session_membership_sql, session_membership_params = (
@@ -2410,6 +2414,11 @@ def read_exact_eval_graph(
             _annotation_label_ids_for_filters(project_id, filters)
             if aggregation_context == "trace" and not empty
             else ()
+        ),
+        trace_membership_identity_scope=(
+            f"AND trace_id IN ({candidate_eval_trace_ids_sql})"
+            if aggregation_context == "trace" and candidate_eval_trace_ids_sql
+            else ""
         ),
     )
     if empty:
@@ -2497,6 +2506,8 @@ def _compile_membership_filter(
     filters: list[dict[str, Any]],
     observe_type: str,
     annotation_label_ids: tuple[str, ...] | None = None,
+    exact_trace_membership: bool = True,
+    trace_membership_identity_scope: str = "",
 ) -> tuple[str, dict[str, Any]]:
     return compile_exact_graph_filter_predicates(
         filters,
@@ -2507,6 +2518,8 @@ def _compile_membership_filter(
             if annotation_label_ids is None
             else annotation_label_ids
         ),
+        exact_trace_membership=exact_trace_membership,
+        trace_membership_identity_scope=trace_membership_identity_scope,
     )
 
 
@@ -2743,11 +2756,19 @@ def read_exact_annotation_graph(
         span_params = user_span_params
     else:
         annotation_label_ids = _annotation_label_ids_for_filters(project_id, filters)
+        fractional_request = any(
+            getattr(bound, "microsecond", 0) for bound in (start_date, end_date)
+        )
         trace_predicate, trace_params = _compile_membership_filter(
             project_id=project_id,
             filters=filters,
             observe_type="trace",
             annotation_label_ids=annotation_label_ids,
+            exact_trace_membership=fractional_request,
+            # Score batches are finite owners for the replay. Keep every
+            # winner read inside the current batch instead of replaying the
+            # whole padded project window for each batch.
+            trace_membership_identity_scope="AND trace_id IN %(candidate_trace_ids)s",
         )
         span_predicate, span_params = _compile_membership_filter(
             project_id=project_id,

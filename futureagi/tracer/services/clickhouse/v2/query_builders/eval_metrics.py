@@ -57,6 +57,7 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
         user_trace_membership_sql: str | None = None,
         user_trace_membership_params: dict | None = None,
         annotation_label_ids: list[str] | tuple[str, ...] | None = None,
+        trace_membership_identity_scope: str = "",
         **kwargs,
     ):
         if session_trace_membership_sql and user_trace_membership_sql:
@@ -70,6 +71,7 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
         self.annotation_label_ids = (
             None if annotation_label_ids is None else tuple(annotation_label_ids)
         )
+        self.trace_membership_identity_scope = trace_membership_identity_scope
         super().__init__(*args, **kwargs)
         self.use_preaggregated = False
         self.observe_type = str(observe_type or "trace").strip().lower()
@@ -116,11 +118,24 @@ class EvalMetricsQueryBuilderV2(V2RewriteMixin, EvalMetricsQueryBuilder):
             compile_exact_graph_filter_predicates,
         )
 
+        fractional_request = any(
+            getattr(bound, "microsecond", 0)
+            for bound in (self.start_date, self.end_date)
+        )
         extra_where, extra_params = compile_exact_graph_filter_predicates(
             self.filters,
             project_id=str(self.project_id),
             observe_type=self.observe_type,
             annotation_label_ids=self.annotation_label_ids,
+            # Whole-second requests retain the historical scalar subquery.
+            # Fractional requests need the winner replay that prevents an
+            # obsolete empty value from passing an exact one-microsecond read.
+            exact_trace_membership=fractional_request,
+            trace_membership_identity_scope=(
+                self.trace_membership_identity_scope
+                if fractional_request and self.observe_type == "trace"
+                else ""
+            ),
         )
         self.params.update(extra_params)
         if self.observe_type == "span" and any(

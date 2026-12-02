@@ -30,6 +30,9 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
 )
+from tracer.services.clickhouse.v2.query_builders.observe_usage import (
+    ObserveTraceListQueryBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -101,6 +104,18 @@ def _empty_text_filter(
     }
 
 
+def _stage_filter(value: str = "prod") -> dict:
+    return {
+        "column_id": "stage",
+        "filter_config": {
+            "col_type": "SPAN_ATTRIBUTE",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": value,
+        },
+    }
+
+
 def _exact_params(params: dict) -> list[str]:
     return sorted(name for name in params if name.endswith("_exact_us"))
 
@@ -150,6 +165,10 @@ def test_bounds_in_sql_render_every_fractional_occurrence_exactly():
 
 
 def _eval_builder(start, end, **kwargs) -> EvalMetricsQueryBuilderV2:
+    kwargs.setdefault(
+        "trace_membership_identity_scope",
+        f"AND trace_id IN ({exact_graph_reads._eval_partition_trace_ids_sql()})",
+    )
     return EvalMetricsQueryBuilderV2(
         custom_eval_config_id=EVAL_CONFIG_ID,
         project_id=PROJECT,
@@ -199,6 +218,71 @@ def test_whole_second_eval_graph_keeps_dev_statement(context):
 
 
 @pytest.mark.unit
+def test_whole_second_scalar_eval_keeps_historical_membership_shape():
+    query, params = _eval_builder(
+        WHOLE_START,
+        WHOLE_END,
+        filters=[_stage_filter()],
+        observe_type="trace",
+    ).build()
+
+    # The winner replay is fractional-window compatibility work. A regular
+    # scalar graph request must retain origin/dev's direct membership subquery,
+    # not silently pay the new FINAL replay for every leaf.
+    assert "SELECT trace_id FROM spans WHERE" in query
+    assert "winner.1 AS trace_id" not in query
+    assert params["start_date"] == WHOLE_START
+    assert params["end_date"] == WHOLE_END
+    assert params["snapshot_start_date"] == WHOLE_START
+    assert params["snapshot_end_date"] == WHOLE_END
+    assert "prod" in params.values()
+
+
+@pytest.mark.unit
+def test_whole_second_annotation_scalar_keeps_historical_membership_shape():
+    predicate, predicate_params = exact_graph_reads._compile_membership_filter(
+        project_id=PROJECT,
+        filters=[_stage_filter()],
+        observe_type="trace",
+        exact_trace_membership=False,
+    )
+    analytics = _CapturingAnalytics()
+    exact_graph_reads._matching_trace_ids(
+        analytics=analytics,
+        project_id=PROJECT,
+        trace_ids=("trace",),
+        start_date=WHOLE_START,
+        end_date=WHOLE_END,
+        predicate=predicate,
+        predicate_params=predicate_params,
+        timeout_ms=1000,
+        settings={},
+    )
+    ((query, params),) = analytics.calls
+
+    assert "SELECT trace_id FROM spans WHERE" in query
+    assert query.count("FROM spans FINAL") == 1
+    assert params["snapshot_start_date"] == WHOLE_START
+    assert params["snapshot_end_date"] == WHOLE_END
+    assert "prod" in params.values()
+
+
+@pytest.mark.unit
+def test_fractional_annotation_scalar_replay_is_scoped_to_score_batch():
+    predicate, predicate_params = exact_graph_reads._compile_membership_filter(
+        project_id=PROJECT,
+        filters=[_stage_filter()],
+        observe_type="trace",
+        exact_trace_membership=True,
+        trace_membership_identity_scope="AND trace_id IN %(candidate_trace_ids)s",
+    )
+
+    assert "winner.1 AS trace_id" in predicate
+    assert "AND trace_id IN %(candidate_trace_ids)s" in predicate
+    assert "prod" in predicate_params.values()
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("observe_type", ["trace", "span"])
 def test_fractional_eval_graph_window_and_membership_are_exact(observe_type):
     query, params = _eval_builder(
@@ -212,6 +296,9 @@ def test_fractional_eval_graph_window_and_membership_are_exact(observe_type):
     assert f"created_at < {EXACT_END}" in query
     assert f"start_time >= {EXACT_SNAPSHOT_START}" in query
     assert f"start_time < {EXACT_SNAPSHOT_END}" in query
+    if observe_type == "trace":
+        # The winner replay is scoped to the finite eval-owner population.
+        assert "candidate_eval.trace_id" in query
     for name in ("start_date", "end_date", "snapshot_start_date", "snapshot_end_date"):
         assert f"%({name})s" not in query
     assert params["start_date_exact_us"] == _unix_microseconds(FRACTIONAL_START)
@@ -811,10 +898,11 @@ def test_bounded_trace_reader_keeps_empty_text_subsecond_window(native_graph_db)
         )
 
     filters = [_window_filter(E, E + US), _empty_text_filter()]
-    builder = TraceListQueryBuilderV2(
+    # Match the public Observe view: its typed-Map coordinate classifier is
+    # enabled by default, rather than the private internal-scan shortcut.
+    builder = ObserveTraceListQueryBuilderV2(
         project_id=PROJECT,
         filters=filters,
-        bounded_internal_scan=True,
         page_size=10,
     )
     assert builder.supports_bounded_filter_scan()
