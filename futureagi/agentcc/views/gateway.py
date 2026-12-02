@@ -258,16 +258,17 @@ def _guardrail_check_fields(guardrail_config):
     return fields
 
 
-def _require_runnable_check(entry, path):
+def _require_runnable_check(entry, path, name):
     """Raise ValueError if a check left enabled has settings writes refuse.
 
     A stored check can predate the outbound address checks, so a change that
     keeps or turns it on checks the merged entry, not only the payload.
-    Turning a check off is always allowed.
+    Turning a check off is always allowed. ``name`` is the name the check is
+    stored under.
     """
     if not isinstance(entry, dict) or entry.get("enabled") is False:
         return
-    if reason := guardrail_settings_error(entry, path=path):
+    if reason := guardrail_settings_error(entry, path=path, check_name=name):
         raise ValueError(reason)
 
 
@@ -957,7 +958,7 @@ class AgentccGatewayViewSet(ViewSet):
                         {"action": "block", "confidence_threshold": 0.8, "config": {}},
                     )
                     check["enabled"] = enabled
-                    _require_runnable_check(check, f"guardrails.checks.{key}")
+                    _require_runnable_check(check, f"guardrails.checks.{key}", key)
                     cfg.guardrails = guardrails
                     return
 
@@ -968,7 +969,9 @@ class AgentccGatewayViewSet(ViewSet):
                 for i, rule in enumerate(rules):
                     if rule.get("name") == guardrail_name:
                         rule["enabled"] = enabled
-                        _require_runnable_check(rule, f"guardrails.rules[{i}]")
+                        _require_runnable_check(
+                            rule, f"guardrails.rules[{i}]", guardrail_name
+                        )
                         found = True
                         break
 
@@ -991,7 +994,9 @@ class AgentccGatewayViewSet(ViewSet):
                 if guardrail_name in checks:
                     checks[guardrail_name]["enabled"] = enabled
                     _require_runnable_check(
-                        checks[guardrail_name], f"guardrails.checks.{guardrail_name}"
+                        checks[guardrail_name],
+                        f"guardrails.checks.{guardrail_name}",
+                        guardrail_name,
                     )
 
                 guardrails["rules"] = rules
@@ -1080,7 +1085,9 @@ class AgentccGatewayViewSet(ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
-            reason = guardrail_settings_error(guardrail_config, path="config")
+            reason = guardrail_settings_error(
+                guardrail_config, path="config", check_name=guardrail_name
+            )
             if reason:
                 return self._gm.bad_request(reason)
 
@@ -1096,7 +1103,9 @@ class AgentccGatewayViewSet(ViewSet):
                         **checks.get(key, {"enabled": True}),
                         **_guardrail_check_fields(guardrail_config),
                     }
-                    _require_runnable_check(checks[key], f"guardrails.checks.{key}")
+                    _require_runnable_check(
+                        checks[key], f"guardrails.checks.{key}", key
+                    )
                     cfg.guardrails = guardrails
                     return
 
