@@ -47,7 +47,7 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 VALID_PLAN_KEYS = {c.value for c in PlanChoices}
-# The metered dimensions billing.yaml declares (sandbox_minutes since ee#254).
+# The metered dimensions billing.yaml declares, sandbox_minutes included.
 DIMENSIONS = {
     "storage",
     "ai_credits",
