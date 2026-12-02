@@ -63,6 +63,7 @@ export default function WorkspacePanels({
     runs = [],
     count: runCount,
     isLoading: runsLoading,
+    error: runsError,
   } = useEnvironmentRuns(env, envState);
 
   // Editing an eval waits while any run is being graded. Only the newest page
@@ -72,13 +73,11 @@ export default function WorkspacePanels({
   // The runs list's total is what the Runs tab lists. The environment's own
   // count comes with the environment, so it stands in until the list loads;
   // it can run high once loaded, since a deleted run leaves its job behind.
-  const runsTotal = runsLoading
-    ? overviewCounts?.runs ?? 0
-    : runCount ?? runs.length;
-  // Runs appears once the environment has a run. While the list is still
-  // loading, a deep link to ?tab=runs keeps the tab so it does not bounce to
-  // the Overview and back.
-  const showRuns = runsTotal > 0 || (runsLoading && tab === "runs");
+  const historyUnknown = runCount == null && (runsLoading || !!runsError);
+  const runsTotal = historyUnknown ? overviewCounts?.runs : runCount ?? runs.length;
+  // A failed first read is not an empty history. Leave the requested tab open
+  // so the user can retry there; a successful zero still hides the tab.
+  const showRuns = runsTotal > 0 || (historyUnknown && tab === "runs");
   // Improvements appears once the environment has a fix, the same way Runs does.
   // A backed environment whose list failed to load keeps it, so the tab says why.
   const { count: fixCount, isLoading: fixesLoading, error: fixesError } = useEnvironmentFixRuns(env?.id);

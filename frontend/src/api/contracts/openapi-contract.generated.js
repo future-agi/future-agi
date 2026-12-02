@@ -135152,13 +135152,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessRunReportComparability: {
-      required: ["baseline_run_id", "comparable", "differing"],
+      required: [
+        "baseline_run_id",
+        "baseline_trials",
+        "comparable",
+        "differing",
+      ],
       type: "object",
       properties: {
         baseline_run_id: {
           title: "Baseline run id",
           type: "string",
           minLength: 1,
+        },
+        baseline_trials: {
+          title: "Baseline trials",
+          type: "integer",
         },
         comparable: {
           title: "Comparable",

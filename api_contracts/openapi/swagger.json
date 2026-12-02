@@ -203160,6 +203160,7 @@
         "HarnessRunReportComparability": {
             "required": [
                 "baseline_run_id",
+                "baseline_trials",
                 "comparable",
                 "differing"
             ],
@@ -203169,6 +203170,10 @@
                     "title": "Baseline run id",
                     "type": "string",
                     "minLength": 1
+                },
+                "baseline_trials": {
+                    "title": "Baseline trials",
+                    "type": "integer"
                 },
                 "comparable": {
                     "title": "Comparable",
