@@ -1,5 +1,6 @@
 import inspect
 import json
+import secrets
 import uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -275,6 +276,48 @@ def test_livekit_internal_routes_reject_missing_worker_bearer_before_secret_conf
     assert response.status_code == 401
     assert "Missing Bearer token" in str(response.data)
     assert "INTERNAL_API_SECRET not configured" not in str(response.data)
+
+
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_livekit_internal_routes_compare_bearer_with_compare_digest():
+    factory = RequestFactory()
+    request = _django_json_request(
+        factory,
+        "get",
+        f"/simulate/api/livekit/call-config/{ANONYMOUS_LIVEKIT_CALL_ID}/",
+    )
+    request.META["HTTP_AUTHORIZATION"] = "Bearer wrong-secret"
+
+    with patch(
+        "simulate.views.livekit_api.secrets.compare_digest",
+        wraps=secrets.compare_digest,
+    ) as compare_digest:
+        response = _dispatch_view(
+            CallConfigView, request, call_id=ANONYMOUS_LIVEKIT_CALL_ID
+        )
+
+    assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
+    compare_digest.assert_any_call(b"wrong-secret", b"test-secret")
+
+
+@pytest.mark.parametrize("configured_secret", ["test-secret", "tést-secret"])
+def test_livekit_internal_routes_reject_non_ascii_bearer_as_invalid(configured_secret):
+    factory = RequestFactory()
+    request = _django_json_request(
+        factory,
+        "get",
+        f"/simulate/api/livekit/call-config/{ANONYMOUS_LIVEKIT_CALL_ID}/",
+    )
+    request.META["HTTP_AUTHORIZATION"] = "Bearer tést-wrong"
+
+    with override_settings(INTERNAL_API_SECRET=configured_secret):
+        response = _dispatch_view(
+            CallConfigView, request, call_id=ANONYMOUS_LIVEKIT_CALL_ID
+        )
+
+    assert response.status_code == 401
+    assert "Invalid token" in str(response.data)
 
 
 @pytest.mark.django_db
