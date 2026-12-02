@@ -544,7 +544,7 @@ The regexes, in order SSN1 to SSN5:
 
 There is no rule for 9xx area numbers.
 
-**Overlap between patterns:** `536-43-2378` matches SSN3 (0.05) and SSN5 (0.5) on
+**Overlap between patterns:** `900-43-2378` matches SSN3 (0.05) and SSN5 (0.5) on
 the same span. The recognizer's `remove_duplicates` keeps the 0.5 result.
 
 **Final scores:**
@@ -1033,11 +1033,15 @@ PII is not scrubbed.
 
    So `llm.token_count.prompt` and `http.request.body.size` count as content.
 
-### Batch path (`:465-501`)
+### Batch path (`:465-506`)
 
 - Only spans whose project has redaction enabled are scrubbed.
-- `attributes` and `resource_attributes` are processed only when they are dicts,
-  always with `strict=True`.
+- Three places are processed, each only when it is a dict and always with
+  `strict=True`: `attributes`; `resource["attributes"]`, where the OTLP parser
+  keeps resource attributes; and the flat `resource_attributes` key other
+  callers use.
+- The golden corpus does not exercise the batch path itself; a port must
+  scrub all three places.
 
 ### Out of scope
 
