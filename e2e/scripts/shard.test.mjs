@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -1391,11 +1392,21 @@ echo "private-err-$phase" >&2
 [[ $phase != "$FAIL_PHASE" ]]
 `, { mode: 0o755 });
   const suite = workflow().jobs["error-feed"].steps.find(step => step.id === "suite");
+  // The step refuses to start once setup has used its 45-minute budget.
+  const startBy = String(Math.floor(Date.now() / 1000) + 3600);
+  const late = path.join(dir, "late");
+  mkdirSync(late, { mode: 0o700 });
+  const expired = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
+    env: { PATH: process.env.PATH, ERROR_FEED_DIR: late, SUITE_START_BY: "1" } });
+  assert.equal(expired.status, 1);
+  assert.match(expired.stdout, /Setup exceeded 45 minutes/);
+  assert.deepEqual(readdirSync(late), []);
   for (const phase of ["listed", "ran", "neither"]) {
     const privateDir = path.join(dir, phase);
     mkdirSync(privateDir, { mode: 0o700 });
     const run = spawnSync("bash", ["-ec", suite.run], { cwd: dir, encoding: "utf8",
-      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase } });
+      env: { PATH: process.env.PATH, ERROR_FEED_DIR: privateDir, FAIL_PHASE: phase,
+        SUITE_START_BY: startBy } });
     assert.equal(run.status, phase === "neither" ? 0 : 1);
     assert.doesNotMatch(run.stdout + run.stderr, /private-(out|err)-/);
     for (const step of phase === "listed" ? ["listed"] : ["listed", "ran"]) {
