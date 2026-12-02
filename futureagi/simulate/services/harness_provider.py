@@ -1671,6 +1671,7 @@ def _environment_agent_maker(
     repository_id=None,
     workspace=None,
     version_bound=False,
+    source_fingerprint=None,
 ):
     """Check a creation's credentials now; the returned hook makes its agent and first
     version inside the job's transaction. An adaptation binds a version that exists, and its
@@ -1693,11 +1694,12 @@ def _environment_agent_maker(
     secret_submitted = submitted_credentials(
         organization, secret_refs, secret_values, workspace
     )
+    bound = version_bound or _builds_connected_agent(organization, workspace, payload)
     check = (
         # Not run for a connected agent or a pinned version: no answer to which
         # names it needs.
         CreationCheck(report={}, required_variable_names=None)
-        if version_bound or _builds_connected_agent(organization, workspace, payload)
+        if bound
         else check_creation_credentials(
             organization, payload, secret_submitted, analysis
         )
@@ -1713,6 +1715,7 @@ def _environment_agent_maker(
             check=check,
             user=user,
             repository_id=repository_id,
+            source_fingerprint=source_fingerprint,
         )
 
     return make
@@ -2250,7 +2253,10 @@ class HostedHarnessProvider:
         """Admit one validated hosted job payload and start its gateway workflow.
         `request_digest` is of the client's request, when the payload resolves more than it."""
         from simulate.serializers.harness_job import names_agent_version
-        from simulate.services.harness_agent_versions import advisory_xact_lock
+        from simulate.services.harness_agent_versions import (
+            advisory_xact_lock,
+            uploaded_fingerprint,
+        )
         from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
             HostedHarnessError,
@@ -2404,6 +2410,19 @@ class HostedHarnessProvider:
                 return response
             raise
         try:
+            # Asked of storage, so before the transaction and its lock. Only a creation
+            # that makes an agent version of its own has a use for it.
+            source_fingerprint = None
+            if (
+                replayed is None
+                and versioning_enabled()
+                and not version_bound
+                and not (payload.get("metadata") or {}).get("adaptation")
+                and not _builds_connected_agent(organization, workspace, payload)
+            ):
+                source_fingerprint = uploaded_fingerprint(
+                    organization.id, payload.get("source") or {}
+                )
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
                 # credentials are checked once; a replay never reads them again.
@@ -2440,6 +2459,7 @@ class HostedHarnessProvider:
                         repository_id,
                         workspace=workspace,
                         version_bound=version_bound,
+                        source_fingerprint=source_fingerprint,
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
@@ -4319,13 +4339,15 @@ class HostedHarnessProvider:
                 {"detail": "Organization not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        def store(files, paths, name):
+            stored = store_source_archive(organization, files, paths, name)
+            # Not for the client.
+            stored.pop("source_fingerprint")
+            return stored
+
         if "archive" in request.FILES:
-            return _receive_source_zip(
-                request,
-                lambda files, paths, name: store_source_archive(
-                    organization, files, paths, name
-                ),
-            )
+            return _receive_source_zip(request, store)
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
         if not files or len(files) != len(paths):
@@ -4344,11 +4366,8 @@ class HostedHarnessProvider:
                 status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             )
         try:
-            result = store_source_archive(
-                organization,
-                files,
-                paths,
-                str(request.data.get("name") or "uploaded-agent"),
+            result = store(
+                files, paths, str(request.data.get("name") or "uploaded-agent")
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
