@@ -251,7 +251,7 @@ def zip_response(request, bundles, *, skipped=None):
 
 
 class SkillListView(SkillsView):
-    @contract(s.SkillPage, query=s.LibraryQuery)
+    @contract(s.SkillPage, query=s.SkillLibraryQuery)
     def get(self, request):
         query = request.validated_query_data
         filters = {k: v for k, v in query.items() if k not in {"page", "page_size"}}
