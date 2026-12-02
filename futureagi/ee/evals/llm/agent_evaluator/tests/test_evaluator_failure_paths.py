@@ -6,7 +6,7 @@ The real agent/retry integration is covered by test_grading_errors.py.
 import base64
 import wave
 from io import BytesIO
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import structlog
@@ -14,8 +14,8 @@ from structlog.testing import LogCapture
 
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
 from ee.evals.llm.agent_evaluator.evaluator import (
-    AgentEvaluator,
     USER_FACING_EVAL_FAILED,
+    AgentEvaluator,
     GradingError,
     _build_openai_media_blocks,
 )
