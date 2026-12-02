@@ -12,6 +12,7 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 from django.conf import settings as django_settings
@@ -1806,21 +1807,27 @@ class TestCheckRunSeeds:
 
 
 class TestCheckRunStatus:
-    def test_a_trial_says_how_long_its_conversation_took(self, source_run):
+    @pytest.mark.parametrize(
+        "duration_ms, seconds",
+        [(36100, 36.1), (400, 0.4), (0, 0), ("unavailable", None), ("", None)],
+    )
+    def test_a_trial_says_how_long_its_conversation_took(
+        self, source_run, duration_ms, seconds
+    ):
         fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
         run = _check(fix_run)
         call = HostedHarnessExecution.no_workspace_objects.get(job=run).call_execution
         call.call_metadata = {
             "hosted_harness_receipt": {
                 "sub_goals": [{"name": "refunded", "held": True}],
-                "call": {"duration_ms": 36100},
+                "call": {"duration_ms": duration_ms},
             }
         }
         call.save(update_fields=["call_metadata"])
 
         [record] = check_run_status(run).records
 
-        assert record.duration_s == 36.1
+        assert record.duration_s == seconds
 
     @pytest.mark.parametrize(
         ("attempt", "clamped", "expected"),
@@ -3043,6 +3050,65 @@ class TestMeasuredConversations:
 
         # Replies of 2200 (the text after the tool call, not the call), 2200 and 900 ms.
         assert record.reply_latency_ms == 2200
+
+    def test_an_untimed_question_does_not_hide_the_preceding_reply(self, source_run):
+        run, [call] = _finished_trials(source_run)
+        start = timezone.now()
+        CallExecution.objects.filter(pk=call.pk).update(
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            started_at=start,
+            ended_at=start + timedelta(seconds=10),
+        )
+        call.refresh_from_db()
+        _store_alk_chat_messages(
+            call,
+            [
+                {"speaker_role": "user", "content": "first?", "start_time_ms": 0},
+                {"speaker_role": "assistant", "content": "one", "start_time_ms": 1000},
+                {"speaker_role": "user", "content": "second?"},
+                {"speaker_role": "assistant", "content": "two", "start_time_ms": 8000},
+            ],
+        )
+        # The untimed question shares the first reply's stored time. Choose IDs
+        # that sort the question first so this cannot pass by chance.
+        tied = call.chat_messages.filter(created_at=start + timedelta(seconds=1))
+        assert tied.filter(receipt_ordinal=1).update(id=UUID(int=2)) == 1
+        assert tied.filter(receipt_ordinal=2).update(id=UUID(int=1)) == 1
+
+        [record] = check_run_status(run).records
+        assert record.reply_latency_ms == 1000
+        assert record.transcript.splitlines() == [
+            "user: first?",
+            "assistant: one",
+            "user: second?",
+            "assistant: two",
+        ]
+
+    def test_reply_latency_uses_delivery_time_beyond_the_call_window(
+        self, source_run, auth_client
+    ):
+        run, [call] = _finished_trials(source_run)
+        start = timezone.now()
+        CallExecution.objects.filter(pk=call.pk).update(
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            started_at=start,
+            ended_at=start + timedelta(seconds=10),
+        )
+        call.refresh_from_db()
+        _store_alk_chat_messages(
+            call,
+            [
+                {"speaker_role": "user", "content": "Ready?", "start_time_ms": 9000},
+                {"speaker_role": "assistant", "content": "Yes", "start_time_ms": 11000},
+            ],
+        )
+        response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+        assert response.status_code == 200, response.content
+        detail = response.json()
+        transcript = detail.get("result", detail)["transcript"]
+        assert [row["start_time_ms"] for row in transcript] == [9000, 10000]
+        [record] = check_run_status(run).records
+        assert record.reply_latency_ms == 2000
 
     def test_a_voice_call_s_reply_latency_is_its_agent_s_average(self, source_run):
         run, [call] = _finished_trials(source_run)

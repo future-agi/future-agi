@@ -32,6 +32,14 @@ from simulate.types import (
     StoppedWorker,
     worker_subject_id,
 )
+from simulate.utils.chat_timeline import (
+    chat_start_ms,
+    in_call_ms,
+    project_tool_times,
+    provider_offset_ms,
+    text_timeline_source,
+    wall_window_ms,
+)
 from simulate.utils.stored_transcript_roles import call_actor_label
 
 logger = structlog.get_logger(__name__)
@@ -352,6 +360,39 @@ def call_actors(metadata: object) -> list[dict[str, str]]:
         for one in resolved or []
         if isinstance(one, dict)
     ]
+
+
+def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> None:
+    """Bound the detail copies, not provider evidence. Preserve order across a clamped tie."""
+    if text_timeline_source(call) != "alk_result":
+        return
+    window = wall_window_ms(call.started_at, call.ended_at)
+    if window is None:
+        # As for open-ended chat rows, don't project beyond a representable date.
+        base = call.started_at or datetime.min
+        window = wall_window_ms(base, datetime.max.replace(tzinfo=base.tzinfo))
+    for turn in turns:
+        parts = turn.get("content") or []
+        for part in parts:
+            if not isinstance(part, dict):
+                continue
+            at = part.get("observed_start_time_ms", part.get("start_time_ms"))
+            if isinstance(at, int):
+                part["start_time_ms"] = in_call_ms(at, window)
+                if at != part["start_time_ms"]:
+                    part["observed_start_time_ms"] = at
+        observed = chat_start_ms(parts, observed=True)
+        if observed is not None:
+            turn["start_time_ms"] = in_call_ms(observed, window)
+            if observed != turn["start_time_ms"]:
+                turn["observed_start_time_ms"] = observed
+    for event in events:
+        at = provider_offset_ms(event.get("at"), seconds=True)
+        epoch_ms = None
+        if at is not None and at > 0 and call.started_at is not None:
+            epoch_ms = at - round(call.started_at.timestamp() * 1000)
+        event.pop("observed_start_time_ms", None)
+        project_tool_times(event, window, epoch_ms=epoch_ms, keep_observed=True)
 
 
 def tagged_function_calls(calls: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

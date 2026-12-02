@@ -32,6 +32,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
 
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.test_execution import CallExecution, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
@@ -242,7 +243,9 @@ def _build_transcript_data(call_execution):
         )
 
         if is_text:
-            transcripts = call_execution.chat_messages.all().order_by("created_at")
+            transcripts = call_execution.chat_messages.order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         else:
             transcripts = with_speakers(call_execution.transcripts.all()).order_by(
                 "start_time_ms"

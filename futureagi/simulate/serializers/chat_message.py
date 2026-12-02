@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from simulate.models.chat_message import ChatMessageModel
+from simulate.utils.chat_timeline import chat_start_ms
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
@@ -28,9 +29,4 @@ class ChatMessageSerializer(serializers.ModelSerializer):
         Only harness transcripts record when each turn was delivered; null otherwise.
         ``created_at`` is not a turn time: rows are bulk-inserted after the run.
         """
-        times = [
-            item["start_time_ms"]
-            for item in obj.content or []
-            if isinstance(item, dict) and isinstance(item.get("start_time_ms"), int)
-        ]
-        return min(times) if times else None
+        return chat_start_ms(obj.content or [])

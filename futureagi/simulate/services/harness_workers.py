@@ -107,12 +107,21 @@ def _clock_start(
 ) -> float | None:
     """Epoch seconds the call's `start_time_ms` offsets count from: a sealed tool call's, else the call's start."""
     for one in sealed:
-        at, offset = one.get("at"), one.get("start_time_ms")
+        # A text call's display offset is bounded to the call; `at` is when it ran.
+        at, offset = one.get("at"), _observed_ms(one)
         if isinstance(at, (int, float)) and isinstance(offset, (int, float)):
             start = float(at) - offset / 1000
             if utc_iso(start) is not None:
                 return start
     return call.started_at.timestamp() if call.started_at else None
+
+
+def _observed_ms(row: Mapping[str, Any]) -> Any:
+    """A row's delivery offset: the one observed before display bounding, if kept."""
+    observed = row.get("observed_start_time_ms")
+    if isinstance(observed, (int, float)) and not isinstance(observed, bool):
+        return observed
+    return row.get("start_time_ms")
 
 
 def _call_start(
@@ -145,13 +154,9 @@ def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
     """A chat call's caller and agent messages that say when each was said, as transcript rows: what its turns are read
     from, and what a rerun snapshot keeps, since a later attempt's messages replace these."""
     return [
-        {
-            "speaker_role": message.role,
-            "content": item.get("content"),
-            "start_time_ms": item["start_time_ms"],
-        }
+        _timed_row(message.role, item)
         for message in ChatMessageModel.objects.filter(call_execution=call).order_by(
-            "created_at"
+            *ChatMessageModel.TRANSCRIPT_ORDER
         )
         if message.role in _ROLES
         for item in (message.content if isinstance(message.content, list) else [])
@@ -160,12 +165,24 @@ def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
     ]
 
 
+def _timed_row(role: str, item: Mapping[str, Any]) -> dict[str, Any]:
+    """A timed chat item as a transcript row, with when a bounded one was said."""
+    row = {
+        "speaker_role": role,
+        "content": item.get("content"),
+        "start_time_ms": item["start_time_ms"],
+    }
+    if "observed_start_time_ms" in item:
+        row["observed_start_time_ms"] = item["observed_start_time_ms"]
+    return row
+
+
 def _transcript_said(
     rows: Iterable[Mapping[str, Any]],
 ) -> list[tuple[float, Literal["user", "agent"], Any]]:
     """Transcript rows (the call's, or the ones a rerun snapshot kept) as (offset, role, text), caller and agent only."""
     return [
-        (row["start_time_ms"], _ROLES[row["speaker_role"]], row.get("content"))
+        (_observed_ms(row), _ROLES[row["speaker_role"]], row.get("content"))
         for row in rows
         if isinstance(row, Mapping)
         and isinstance(row.get("start_time_ms"), (int, float))

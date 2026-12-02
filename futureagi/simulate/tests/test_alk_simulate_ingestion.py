@@ -2171,6 +2171,284 @@ class TestTextModeIngestion:
             ("user", started + timedelta(seconds=12)),
         ]
 
+    @pytest.mark.parametrize("ambient", ["other_workspace", "no_workspace"])
+    def test_chat_times_are_written_back_whatever_the_workspace_context(
+        self, auth_client, text_run_test, organization, user, ambient
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from accounts.models.workspace import Workspace
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.services.alk_simulate_ingestion import (
+            _store_alk_chat_messages,
+        )
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            workspace_context,
+        )
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        CallExecution.objects.filter(id=call_ids[0]).update(
+            started_at=started, ended_at=started + timedelta(seconds=15)
+        )
+        call = CallExecution.objects.get(id=call_ids[0])
+        other = Workspace.objects.create(
+            name="Another Workspace",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+
+        # Even a pre-existing row on this same call is outside the write-back.
+        existing = ChatMessageModel.objects.create(
+            role="user",
+            session_id="existing",
+            call_execution=call,
+            workspace=text_run_test.workspace,
+            organization=organization,
+        )
+
+        # A worker ingesting under another workspace's context, or none, must
+        # still write the transcript's times onto the rows it just created.
+        if ambient == "other_workspace":
+            with workspace_context(other, organization=organization):
+                _store_alk_chat_messages(call, _transcript_payload())
+        else:
+            clear_workspace_context()
+            _store_alk_chat_messages(call, _transcript_payload())
+
+        rows = ChatMessageModel.no_workspace_objects.filter(
+            call_execution_id=call.id
+        ).order_by("created_at")
+        assert rows.get(pk=existing.pk).created_at == existing.created_at
+        assert [
+            (r.role, r.workspace_id, r.created_at) for r in rows.exclude(pk=existing.pk)
+        ] == [
+            ("user", text_run_test.workspace_id, started),
+            ("assistant", text_run_test.workspace_id, started + timedelta(seconds=6)),
+            ("user", text_run_test.workspace_id, started + timedelta(seconds=12)),
+        ]
+
+    def test_text_result_ingest_keeps_chat_messages_inside_the_call(
+        self, auth_client, text_run_test
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.models.chat_message import ChatMessageModel
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": (started + timedelta(seconds=6)).isoformat(),
+                "duration_seconds": 6,
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert (call.started_at, call.ended_at, call.duration_seconds) == (
+            started,
+            started + timedelta(seconds=6),
+            6,
+        )
+        rows = ChatMessageModel.objects.filter(call_execution=call).order_by(
+            "created_at"
+        )
+        # The final turn exceeds the end. Reserve the preceding microsecond
+        # for its neighbor, so readers ordering by created_at see both in order.
+        assert [(r.role, r.created_at) for r in rows] == [
+            ("user", started),
+            ("assistant", started + timedelta(seconds=6) - timedelta.resolution),
+            ("user", started + timedelta(seconds=6)),
+        ]
+
+    @pytest.mark.parametrize(
+        ("offsets", "stored_us", "display_ms"),
+        [
+            ([10**17, 10**17], [9_999_999, 10_000_000], [10000, 10000]),
+            ([1000, None, 8000], [1_000_000, 1_000_000, 8_000_000], [1000, None, 8000]),
+        ],
+    )
+    def test_result_preserves_bounded_anchors(
+        self, auth_client, text_run_test, offsets, stored_us, display_ms
+    ):
+        from datetime import UTC, datetime, timedelta
+
+        from simulate.serializers.chat_message import ChatMessageSerializer
+
+        started = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        ended = started + timedelta(seconds=10)
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        response = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": started.isoformat(),
+                "ended_at": ended.isoformat(),
+                "duration_seconds": 7,
+                "transcript": [
+                    {
+                        "speaker_role": "assistant" if i % 2 else "user",
+                        "content": f"turn {i}",
+                        **({"start_time_ms": ms} if ms is not None else {}),
+                    }
+                    for i, ms in enumerate(offsets)
+                ],
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        call = CallExecution.objects.get(pk=call_ids[0])
+        assert call.duration_seconds == 7
+        rows = call.chat_messages.order_by("receipt_ordinal")
+        assert [r.created_at - started for r in rows] == [
+            timedelta(microseconds=us) for us in stored_us
+        ]
+        detail = ChatMessageSerializer(rows, many=True).data
+        assert [row["start_time_ms"] for row in detail] == display_ms
+
+    @pytest.fixture
+    def result_detail(self, auth_client, text_run_test):
+        def submit(payload):
+            _, (call_id,) = _start_and_batch(auth_client, text_run_test)
+            csat = "simulate.utils.chat_simulation._calculate_csat_score"
+            with patch(csat, return_value=8):
+                response = auth_client.patch(
+                    f"{ALK_BASE}/call-executions/{call_id}/result/",
+                    {"status": "completed", **payload},
+                    format="json",
+                )
+            assert response.status_code == 200, response.content
+            response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+            assert response.status_code == 200, response.content
+            data = response.json()
+            return call_id, data.get("result", data)
+
+        return submit
+
+    def test_direct_result_detail_timeline(self, result_detail):
+        from pathlib import Path
+
+        from simulate.selectors.agent_fix import _reply_latencies
+
+        provider = {
+            "tool_calls": [
+                {"id": "after", "actor_id": "worker", "start_time_ms": 12000},
+                {
+                    "id": "lookup",
+                    "started_at_seconds": "10.5",
+                    "completed_at_seconds": 10.9,
+                },
+            ]
+        }
+        transcript = [
+            {"speaker_role": "assistant", "content": "start", "start_time_ms": 0},
+            {"speaker_role": "user", "content": "question", "start_time_ms": 9000},
+            {
+                "speaker_role": "tool_calls",
+                "content": "planning",
+                "start_time_ms": 10200,
+            },
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 11000},
+        ]
+        call_id, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:15Z",
+                "duration_seconds": 11,
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                "provider_call_data": provider,
+            }
+        )
+        # Normalize only generated IDs and unrelated fields. The drawer test reads
+        # this same view of the response, including any competing timing aliases.
+        fixture_path = Path(__file__).with_name("text_receipt_timeline.json")
+        fixture = json.loads(fixture_path.read_text())["directAlk"]
+        timing = {
+            "start_time_ms",
+            "end_time_ms",
+            "start_time_seconds",
+            "end_time_seconds",
+            "started_at_seconds",
+            "completed_at_seconds",
+            "observed_start_time_ms",
+        }
+        nested = {"transcript", "function_calls"}
+        projected = {k: detail[k] for k in fixture if k not in nested}
+        projected["transcript"] = [
+            {
+                "id": row["messages"][0],
+                **{k: row[k] for k in timing & row.keys()},
+                **({"content": row["content"]} if len(row["content"]) > 1 else {}),
+            }
+            for row in detail["transcript"]
+        ]
+        projected["function_calls"] = [
+            {k: row[k] for k in (timing | {"id", "kind"}) & row.keys()}
+            for row in detail["function_calls"]
+        ]
+        assert projected == fixture
+        stored = CallExecution.objects.get(pk=call_id)
+        assert stored.provider_call_data["livekit"] == provider
+        assert _reply_latencies([stored])[stored.pk] == 2000
+
+    @pytest.mark.parametrize("duration", [None, 0])
+    def test_direct_elapsed_span_is_not_reported_duration(
+        self, result_detail, duration
+    ):
+        transcript = [
+            {"speaker_role": "user", "content": "question", "start_time_ms": 0},
+            {"speaker_role": "assistant", "content": "reply", "start_time_ms": 400},
+        ]
+        _, detail = result_detail(
+            {
+                "started_at": "2026-01-02T03:04:05Z",
+                "ended_at": "2026-01-02T03:04:05.400Z",
+                "call_metadata": {"harness_outcome_status": "passed"},
+                "transcript": transcript,
+                **({"duration_seconds": duration} if duration is not None else {}),
+            }
+        )
+        assert detail["duration_seconds"] == 0
+        assert detail["duration"] == 0.4
+        assert detail["reported_duration_ms"] == duration
+        assert detail["text_timeline_source"] == "alk_result"
+
+    def test_unavailable_receipt_duration_keeps_detail_readable(
+        self, result_detail, auth_client
+    ):
+        metadata = {
+            "harness_outcome_status": "passed",
+            "hosted_harness_receipt": {"call": {"duration_ms": "unavailable"}},
+        }
+        call_id, detail = result_detail(
+            {
+                "duration_seconds": 11,
+                "transcript": [{"speaker_role": "user", "content": "Still readable"}],
+                "call_metadata": metadata,
+            }
+        )
+        # A direct result uses the explicit PATCH duration, not receipt metadata.
+        assert detail["reported_duration_ms"] == 11000
+        # A stored hosted receipt with an invalid duration has no exact measurement.
+        CallExecution.objects.filter(pk=call_id).update(call_metadata=metadata)
+        response = auth_client.get(f"/simulate/v3/call-executions/{call_id}/")
+        assert response.status_code == 200, response.content
+        data = response.json()
+        detail = data.get("result", data)
+        assert detail["text_timeline_source"] == "hosted_receipt"
+        assert detail["reported_duration_ms"] is None
+        assert detail["duration_seconds"] == 11
+        assert detail["transcript"][0]["messages"] == ["Still readable"]
+
     def test_text_result_ingest_folds_tool_calls_into_agent_turn(
         self, auth_client, text_run_test
     ):
@@ -7322,3 +7600,16 @@ class TestViewGatesReadVersionSnapshot:
         results_by_id = {r["test_execution_id"]: r for r in response.data["results"]}
         assert results_by_id[str(native_execution.id)]["failure_count"] == 0
         assert results_by_id[str(hosted_execution.id)]["failure_count"] == 0
+
+
+@pytest.mark.parametrize("field", ["start_time_ms", "end_time_ms"])
+def test_a_transcript_time_past_the_column_limit_is_a_400(field):
+    from simulate.serializers.alk_simulate_ingestion import (
+        ALKSimulateTranscriptSegmentSerializer as Segment,
+    )
+
+    segment = {"speaker_role": CallTranscript.SpeakerRole.values[0], "content": "hi"}
+    assert Segment(data={**segment, field: 10**17}).is_valid()
+    oversized = Segment(data={**segment, field: 2**63})
+    assert not oversized.is_valid()
+    assert field in oversized.errors

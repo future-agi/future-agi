@@ -4858,8 +4858,8 @@ class TestExecutor:
                     call_execution.simulation_call_type
                     == CallExecution.SimulationCallType.TEXT
                 ):
-                    transcripts = call_execution.chat_messages.all().order_by(
-                        "created_at"
+                    transcripts = call_execution.chat_messages.order_by(
+                        *ChatMessageModel.TRANSCRIPT_ORDER
                     )
                 else:
                     transcripts = call_execution.transcripts.all().order_by(

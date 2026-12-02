@@ -13,11 +13,17 @@ from simulate.models import (
     CallExecution,
     CallExecutionSnapshot,
     CallTranscript,
+    ChatMessageModel,
     TestExecution,
 )
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers.chat_message import ChatMessageSerializer
 from simulate.services.call_provider import call_agent_provider
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    text_timeline_source,
+    wall_window_ms,
+)
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.test_execution_utils import canonical_scenario_column_name
 from tracer.models.observability_provider import ProviderChoices
@@ -322,6 +328,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     timestamp = serializers.DateTimeField(source="updated_at", read_only=True)
     call_type = serializers.SerializerMethodField()
     duration = serializers.SerializerMethodField()
+    reported_duration_ms = serializers.SerializerMethodField()
+    text_timeline_source = serializers.SerializerMethodField()
     start_time = serializers.SerializerMethodField()
     transcript = serializers.SerializerMethodField()
     scenario = serializers.CharField(source="scenario.name", read_only=True)
@@ -407,6 +415,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "status",
             "duration",
             "duration_seconds",
+            "reported_duration_ms",
+            "text_timeline_source",
             "start_time",
             "transcript",
             "scenario",
@@ -685,6 +695,28 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         agent_type = agent_definition.agent_type if agent_definition else None
         return agent_type == "text" or run_test.source_type == "prompt"
 
+    def get_text_timeline_source(self, obj) -> str | None:
+        return text_timeline_source(obj)
+
+    def get_reported_duration_ms(self, obj) -> int | None:
+        metadata = getattr(obj, "call_metadata", None)
+        if not isinstance(metadata, dict):
+            return None
+        if text_timeline_source(obj) == "alk_result":
+            duration = metadata.get(ALK_REPORTED_DURATION_MS)
+        else:
+            receipt = metadata.get("hosted_harness_receipt")
+            call = receipt.get("call") if isinstance(receipt, dict) else None
+            duration = call.get("duration_ms") if isinstance(call, dict) else None
+        if isinstance(duration, str):
+            try:
+                duration = int(duration)
+            except ValueError:
+                return None
+        if isinstance(duration, bool) or not isinstance(duration, int):
+            return None
+        return duration if duration >= 0 else None
+
     def get_duration(self, obj):
         """Calculate duration in seconds from started_at and completed_at, or from chat messages for chat agents"""
         # Handle grouped/flattened data
@@ -694,6 +726,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
         # For chat/prompt-based agents, calculate duration from chat messages (last msg time - first msg time)
         if self._is_chat_simulation(obj):
+            direct = text_timeline_source(obj) == "alk_result"
+            if direct and self.get_reported_duration_ms(obj) is None:
+                elapsed = wall_window_ms(obj.started_at, obj.ended_at)
+                if elapsed is not None:
+                    return elapsed / 1000
             first_time, last_time = self._get_first_last_chat_message_times(obj)
             if first_time and last_time:
                 duration_delta = last_time - first_time
@@ -734,7 +771,8 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         ):
             if hasattr(obj, "chat_messages"):
                 return ChatMessageSerializer(
-                    obj.chat_messages.order_by("created_at"), many=True
+                    obj.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER),
+                    many=True,
                 ).data
             return []
 

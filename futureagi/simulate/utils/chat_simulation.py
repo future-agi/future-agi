@@ -173,7 +173,7 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
         # Get all messages for transcript (needed for CSAT)
         chat_messages = list(
             ChatMessageModel.objects.filter(call_execution=call_execution).order_by(
-                "created_at"
+                *ChatMessageModel.TRANSCRIPT_ORDER
             )
         )
 

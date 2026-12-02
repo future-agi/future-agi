@@ -251,7 +251,9 @@ def _build_transcript_text(call: CallExecution) -> str | None:
         from simulate.utils.chat_simulation import _build_chat_transcript
 
         messages = list(
-            ChatMessageModel.objects.filter(call_execution=call).order_by("created_at")
+            ChatMessageModel.objects.filter(call_execution=call).order_by(
+                *ChatMessageModel.TRANSCRIPT_ORDER
+            )
         )
         transcript = _build_chat_transcript(messages)
         if transcript and transcript.strip():

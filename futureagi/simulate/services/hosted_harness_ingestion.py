@@ -48,6 +48,11 @@ from simulate.services.hosted_harness_validation import (
 )
 from simulate.tasks.alk_sim import dispatch_worker_read
 from simulate.types import CallCallActors, is_worker_subject
+from simulate.utils.chat_timeline import (
+    ALK_REPORTED_DURATION_MS,
+    project_tool_times,
+    wall_window_ms,
+)
 from simulate.utils.test_execution_utils import is_fix_check_run
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_object_url, get_storage_client
@@ -975,6 +980,7 @@ def _apply_receipt_to_call(
         # Every receipt ends its trial: one with no call data still gets its end, so its worker read is due.
         call.completed_at = timezone.now()
     metadata = dict(call.call_metadata or {})
+    metadata.pop(ALK_REPORTED_DURATION_MS, None)
     previous_receipt = metadata.get("hosted_harness_receipt") or {}
     if previous_receipt.get("digest") != body.get("digest"):
         metadata.pop("hosted_harness_recovered_artifact_ids", None)
@@ -1107,7 +1113,9 @@ def _apply_receipt_to_call(
         if tool_trace is not None:
             provider_data = dict(call.provider_call_data or {})
             livekit_data = dict(provider_data.get("livekit") or {})
-            livekit_data["tool_calls"] = _read_hosted_tool_trace(tool_trace, base_time)
+            livekit_data["tool_calls"] = _read_hosted_tool_trace(
+                tool_trace, base_time, call=call
+            )
             provider_data["livekit"] = livekit_data
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
@@ -1580,18 +1588,64 @@ def _jsonl_lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in text.split("\n")]
 
 
+def _relative_offset_ms(value: Any, *, seconds: bool, field: str) -> int | None:
+    # Numeric strings are accepted by the drawer alongside JSON numbers.
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return None
+    if isinstance(value, bool):
+        return None
+    number = _timing_number(value, field=field, scale=1 if seconds else 1000)
+    return None if number is None else round(number * 1000 if seconds else number)
+
+
 def _rebased(
-    value: dict[str, Any], base_time: float | None, *, field: str
+    value: dict[str, Any],
+    base_time: float | None,
+    *,
+    field: str,
+    call: CallExecution | None = None,
 ) -> dict[str, Any]:
     """A row with an epoch `at` placed on the transcript's clock as `start_time_ms`."""
+    # Validate the original row, including aliases discarded by the projection.
+    validate_jsonb_strings(value, field=field)
+    # Only the projection below may say when a bounded row was observed.
+    value.pop("observed_start_time_ms", None)
+    text = (
+        call is not None
+        and call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+    )
+    if text and base_time is None:
+        base_time = _epoch_seconds(call.started_at)
     at = _timing_number(value.get("at"), field=field)
+    epoch_ms = None
     if base_time is not None and at is not None and at > 0:
-        value["start_time_ms"] = int(round((at - base_time) * 1000))
-    return value
+        epoch_ms = round((at - base_time) * 1000)
+        value["start_time_ms"] = epoch_ms
+    if not text:
+        return value
+
+    # Project one relative clock. Keeping stale aliases alongside the rebased
+    # offset lets the drawer select a different time from the one stored here.
+    return project_tool_times(
+        value,
+        wall_window_ms(call.started_at, call.ended_at),
+        epoch_ms=epoch_ms,
+        read_ms=lambda raw, seconds: _relative_offset_ms(
+            raw, seconds=seconds, field=field
+        ),
+        # The worker record and the drawer's order read when it ran.
+        keep_observed=True,
+    )
 
 
 def _read_hosted_tool_trace(
-    artifact: HostedHarnessArtifact, base_time: float | None
+    artifact: HostedHarnessArtifact,
+    base_time: float | None,
+    *,
+    call: CallExecution | None = None,
 ) -> list[dict[str, Any]]:
     """Read the sealed JSONL tool trace into the authorized call detail payload.
 
@@ -1613,10 +1667,9 @@ def _read_hosted_tool_trace(
             except json.JSONDecodeError:
                 continue
             if isinstance(value, dict):
-                calls.append(_rebased(value, base_time, field="tool trace artifact"))
-        # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above, but readable text Postgres cannot store fails the receipt instead.
-        validate_jsonb_strings(calls, field="tool trace artifact")
+                calls.append(
+                    _rebased(value, base_time, field="tool trace artifact", call=call)
+                )
         return calls
     finally:
         if response is not None:
@@ -1804,11 +1857,14 @@ def _world_change_fields(world: dict[str, Any]) -> dict[str, Any]:
 
 
 def _placed_world_actions(
-    metadata: dict[str, Any] | None, base_time: float | None
+    metadata: dict[str, Any] | None,
+    base_time: float | None,
+    *,
+    call: CallExecution | None = None,
 ) -> float | None:
     """The world actors' actions put on the transcript's clock; returns that clock's base."""
     for action in (metadata or {}).get(WORLD_ACTIONS_KEY) or []:
-        _rebased(action, base_time, field="world actions")
+        _rebased(action, base_time, field="world actions", call=call)
     return base_time
 
 
@@ -1955,11 +2011,9 @@ def _ingest_hosted_transcript(
             sent = [at for at in map(sent_at, messages) if at is not None]
             if sent:
                 call_start = _epoch_seconds(call.started_at)
-                base_time = (
-                    call_start
-                    if call_start is not None and call_start <= min(sent)
-                    else min(sent)
-                )
+                # `at` is an absolute delivery time. An early turn must not
+                # shift the clock for later turns, tools or world actions.
+                base_time = call_start if call_start is not None else min(sent)
             segments = []
             for message in messages:
                 segment = {
@@ -1988,7 +2042,7 @@ def _ingest_hosted_transcript(
                     metadata[STARTED_BY_KEY] = STARTED_BY_TASK
                 else:
                     metadata.pop(STARTED_BY_KEY, None)
-            return _placed_world_actions(metadata, base_time)
+            return _placed_world_actions(metadata, base_time, call=call)
         rows: list[SpokenTurn] = []
         if isinstance(messages, list):
             # The v2 transcript carries absolute speech timing
