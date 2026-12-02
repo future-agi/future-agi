@@ -1121,7 +1121,9 @@ def test_a_lost_start_response_leaves_rows_a_worker_already_claimed(
     organization, workspace, user, selection, gate_passes
 ):
     """The queue raised, but the job had started and claimed a row: that row is
-    left to its worker, and the ask is not finished over it."""
+    left to its worker, and the ask is not finished over it. The rows nobody will
+    run are closed, so the ask stops on the system cause (it reads Interrupted)
+    while the claimed row still lands."""
     claimed = {}
 
     def started_then_raised(*args, **kwargs):
@@ -1140,7 +1142,8 @@ def test_a_lost_start_response_leaves_rows_a_worker_already_claimed(
         (STATE.INFRASTRUCTURE_ERROR, "queue_refused")
     }
     ask.refresh_from_db()
-    assert ask.status == SimulateAsk.Status.RUNNING
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.STOPPED, "queue_refused")
+    assert result_counts(ask)["q1"]["pending"] == 1
 
 
 def test_the_job_is_delivered_again_after_a_worker_restart():
