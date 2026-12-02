@@ -54682,7 +54682,9 @@ export const SimulateAgentDefinitionsDeleteResponse = zod.object({
 });
 
 /**
- * Create a new agent definition with its first version.
+ * Create a new agent definition with its first version. A Vapi or Retell
+assistant, or a LiveKit agent name and URL, already connected in the
+workspace answers its agent instead.
  */
 export const simulateAgentDefinitionsCreateCreateBodyAgentNameMax = 255;
 
@@ -54741,6 +54743,159 @@ export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
     .min(1)
     .max(simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax)
     .optional(),
+});
+
+export const SimulateAgentDefinitionsCreateCreateResponse = zod.object({
+  message: zod.string().min(1).optional(),
+  agent: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Phone number associated with the AI agent"),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+        ),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("External identifier for the assistant"),
+      provider: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Provider of the AI agent"),
+      language: zod
+        .enum([
+          "ar",
+          "bg",
+          "zh",
+          "cs",
+          "da",
+          "nl",
+          "en",
+          "fi",
+          "fr",
+          "de",
+          "el",
+          "hi",
+          "hu",
+          "id",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "no",
+          "pl",
+          "pt",
+          "ro",
+          "ru",
+          "sk",
+          "es",
+          "sv",
+          "tr",
+          "uk",
+          "vi",
+        ])
+        .optional()
+        .describe("Language of the agent"),
+      languages: zod
+        .array(
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+        )
+        .optional(),
+      authentication_method: zod.enum(["api_key"]).optional(),
+      websocket_url: zod
+        .string()
+        .url()
+        .min(1)
+        .optional()
+        .describe("WebSocket URL for real-time communication with the agent"),
+      websocket_headers: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Headers to be sent to the websocket server"),
+      workspace: zod.string().uuid().optional(),
+      knowledge_base: zod.string().uuid().optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      api_key: zod.string().optional(),
+      observability_provider: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      model: zod.string().min(1).optional().describe("Model of the agent"),
+      model_details: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Details of the model"),
+      livekit_url: zod.string().optional(),
+      livekit_api_key: zod.string().optional(),
+      livekit_agent_name: zod.string().optional(),
+      livekit_config_json: zod.string().optional(),
+      livekit_max_concurrency: zod.string().optional(),
+    })
+    .optional(),
+  exists: zod.boolean().optional(),
 });
 
 /**
@@ -57022,6 +57177,46 @@ export const SimulateAgentsConnectAvailabilityListResponse = zod.object({
 });
 
 /**
+ * GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+would run on, so the build form stops asking for its keys.
+ */
+export const simulateAgentsConnectedListQueryAssistantIdMax = 255;
+
+export const simulateAgentsConnectedListQueryAgentNameMax = 255;
+
+export const simulateAgentsConnectedListQueryLivekitUrlMax = 500;
+
+export const simulateAgentsConnectedListQueryPhoneNumberMax = 32;
+
+export const SimulateAgentsConnectedListQueryParams = zod.object({
+  connector: zod.enum(["vapi", "retell", "retell_chat", "livekit"]),
+  assistant_id: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryAssistantIdMax)
+    .optional(),
+  agent_name: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryAgentNameMax)
+    .optional(),
+  livekit_url: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryLivekitUrlMax)
+    .optional(),
+  phone_number: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryPhoneNumberMax)
+    .optional(),
+});
+
+export const SimulateAgentsConnectedListResponse = zod.object({
+  agent_id: zod.string().uuid().optional(),
+  agent_name: zod.string().min(1).optional(),
+  secret_refs: zod
+    .record(zod.string(), zod.record(zod.string(), zod.string().min(1)))
+    .optional(),
+});
+
+/**
  * POST /agents/scan/: find the agents in a source; the drawer polls the result.
  */
 
@@ -57097,6 +57292,7 @@ export const SimulateAgentsScanReadResponse = zod.object({
             prompt_files: zod.number().optional(),
           })
           .optional(),
+        connected_agent_id: zod.string().uuid().optional(),
       }),
     )
     .optional(),
@@ -73250,6 +73446,270 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
     }),
   ),
 });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  status: zod.enum(["awaiting_approval", "approved", "closed"]),
+  accepted: zod.boolean(),
+  question_id: zod.string().min(1),
+  proposal_digest: zod.string(),
+  max_rule_chars: zod.number().min(1),
+  edits: zod.array(
+    zod.object({
+      edit_id: zod.string().min(1),
+      op: zod.enum(["remove", "edit"]),
+      section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+      index: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsDesignEditsResponseEditsItemIndexMin,
+        ),
+      text: zod.string().min(1).optional(),
+      by: zod.string(),
+      at: zod.string().min(1),
+    }),
+  ),
+  revision: zod.string().min(1),
+  approved_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMin = 64;
+export const simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMax = 64;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveBody = zod.object({
+  revision: zod
+    .string()
+    .min(simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMin)
+    .max(simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMax),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsApproveResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "closed"]),
+    accepted: zod.boolean(),
+    question_id: zod.string().min(1),
+    proposal_digest: zod.string(),
+    max_rule_chars: zod.number().min(1),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsApproveResponseEditsItemIndexMin,
+          ),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    approved_at: zod.string().datetime({ offset: true }),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsAddParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddBodyIndexMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddBodyTextMax = 2000;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsAddBody = zod.object({
+  op: zod.enum(["remove", "edit"]),
+  section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+  index: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsDesignEditsAddBodyIndexMin),
+  text: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsDesignEditsAddBodyTextMax)
+    .optional(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsAddResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  status: zod.enum(["awaiting_approval", "approved", "closed"]),
+  accepted: zod.boolean(),
+  question_id: zod.string().min(1),
+  proposal_digest: zod.string(),
+  max_rule_chars: zod.number().min(1),
+  edits: zod.array(
+    zod.object({
+      edit_id: zod.string().min(1),
+      op: zod.enum(["remove", "edit"]),
+      section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+      index: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsDesignEditsAddResponseEditsItemIndexMin,
+        ),
+      text: zod.string().min(1).optional(),
+      by: zod.string(),
+      at: zod.string().min(1),
+    }),
+  ),
+  revision: zod.string().min(1),
+  approved_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsUndoParams = zod.object({
+  id: zod.string(),
+  edit_id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsUndoResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsUndoResponse = zod.object(
+  {
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "closed"]),
+    accepted: zod.boolean(),
+    question_id: zod.string().min(1),
+    proposal_digest: zod.string(),
+    max_rule_chars: zod.number().min(1),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsUndoResponseEditsItemIndexMin,
+          ),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    approved_at: zod.string().datetime({ offset: true }),
+  },
+);
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactParams = zod.object(
+  {
+    id: zod.string(),
+  },
+);
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactQueryIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactQueryParams =
+  zod.object({
+    section: zod.enum(["records", "tools"]),
+    index: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsDesignEditsImpactQueryIndexMin),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactResponseIndexMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactResponseRulesItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactResponse =
+  zod.object({
+    section: zod.enum(["records", "tools"]),
+    index: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsDesignEditsImpactResponseIndexMin),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsImpactResponseRulesItemIndexMin,
+          ),
+        text: zod.string().min(1),
+      }),
+    ),
+  });
 
 /**
  * An environment is the job that built it (the world itself lives in object

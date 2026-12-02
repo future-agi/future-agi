@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1401,
+  endpointCount: 1407,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1053,6 +1053,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/agents/connect/": ["post"],
       "/simulate/agents/connect/availability/": ["get"],
+      "/simulate/agents/connected/": ["get"],
       "/simulate/agents/scan/": ["post"],
       "/simulate/agents/scan/{scan_id}/": ["get"],
       "/simulate/api/agent-definition-operations/": ["get", "post"],
@@ -1161,6 +1162,13 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-environments/{id}/capabilities/history/": ["get"],
       "/simulate/api/harness-environments/{id}/capabilities/recheck/": ["post"],
       "/simulate/api/harness-environments/{id}/compare-runs/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-edits/": ["get"],
+      "/simulate/api/harness-environments/{id}/design-edits/approve/": ["post"],
+      "/simulate/api/harness-environments/{id}/design-edits/edits/": ["post"],
+      "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": [
+        "delete",
+      ],
+      "/simulate/api/harness-environments/{id}/design-edits/impact/": ["get"],
       "/simulate/api/harness-environments/{id}/design-review/": ["get"],
       "/simulate/api/harness-environments/{id}/design-review/approve/": [
         "post",
@@ -2791,6 +2799,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/agents/connect/": ["post"],
   "/simulate/agents/connect/availability/": ["get"],
+  "/simulate/agents/connected/": ["get"],
   "/simulate/agents/scan/": ["post"],
   "/simulate/agents/scan/{scan_id}/": ["get"],
   "/simulate/api/agent-definition-operations/": ["get", "post"],
@@ -2896,6 +2905,13 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-environments/{id}/capabilities/history/": ["get"],
   "/simulate/api/harness-environments/{id}/capabilities/recheck/": ["post"],
   "/simulate/api/harness-environments/{id}/compare-runs/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-edits/": ["get"],
+  "/simulate/api/harness-environments/{id}/design-edits/approve/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-edits/edits/": ["post"],
+  "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": [
+    "delete",
+  ],
+  "/simulate/api/harness-environments/{id}/design-edits/impact/": ["get"],
   "/simulate/api/harness-environments/{id}/design-review/": ["get"],
   "/simulate/api/harness-environments/{id}/design-review/approve/": ["post"],
   "/simulate/api/harness-environments/{id}/design-review/discard/": ["post"],

@@ -24814,6 +24814,7 @@ export interface AgentDefinitionCreateResponseApi {
   /** @minLength 1 */
   readonly message?: string;
   agent?: AgentDefinitionResponseApi;
+  readonly exists?: boolean;
 }
 
 export type AgentDefinitionDetailResponseApiAgentType =
@@ -26230,6 +26231,17 @@ export interface AgentConnectAvailabilityResponseApi {
   readonly reading_enabled?: boolean;
 }
 
+export type ConnectedAgentResponseApiSecretRefs = {
+  [key: string]: { [key: string]: string };
+};
+
+export interface ConnectedAgentResponseApi {
+  readonly agent_id?: string;
+  /** @minLength 1 */
+  readonly agent_name?: string;
+  readonly secret_refs?: ConnectedAgentResponseApiSecretRefs;
+}
+
 export type AgentSourceRequestApiKind =
   (typeof AgentSourceRequestApiKind)[keyof typeof AgentSourceRequestApiKind];
 
@@ -26321,6 +26333,7 @@ export interface FoundAgentApi {
   readonly evidence?: readonly string[];
   readonly env_names?: readonly string[];
   estimates?: FoundAgentEstimatesApi;
+  readonly connected_agent_id?: string;
 }
 
 export interface AgentScanErrorApi {
@@ -33499,6 +33512,132 @@ export interface HarnessCompareRunsApi {
   rows: HarnessCompareRowApi[];
 }
 
+export type ScratchDesignEditsApiStatus =
+  (typeof ScratchDesignEditsApiStatus)[keyof typeof ScratchDesignEditsApiStatus];
+
+export const ScratchDesignEditsApiStatus = {
+  awaiting_approval: "awaiting_approval",
+  approved: "approved",
+  closed: "closed",
+} as const;
+
+export type ScratchDesignEditApiOp =
+  (typeof ScratchDesignEditApiOp)[keyof typeof ScratchDesignEditApiOp];
+
+export const ScratchDesignEditApiOp = {
+  remove: "remove",
+  edit: "edit",
+} as const;
+
+export type ScratchDesignEditApiSection =
+  (typeof ScratchDesignEditApiSection)[keyof typeof ScratchDesignEditApiSection];
+
+export const ScratchDesignEditApiSection = {
+  records: "records",
+  tools: "tools",
+  rules: "rules",
+  people: "people",
+  use_cases: "use_cases",
+} as const;
+
+export interface ScratchDesignEditApi {
+  /** @minLength 1 */
+  edit_id: string;
+  op: ScratchDesignEditApiOp;
+  section: ScratchDesignEditApiSection;
+  /** @minimum 0 */
+  index: number;
+  /** @minLength 1 */
+  text?: string;
+  by: string;
+  /** @minLength 1 */
+  at: string;
+}
+
+export interface ScratchDesignEditsApi {
+  environment_id: string;
+  status: ScratchDesignEditsApiStatus;
+  accepted: boolean;
+  /** @minLength 1 */
+  question_id: string;
+  proposal_digest: string;
+  /** @minimum 1 */
+  max_rule_chars: number;
+  edits: ScratchDesignEditApi[];
+  /** @minLength 1 */
+  revision: string;
+  approved_at: string;
+}
+
+export interface ScratchDesignApproveRequestApi {
+  /**
+   * @minLength 64
+   * @maxLength 64
+   */
+  revision: string;
+}
+
+export type ScratchDesignEditRequestApiOp =
+  (typeof ScratchDesignEditRequestApiOp)[keyof typeof ScratchDesignEditRequestApiOp];
+
+export const ScratchDesignEditRequestApiOp = {
+  remove: "remove",
+  edit: "edit",
+} as const;
+
+export type ScratchDesignEditRequestApiSection =
+  (typeof ScratchDesignEditRequestApiSection)[keyof typeof ScratchDesignEditRequestApiSection];
+
+export const ScratchDesignEditRequestApiSection = {
+  records: "records",
+  tools: "tools",
+  rules: "rules",
+  people: "people",
+  use_cases: "use_cases",
+} as const;
+
+export interface ScratchDesignEditRequestApi {
+  op: ScratchDesignEditRequestApiOp;
+  section: ScratchDesignEditRequestApiSection;
+  /** @minimum 0 */
+  index: number;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  text?: string;
+}
+
+export type ScratchDesignImpactApiSection =
+  (typeof ScratchDesignImpactApiSection)[keyof typeof ScratchDesignImpactApiSection];
+
+export const ScratchDesignImpactApiSection = {
+  records: "records",
+  tools: "tools",
+} as const;
+
+export interface DesignImpactToolApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface ScratchDesignImpactRuleApi {
+  /** @minimum 0 */
+  index: number;
+  /** @minLength 1 */
+  text: string;
+}
+
+export interface ScratchDesignImpactApi {
+  section: ScratchDesignImpactApiSection;
+  /** @minimum 0 */
+  index: number;
+  tools: DesignImpactToolApi[];
+  rules: ScratchDesignImpactRuleApi[];
+}
+
 export type DesignReviewApiStatus =
   (typeof DesignReviewApiStatus)[keyof typeof DesignReviewApiStatus];
 
@@ -33745,13 +33884,6 @@ export const DesignImpactApiKind = {
   table: "table",
   tool: "tool",
 } as const;
-
-export interface DesignImpactToolApi {
-  /** @minLength 1 */
-  name: string;
-  /** @minLength 1 */
-  reason: string;
-}
 
 export interface DesignImpactRuleApi {
   /** @minLength 1 */
@@ -60674,6 +60806,36 @@ export type SimulateAgentDefinitionsVersionsCompatibilityListParams = {
   environment_id: string;
 };
 
+export type SimulateAgentsConnectedListParams = {
+  connector: SimulateAgentsConnectedListConnector;
+  /**
+   * @maxLength 255
+   */
+  assistant_id?: string;
+  /**
+   * @maxLength 255
+   */
+  agent_name?: string;
+  /**
+   * @maxLength 500
+   */
+  livekit_url?: string;
+  /**
+   * @maxLength 32
+   */
+  phone_number?: string;
+};
+
+export type SimulateAgentsConnectedListConnector =
+  (typeof SimulateAgentsConnectedListConnector)[keyof typeof SimulateAgentsConnectedListConnector];
+
+export const SimulateAgentsConnectedListConnector = {
+  vapi: "vapi",
+  retell: "retell",
+  retell_chat: "retell_chat",
+  livekit: "livekit",
+} as const;
+
 export type SimulateApiAgentDefinitionOperationsListParams = {
   /**
    * A page number within the paginated result set.
@@ -61007,6 +61169,22 @@ export const SimulateApiHarnessEnvironmentsCompareRunsGroupBy = {
   attack: "attack",
   task: "task",
   status: "status",
+} as const;
+
+export type SimulateApiHarnessEnvironmentsDesignEditsImpactParams = {
+  section: SimulateApiHarnessEnvironmentsDesignEditsImpactSection;
+  /**
+   * @minimum 0
+   */
+  index: number;
+};
+
+export type SimulateApiHarnessEnvironmentsDesignEditsImpactSection =
+  (typeof SimulateApiHarnessEnvironmentsDesignEditsImpactSection)[keyof typeof SimulateApiHarnessEnvironmentsDesignEditsImpactSection];
+
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactSection = {
+  records: "records",
+  tools: "tools",
 } as const;
 
 export type SimulateApiHarnessEnvironmentsDesignReviewImpactParams = {

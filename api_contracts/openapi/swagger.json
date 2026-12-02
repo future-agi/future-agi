@@ -69611,7 +69611,7 @@
         "/simulate/agent-definitions/create/": {
             "post": {
                 "operationId": "simulate_agent-definitions_create_create",
-                "description": "Create a new agent definition with its first version.",
+                "description": "Create a new agent definition with its first version. A Vapi or Retell\nassistant, or a LiveKit agent name and URL, already connected in the\nworkspace answers its agent instead.",
                 "parameters": [
                     {
                         "name": "data",
@@ -69627,6 +69627,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentDefinitionCreateResponse"
                         }
                     },
                     "201": {
@@ -71297,6 +71303,80 @@
                 "tags": [
                     "simulate"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/agents/connected/": {
+            "get": {
+                "operationId": "simulate_agents_connected_list",
+                "description": "GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build\nwould run on, so the build form stops asking for its keys.",
+                "parameters": [
+                    {
+                        "name": "connector",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "enum": [
+                            "vapi",
+                            "retell",
+                            "retell_chat",
+                            "livekit"
+                        ]
+                    },
+                    {
+                        "name": "assistant_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "agent_name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    {
+                        "name": "livekit_url",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 500
+                    },
+                    {
+                        "name": "phone_number",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 32
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectedAgentResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -75534,6 +75614,238 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/HarnessCompareRuns"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-edits/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_design_edits",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignEdits"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-edits/approve/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_design_edits_approve",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignApproveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignEdits"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-edits/edits/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_design_edits_add",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignEditRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignEdits"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": {
+            "delete": {
+                "operationId": "simulate_api_harness-environments_design_edits_undo",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignEdits"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "edit_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-edits/impact/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_design_edits_impact",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "section",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "enum": [
+                            "records",
+                            "tools"
+                        ]
+                    },
+                    {
+                        "name": "index",
+                        "in": "query",
+                        "required": true,
+                        "type": "integer",
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ScratchDesignImpact"
                         }
                     },
                     "default": {
@@ -181136,6 +181448,11 @@
                 },
                 "agent": {
                     "$ref": "#/definitions/AgentDefinitionResponse"
+                },
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean",
+                    "readOnly": true
                 }
             }
         },
@@ -184486,6 +184803,37 @@
                 }
             }
         },
+        "ConnectedAgentResponse": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "title": "Agent id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "agent_name": {
+                    "title": "Agent name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "secret_refs": {
+                    "title": "Secret refs",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    "readOnly": true
+                }
+            }
+        },
         "AgentSourceRequest": {
             "required": [
                 "kind"
@@ -184647,6 +184995,13 @@
                 },
                 "estimates": {
                     "$ref": "#/definitions/FoundAgentEstimates"
+                },
+                "connected_agent_id": {
+                    "title": "Connected agent id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -202504,6 +202859,256 @@
                 }
             }
         },
+        "ScratchDesignEdit": {
+            "required": [
+                "edit_id",
+                "op",
+                "section",
+                "index",
+                "by",
+                "at"
+            ],
+            "type": "object",
+            "properties": {
+                "edit_id": {
+                    "title": "Edit id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "remove",
+                        "edit"
+                    ]
+                },
+                "section": {
+                    "title": "Section",
+                    "type": "string",
+                    "enum": [
+                        "records",
+                        "tools",
+                        "rules",
+                        "people",
+                        "use_cases"
+                    ]
+                },
+                "index": {
+                    "title": "Index",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "by": {
+                    "title": "By",
+                    "type": "string"
+                },
+                "at": {
+                    "title": "At",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ScratchDesignEdits": {
+            "required": [
+                "environment_id",
+                "status",
+                "accepted",
+                "question_id",
+                "proposal_digest",
+                "max_rule_chars",
+                "edits",
+                "revision",
+                "approved_at"
+            ],
+            "type": "object",
+            "properties": {
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "awaiting_approval",
+                        "approved",
+                        "closed"
+                    ]
+                },
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                },
+                "question_id": {
+                    "title": "Question id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "proposal_digest": {
+                    "title": "Proposal digest",
+                    "type": "string"
+                },
+                "max_rule_chars": {
+                    "title": "Max rule chars",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScratchDesignEdit"
+                    }
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "approved_at": {
+                    "title": "Approved at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ScratchDesignApproveRequest": {
+            "required": [
+                "revision"
+            ],
+            "type": "object",
+            "properties": {
+                "revision": {
+                    "title": "Revision",
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 64
+                }
+            }
+        },
+        "ScratchDesignEditRequest": {
+            "required": [
+                "op",
+                "section",
+                "index"
+            ],
+            "type": "object",
+            "properties": {
+                "op": {
+                    "title": "Op",
+                    "type": "string",
+                    "enum": [
+                        "remove",
+                        "edit"
+                    ]
+                },
+                "section": {
+                    "title": "Section",
+                    "type": "string",
+                    "enum": [
+                        "records",
+                        "tools",
+                        "rules",
+                        "people",
+                        "use_cases"
+                    ]
+                },
+                "index": {
+                    "title": "Index",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                }
+            }
+        },
+        "DesignImpactTool": {
+            "required": [
+                "name",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ScratchDesignImpactRule": {
+            "required": [
+                "index",
+                "text"
+            ],
+            "type": "object",
+            "properties": {
+                "index": {
+                    "title": "Index",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ScratchDesignImpact": {
+            "required": [
+                "section",
+                "index",
+                "tools",
+                "rules"
+            ],
+            "type": "object",
+            "properties": {
+                "section": {
+                    "title": "Section",
+                    "type": "string",
+                    "enum": [
+                        "records",
+                        "tools"
+                    ]
+                },
+                "index": {
+                    "title": "Index",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DesignImpactTool"
+                    }
+                },
+                "rules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScratchDesignImpactRule"
+                    }
+                }
+            }
+        },
         "DesignTable": {
             "required": [
                 "id",
@@ -203096,25 +203701,6 @@
                     "title": "Text",
                     "type": "string",
                     "maxLength": 2000,
-                    "minLength": 1
-                }
-            }
-        },
-        "DesignImpactTool": {
-            "required": [
-                "name",
-                "reason"
-            ],
-            "type": "object",
-            "properties": {
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "reason": {
-                    "title": "Reason",
-                    "type": "string",
                     "minLength": 1
                 }
             }
@@ -225656,255 +226242,6 @@
                 },
                 "comparison": {
                     "$ref": "#/definitions/RouteComparison"
-                }
-            }
-        },
-        "DeploymentHeartbeat": {
-            "required": [
-                "instance_id",
-                "version",
-                "window_start",
-                "window_end",
-                "active_users_count",
-                "traces_count",
-                "spans_count",
-                "projects_count",
-                "eval_logger_count",
-                "model_hub_evaluations_count",
-                "dataset_eval_runs_count",
-                "total_evaluations_count",
-                "simulation_runs_count",
-                "simulation_calls_count",
-                "experiments_count",
-                "gateway_requests_count",
-                "datasets_count"
-            ],
-            "type": "object",
-            "properties": {
-                "schema_version": {
-                    "title": "Schema version",
-                    "type": "integer",
-                    "default": 1
-                },
-                "instance_id": {
-                    "title": "Instance id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "window_start": {
-                    "title": "Window start",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "window_end": {
-                    "title": "Window end",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "active_users_count": {
-                    "title": "Active users count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "traces_count": {
-                    "title": "Traces count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "spans_count": {
-                    "title": "Spans count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "projects_count": {
-                    "title": "Projects count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "eval_logger_count": {
-                    "title": "Eval logger count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "model_hub_evaluations_count": {
-                    "title": "Model hub evaluations count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "dataset_eval_runs_count": {
-                    "title": "Dataset eval runs count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "total_evaluations_count": {
-                    "title": "Total evaluations count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "simulation_runs_count": {
-                    "title": "Simulation runs count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "simulation_calls_count": {
-                    "title": "Simulation calls count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "experiments_count": {
-                    "title": "Experiments count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "gateway_requests_count": {
-                    "title": "Gateway requests count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "datasets_count": {
-                    "title": "Datasets count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                }
-            }
-        },
-        "DeploymentHeartbeatResponse": {
-            "required": [
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "ok"
-                    ]
-                }
-            }
-        },
-        "TelemetryUser": {
-            "required": [
-                "email",
-                "domain"
-            ],
-            "type": "object",
-            "properties": {
-                "email": {
-                    "title": "Email",
-                    "type": "string",
-                    "format": "email",
-                    "maxLength": 254,
-                    "minLength": 1
-                },
-                "domain": {
-                    "title": "Domain",
-                    "type": "string",
-                    "maxLength": 253,
-                    "minLength": 1
-                }
-            }
-        },
-        "DeploymentRegistration": {
-            "required": [
-                "instance_id",
-                "version",
-                "deployment_type",
-                "timestamp",
-                "telemetry_disabled"
-            ],
-            "type": "object",
-            "properties": {
-                "schema_version": {
-                    "title": "Schema version",
-                    "type": "integer",
-                    "default": 1
-                },
-                "instance_id": {
-                    "title": "Instance id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "deployment_type": {
-                    "title": "Deployment type",
-                    "type": "string",
-                    "maxLength": 50,
-                    "minLength": 1
-                },
-                "timestamp": {
-                    "title": "Timestamp",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "telemetry_disabled": {
-                    "title": "Telemetry disabled",
-                    "type": "boolean"
-                },
-                "users": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/TelemetryUser"
-                    },
-                    "default": []
-                }
-            }
-        },
-        "DeploymentRegistrationResponse": {
-            "required": [
-                "status",
-                "instance_secret"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "ok"
-                    ]
-                },
-                "instance_secret": {
-                    "title": "Instance secret",
-                    "type": "string",
-                    "minLength": 1
                 }
             }
         },
@@ -253825,6 +254162,255 @@
                 },
                 "service": {
                     "title": "Service",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "DeploymentHeartbeat": {
+            "required": [
+                "instance_id",
+                "version",
+                "window_start",
+                "window_end",
+                "active_users_count",
+                "traces_count",
+                "spans_count",
+                "projects_count",
+                "eval_logger_count",
+                "model_hub_evaluations_count",
+                "dataset_eval_runs_count",
+                "total_evaluations_count",
+                "simulation_runs_count",
+                "simulation_calls_count",
+                "experiments_count",
+                "gateway_requests_count",
+                "datasets_count"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer",
+                    "default": 1
+                },
+                "instance_id": {
+                    "title": "Instance id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "window_start": {
+                    "title": "Window start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "window_end": {
+                    "title": "Window end",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "active_users_count": {
+                    "title": "Active users count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "traces_count": {
+                    "title": "Traces count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "spans_count": {
+                    "title": "Spans count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "projects_count": {
+                    "title": "Projects count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "eval_logger_count": {
+                    "title": "Eval logger count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "model_hub_evaluations_count": {
+                    "title": "Model hub evaluations count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dataset_eval_runs_count": {
+                    "title": "Dataset eval runs count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "total_evaluations_count": {
+                    "title": "Total evaluations count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "simulation_runs_count": {
+                    "title": "Simulation runs count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "simulation_calls_count": {
+                    "title": "Simulation calls count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "experiments_count": {
+                    "title": "Experiments count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "gateway_requests_count": {
+                    "title": "Gateway requests count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "datasets_count": {
+                    "title": "Datasets count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DeploymentHeartbeatResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok"
+                    ]
+                }
+            }
+        },
+        "TelemetryUser": {
+            "required": [
+                "email",
+                "domain"
+            ],
+            "type": "object",
+            "properties": {
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "minLength": 1
+                },
+                "domain": {
+                    "title": "Domain",
+                    "type": "string",
+                    "maxLength": 253,
+                    "minLength": 1
+                }
+            }
+        },
+        "DeploymentRegistration": {
+            "required": [
+                "instance_id",
+                "version",
+                "deployment_type",
+                "timestamp",
+                "telemetry_disabled"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer",
+                    "default": 1
+                },
+                "instance_id": {
+                    "title": "Instance id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "deployment_type": {
+                    "title": "Deployment type",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "telemetry_disabled": {
+                    "title": "Telemetry disabled",
+                    "type": "boolean"
+                },
+                "users": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TelemetryUser"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "DeploymentRegistrationResponse": {
+            "required": [
+                "status",
+                "instance_secret"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok"
+                    ]
+                },
+                "instance_secret": {
+                    "title": "Instance secret",
                     "type": "string",
                     "minLength": 1
                 }

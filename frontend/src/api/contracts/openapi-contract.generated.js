@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1401,
+  endpointCount: 1407,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -37348,6 +37348,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         queryParameters: {},
         responses: {
+          200: {
+            $ref: "#/definitions/AgentDefinitionCreateResponse",
+          },
           201: {
             $ref: "#/definitions/AgentDefinitionCreateResponse",
           },
@@ -38167,6 +38170,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentConnectAvailabilityResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/agents/connected/": {
+      get: {
+        operationId: "simulate_agents_connected_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          connector: {
+            required: true,
+            schema: {
+              type: "string",
+              enum: ["vapi", "retell", "retell_chat", "livekit"],
+            },
+          },
+          assistant_id: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+            },
+          },
+          agent_name: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 255,
+            },
+          },
+          livekit_url: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 500,
+            },
+          },
+          phone_number: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 32,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ConnectedAgentResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -40445,6 +40504,119 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/HarnessCompareRuns",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-edits/": {
+      get: {
+        operationId: "simulate_api_harness-environments_design_edits",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ScratchDesignEdits",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-edits/approve/": {
+      post: {
+        operationId: "simulate_api_harness-environments_design_edits_approve",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ScratchDesignApproveRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ScratchDesignEdits",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-edits/edits/": {
+      post: {
+        operationId: "simulate_api_harness-environments_design_edits_add",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ScratchDesignEditRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ScratchDesignEdits",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-edits/edits/{edit_id}/": {
+      delete: {
+        operationId: "simulate_api_harness-environments_design_edits_undo",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ScratchDesignEdits",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/harness-environments/{id}/design-edits/impact/": {
+      get: {
+        operationId: "simulate_api_harness-environments_design_edits_impact",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          section: {
+            required: true,
+            schema: {
+              type: "string",
+              enum: ["records", "tools"],
+            },
+          },
+          index: {
+            required: true,
+            schema: {
+              type: "integer",
+              minimum: 0,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/ScratchDesignImpact",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -63143,6 +63315,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         agent: {
           $ref: "#/definitions/AgentDefinitionResponse",
         },
+        exists: {
+          title: "Exists",
+          type: "boolean",
+          readOnly: true,
+        },
       },
     },
     AgentDefinitionDeleteResponse: {
@@ -72749,6 +72926,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Concurrency",
           type: "integer",
           default: 5,
+        },
+      },
+    },
+    ConnectedAgentResponse: {
+      type: "object",
+      properties: {
+        agent_id: {
+          title: "Agent id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        agent_name: {
+          title: "Agent name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        secret_refs: {
+          title: "Secret refs",
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              minLength: 1,
+            },
+          },
+          readOnly: true,
         },
       },
     },
@@ -104213,6 +104421,135 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ScratchDesignApproveRequest: {
+      required: ["revision"],
+      type: "object",
+      properties: {
+        revision: {
+          title: "Revision",
+          type: "string",
+          maxLength: 64,
+          minLength: 64,
+        },
+      },
+    },
+    ScratchDesignEditRequest: {
+      required: ["op", "section", "index"],
+      type: "object",
+      properties: {
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["remove", "edit"],
+        },
+        section: {
+          title: "Section",
+          type: "string",
+          enum: ["records", "tools", "rules", "people", "use_cases"],
+        },
+        index: {
+          title: "Index",
+          type: "integer",
+          minimum: 0,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+      },
+    },
+    ScratchDesignEdits: {
+      required: [
+        "environment_id",
+        "status",
+        "accepted",
+        "question_id",
+        "proposal_digest",
+        "max_rule_chars",
+        "edits",
+        "revision",
+        "approved_at",
+      ],
+      type: "object",
+      properties: {
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["awaiting_approval", "approved", "closed"],
+        },
+        accepted: {
+          title: "Accepted",
+          type: "boolean",
+        },
+        question_id: {
+          title: "Question id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        proposal_digest: {
+          title: "Proposal digest",
+          type: "string",
+        },
+        max_rule_chars: {
+          title: "Max rule chars",
+          type: "integer",
+          minimum: 1,
+        },
+        edits: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ScratchDesignEdit",
+          },
+        },
+        revision: {
+          title: "Revision",
+          type: "string",
+          minLength: 1,
+        },
+        approved_at: {
+          title: "Approved at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+    },
+    ScratchDesignImpact: {
+      required: ["section", "index", "tools", "rules"],
+      type: "object",
+      properties: {
+        section: {
+          title: "Section",
+          type: "string",
+          enum: ["records", "tools"],
+        },
+        index: {
+          title: "Index",
+          type: "integer",
+          minimum: 0,
+        },
+        tools: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/DesignImpactTool",
+          },
+        },
+        rules: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ScratchDesignImpactRule",
+          },
+        },
+      },
+    },
     Secret: {
       required: ["name"],
       type: "object",
@@ -120008,6 +120345,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         estimates: {
           $ref: "#/definitions/FoundAgentEstimates",
+        },
+        connected_agent_id: {
+          title: "Connected agent id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
         },
       },
     },
@@ -147646,6 +147990,62 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Content",
           type: "string",
           readOnly: true,
+          minLength: 1,
+        },
+      },
+    },
+    ScratchDesignEdit: {
+      required: ["edit_id", "op", "section", "index", "by", "at"],
+      type: "object",
+      properties: {
+        edit_id: {
+          title: "Edit id",
+          type: "string",
+          minLength: 1,
+        },
+        op: {
+          title: "Op",
+          type: "string",
+          enum: ["remove", "edit"],
+        },
+        section: {
+          title: "Section",
+          type: "string",
+          enum: ["records", "tools", "rules", "people", "use_cases"],
+        },
+        index: {
+          title: "Index",
+          type: "integer",
+          minimum: 0,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        by: {
+          title: "By",
+          type: "string",
+        },
+        at: {
+          title: "At",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    ScratchDesignImpactRule: {
+      required: ["index", "text"],
+      type: "object",
+      properties: {
+        index: {
+          title: "Index",
+          type: "integer",
+          minimum: 0,
+        },
+        text: {
+          title: "Text",
+          type: "string",
           minLength: 1,
         },
       },
