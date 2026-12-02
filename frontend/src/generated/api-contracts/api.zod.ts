@@ -112951,6 +112951,12 @@ export const TracerEvalTaskListResponse = zod.object({
         .max(tracerEvalTaskListResponseResultsItemSamplingRateMax),
       sampling_policy: zod
         .object({
+          attribute_semantics: zod
+            .enum(["overflow-v1"])
+            .optional()
+            .describe(
+              "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+            ),
           version: zod
             .number()
             .min(1)
@@ -113590,6 +113596,12 @@ export const TracerEvalTaskCreateBody = zod.object({
     .max(tracerEvalTaskCreateBodySamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -114206,6 +114218,12 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     sampling_rate: zod.number().nullable(),
     sampling_policy: zod
       .object({
+        attribute_semantics: zod
+          .enum(["overflow-v1"])
+          .optional()
+          .describe(
+            "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+          ),
         version: zod
           .number()
           .min(1)
@@ -114860,6 +114878,12 @@ export const TracerEvalTaskGetEvalTaskLogsResponse = zod.object({
         .max(tracerEvalTaskGetEvalTaskLogsResponseResultsItemSamplingRateMax),
       sampling_policy: zod
         .object({
+          attribute_semantics: zod
+            .enum(["overflow-v1"])
+            .optional()
+            .describe(
+              "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+            ),
           version: zod
             .number()
             .min(1)
@@ -115582,6 +115606,12 @@ export const TracerEvalTaskListEvalTasksResponse = zod.object({
         sampling_rate: zod.number(),
         sampling_policy: zod
           .object({
+            attribute_semantics: zod
+              .enum(["overflow-v1"])
+              .optional()
+              .describe(
+                "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+              ),
             version: zod
               .number()
               .min(1)
@@ -116039,6 +116069,12 @@ export const TracerEvalTaskListEvalTasksWithProjectNameResponse = zod.object({
         sampling_rate: zod.number(),
         sampling_policy: zod
           .object({
+            attribute_semantics: zod
+              .enum(["overflow-v1"])
+              .optional()
+              .describe(
+                "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+              ),
             version: zod
               .number()
               .min(1)
@@ -116478,7 +116514,7 @@ export const TracerEvalTaskSamplingAuditResponse = zod.object({
             value: zod
               .string()
               .describe(
-                "The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty.",
+                "The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true).",
               ),
             present: zod.boolean(),
             population_size: zod.number(),
@@ -116581,6 +116617,13 @@ export const tracerEvalTaskSamplingPreviewBodyEvalsDefault = [];
 export const tracerEvalTaskSamplingPreviewBodyEvalsMax = 50;
 
 export const TracerEvalTaskSamplingPreviewBody = zod.object({
+  task: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them.",
+    ),
   project: zod.string().uuid(),
   row_type: zod
     .enum(["spans", "traces", "sessions"])
@@ -116785,6 +116828,12 @@ export const TracerEvalTaskSamplingPreviewBody = zod.object({
     })
     .optional(),
   sampling_policy: zod.object({
+    attribute_semantics: zod
+      .enum(["overflow-v1"])
+      .optional()
+      .describe(
+        "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+      ),
     version: zod
       .number()
       .min(1)
@@ -117069,6 +117118,7 @@ export const tracerEvalTaskSamplingPreviewResponseResultEvaluatorCountMin = 0;
 export const TracerEvalTaskSamplingPreviewResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
+    attribute_semantics: zod.enum(["legacy", "overflow-v1"]),
     policy_version: zod.string().min(1),
     sampling_unit: zod.string().min(1),
     mode: zod.string().min(1),
@@ -117237,6 +117287,12 @@ export const tracerEvalTaskUpdateEvalTaskBodySpansLimitMax = 1000000;
 export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -118082,6 +118138,12 @@ export const TracerEvalTaskReadResponse = zod.object({
     .max(tracerEvalTaskReadResponseSamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -118664,6 +118726,12 @@ export const TracerEvalTaskUpdateBody = zod.object({
     .max(tracerEvalTaskUpdateBodySamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -119234,6 +119302,12 @@ export const TracerEvalTaskUpdateResponse = zod.object({
     .max(tracerEvalTaskUpdateResponseSamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -119824,6 +119898,12 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
     .max(tracerEvalTaskPartialUpdateBodySamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
@@ -120428,6 +120508,12 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
     .max(tracerEvalTaskPartialUpdateResponseSamplingRateMax),
   sampling_policy: zod
     .object({
+      attribute_semantics: zod
+        .enum(["overflow-v1"])
+        .optional()
+        .describe(
+          "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+        ),
       version: zod
         .number()
         .min(1)
