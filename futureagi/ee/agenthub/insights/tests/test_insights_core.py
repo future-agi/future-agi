@@ -630,6 +630,86 @@ class TestUnitText:
         from tracer.services import instant_eval_rows
 
         assert units._message_text is instant_eval_rows.message_text
+        assert units._agent_text is instant_eval_rows.agent_text
+
+    @pytest.mark.parametrize(
+        ("output", "reply"),
+        [
+            ({"input": "Refund policy?", "answer": "14 days."}, "14 days."),
+            ({"query": "Refund policy?", "result": "14 days."}, "14 days."),
+            ({"output": "done"}, "done"),
+            (
+                [
+                    {"role": "user", "content": "Refund policy?"},
+                    {"role": "assistant", "content": "14 days."},
+                    {"role": "user", "content": "Thanks"},
+                ],
+                "14 days.",
+            ),
+            ([{"title": "doc one"}, {"title": "doc two"}], None),
+        ],
+        ids=["input-answer", "query-result", "output-key", "chat", "role-less-array"],
+    )
+    def test_a_turns_reply_is_the_agents_side_of_its_output(self, output, reply):
+        """An output object gives the agent's field, never its ``input`` or
+        ``query``; a chat its last agent message; anything else (None) its
+        raw text."""
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        raw = json.dumps(output)
+        root = SimpleNamespace(
+            attrs_string={}, input="Refund policy?", output=raw, status="OK"
+        )
+
+        assert units._io(root) == ("Refund policy?", reply or raw)
+        turn = units._exchange(
+            root, None, {}, text_chars=100, step_chars=50, step_budget=100
+        )
+        assert turn.text == f"User: Refund policy?\nAssistant: {reply or raw}"
+
+    def test_the_input_stays_the_users_side(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        chat = [
+            {"role": "user", "content": "Where is my parcel?"},
+            {"role": "assistant", "content": "Checking."},
+        ]
+        asked = SimpleNamespace(attrs_string={}, input=json.dumps(chat), output="")
+        assert units._io(asked) == ("Where is my parcel?", "")
+        query = SimpleNamespace(attrs_string={}, input='{"query": "Q"}', output=None)
+        assert units._io(query) == ("Q", "")
+        # Nothing recorded reads as nothing, never as "null".
+        empty = SimpleNamespace(attrs_string={}, input=None, output=None)
+        assert units._io(empty) == ("", "")
+
+    def test_a_replys_content_parts_read_as_text_with_media_as_notes(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        output = [
+            {"role": "user", "content": "Show me"},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Here it is"},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,AAAA"},
+                    },
+                ],
+            },
+        ]
+        root = SimpleNamespace(attrs_string={}, input="", output=json.dumps(output))
+
+        assert units._io(root)[1] == f"Here it is {units.IMAGE_NOTE}"
 
 
 class TestEngine:
