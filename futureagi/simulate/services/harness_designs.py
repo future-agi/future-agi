@@ -33,6 +33,8 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from simulate.constants.harness_environment import (
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
     STATUS_AWAITING_APPROVAL,
     STATUS_DESIGNING,
 )
@@ -50,6 +52,7 @@ from simulate.services.harness_releases import (
     _error,
     _release_archives,
     _visible,
+    copy_modality,
     design_world_outputs,
     register_release,
 )
@@ -91,11 +94,16 @@ _ZIP_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-_AUDIO_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4"}
-_AUDIO_MAGIC = {
-    ".wav": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE",
-    ".mp3": lambda b: b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
-    ".m4a": lambda b: b[4:8] == b"ftyp",
+# suffix -> (content type, does the body carry that format's signature)
+_AUDIO = {
+    ".wav": ("audio/wav", lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE"),
+    ".mp3": (
+        "audio/mpeg",
+        lambda b: (
+            b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0)
+        ),
+    ),
+    ".m4a": ("audio/mp4", lambda b: b[4:8] == b"ftyp"),
 }
 _SLUG = re.compile(r"[^a-z0-9]+")
 
@@ -133,12 +141,15 @@ def document_type(name: str, body: bytes) -> str:
                 "document_unsupported", f"{name} expands too far to be read safely", 415
             )
         return _ZIP_TYPES[suffix]
-    if suffix in _AUDIO_TYPES:
-        if not _AUDIO_MAGIC[suffix](body):
+    if suffix in _AUDIO:
+        content_type, is_audio = _AUDIO[suffix]
+        if not is_audio(body):
             raise _error(
-                "document_unsupported", f"{name} is not a valid {suffix} audio file", 415
+                "document_unsupported",
+                f"{name} is not a valid {suffix} audio file",
+                415,
             )
-        return _AUDIO_TYPES[suffix]
+        return content_type
     if suffix in _TEXT_TYPES:
         try:
             body.decode("utf-8")
@@ -519,7 +530,8 @@ def design_payload(
     payload["metadata"]["design"] = {
         "name": design_slug(name),
         "requirements": requirements,
-        "modality": modality,
+        "modality": modality
+        or (copy_modality(template_suite.environment) if template_suite else None),
         "template": template,
         "documents": [serialize_document(one) for one in documents],
         "resume_from": str(resume_from.id) if resume_from is not None else None,
@@ -784,26 +796,41 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
 
 def _register(
     job: HostedHarnessJob, output: Path, attempt_id
-) -> tuple[dict[str, Any], dict | None]:
+) -> tuple[dict[str, Any], str | None, dict | None]:
+    """The registered releases, the agent type the builder settled on (chat, voice or None), and
+    the failure if any."""
     try:
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, _design_failure(
-            "design_result_missing", "the design wrote no result.json"
+        return (
+            {},
+            None,
+            _design_failure("design_result_missing", "the design wrote no result.json"),
         )
     if result.get("attempt_id") != str(attempt_id):
-        return {}, _design_failure(
-            "design_attempt_mismatch", "The design output belongs to another attempt."
+        return (
+            {},
+            None,
+            _design_failure(
+                "design_attempt_mismatch",
+                "The design output belongs to another attempt.",
+            ),
         )
     if result.get("status") == "failed":
         failure = result.get("failure") or {}
-        return {}, _design_failure(
-            str(failure.get("code") or "design_failed"),
-            str(failure.get("message") or "the design failed"),
+        return (
+            {},
+            None,
+            _design_failure(
+                str(failure.get("code") or "design_failed"),
+                str(failure.get("message") or "the design failed"),
+            ),
         )
     if result.get("status") != "completed":
-        return {}, _design_failure(
-            "design_result_invalid", "result.json has no final status"
+        return (
+            {},
+            None,
+            _design_failure("design_result_invalid", "result.json has no final status"),
         )
     # Both digests are recomputed and every file checked before anything is stored; the
     # release is the organization's, never a system release.
@@ -813,30 +840,27 @@ def _register(
         organization=job.organization,
         expected_design=_expected_design(job, result),
     )
-    return {
-        "environment": {
-            "id": str(environment.id),
-            "digest": environment.digest,
-            "name": environment.name,
+    return (
+        {
+            "environment": {
+                "id": str(environment.id),
+                "digest": environment.digest,
+                "name": environment.name,
+            },
+            "suite": {
+                "id": str(suite.id),
+                "digest": suite.digest,
+                "name": suite.name,
+                "scenarios": len(suite.personas),
+            },
         },
-        "suite": {
-            "id": str(suite.id),
-            "digest": suite.digest,
-            "name": suite.name,
-            "scenarios": len(suite.personas),
-        },
-    }, None
-
-
-def _approved_modality(output: Path) -> str | None:
-    """The agent type the builder settled on, from the output's `result.json`."""
-    try:
-        value = json.loads((output / "result.json").read_text(encoding="utf-8")).get(
-            "modality"
-        )
-    except (OSError, ValueError, AttributeError):
-        return None
-    return value if value in ("chat", "voice") else None
+        (
+            result["modality"]
+            if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
+            else None
+        ),
+        None,
+    )
 
 
 def _expected_design(job, result):
@@ -886,12 +910,13 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
         return job
     design_result: dict[str, Any] = {}
+    approved: str | None = None
     failure: dict | None
     if output is None:
         failure = _design_failure("design_result_missing", "the design left no output")
     else:
         try:
-            design_result, failure = _register(job, Path(output), attempt.id)
+            design_result, approved, failure = _register(job, Path(output), attempt.id)
         except HostedHarnessError as exc:
             failure = _design_failure(exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - recorded on the job, which then fails
@@ -916,7 +941,7 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         **(payload.get("metadata") or {}),
         "design_result": design_result or None,
     }
-    if design_result and (approved := _approved_modality(Path(output))):
+    if design_result and approved:
         payload["metadata"]["design"] = {
             **payload["metadata"]["design"],
             "modality": approved,

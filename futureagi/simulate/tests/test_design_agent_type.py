@@ -32,11 +32,17 @@ def test_modality_is_stored_as_given(organization, given, stored):
 
 def test_request_modality_is_optional_and_nullable():
     base = {"name": "A", "requirements": "r", "idempotency_key": "k"}
-    for extra, expected in (({}, None), ({"modality": None}, None), ({"modality": "voice"}, "voice")):
+    for extra, expected in (
+        ({}, None),
+        ({"modality": None}, None),
+        ({"modality": "voice"}, "voice"),
+    ):
         s = HarnessDesignRequestSerializer(data={**base, **extra})
         assert s.is_valid(), s.errors
         assert s.validated_data["modality"] == expected
-    assert not HarnessDesignRequestSerializer(data={**base, "modality": "browser"}).is_valid()
+    assert not HarnessDesignRequestSerializer(
+        data={**base, "modality": "browser"}
+    ).is_valid()
 
 
 @pytest.mark.django_db
@@ -62,7 +68,9 @@ def test_an_undecided_design_has_no_guessed_type(organization):
     job = _design_job(organization, "undecided", None)
     assert job.payload["metadata"]["design"]["modality"] is None
     assert agent_type(job) is None
-    assert eval_modality(job) == "text"  # no crash; evals need a decided type to offer voice
+    assert (
+        eval_modality(job) == "text"
+    )  # no crash; evals need a decided type to offer voice
     decided = _design_job(organization, "decided", "voice")
     assert agent_type(decided) == "voice" and eval_modality(decided) == "voice"
 
@@ -87,11 +95,12 @@ def test_complete_design_records_the_approved_type(
     (tmp_path / "result.json").write_text(
         json.dumps({"status": "completed", "attempt_id": str(attempt.id), **written})
     )
-    result = {
-        "environment": {"id": str(uuid4()), "digest": "d", "name": "e"},
-        "suite": {"id": str(uuid4()), "digest": "d", "name": "s", "scenarios": 1},
-    }
-    monkeypatch.setattr(designs, "_register", lambda *a: (result, None))
+    environment = SimpleNamespace(id=uuid4(), digest="d", name="e")
+    suite = SimpleNamespace(id=uuid4(), digest="d", name="s", personas=[1])
+    monkeypatch.setattr(
+        designs, "register_release", lambda *a, **k: (environment, suite)
+    )
+    monkeypatch.setattr(designs, "_expected_design", lambda *a: None)
     monkeypatch.setattr(designs, "design_world_outputs", lambda *a: [])
     monkeypatch.setattr(
         designs.HarnessEnvironmentRelease.no_workspace_objects,
@@ -145,3 +154,42 @@ def test_audio_is_stored_and_skipped_by_source_capture(organization, monkeypatch
     assert document.content_type == "audio/wav" and stored
     owner = SimpleNamespace(organization=organization, workspace_id=None)
     assert harness_sources.capture_documents(owner, [document.id]) == ()
+
+
+def _template_suite(organization, channel):
+    from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+
+    env = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        name="desk",
+        manifest={"metadata": {"catalogue": {"channel": channel}}},
+        digest=f"sha256:{channel}-env",
+        object_key=f"t/{channel}/env",
+    )
+    return HarnessSuiteRelease.no_workspace_objects.create(
+        organization=organization,
+        name="desk-suite",
+        environment=env,
+        digest=f"sha256:{channel}-suite",
+        manifest={},
+        object_key=f"t/{channel}/suite",
+        personas=[{"scenario_key": "a"}],
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "channel,given,stored",
+    [("voice", None, "voice"), ("chat", None, "chat"), ("voice", "chat", "chat")],
+)
+def test_a_copy_from_a_template_keeps_the_templates_type(
+    organization, channel, given, stored
+):
+    payload = designs.design_payload(
+        organization,
+        name="desk",
+        requirements="",
+        modality=given,
+        template_suite=_template_suite(organization, channel),
+    )
+    assert payload["metadata"]["design"]["modality"] == stored
