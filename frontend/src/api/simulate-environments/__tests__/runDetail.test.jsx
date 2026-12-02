@@ -933,6 +933,50 @@ describe("callTranscript", () => {
     expect(rows.filter((row) => row.tool_calls?.length)).toHaveLength(1);
   });
 
+  it("keeps a folded part's tool calls when no provider row shows them", () => {
+    // Only a world actor's action was recorded, so no provider row shows the
+    // agent's call; the part that made it must keep it, and only that part.
+    const calledTool = [{ name: "lookup" }];
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "question",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "question", start_time_ms: 9000 }],
+        },
+        {
+          id: "answer",
+          speaker_role: "assistant",
+          start_time_ms: 10000,
+          text_parts_projected: true,
+          tool_calls: calledTool,
+          content: [
+            { role: "assistant", content: "Looking it up", tool_calls: calledTool, start_time_ms: 10000 },
+            { role: "assistant", content: "Approved", start_time_ms: 11000 },
+          ],
+        },
+      ],
+      function_calls: [{ id: "approve", kind: "world_actor_action", start_time_ms: 10500 }],
+    };
+    for (const functionCalls of [raw.function_calls, []]) {
+      const rows = callTranscript({ ...raw, function_calls: functionCalls });
+      const parts = rows.filter((row) => row.id.startsWith("answer:"));
+      expect(parts.map((row) => row.content)).toEqual(["Looking it up", "Approved"]);
+      expect(parts[0].tool_calls).toEqual(calledTool);
+      expect(parts[1].tool_calls).toBeNull();
+      // Shown once, on its part; no tool row repeats it.
+      expect(rows.filter((row) => row.tool_calls?.length)).toEqual([parts[0]]);
+      expect(rows.filter((row) => row.speaker_role === "tool")).toHaveLength(0);
+    }
+    expect(callTranscript(raw).map((row) => row.id)).toEqual([
+      "question", "answer:0", "approve", "answer:1",
+    ]);
+  });
+
   it("places a leading untimed part at its own turn's observed time", () => {
     const raw = {
       simulation_call_type: "text",
