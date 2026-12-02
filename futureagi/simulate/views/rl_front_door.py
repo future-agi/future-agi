@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 
 from django.http import HttpResponse, JsonResponse
+from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -54,9 +55,21 @@ def _playable(request, env_name: str | None) -> rl_sessions.Playable:
     return rl_sessions.resolve_playable(request, _named(request, env_name))
 
 
+class _ProtocolReply(BaseContentNegotiation):
+    """A trainer's stock client asks for an event stream, and the answer is the protocol's own
+    bytes, so its Accept header is not negotiated: a refusal comes back as its error, not a 406."""
+
+    def select_parser(self, request, parsers):
+        return parsers[0]
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        return renderers[0], renderers[0].media_type
+
+
 class _TrainerView(APIView):
     authentication_classes = [TrainerApiKeyAuthentication]
     permission_classes = [IsAuthenticated]
+    content_negotiation_class = _ProtocolReply
     swagger_schema = None
 
     def handle_exception(self, exc):
