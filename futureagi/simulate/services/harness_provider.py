@@ -3743,7 +3743,15 @@ class HostedHarnessProvider:
         response = paginator.get_paginated_response(rows)
         if drafted is not None:
             response.data["draft"] = drafted.draft
-        response.data["groups"] = group_counts(rows, queryset, group_by, labels)
+        response.data["groups"] = group_counts(
+            rows,
+            queryset,
+            group_by,
+            labels,
+            tags_by_key(job, queryset.values_list("scenario_key", flat=True))
+            if group_by == "tag"
+            else None,
+        )
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 

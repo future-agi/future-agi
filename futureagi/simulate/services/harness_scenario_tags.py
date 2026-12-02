@@ -10,6 +10,7 @@ from django.db.models import Q, QuerySet
 from django.http import QueryDict
 
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.evidence_import import HarnessScenarioLabel
 from simulate.models.harness_scenario_tags import HarnessScenarioTags
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -74,14 +75,24 @@ def _rows(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioTags]:
     return HarnessScenarioTags.no_workspace_objects.filter(environment=environment)
 
 
+def _labels(environment: HostedHarnessJob) -> QuerySet[HarnessScenarioLabel]:
+    return HarnessScenarioLabel.no_workspace_objects.filter(environment=environment)
+
+
 def tags_by_key(
     environment: HostedHarnessJob, keys: Iterable[str]
 ) -> dict[str, list[str]]:
-    return dict(
-        _rows(environment)
-        .filter(scenario_key__in=list(keys))
-        .values_list("scenario_key", "tags")
-    )
+    wanted = list(keys)
+    merged: dict[str, list[str]] = {}
+    for source in (_labels(environment), _rows(environment)):
+        for key, tags in source.filter(scenario_key__in=wanted).values_list(
+            "scenario_key", "tags"
+        ):
+            held = merged.setdefault(key, [])
+            for tag in tags or []:
+                if tag not in held:
+                    held.append(tag)
+    return {key: tags for key, tags in merged.items() if tags}
 
 
 def environment_tags(environment: HostedHarnessJob) -> list[str]:
@@ -181,9 +192,11 @@ def filter_by_tags(
         match = Q()
         for tag in tags:
             match |= Q(tags__contains=[tag])
-        return set(
-            _rows(environment).filter(match).values_list("scenario_key", flat=True)
-        )
+        return {
+            key
+            for source in (_labels(environment), _rows(environment))
+            for key in source.filter(match).values_list("scenario_key", flat=True)
+        }
 
     keep = keys_with(picked) if picked else None
     drop = keys_with(refused) if refused else set()
@@ -205,10 +218,8 @@ def tag_field(
     """The filter panel's Tags entry, counted over the searched suite; none when nothing is tagged."""
     keys = {str(one) for one in rows.values_list("scenario_key", flat=True)}
     counts: dict[str, int] = {}
-    for key, tags in _rows(environment).values_list("scenario_key", "tags"):
-        if key not in keys:
-            continue
-        for tag in tags or []:
+    for tags in tags_by_key(environment, keys).values():
+        for tag in tags:
             counts[tag] = counts.get(tag, 0) + 1
     if not counts:
         return None
