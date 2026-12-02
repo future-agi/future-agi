@@ -342,6 +342,23 @@ class TestOrchestratorToolDispatch(unittest.TestCase):
         self.assertIn("error", result)
         self.orch._tool_inspect_data = original  # restore
 
+    def test_search_kb_only_reaches_the_connected_kb(self):
+        orch = _make_orchestrator(kb_id="kb-connected")
+        with patch("model_hub.utils.kb_indexer.KBIndexer") as indexer:
+            indexer.return_value.search.return_value = [{"chunk_text": "policy"}]
+            other = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": "kb-other"}
+            )
+            connected = orch._execute_tool(
+                "search_kb", {"query": "policy", "kb_id": "kb-connected"}
+            )
+
+        self.assertEqual(other, {"error": "Knowledge base not found.", "chunks": []})
+        self.assertEqual(connected["chunks"], [{"chunk_text": "policy"}])
+        indexer.return_value.search.assert_called_once_with(
+            kb_id="kb-connected", query="policy", top_k=5
+        )
+
 
 class TestOrchestratorMaxEvalGuard(unittest.TestCase):
     """_tool_run_eval respects MAX_EVAL_CALLS."""

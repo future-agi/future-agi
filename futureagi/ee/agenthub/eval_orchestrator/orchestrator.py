@@ -826,6 +826,11 @@ class EvalOrchestrator:
         """Search the connected knowledge base via KBIndexer."""
         from model_hub.utils.kb_indexer import KBIndexer
 
+        # Only the knowledge base connected on the eval config can be searched.
+        connected_kb_id = self.eval_config.kb_id
+        if not connected_kb_id or str(kb_id) != str(connected_kb_id):
+            return {"error": "Knowledge base not found.", "chunks": []}
+
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
             if "kb" not in self._resources_used:
