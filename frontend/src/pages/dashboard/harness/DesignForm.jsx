@@ -138,20 +138,6 @@ export default function DesignForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <TextField
-          select
-          size="small"
-          label="Channel"
-          disabled={!canEdit || submitting}
-          value={modality}
-          onChange={(event) => setModality(event.target.value)}
-        >
-          {MODALITIES.map((item) => (
-            <MenuItem key={item.value} value={item.value}>
-              {item.label}
-            </MenuItem>
-          ))}
-        </TextField>
         <DescribeFlowCard
           prompt="Describe the flow to build"
           description="Describe the trigger, tools and hand-offs. Attach policies, records or notes for context."
