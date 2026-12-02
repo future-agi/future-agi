@@ -834,6 +834,8 @@ def convert_otel_span_to_observation_span(
         )
         if project is None:
             raise ValueError("Project not found for span")
+        # Placeholder seam: no production caller passes attachment_binding yet
+        # (see tracer/services/attachments/binding.py IngestionBinding).
         if attachment_binding is not None:
             attachment_binding.stage(
                 otel_span, project, organization_id, timezone.now()
@@ -1588,6 +1590,7 @@ def _convert_single_span(
             f"Project not found for version data: project_name={project_name}, project_type={project_type}"
         )
 
+    # Placeholder seam: no production caller passes attachment_binding yet.
     if attachment_binding is not None:
         attachment_binding.stage(otel_span, project, organization_id, timezone.now())
 

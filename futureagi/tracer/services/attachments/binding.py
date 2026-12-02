@@ -198,7 +198,12 @@ def stage_ingested_span(
 
 @dataclass(frozen=True)
 class IngestionBinding:
-    """Explicit converter dependency, constructed by the authenticated broker."""
+    """Explicit converter dependency, constructed by the authenticated broker.
+
+    Placeholder: nothing constructs this in production yet, so ingest stages
+    nothing. Attachments bind through the authenticated upload association,
+    confirmed against the live span by ``reconcile_tick``; see StagingStore.
+    """
 
     writer: Writer
     store: StagingStore

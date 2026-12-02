@@ -30,6 +30,11 @@ type AttachmentBindingStager interface {
 }
 
 // WithAttachmentBindingStager installs a broker before the server is started.
+//
+// Placeholder: no production code installs a stager yet, so
+// stageAttachmentBindings is a no-op. Attachments bind through the
+// authenticated upload association, confirmed against the live span by the
+// backend's reconcile worker; this seam is kept for a credential-bound broker.
 func (s *Server) WithAttachmentBindingStager(stager AttachmentBindingStager) *Server {
 	s.attachmentStager = stager
 	return s
