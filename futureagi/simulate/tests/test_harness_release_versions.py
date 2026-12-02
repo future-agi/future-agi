@@ -354,6 +354,15 @@ class TestLock:
         )
         assert _no_pointers(copy)
 
+    def test_history_offers_no_roll_back_of_a_release_backed_version(
+        self, auth_client, copy
+    ):
+        listed = auth_client.get(f"{BASE}/{copy.id}/versions/").json()
+
+        # move_default refuses each one, so the list says none can be picked.
+        assert [one["pickable"] for one in listed["environment"]] == [False]
+        assert [one["pickable"] for one in listed["suite"]] == [False]
+
     def test_version_reads_answer_for_release_backed_versions(self, auth_client, copy):
         [environment], [suite] = _versions(copy)
 
@@ -552,11 +561,20 @@ class TestNotIndexed:
         assert [len(one) for one in _versions(bare)] == [0, 0]
 
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
-        self, bare, organization, workspace, archives, caplog
+        self, bare, organization, workspace, archives, caplog, monkeypatch
     ):
         from importlib import import_module
 
-        migration = import_module("simulate.migrations.0133_release_backed_versions")
+        from simulate.services.harness_versioning import release_versions
+
+        migration = import_module("simulate.migrations.0137_release_backed_versions")
+
+        def changed(*args, **kwargs):
+            raise AssertionError("the migration called live service code")
+
+        # Its fill is frozen: whatever the live one becomes, the migration lands the same.
+        monkeypatch.setattr(release_versions, "land_release_pair", changed)
+        monkeypatch.setattr(release_versions, "backfill_release_versions", changed)
         broken = compositions._hosted(
             organization,
             workspace,
@@ -577,7 +595,7 @@ class TestNotIndexed:
         broken.save(update_fields=["payload"])
         apps = (
             MigrationExecutor(connection)
-            .loader.project_state(("simulate", "0133_release_backed_versions"))
+            .loader.project_state(("simulate", "0137_release_backed_versions"))
             .apps
         )
 
@@ -588,15 +606,17 @@ class TestNotIndexed:
         first = [
             (
                 record.levelname,
+                "harness_release_versions_index_job_failed" in record.getMessage(),
                 "harness_release_versions_index_failed" in record.getMessage(),
+                bool(record.exc_info) or "Traceback" in record.getMessage(),
             )
             for record in caplog.records
             if record.name == migration.__name__
         ]
         migration.index_releases(apps, None)
 
-        # A failed copy is an error in the deploy log, not a counter at info level.
-        assert first == [("ERROR", True)]
+        # A failed copy is an error with its stack in the deploy log, then the summary.
+        assert first == [("ERROR", True, False, True), ("ERROR", False, True, False)]
         assert [len(one) for one in _versions(bare)] == [1, 1]
         assert default_pair(bare) is not None
         assert [len(one) for one in _versions(broken)] == [0, 0]

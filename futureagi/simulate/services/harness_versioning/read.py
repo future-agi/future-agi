@@ -27,7 +27,7 @@ from simulate.models import (
     HostedHarnessJob,
     RunTest,
 )
-from simulate.models.harness_versioning import DiscardReason, VersionStatus
+from simulate.models.harness_versioning import DiscardReason, HashKind, VersionStatus
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
@@ -227,7 +227,9 @@ def _piece_item(
         "required_variable_names": None,
         "activation_outcome": None,
         "requested_here": None,
-        "pickable": None,
+        # A release-backed version follows its environment's releases: move_default
+        # refuses every one, so History offers no roll back for it.
+        "pickable": False if version.hash_kind == HashKind.RELEASE else None,
         "discardable": None,
         "release_checks": None,
         "candidate_state": _candidate_state(version, candidate_states or {}),

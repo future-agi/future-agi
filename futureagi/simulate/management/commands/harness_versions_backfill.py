@@ -23,7 +23,8 @@ wait until the archive is fixed.
 
 ``--releases`` indexes environments started from a prebuilt one instead: it lands the
 release-backed versions of each one's current releases, which a lock needs. Migration
-0133 runs it once; run it again after a deploy for a copy an older pod made meanwhile.
+0137 runs a frozen copy of it once; run this after a deploy for a copy an older pod
+made meanwhile.
 It writes only what is missing, one environment per transaction, and exits with status 1
 if any could not be indexed. It has no ``--check``.
 
