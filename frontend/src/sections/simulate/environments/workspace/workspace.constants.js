@@ -768,7 +768,8 @@ export const COMPARE_COPY = {
   numbersFor: "Numbers for",
   baselineTag: "Baseline",
   mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
-  mustPassRegressedTail: " passed on the baseline and fail now",
+  // Only "not failed on the baseline" is known: it may not have run there.
+  mustPassRegressedTail: " fail now and didn't fail on the baseline",
   mustPassFailsIn: (ordinals) =>
     `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
   show: "Show",
@@ -795,7 +796,6 @@ export const COMPARE_COPY = {
   diffSpoken: ({ up, better, text }) =>
     `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
-  scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
   openCall: "Open call",
   trial: (n) => `Trial ${n}`,
   edited: "Edited",

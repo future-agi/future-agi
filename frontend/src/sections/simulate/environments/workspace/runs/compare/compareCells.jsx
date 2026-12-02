@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { Box, Stack, TableCell, Typography, alpha } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 
-import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { runColor, runColorValue } from "../runs.constants";
 import { bodyCellSx, runOutcome } from "../detail/trace/traceTable.constants";
@@ -112,7 +111,7 @@ DiffArrow.propTypes = {
 
 // A run's call on a compare line: its outcome in its colour, what the
 // baseline's was when it differs, and its sub-goals met, listed on hover.
-export function CompareStatusCell({ task, diff = null, marker = null }) {
+export function CompareStatusCell({ task, diff = null }) {
   const outcome = runOutcome(task.status);
   // A failed call says why, when it knows.
   const text =
@@ -124,7 +123,6 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
   return (
     <TableCell sx={bodyCellSx}>
       <Stack direction="row" spacing={1} alignItems="flex-start">
-        {marker}
         <Stack spacing={0.5} alignItems="flex-start">
           <Typography
             title={text}
@@ -175,5 +173,4 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
 CompareStatusCell.propTypes = {
   task: PropTypes.object.isRequired,
   diff: PropTypes.object,
-  marker: PropTypes.node,
 };

@@ -45,6 +45,8 @@ const RUN_COL_WIDTH = 168;
 // Hairline rows only, as the design draws it: no line between columns.
 const tableSx = {
   minWidth: 960,
+  // The card draws the table's bottom edge; the last row adds no second line.
+  "& tbody tr:last-of-type > td": { borderBottom: 0 },
   [`&& .${tableCellClasses.root}`]: { borderLeft: 0 },
 };
 // The scenario column takes the room the run and figure columns leave.
@@ -533,7 +535,9 @@ function CompareGrid({
                       </TableCell>
                     );
                   })}
-                  <TableCell colSpan={width - 1 - runs.length} sx={groupSx} />
+                  {width - 1 - runs.length > 0 && (
+                    <TableCell colSpan={width - 1 - runs.length} sx={groupSx} />
+                  )}
                 </TableRow>
                 {!collapsed.has(g.key) && groupRows(g).map(renderRow)}
               </React.Fragment>

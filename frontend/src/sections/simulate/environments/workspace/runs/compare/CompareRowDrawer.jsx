@@ -210,9 +210,10 @@ function CallColumn({
           </Box>
         )}
         {task && isVoiceCall(task, run.agentType) ? (
-          <CompareVoiceColumn callId={task.id} />
+          <CompareVoiceColumn key={task.id} callId={task.id} />
         ) : task ? (
           <CompareVoiceColumn
+            key={task.id}
             callId={task.id}
             transcript={
               // The pane pads its own sides; the column already does.
@@ -386,6 +387,8 @@ export default function CompareRowDrawer({
                 color: "primary.main",
                 borderBottom: "2px solid",
                 borderColor: "primary.main",
+                // The underline sits on the line under the bar, as a tab's does.
+                mb: "-1px",
                 typography: "s2",
                 fontWeight: "fontWeightMedium",
                 flexShrink: 0,
@@ -437,6 +440,7 @@ export default function CompareRowDrawer({
                     id: String(one.trialIndex),
                     trialIndex: one.trialIndex,
                     status: baseCall?.status,
+                    whose: COMPARE_COPY.run(baseline?.ordinal),
                   };
                 })}
                 currentId={String(trial.trialIndex)}

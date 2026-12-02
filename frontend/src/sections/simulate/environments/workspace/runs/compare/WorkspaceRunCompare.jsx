@@ -8,15 +8,10 @@ import {
 import {
   Box,
   Button,
-  ButtonBase,
   Fade,
-  FormControlLabel,
   LinearProgress,
-  Menu,
-  MenuItem,
   Pagination,
   Stack,
-  Switch,
   Typography,
 } from "@mui/material";
 
@@ -57,6 +52,7 @@ import CallDrawer from "../detail/CallDrawer";
 import CompareRunPills from "./CompareRunPills";
 import CompareScoreChart from "./CompareScoreChart";
 import CompareGrid from "./CompareGrid";
+import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
 import CompareRowDrawer from "./CompareRowDrawer";
 import {
@@ -94,7 +90,6 @@ export function RunCompare({ env, envState }) {
   const [openRowSnapshot, setOpenRowSnapshot] = useState(null);
   const [openTrial, setOpenTrial] = useState(null);
   const [numbersFor, setNumbersFor] = useState(null);
-  const [numbersAnchor, setNumbersAnchor] = useState(null);
   const [openCall, setOpenCall] = useState(null);
   // The card is capped at the page's visible height, so the table scrolls in
   // its own box: its head stays pinned and its scrollbar and pager in reach.
@@ -336,17 +331,25 @@ export function RunCompare({ env, envState }) {
     runs.find((run) => run.id === numbersFor)?.id ??
     runs.find((run) => run !== baselineRun)?.id ??
     baselineRun?.id;
+  // A server without scenario rows sends a row per trial; a scenario is its key.
+  const scenarioRows = rows.some((row) => row.results);
+  const onePage = data && data.totalPages <= 1;
+  const scenarioKeysOf = (list) => new Set(list.map((row) => row.scenarioKey));
+  let scenarioCount = null;
+  if (scenarioRows) scenarioCount = data.count;
+  else if (onePage) scenarioCount = scenarioKeysOf(rows).size;
   // Scenarios some run left out, countable only when every row is on this page.
-  const notInEvery =
-    data && data.totalPages <= 1
-      ? rows.filter((row) =>
+  const notInEvery = onePage
+    ? scenarioKeysOf(
+        rows.filter((row) =>
           runs.some(
             (run) =>
               (row.results?.[run.id]?.result ??
                 (row.calls[run.id]?.length ? "" : "not_run")) === "not_run",
           ),
-        ).length
-      : null;
+        ),
+      ).size
+    : null;
   const versionOf = (key) => {
     const labels = new Set(runs.map((run) => run[key]).filter(Boolean));
     return labels.size === 1 ? [...labels][0] : null;
@@ -540,7 +543,9 @@ export function RunCompare({ env, envState }) {
                 ? [
                     versionOf("environmentLabel") &&
                       COMPARE_COPY.envVersion(versionOf("environmentLabel")),
-                    COMPARE_COPY.scenarios(data.count),
+                    scenarioCount != null
+                      ? COMPARE_COPY.scenarios(scenarioCount)
+                      : null,
                     notInEvery ? COMPARE_COPY.notInEveryRun(notInEvery) : null,
                     sameTrials ? COMPARE_COPY.trialsEach(sameTrials) : null,
                   ]
@@ -581,77 +586,13 @@ export function RunCompare({ env, envState }) {
                 onEvalChange={setChartEvalId}
               />
             )}
-            <Stack
-              direction="row"
-              alignItems="center"
-              justifyContent="space-between"
-              spacing={2}
-              sx={{
-                px: 1.5,
-                py: 0.75,
-                minHeight: 44,
-                borderBottom: "1px solid",
-                borderColor: "divider",
-                flexShrink: 0,
-              }}
-            >
-              <Box sx={{ minWidth: 0 }}>
-                {data && baselineRun ? (
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    spacing={0.75}
-                    sx={{ typography: "s2", color: "text.secondary" }}
-                  >
-                    <span>
-                      {`${COMPARE_COPY.changedVs(data.changedCount, baselineRun.ordinal)} · ${COMPARE_COPY.numbersFor}`}
-                    </span>
-                    <ButtonBase
-                      aria-haspopup="menu"
-                      aria-label={COMPARE_COPY.numbersFor}
-                      onClick={(e) => setNumbersAnchor(e.currentTarget)}
-                      sx={{
-                        gap: 0.25,
-                        typography: "s2",
-                        fontWeight: "fontWeightSemiBold",
-                        color: "text.primary",
-                        borderRadius: 0.5,
-                        "&:focus-visible": {
-                          outline: "2px solid",
-                          outlineColor: "primary.main",
-                        },
-                      }}
-                    >
-                      {COMPARE_COPY.run(
-                        runs.find((run) => run.id === numbersForId)?.ordinal,
-                      )}
-                      <Iconify icon="solar:alt-arrow-down-linear" width={12} />
-                    </ButtonBase>
-                    <Menu
-                      anchorEl={numbersAnchor}
-                      open={!!numbersAnchor}
-                      onClose={() => setNumbersAnchor(null)}
-                    >
-                      {runs.map((run) => (
-                        <MenuItem
-                          key={run.id}
-                          selected={run.id === numbersForId}
-                          onClick={() => {
-                            setNumbersFor(run.id);
-                            setNumbersAnchor(null);
-                          }}
-                        >
-                          {COMPARE_COPY.run(run.ordinal)}
-                        </MenuItem>
-                      ))}
-                    </Menu>
-                    <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
-                  </Stack>
-                ) : (
-                  COMPARE_COPY.tableTitle
-                )}
-              </Box>
-              <Stack direction="row" alignItems="center" spacing={1.5}>
+            <CompareTableBar
+              runs={runs}
+              baselineRun={data ? baselineRun : null}
+              changedCount={data?.changedCount ?? null}
+              numbersForId={numbersForId}
+              onNumbersFor={setNumbersFor}
+              chips={
                 <StatusFilterChips
                   value={statusChipOf(filters, chipKey)}
                   counts={statusCounts}
@@ -663,34 +604,10 @@ export function RunCompare({ env, envState }) {
                     setPage(1);
                   }}
                 />
-                <Stack direction="row" alignItems="center" spacing={0.5}>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        checked={showDiff}
-                        onChange={(e) => setShowDiff(e.target.checked)}
-                      />
-                    }
-                    label={COMPARE_COPY.showDiff}
-                    sx={{
-                      mr: 0,
-                      ".MuiFormControlLabel-label": { typography: "s2" },
-                    }}
-                  />
-                  <CustomTooltip
-                    show
-                    arrow
-                    size="small"
-                    title={COMPARE_COPY.showDiffHint}
-                  >
-                    <Box sx={{ display: "flex", color: "text.subtitle" }}>
-                      <Iconify icon="solar:info-circle-linear" width={14} />
-                    </Box>
-                  </CustomTooltip>
-                </Stack>
-              </Stack>
-            </Stack>
+              }
+              showDiff={showDiff}
+              onShowDiff={setShowDiff}
+            />
             {body}
             {!isPending && !failed && totalPages > 1 && (
               <Stack
@@ -723,7 +640,13 @@ export function RunCompare({ env, envState }) {
         filterFields={filterFields}
         currentFilters={filters}
         onApply={(result) => {
-          setFilters(panelResultToFilters(result));
+          // The scenario chips aren't a panel field: keep what they picked.
+          setFilters((current) => ({
+            ...panelResultToFilters(result),
+            ...(current.scenario_result && {
+              scenario_result: current.scenario_result,
+            }),
+          }));
           setPage(1);
         }}
         showAiFilter={false}

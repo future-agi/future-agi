@@ -391,33 +391,30 @@ const METRIC_CELLS = {
 
 /**
  * One fixed column of a call row. `adornment` sits after the value (a metric's
- * change, or the duration's on Run details); `rowSpan` spans a cell the compare
- * table shares across a scenario's lines.
+ * change, or the duration's on Run details); `numSx` restyles a figure cell.
  */
 export function TraceCell({
   columnKey,
   task: t,
   onOpen,
   adornment = null,
-  rowSpan,
   numSx = null,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
   const figureSx = numSx ? { ...numCellSx, ...numSx } : numCellSx;
-  const span = rowSpan > 1 ? { rowSpan } : {};
   switch (columnKey) {
     case "callDetails":
       // Indented past the group row's chevron so a call reads as nested
       // under its group, lined up with the group name.
       return (
-        <TableCell sx={{ ...bodyCellSx, pl: 5 }} onClick={open} {...span}>
+        <TableCell sx={{ ...bodyCellSx, pl: 5 }} onClick={open}>
           <CallDetailsBody task={t} durationAdornment={adornment} />
         </TableCell>
       );
     case "persona":
       return (
-        <TableCell sx={bodyCellSx} onClick={open} {...span}>
+        <TableCell sx={bodyCellSx} onClick={open}>
           {hasPersonaDetails(t.personaDetails) ? (
             <Stack spacing={0.5} sx={{ minWidth: 210 }}>
               <Field
@@ -450,21 +447,13 @@ export function TraceCell({
       );
     case "scenario":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <Box sx={clampSx}>{t.scenario || "-"}</Box>
         </TableCell>
       );
     case "situation":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <TruncTooltip title={t.scenarioDetails}>
             <Box sx={clampSx}>{t.scenarioDetails || "-"}</Box>
           </TruncTooltip>
@@ -472,21 +461,13 @@ export function TraceCell({
       );
     case "subGoals":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <SubTasksCell subTasks={(t.subGoalResults || []).map(subGoalLabel)} />
         </TableCell>
       );
     case "idealOutcome":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.long)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.long)} onClick={open}>
           <TruncTooltip title={t.idealOutcome}>
             <Box sx={clampSx}>{t.idealOutcome || "-"}</Box>
           </TruncTooltip>
@@ -494,17 +475,13 @@ export function TraceCell({
       );
     case "conversationBranch":
       return (
-        <TableCell
-          sx={textCellSx(TEXT_COL_WIDTH.short)}
-          onClick={open}
-          {...span}
-        >
+        <TableCell sx={textCellSx(TEXT_COL_WIDTH.short)} onClick={open}>
           <Box sx={clampSx}>{t.conversationBranch || "-"}</Box>
         </TableCell>
       );
     case "csat":
       return (
-        <TableCell sx={figureSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <CsatValue
               value={t.csat}
@@ -519,7 +496,7 @@ export function TraceCell({
       const metric = METRIC_CELLS[columnKey];
       if (!metric) return null;
       return (
-        <TableCell sx={figureSx} onClick={open} {...span}>
+        <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
@@ -538,7 +515,6 @@ TraceCell.propTypes = {
   task: PropTypes.object.isRequired,
   onOpen: PropTypes.func,
   adornment: PropTypes.node,
-  rowSpan: PropTypes.number,
   numSx: PropTypes.object,
 };
 

@@ -162,7 +162,7 @@ describe("RunCompare", () => {
     expect(pills[1]).toHaveTextContent(/ · 100% (\d+)\/\1$/);
     expect(within(pills[1]).queryByText("baseline")).toBeNull();
     expect(
-      screen.getByText(/3 scenarios · 2 not in every run · 2 trials each$/),
+      screen.getByText(/2 scenarios · 1 not in every run · 2 trials each$/),
     ).toBeInTheDocument();
   });
 
@@ -207,7 +207,7 @@ describe("RunCompare", () => {
     // The previous comparison stays on screen, its header and body alike.
     expect(screen.getAllByTestId("compare-run-pill")).toHaveLength(3);
     expect(
-      screen.getByText(/3 scenarios · 2 not in every run · 2 trials each$/),
+      screen.getByText(/2 scenarios · 1 not in every run · 2 trials each$/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove run/ })).toBeNull();
   });

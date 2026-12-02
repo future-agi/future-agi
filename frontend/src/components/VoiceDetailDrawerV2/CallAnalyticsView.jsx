@@ -252,9 +252,13 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
         borderRadius: "4px",
         bgcolor: "background.paper",
         overflow: "hidden",
+        // Each cell draws its right and bottom line and reaches 1px past its
+        // track, so the last column's and last row's lines tuck under the
+        // grid's own border (clipped) instead of doubling it.
         "& > *": {
-          bgcolor: "background.paper",
           px: 1.25,
+          mr: "-1px",
+          mb: "-1px",
           borderRight: "1px solid",
           borderBottom: "1px solid",
           borderColor: "divider",
@@ -612,7 +616,9 @@ const AiSummaryCard = ({ summary }) => {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   useLayoutEffect(() => {
     const el = textRef.current;
-    if (!el || open) return undefined;
+    // Measured only while the line is clamped: an open or closing summary
+    // isn't cut, and re-measuring then would hide the toggle mid-close.
+    if (!el || open || !clamped) return undefined;
     // Opening only promises more when the line is actually cut off.
     const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
     measure();
@@ -622,7 +628,7 @@ const AiSummaryCard = ({ summary }) => {
         : null;
     ro?.observe(el);
     return () => ro?.disconnect();
-  }, [summary, open]);
+  }, [summary, open, clamped]);
   if (!summary) return null;
   const toggle = () => {
     if (!cut && !open) return;

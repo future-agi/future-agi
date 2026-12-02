@@ -438,8 +438,14 @@ export default function RunTraceTable({
   // The panel edits its own fields; the affected-calls scope stays until its chip
   // is dismissed.
   const { callExecutionId, ...panelFilters } = filters;
-  const keepScope = (next) =>
-    callExecutionId ? { ...next, callExecutionId } : next;
+  // A call link's scope and the scenario chips aren't panel fields: keep them.
+  const keepScope = (next) => ({
+    ...next,
+    ...(callExecutionId && { callExecutionId }),
+    ...(filters.scenario_result && {
+      scenario_result: filters.scenario_result,
+    }),
+  });
   const applyFilters = (result) =>
     setFilters(keepScope(panelResultToFilters(result)));
 

@@ -45,9 +45,11 @@ export default function TrialPicker({ trials, currentId, onPick }) {
           // Named and coloured as the run's calls table names a call's outcome.
           // A compared trial has one outcome per run, so it gets no dot.
           const outcome = trial.status ? runOutcome(trial.status) : null;
-          const label = outcome
-            ? C.tooltip(trial.trialIndex, outcome.label)
-            : C.plain(trial.trialIndex);
+          let label = C.plain(trial.trialIndex);
+          if (outcome)
+            label = trial.whose
+              ? C.tooltipOf(trial.trialIndex, trial.whose, outcome.label)
+              : C.tooltip(trial.trialIndex, outcome.label);
           const on = trial.id === currentId;
           return (
             <Tooltip key={trial.id} arrow title={label}>
@@ -94,6 +96,8 @@ TrialPicker.propTypes = {
       id: PropTypes.string.isRequired,
       trialIndex: PropTypes.number.isRequired,
       status: PropTypes.string,
+      // Whose outcome the dot shows, when it isn't this call's (compare: the baseline).
+      whose: PropTypes.string,
     }),
   ),
   currentId: PropTypes.string,

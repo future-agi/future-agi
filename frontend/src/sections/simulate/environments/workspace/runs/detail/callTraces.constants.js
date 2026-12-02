@@ -131,6 +131,7 @@ export const TRIAL_PICKER_COPY = {
   label: "Trial",
   tooltip: (n, verdict) => `Trial ${n}, ${verdict}`,
   plain: (n) => `Trial ${n}`,
+  tooltipOf: (n, whose, verdict) => `Trial ${n}, ${verdict} on ${whose}`,
 };
 
 // A scenario's trials lined up by route, as the trial-routes API serves them.

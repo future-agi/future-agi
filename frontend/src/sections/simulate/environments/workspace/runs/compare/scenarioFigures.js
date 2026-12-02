@@ -46,7 +46,14 @@ export function scenarioFigures(row, runId, baselineId) {
   if (!calls.length) return null;
   const base = runId === baselineId ? [] : callsOf(row, baselineId);
   // Rounded the way each cell shows it, so a change never reads finer.
-  const ROUND = { csat: 10, turns: 1, tokens: 1, aiInterruptions: 1 };
+  const ROUND = {
+    csat: 10,
+    turns: 1,
+    tokens: 1,
+    aiInterruptions: 1,
+    latencyMs: 1,
+    stopLatencyMs: 1,
+  };
   const figureOf = (list, key) => {
     const value = mean(list.map((c) => c[key]));
     if (value == null || !ROUND[key]) return value;
@@ -64,7 +71,8 @@ export function scenarioFigures(row, runId, baselineId) {
     const first = calls
       .flatMap((c) => c.evalResults ?? [])
       .find((r) => r.id === id);
-    return { ...first, score: scoreOf(calls, id) };
+    // An average has no one call's reason or label behind it.
+    return { ...first, score: scoreOf(calls, id), reason: null, label: null };
   });
   const diff = base.length
     ? {
