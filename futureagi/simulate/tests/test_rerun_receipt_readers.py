@@ -57,6 +57,7 @@ def test_report_keeps_only_unselected_old_result_until_replacement(
     suite = SimpleNamespace(
         manifest={"scenarios": [{"key": k, "path": k, "origin": "base"} for k in keys]},
         personas=[{"scenario_key": k} for k in keys],
+        parent_id=None,
         parent=None,
     )
     monkeypatch.setattr(harness_run_report, "_visible", lambda *args: suite)

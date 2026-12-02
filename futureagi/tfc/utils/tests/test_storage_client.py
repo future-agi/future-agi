@@ -549,6 +549,9 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-releases/",
     "harness-suites/",
     "harness-diagnostics/",
+    "environment-source-imports/",
+    "environment-source-snapshots/",
+    "harness-design-documents/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
