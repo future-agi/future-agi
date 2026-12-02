@@ -38,6 +38,7 @@ def retryable(job: HostedHarnessJob) -> bool:
         and _stopped(job)
         and not _read_for_good(job)
         and not _sources_unaccepted(job)
+        and not _design_unapproved(job)
     )
 
 
@@ -59,6 +60,14 @@ def _stopped_by_user(job: HostedHarnessJob) -> bool:
 def _reading_failed(job: HostedHarnessJob) -> bool:
     review = stored_review(job)
     return review is not None and review.get("status") == READING_FAILED
+
+
+def _design_unapproved(job: HostedHarnessJob) -> bool:
+    review = stored_review(job)
+    return review is not None and review.get("status") not in (
+        APPROVED,
+        READING_FAILED,
+    )
 
 
 def _read_for_good(job: HostedHarnessJob) -> bool:
@@ -196,6 +205,13 @@ def retry_failed_build(
                 "build_retry_sources_unaccepted",
                 "This build's sources were never accepted; build again and "
                 "review them with the design",
+                status_code=409,
+            )
+        if _design_unapproved(locked):
+            raise HostedHarnessError(
+                "build_retry_design_not_approved",
+                "This build's design was never approved; build again and "
+                "approve its design",
                 status_code=409,
             )
         reread = _reading_failed(locked)

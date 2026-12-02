@@ -14,7 +14,9 @@ from simulate.services.agent_contracts import contract_bytes
 from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_design_review import (
     APPROVED,
+    AWAITING_APPROVAL,
     DISCARD_REASON,
+    DISCARDED,
     READING,
     READING_FAILED,
     READING_STAGE,
@@ -42,6 +44,7 @@ from simulate.tasks.harness_agent_versions import (
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 from simulate.tests.test_harness_agent_creation import _body as _create_body
+from simulate.tests.test_harness_agent_creation import _job as _created
 from simulate.tests.test_harness_agent_creation import _post as _create
 from simulate.tests.test_harness_agent_creation import gates  # noqa: F401
 from simulate.tests.test_harness_design_review import (  # noqa: F401
@@ -971,3 +974,146 @@ class TestRetryACanceledBuild:
         start.assert_not_called()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.CANCELED
+
+
+def _failed_build(user, workspace, review):
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=HostedHarnessJob.State.FAILED,
+    )
+    job.current_stage = "failed"
+    job.terminal_at = timezone.now()
+    job.failure = {"domain": "infrastructure", "code": "sandbox_lost"}
+    if review is not None:
+        job.payload["metadata"][REVIEW_KEY] = {"status": review}
+    job.save()
+    return job
+
+
+def _retry(api, workspace, job):
+    return api.post(
+        f"/simulate/api/harness-environments/{job.id}/build/retry/",
+        {},
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+
+@pytest.mark.django_db
+class TestRetryAnUnapprovedDesign:
+    @pytest.fixture(autouse=True)
+    def public_base_url(self, settings):
+        settings.HARNESS_PUBLIC_BASE_URL = BASE_URL
+
+    @pytest.mark.parametrize("review", [AWAITING_APPROVAL, READING, DISCARDED])
+    def test_a_failed_build_whose_design_was_never_approved_is_not_retried(
+        self, user, workspace, review
+    ):
+        job = _failed_build(user, workspace, review)
+        assert not retryable(job)
+
+        with (
+            patch(AUTHORING),
+            patch(START) as start,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            retry_failed_build(job, user=user, base_url=BASE_URL)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "build_retry_design_not_approved",
+            409,
+        )
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+
+    def test_the_retry_endpoint_refuses_an_unapproved_design(
+        self,
+        client,  # noqa: F811
+        user,
+        workspace,
+    ):
+        job = _failed_build(user, workspace, AWAITING_APPROVAL)
+
+        with patch(AUTHORING), patch(START) as start:
+            response = _retry(client, workspace, job)
+
+        assert response.status_code == 409, response.content
+        assert b"build_retry_design_not_approved" in response.content
+        start.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+
+    @pytest.mark.parametrize("review", [None, APPROVED])
+    def test_the_retry_endpoint_starts_an_approved_build_again(
+        self,
+        client,  # noqa: F811
+        user,
+        workspace,
+        review,
+    ):
+        job = _failed_build(user, workspace, review)
+
+        with patch(AUTHORING), patch(START) as start:
+            response = _retry(client, workspace, job)
+
+        assert response.status_code == 202, response.content
+        assert response.json()["resume_from"] == "start"
+        start.assert_called_once()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+
+
+def _fail_the_reading(job):
+    assert fail_design_reading(
+        str(job.id),
+        code="agent_unreadable",
+        message="Reading the agent failed.",
+        retryable=True,
+    )
+
+
+def _discard_the_review(job):
+    job.payload["metadata"][REVIEW_KEY]["status"] = DISCARDED
+    job.save(update_fields=["payload"])
+
+
+@pytest.mark.django_db
+class TestReplayAwaitingDesign:
+    @pytest.mark.parametrize("change", [None, _fail_the_reading, _discard_the_review])
+    def test_a_replayed_create_never_starts_a_build_awaiting_its_design(
+        self,
+        client,  # noqa: F811
+        workspace,
+        gates,  # noqa: F811
+        review_on,  # noqa: F811
+        django_capture_on_commit_callbacks,
+        change,
+    ):
+        review_on.HARNESS_VERSIONING_ENABLED = True
+        review_on.HARNESS_PROVIDER = "hosted"
+        key = uuid.uuid4().hex
+        with (
+            patch(STORED, return_value=None),
+            patch(SCHEDULE),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            job = _created(_create(client, workspace, _create_body(), key=key))
+        assert stored_review(job)["status"] == READING
+        if change is not None:
+            change(job)
+        job.refresh_from_db()
+        state = job.state
+
+        with patch(STORED, return_value=None), patch(SCHEDULE) as schedule:
+            replayed = _create(client, workspace, _create_body(), key=key)
+
+        assert replayed.status_code == 202, replayed.content
+        assert replayed.json()["job"]["job_id"] == str(job.id)
+        gates.start.assert_not_called()
+        schedule.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == state

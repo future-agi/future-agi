@@ -1214,6 +1214,7 @@ def test_daytona_create_starts_gateway_workflow(user, workspace):
 
     class _Job:
         id = "11111111-1111-1111-1111-111111111111"
+        state = "queued"
         payload = {
             "retry": {
                 "max_infrastructure_attempts": 2,

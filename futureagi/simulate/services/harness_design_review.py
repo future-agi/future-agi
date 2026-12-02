@@ -132,6 +132,11 @@ def design_review_pending(job: HostedHarnessJob) -> bool:
     return review is not None and review.get("status") in (READING, AWAITING_APPROVAL)
 
 
+def design_unapproved(job: HostedHarnessJob) -> bool:
+    review = stored_review(job)
+    return review is not None and review.get("status") != APPROVED
+
+
 def approved_contract_key(job: HostedHarnessJob) -> str:
     """The stored contract an approved, changed design builds from, or ""."""
     review = stored_review(job)

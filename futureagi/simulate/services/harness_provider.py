@@ -2673,9 +2673,12 @@ class HostedHarnessProvider:
 
     def _dispatch(self, request, job: HostedHarnessJob) -> Response:
         """Start a job's gateway workflow, or join the one running, and answer the job."""
+        from simulate.services.harness_design_review import design_unapproved
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+        if job.state == HostedHarnessJob.State.RECEIVED or design_unapproved(job):
+            return Response(serialize_job(job), status=status.HTTP_202_ACCEPTED)
         base_url = (
             getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
             or request.build_absolute_uri("/")

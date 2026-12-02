@@ -625,6 +625,7 @@ def test_create_rejects_non_platform_vault_secret_ref(user):
             return_value=(
                 SimpleNamespace(
                     id="11111111-1111-1111-1111-111111111111",
+                    state="queued",
                     payload={
                         "retry": {
                             "max_infrastructure_attempts": 1,
