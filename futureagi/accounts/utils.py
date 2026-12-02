@@ -210,6 +210,11 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
         "euploading.com",
         "futureagi-probe.com",
         "securitytest.net",
+        # Inboxes of email-testing services: receive-only test addresses.
+        "ethereal.email",
+        "inbox.mailtrap.io",
+        "mailosaur.net",
+        "testmail.app",
     }
 )
 

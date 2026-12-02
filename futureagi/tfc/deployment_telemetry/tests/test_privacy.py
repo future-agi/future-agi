@@ -327,6 +327,9 @@ _SENSITIVE_HARNESS_PATHS = [
         "/simulate/api/harness-jobs/sources",
         "/simulate/api/harness-jobs/secret-files",
         "/simulate/api/harness-jobs/secret-values",
+        "/simulate/api/harness-environment-designs/documents",
+        "/simulate/api/harness-environments/example-environment/sources/uploads/prepare",
+        "/simulate/api/harness-source-reviews/example-review/accept",
         # A coding agent's attempt: its tree is refused by size before the view reads it.
         "/simulate/api/agent-fix-runs/coding-agent-attempts",
     )

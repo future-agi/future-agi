@@ -19,7 +19,7 @@ CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
 def test_committed_catalog_generates_expected_tools():
     manifest = generate_tool_manifest(CONTRACT_PATH, CATALOG_PATH)
 
-    assert manifest["tool_count"] == 182
+    assert manifest["tool_count"] == 183
     tool_names = [tool["name"] for tool in manifest["tools"]]
     assert len(tool_names) == len(set(tool_names))
     assert {
@@ -153,6 +153,8 @@ def test_open_world_hint_is_reviewed_catalog_metadata():
         "run_debug_failures",
         "draft_evidence_import",
         "launch_epoch",
+        # Runs the coding agent's change on the run's cases, as launch_epoch does.
+        "submit_epoch_attempt",
         "retry_epoch",
         "start_issue_epoch",
         "run_issue_epoch",
