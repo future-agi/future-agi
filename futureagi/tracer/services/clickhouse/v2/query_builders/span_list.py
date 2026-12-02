@@ -205,6 +205,16 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         compiler-proven necessary raw witnesses may narrow this proof;
         project-version, deletion and latest-state-only predicates must not.
         Positive Score seeds already cover their requested window efficiently.
+
+        THE STATUS LANE (TH-8459, ``_post_collapse_status_seed_lane``) issues no
+        proof at all. Its exact seed comes back empty over any status-free
+        stretch, but status has no raw witness, so the proof that empty slice
+        would arm is status-blind: it lands on the nearest span of ANY status
+        just below the boundary, costs one statement with no row budget, and
+        resets the row-budgeted seed width to one hour on every HTTP hop. The
+        seed's own row budget (``filter_seed_width_policy``, with its density
+        probe above the unprobed cap) crosses that stretch instead. Every
+        other lane keeps this gate unchanged.
         """
         start, end = self._bounded_request_window
         return bool(
@@ -212,6 +222,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
             and not self._bounded_anchor_probe
             and not self.sort_params
             and not self.supports_filter_candidate_seed_page()
+            and not self._post_collapse_status_seed_lane()
         )
 
     def _filter_population_plans(self):
@@ -295,9 +306,11 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         the selector's two-day ceiling. Nothing narrows that statement's
         collapse - status has no raw witness - so its cost is the rows of the
         slice, which is exactly what the row budget models. This lane
-        therefore takes the SEED budget only; its absence proof keeps the
-        schedule it ships with (``filter_population_discovery_width_policy``
-        stays on ``_row_budgeted_span_lane``).
+        therefore takes the SEED budget only, and issues no absence proof at
+        all: the proof is status-blind, so
+        ``supports_filter_population_time_discovery`` refuses it here
+        (``filter_population_discovery_width_policy`` stays on
+        ``_row_budgeted_span_lane``).
 
         Decided once per read, at builder level, because the selector reads
         the policy once per read rather than per seed. Lanes whose seeds are

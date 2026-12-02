@@ -18,9 +18,9 @@ interval, so both are budgeted in ROWS and both are costed by the same
   latest-state classifier alone publishes a row.
 
 The native status equality/IN lane (TH-8459) is the one exception, by design:
-it takes the SEED budget only - its absence proof keeps the schedule it ships
-with - and its probe is the plain time range, because its seed collapses that
-whole range before it compares status. See
+it takes the SEED budget only - it issues no absence proof at all, because that
+proof is status-blind - and its probe is the plain time range, because its seed
+collapses that whole range before it compares status. See
 ``test_status_equality_seed_takes_the_seed_budget_only``.
 
 The absence proof's wall-clock ladder is NOT replaced by the row budget. The
@@ -324,7 +324,7 @@ def test_status_equality_seed_takes_the_seed_budget_only(op, value):
     """TH-8459: an exact post-collapse status seed exhausts sparse slices, so
     it takes the row-budgeted seed policy - one-hour opening and floor, the
     density probe above the unprobed cap - instead of doubling blindly to two
-    days. Its absence proof is untouched: no typed-Map witness, no budget."""
+    days. It issues no absence proof: no typed-Map witness, no budget."""
 
     subject = _status_subject(op, value)
     assert subject._filter_population_plans() == []

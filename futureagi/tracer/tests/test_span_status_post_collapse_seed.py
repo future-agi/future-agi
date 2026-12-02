@@ -14,15 +14,18 @@ so the classifier's own comparison may join that WHERE as well.
   and the legacy raw seed are byte-identical to the pre-change gate.
 * Width pins: only a lane whose seed the admission changed is budgeted;
   status beside an indexed anchor keeps its SQL and its schedule.
+* Discovery pins: the status lane offers no population discovery (that proof
+  is status-blind); every other lane keeps the gate it ships with.
 * Engine proofs (isolated chdb session, never a server): latest-state
   exactness on the deployed ``LowCardinality(String) DEFAULT ''`` status
   column, empty status included (the shared fixture's nullable column is a
   schema-hypothetical extra case), with equal ``_version`` rows checked for
   same-read-order consistency only; a sparse cursor page that completes in
-  fewer seed statements than before with the same rows; and a long page
-  whose walk crosses an OK-only gap (at most one population discovery per
-  response), widens past the unprobed cap only after a density probe and
-  publishes the old gate's rows.
+  fewer seed statements than before with the same rows; a long page whose
+  walk crosses an OK-only gap with no population discovery, widens past the
+  unprobed cap only after a density probe and publishes the old gate's rows;
+  and a cursor hop whose newest slice is matchless that widens by the row
+  budget instead of a status-blind discovery resetting it to one hour.
 * Sidecar proof (the CI test ClickHouse, an owned database carrying the v2
   schema; skipped when that server is unreachable): on the real deployed
   table the seed keeps exactly the spans whose LATEST status matches.
@@ -54,6 +57,7 @@ from tracer.tests.test_span_physical_identity_latest import (
     OTHER_PROJECT,
     PROJECT,
     START,
+    attr_filter,
     row,
     time_filter,
 )
@@ -453,10 +457,62 @@ def test_discovery_and_population_never_carry_status(items):
     old = builder(*items, cls=OldGate)
     assert target._filter_population_plans() == old._filter_population_plans() == []
     window = {"slice_start": START, "slice_end": START + timedelta(hours=2)}
-    probe = target.build_filter_population_time_discovery_query(**window)
-    assert probe == old.build_filter_population_time_discovery_query(**window)
+    probe = old.build_filter_population_time_discovery_query(**window)
     assert "status" not in probe[0]
     assert not any(key.startswith("latest_filter_param_") for key in probe[1])
+    if target._post_collapse_status_seed_lane():
+        # The status lane issues no status-blind proof at all.
+        with pytest.raises(ValueError, match="unavailable"):
+            target.build_filter_population_time_discovery_query(**window)
+    else:
+        assert target.build_filter_population_time_discovery_query(**window) == probe
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "op,value", [("equals", "ERROR"), ("in", ["ERROR", "TIMEOUT"])]
+)
+def test_status_lane_offers_no_population_discovery(op, value):
+    """An empty exact status slice must not arm a status-blind proof: it would
+    land on the nearest span of any status, cost an unbudgeted statement and
+    reset the row-budgeted width to one hour on every hop."""
+
+    item = native(op=op, value=value)
+    target = builder(item)
+    assert target._post_collapse_status_seed_lane() is True
+    assert target.supports_filter_population_time_discovery() is False
+    # The refusal is the status lane's alone: the pre-change gate offered it.
+    old = builder(item, cls=OldGate)
+    assert old._post_collapse_status_seed_lane() is False
+    assert old.supports_filter_population_time_discovery() is True
+    # The seed budget is what crosses a status-free stretch instead.
+    assert target.filter_seed_width_policy() is not None
+    with pytest.raises(ValueError, match="unavailable"):
+        target.build_filter_population_time_discovery_query(
+            slice_start=START, slice_end=START + timedelta(hours=2)
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "items",
+    [(STATUS, LATENCY), (attr_filter(),), (STATUS, attr_filter())],
+    ids=["status-indexed-anchor", "typed-map", "status-typed-map"],
+)
+def test_other_lanes_keep_their_population_discovery_gate(items):
+    """Status beside an indexed anchor and the typed-Map lanes are not the
+    status lane, so they still offer population discovery. The absolute
+    ``is True`` checks pin that; the SQL comparison only shows the status
+    seed hook does not reach the discovery query."""
+
+    target = builder(*items)
+    assert target._post_collapse_status_seed_lane() is False
+    old = builder(*items, cls=OldGate)
+    assert target.supports_filter_population_time_discovery() is True
+    assert old.supports_filter_population_time_discovery() is True
+    window = {"slice_start": START, "slice_end": START + timedelta(hours=2)}
+    probe = target.build_filter_population_time_discovery_query(**window)
+    assert probe == old.build_filter_population_time_discovery_query(**window)
 
 
 @pytest.mark.unit
@@ -747,13 +803,13 @@ def test_engine_sparse_status_page_completes_in_fewer_seed_statements(status_eng
 # A long status page with an OK-only gap: one completed span every six minutes
 # for a day (240 spans) and three errors. The newest hour holds an error and the
 # twelve hours below it hold none, so an exact seed over that OK-only history
-# comes back EMPTY - the old ``1 = 1`` seed never is where spans exist - and
-# arms population discovery. Discovery carries no status witness, so a hit
-# lands on the nearest OK span's hour, resets the width to the one-hour floor
-# and is not re-armed for the rest of the request: at most one per response.
-# The walk doubles 1h, 2h, 4h and must then buy a density probe before any
-# slice wider than the four-hour unprobed cap. Exact seed counts and slice
-# boundaries are deliberately not pinned.
+# comes back EMPTY - the old ``1 = 1`` seed never is where spans exist. The
+# status lane issues no population discovery for it (that proof carries no
+# status witness, so it would only land on the nearest OK span's hour and
+# reset the width to the one-hour floor); the row budget crosses the gap
+# instead. The walk doubles 1h, 2h, 4h and must then buy a density probe
+# before any slice wider than the four-hour unprobed cap. Exact seed counts
+# and slice boundaries are deliberately not pinned.
 _GAP_HOURS = 24
 _GAP_ERRORS = {
     "err-c": timedelta(hours=23, minutes=40, seconds=3),
@@ -762,7 +818,7 @@ _GAP_ERRORS = {
 }
 
 
-def _gap_fixture(execute, insert):
+def _gap_fixture(execute, insert, errors=_GAP_ERRORS):
     execute(
         """INSERT INTO spans
         (project_id, observation_type, service_name, start_time, trace_id, id,
@@ -774,7 +830,7 @@ def _gap_fixture(execute, insert):
           FROM numbers(240)""",
         {"project": PROJECT, "start": _unix_microseconds(START)},
     )
-    for identity, offset in _GAP_ERRORS.items():
+    for identity, offset in errors.items():
         insert(id=identity, status="ERROR", start_time=START + offset)
 
 
@@ -802,24 +858,13 @@ def test_engine_status_page_crosses_a_gap_and_probes_before_widening(status_engi
     seeds = [i for i, a in enumerate(attempts) if a.kind == "seed"]
     assert _width(attempts[seeds[0]]) == timedelta(hours=1)
 
-    # THE EMPTY SLICE AND AT MOST ONE DISCOVERY. The exact seed is empty over
-    # the OK-only gap, which the old ``1 = 1`` seed never is where spans exist.
+    # THE EMPTY SLICE AND NO DISCOVERY. The exact seed is empty over the
+    # OK-only gap, which the old ``1 = 1`` seed never is where spans exist, and
+    # the status lane answers it with its row budget, never with a status-blind
+    # population discovery.
     empty = [i for i in seeds if attempts[i].rows_returned == 0]
     assert empty
-    discoveries = [
-        i for i, a in enumerate(attempts) if a.kind == "population_time_discovery"
-    ]
-    # A hit disables discovery for the rest of the response, and with no
-    # population witness nothing re-arms it, so an empty slice can never buy
-    # a second one. Whether the first runs at all depends on classifier
-    # buffering, so it is not required.
-    assert len(discoveries) <= 1
-    for discovery in discoveries:
-        # Discovery is armed only by an empty seed.
-        assert discovery > empty[0]
-        # A hit with no status witness narrows the next seed to the floor.
-        after = next(i for i in seeds if i > discovery)
-        assert _width(attempts[after]) == timedelta(hours=1)
+    assert [a for a in attempts if a.kind == "population_time_discovery"] == []
 
     # THE PROBE-GATED WIDENING. Every seed wider than the four-hour unprobed
     # cap comes after a density probe that costed the slice ending at the same
@@ -834,6 +879,99 @@ def test_engine_status_page_crosses_a_gap_and_probes_before_widening(status_engi
         assert any(
             p < i and attempts[p].slice_end == attempts[i].slice_end for p in probes
         )
+
+
+# A cursor hop whose newest slice is populated but matchless: the gap fixture's
+# OK spans, with the newest error ten minutes below the top of the window. The
+# first hop publishes that error; the next hop resumes below it, and the hour
+# under the cursor holds OK spans only.
+_HOP_ERRORS = {
+    "err-new": timedelta(hours=23, minutes=50, seconds=7),
+    "err-b": timedelta(hours=10, seconds=11),
+    "err-a": timedelta(minutes=30, seconds=7),
+}
+
+
+class StatusBlindDiscovery(SpanListQueryBuilderV2):
+    """The pre-fix discovery gate: the status lane still offered the
+    status-blind population proof. A control only."""
+
+    def supports_filter_population_time_discovery(self):
+        start, end = self._bounded_request_window
+        return bool(
+            end - start > timedelta(hours=1)
+            and not self._bounded_anchor_probe
+            and not self.sort_params
+            and not self.supports_filter_candidate_seed_page()
+        )
+
+
+def test_engine_status_cursor_hop_widens_by_budget_without_discovery(status_engine):
+    execute, insert = status_engine
+    _require_lowerutf8(execute)
+    _gap_fixture(execute, insert, errors=_HOP_ERRORS)
+    end = START + timedelta(hours=_GAP_HOURS)
+    cursor_time = START + _HOP_ERRORS["err-new"]
+
+    target = builder(STATUS, end=end)
+    first = _engine_population_page(execute, target, target.filters, page_size=1)
+    assert first.complete, first.error_code
+    assert first.has_more is True
+    assert [r["id"] for r in first.rows] == ["err-new"]
+    cursor = {
+        "cursor_start_time": first.rows[-1]["start_time"],
+        "cursor_order_token": target.bounded_filter_row_order_token(first.rows[-1]),
+    }
+    hop = _engine_population_page(execute, target, target.filters, **cursor)
+    assert hop.complete, hop.error_code
+    assert hop.has_more is False
+    assert [r["id"] for r in hop.rows] == ["err-b", "err-a"]
+    for page in (first, hop):
+        assert "population_time_discovery" not in {a.kind for a in page.attempts}
+
+    # The hop opens at the policy's one-hour width just below the cursor, and
+    # that slice holds spans but no match.
+    seeds = [a for a in hop.attempts if a.kind == "seed"]
+    newest, after = seeds[0], seeds[1]
+    assert _width(newest) == timedelta(hours=1)
+    assert newest.slice_start < cursor_time < newest.slice_end
+    assert newest.rows_returned == 0
+    (populated,) = execute(
+        """SELECT count() AS n FROM spans
+        WHERE project_id = toUUID(%(project)s)
+          AND start_time >= fromUnixTimestamp64Micro(%(start)s)
+          AND start_time < fromUnixTimestamp64Micro(%(end)s)
+          AND start_time < fromUnixTimestamp64Micro(%(cursor)s)""",
+        {
+            "project": PROJECT,
+            "start": _unix_microseconds(newest.slice_start),
+            "end": _unix_microseconds(newest.slice_end),
+            "cursor": _unix_microseconds(cursor_time),
+        },
+    )
+    assert populated["n"] > 0
+
+    # The next slice is the seed budget's answer to what the empty statement
+    # read - it doubles - not a status-blind proof resetting it to one hour.
+    policy = target.filter_seed_width_policy()
+    expected = policy.next_width(
+        _width(newest), newest.read_rows, request_width=end - START
+    )
+    assert expected == timedelta(hours=2)
+    assert after.slice_end == newest.slice_start
+    assert _width(after) == expected
+
+    # CONTROL: the pre-fix gate on the same hop. The empty slice armed the
+    # proof, it landed on an OK span's hour, and the next seed fell back to
+    # at most the one-hour floor. Same published rows either way.
+    blind = builder(STATUS, end=end, cls=StatusBlindDiscovery)
+    blind_hop = _engine_population_page(execute, blind, blind.filters, **cursor)
+    assert [r["id"] for r in blind_hop.rows] == ["err-b", "err-a"]
+    kinds = [a.kind for a in blind_hop.attempts]
+    assert "population_time_discovery" in kinds
+    discovery = kinds.index("population_time_discovery")
+    blind_after = next(a for a in blind_hop.attempts[discovery:] if a.kind == "seed")
+    assert _width(blind_after) <= timedelta(hours=1)
 
 
 # ---------------------------------------------------------------------------
