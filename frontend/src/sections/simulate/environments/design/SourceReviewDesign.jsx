@@ -105,8 +105,8 @@ export default function SourceReviewDesign({
           <PlanRow label="Design" count="">
             <PlanLine empty>
               After you approve the sources, the builder drafts the records,
-              tools, rules, people and scenarios. Nothing is built until you
-              approve the design.
+              tools, rules and people. Nothing is built until you approve the
+              design.
             </PlanLine>
           </PlanRow>
         )}
