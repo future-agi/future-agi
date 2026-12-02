@@ -5,12 +5,13 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from django.core import signing
 from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from model_hub.models.skills_hub import HubSkillLabelEvent
-from model_hub.services.skills_hub import runtime_api
+from model_hub.services.skills_hub import runtime_api, runtime_reads
 from model_hub.tests.skills_hub.test_runtime_usage import END, START, span
 from model_hub.tests.skills_hub.test_runtime_usage import (
     runtime_ch as shared_runtime_ch,
@@ -1141,6 +1142,134 @@ def test_comparison_cursor_pins_as_of(
     assert (
         changed.status_code == 400 and changed.data["code"] == "invalid_runtime_query"
     )
+
+
+def two_agent_move(hub_skill, publish_skill, project, live_service):
+    version = publish_skill(hub_skill).version
+    first, second = load(project, version), load(project, version)
+    second["span_attributes"]["gen_ai.agent.name"] = "second-agent"
+    seed_ch_spans([first, second], client=live_service, version_from_created_at=True)
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=None, to_version=1
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    return event
+
+
+def test_comparison_cursor_keeps_first_page_move(
+    user, organization, workspace, hub_skill, publish_skill, project, live_service
+):
+    moved = two_agent_move(hub_skill, publish_skill, project, live_service)
+    query = {"resource_id": str(hub_skill.pk), "window": "1h", "limit": 1}
+    first_page = get(user, organization, workspace, query, "comparison")
+    assert first_page.status_code == 200, first_page.data
+    assert first_page.data["result"]["event_id"] == str(moved.pk)
+    cursor = first_page.data["result"]["next_cursor"]
+    assert cursor
+    # A newer move lands between the page reads, before the server's clock.
+    newer = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=None
+    )
+    HubSkillLabelEvent.objects.filter(pk=newer.pk).update(
+        created_at=START + timedelta(minutes=10)
+    )
+    second_page = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert second_page.status_code == 200, second_page.data
+    assert second_page.data["result"]["event_id"] == str(moved.pk)
+    assert second_page.data["result"]["next_cursor"] is None
+    assert (
+        first_page.data["result"]["adoption"][0]["agent"]["key"]
+        != second_page.data["result"]["adoption"][0]["agent"]["key"]
+    )
+    # Cursors issued before the pin existed keep per-page resolution.
+    payload = signing.loads(cursor, salt=runtime_reads.CURSOR_SALT)
+    assert payload.pop("pin")["event_id"] == str(moved.pk)
+    unpinned = signing.dumps(payload, salt=runtime_reads.CURSOR_SALT, compress=True)
+    old = get(
+        user, organization, workspace, {**query, "cursor": unpinned}, "comparison"
+    )
+    assert old.status_code == 200, old.data
+    assert old.data["result"]["event_id"] == str(newer.pk)
+    naive = signing.dumps(
+        {**payload, "pin": {"event_id": str(moved.pk), "now": "2026-11-01T12:20"}},
+        salt=runtime_reads.CURSOR_SALT,
+        compress=True,
+    )
+    rejected = get(
+        user, organization, workspace, {**query, "cursor": naive}, "comparison"
+    )
+    assert (
+        rejected.status_code == 400 and rejected.data["code"] == "invalid_runtime_query"
+    )
+    # A pinned move that no longer resolves never falls back to the latest move.
+    HubSkillLabelEvent.objects.filter(pk=moved.pk).delete()
+    deleted = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert deleted.status_code == 404, deleted.data
+    assert deleted.data["code"] == "runtime_event_not_found"
+
+
+def test_comparison_cursor_keeps_first_page_clock(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    project,
+    live_service,
+    monkeypatch,
+):
+    two_agent_move(hub_skill, publish_skill, project, live_service)
+    # This agent loads after page 1's clock but inside the after window, and its
+    # page key sorts after page 1's last row.
+    late_at = START + timedelta(minutes=30)
+    late = load(
+        project,
+        hub_skill.versions.latest("number"),
+        start_time=late_at,
+        end_time=late_at + timedelta(milliseconds=7),
+        created_at=late_at,
+    )
+    late["span_attributes"]["gen_ai.agent.name"] = "third-agent"
+    seed_ch_spans([late], client=live_service, version_from_created_at=True)
+    clock = [START + timedelta(minutes=20)]
+    monkeypatch.setattr(
+        runtime_api,
+        "timezone",
+        SimpleNamespace(now=lambda: clock[0], is_naive=timezone.is_naive),
+    )
+    query = {"resource_id": str(hub_skill.pk), "window": "1h", "limit": 1}
+    first_page = get(user, organization, workspace, query, "comparison")
+    assert first_page.status_code == 200, first_page.data
+    assert first_page.data["result"]["complete"] is False
+    assert first_page.data["result"]["collecting"] is not None
+    cursor = first_page.data["result"]["next_cursor"]
+    assert cursor
+    # Page 2 is read after the after window would have closed.
+    clock[0] = END + timedelta(minutes=5)
+    second_page = get(
+        user, organization, workspace, {**query, "cursor": cursor}, "comparison"
+    )
+    assert second_page.status_code == 200, second_page.data
+    assert second_page.data["result"]["complete"] is False
+    assert second_page.data["result"]["next_cursor"] is None
+    # The after window still ends at page 1's clock, START + 20 minutes.
+    collecting = second_page.data["result"]["collecting"]
+    assert collecting == first_page.data["result"]["collecting"]
+    assert collecting["hours_elapsed"] == pytest.approx(20 / 60)
+    assert (
+        second_page.data["result"]["all_agents"]["metrics"]
+        == first_page.data["result"]["all_agents"]["metrics"]
+    )
+    agents = {
+        row["agent"]["name"]
+        for page in (first_page, second_page)
+        for row in page.data["result"]["adoption"]
+    }
+    assert agents == {"second-agent", "worker"}
 
 
 def test_mult_project_usage_links_keep_verified_sets(
