@@ -70,13 +70,15 @@ function SourceRow({ row, editable, busy, onRemove }) {
         spacing={1}
         sx={{ minWidth: 0, flexShrink: 1 }}
       >
-        <StatusBadge
-          status={badge.status}
-          label={badge.label}
-          variant="dot"
-          role={row.status === "failed" ? "danger" : undefined}
-          icon={row.status === "reading" ? <Spinner /> : undefined}
-        />
+        {badge && (
+          <StatusBadge
+            status={badge.status}
+            label={badge.label}
+            variant="dot"
+            role={row.status === "failed" ? "danger" : undefined}
+            icon={row.status === "reading" ? <Spinner /> : undefined}
+          />
+        )}
         {detail && (
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
             {detail}
@@ -122,19 +124,19 @@ export default function ReviewSources({
   listOnly = false,
   onAcceptable,
 }) {
-  const { data: review } = useEnvironmentSourceReview(reviewId);
+  const { data: review, isError } = useEnvironmentSourceReview(reviewId);
   const retry = useRetryDesignSources(envId);
   const remove = useRemoveDesignSource(envId);
   const [confirmRemove, setConfirmRemove] = useState(null);
   const busy = retry.isPending || remove.isPending;
   const editable = canEdit && waiting;
-  const rows = sourceRows(items, review);
+  const rows = sourceRows(items, review, isError);
   const showError = (error) =>
     enqueueSnackbar(errorMessage(error), { variant: "error" });
   const panelShown =
     !listOnly &&
-    Boolean(review) &&
-    !["reading", "cancelled"].includes(review.state);
+    (isError ||
+      (Boolean(review) && !["reading", "cancelled"].includes(review.state)));
   const listed = panelShown
     ? rows.filter((row) => !["read", "added"].includes(row.status))
     : rows;

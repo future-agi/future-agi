@@ -42,6 +42,7 @@ const mutation = { mutate: vi.fn(), isPending: false };
 const retry = { mutate: vi.fn(), isPending: false };
 const remove = { mutate: vi.fn(), isPending: false };
 let sourceReview;
+let sourceLoadFailed;
 let acceptable;
 let designLoading;
 
@@ -69,7 +70,10 @@ vi.mock(
   }),
 );
 vi.mock("src/api/simulate-environments/sourceImports", () => ({
-  useEnvironmentSourceReview: () => ({ data: sourceReview }),
+  useEnvironmentSourceReview: () => ({
+    data: sourceReview,
+    isError: sourceLoadFailed,
+  }),
 }));
 vi.mock("../../sources/SourceReviewPanel", () => ({
   default: function Panel({ onAcceptable }) {
@@ -101,6 +105,7 @@ beforeEach(() => {
     preview: { sources: [readPolicy], diagnostics: [] },
   };
   acceptable = { state: "ready", ready: true, body: acceptBody };
+  sourceLoadFailed = false;
   designLoading = false;
 });
 
@@ -195,6 +200,21 @@ describe("DesignReviewStage with sources", () => {
     expect(remove.mutate).toHaveBeenCalledWith(
       `document:${DOC}`,
       expect.any(Object),
+    );
+  });
+
+  it("opens the source details with Retry when the source review can't be loaded, never Reading", () => {
+    sourceReview = undefined;
+    sourceLoadFailed = true;
+    acceptable = null;
+    render(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByText("Source details")).toBeInTheDocument();
+    expect(screen.getByText("guest-policy.pdf")).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.sourcesUnavailable,
     );
   });
 
@@ -293,6 +313,7 @@ describe("approveBlockedBy", () => {
   const ready = { state: "ready", preview: { diagnostics: [] } };
   it.each([
     [{ sourceReview: undefined }, "readingSources"],
+    [{ sourceReview: undefined, loadFailed: true }, "sourcesUnavailable"],
     [{ sourceReview: { state: "reading" } }, "readingSources"],
     [{ sourceReview: { state: "accepting" } }, "addingSources"],
     [
@@ -319,6 +340,15 @@ describe("approveBlockedBy", () => {
 });
 
 describe("sourceRows", () => {
+  it("never shows Reading for a review that failed to load", () => {
+    expect(sourceRows(items, undefined).map((row) => row.status)).toEqual([
+      "reading",
+    ]);
+    expect(sourceRows(items, undefined, true).map((row) => row.status)).toEqual(
+      ["unavailable"],
+    );
+  });
+
   it("marks only the file a diagnostic names as failed", () => {
     const other = "99999999-2222-3333-4444-555555555555";
     const rows = sourceRows(

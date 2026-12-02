@@ -99,7 +99,8 @@ ApproveButton.propTypes = {
 export default function DesignReviewStage({ envId, sources = null }) {
   const { canEdit } = useSimulationAccess();
   const { data: review, isLoading, isError, refetch } = useDesignReview(envId);
-  const { data: sourceReview } = useEnvironmentSourceReview(sources?.reviewId);
+  const { data: sourceReview, isError: sourceLoadFailed } =
+    useEnvironmentSourceReview(sources?.reviewId);
   const [reported, setAcceptable] = useState(null);
   const onAcceptable = useCallback((next) => setAcceptable(next), []);
   const acceptable =
@@ -156,7 +157,11 @@ export default function DesignReviewStage({ envId, sources = null }) {
     review.status === REVIEW_STATUS.APPROVED &&
     sourceReview?.state !== "accepted";
   const sourcesBlock = sources
-    ? approveBlockedBy({ sourceReview, acceptable })
+    ? approveBlockedBy({
+        sourceReview,
+        acceptable,
+        loadFailed: sourceLoadFailed,
+      })
     : null;
   const busy =
     addEdit.isPending ||
@@ -304,8 +309,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
           ? { text: REVIEW_COPY.emptyWorld, ...discardCta }
           : null;
 
-  const editingOpen =
-    editable && rules.some((rule) => rule.id === editingRule);
+  const editingOpen = editable && rules.some((rule) => rule.id === editingRule);
   const approveTip = review.agent_changed
     ? REVIEW_COPY.agentChanged
     : emptyWorld

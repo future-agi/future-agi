@@ -92,7 +92,7 @@ function readFrom(item, source) {
   return origin.kb_id === first && (!second || origin.file_id === second);
 }
 
-export function sourceRows(items = [], review) {
+export function sourceRows(items = [], review, loadFailed = false) {
   const state = review?.state;
   const sources = review?.preview?.sources || [];
   const failures = (review?.preview?.diagnostics || []).filter(
@@ -107,7 +107,9 @@ export function sourceRows(items = [], review) {
     const failure =
       state === "needs_repair" ? own || (!found.length && general) : null;
     const status = !review
-      ? "reading"
+      ? loadFailed
+        ? "unavailable"
+        : "reading"
       : SOURCE_STATUS[state] || (failure ? "failed" : "read");
     return { ...item, status, found };
   });
@@ -122,7 +124,8 @@ const sourcesFailed = (review) =>
     (one) => one.severity === "blocking" && FAILED_CODES.has(one.code),
   );
 
-export function approveBlockedBy({ sourceReview, acceptable }) {
+export function approveBlockedBy({ sourceReview, acceptable, loadFailed }) {
+  if (!sourceReview && loadFailed) return "sourcesUnavailable";
   if (!sourceReview || sourceReview.state === "reading")
     return "readingSources";
   if (sourceReview.state === "accepting") return "addingSources";

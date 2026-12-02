@@ -101,6 +101,17 @@ describe("Prebuild source review", () => {
     expect(screen.queryByText("orders.csv")).toBeNull();
   });
 
+  it("offers Retry when the review can't be loaded, and shows it once Retry loads it", async () => {
+    api.get.mockRejectedValueOnce(new Error("The review could not load."));
+    mount();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The review could not load.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("orders.csv")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("keeps inferred-schema edits out of a review pinned to a template table", async () => {
     serverReview = {
       ...repair,

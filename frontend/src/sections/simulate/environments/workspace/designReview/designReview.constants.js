@@ -180,6 +180,7 @@ export const REVIEW_COPY = {
   },
   approveBlocked: {
     readingSources: "Wait until the sources are read.",
+    sourcesUnavailable: "The sources couldn't be loaded. Retry under Sources.",
     sourceFailed: "A source couldn't be read. Try again, or remove it.",
     sourceChoices: "Finish the choices under Sources first.",
     addingSources: "The sources are being added.",
