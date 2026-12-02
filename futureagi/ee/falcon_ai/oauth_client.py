@@ -11,7 +11,7 @@ import base64
 import hashlib
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlparse
 
 import structlog
 from django.utils import timezone
@@ -21,6 +21,56 @@ from ee.falcon_ai import outbound
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+# Fields holding the authorization granted by (and the registration made
+# with) the authorization server of the connector's current origin.
+_AUTHORIZATION_FIELDS = {
+    "oauth_client_id": "",
+    "oauth_client_secret": "",
+    "oauth_server_metadata": dict,
+    "oauth_access_token": "",
+    "oauth_refresh_token": "",
+    "oauth_token_expires_at": None,
+    "oauth_code_verifier": "",
+    "oauth_state": "",
+}
+
+
+def url_origin(url: str) -> str:
+    """Return ``scheme://netloc`` for a URL, as written."""
+    parsed = urlparse(url.rstrip("/"))
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _origin_key(url: str):
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    return scheme, parsed.hostname, parsed.port or _DEFAULT_PORTS.get(scheme)
+
+
+def same_origin(first_url: str, second_url: str) -> bool:
+    """True when both URLs share scheme, host and port."""
+    if first_url == second_url:
+        return True
+    try:
+        return _origin_key(first_url) == _origin_key(second_url)
+    except ValueError:
+        return False
+
+
+def clear_authorization(connector) -> list[str]:
+    """Drop the connector's OAuth registration, tokens and pending consent,
+    and mark it unverified. Returns the changed field names (not saved).
+
+    The next authorization discovers and registers with the authorization
+    server of the connector's current URL.
+    """
+    for field, empty in _AUTHORIZATION_FIELDS.items():
+        setattr(connector, field, empty() if callable(empty) else empty)
+    connector.is_verified = False
+    return [*_AUTHORIZATION_FIELDS, "is_verified"]
 
 
 def _encode_token(value: str) -> str:
@@ -49,13 +99,8 @@ def discover_oauth_metadata(server_url: str) -> dict:
 
     Returns the metadata dict or raises an exception.
     """
-    # Normalize the base URL
-    base_url = server_url.rstrip("/")
     # Strip any path beyond the origin for well-known discovery
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = url_origin(server_url)
 
     well_known_paths = [
         "/.well-known/oauth-authorization-server",

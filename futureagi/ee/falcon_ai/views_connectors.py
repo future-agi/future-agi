@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from agentcc.services.credential_manager import encrypt_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import MCPConnector
+from ee.falcon_ai.oauth_client import clear_authorization, same_origin
 from ee.falcon_ai.serializers_connectors import (
     MCPConnectorCreateSerializer,
     MCPConnectorDetailSerializer,
@@ -172,6 +173,7 @@ class MCPConnectorDetailView(APIView):
             "auth_header_value",
             "is_active",
         ]
+        previous_url = connector.server_url
         update_fields = []
         for field in updatable_fields:
             if field in request.validated_data:
@@ -180,6 +182,11 @@ class MCPConnectorDetailView(APIView):
                     value = encrypt_token(value)
                 setattr(connector, field, value)
                 update_fields.append(field)
+
+        # Authorization and verification belong to the server at the old
+        # origin; a new origin starts unauthorized.
+        if not same_origin(previous_url, connector.server_url):
+            update_fields.extend(clear_authorization(connector))
 
         if update_fields:
             update_fields.append("updated_at")
