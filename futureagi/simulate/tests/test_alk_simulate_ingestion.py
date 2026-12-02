@@ -1755,13 +1755,17 @@ class TestResultIngest:
         call_id = call_ids[0]
         call = CallExecution.objects.get(id=call_id)
         assert call.call_metadata["max_call_duration_in_minutes"] == 10
+        assert call.call_metadata["max_call_seconds"] == 600
         body = {
             "status": "completed",
             "started_at": "2026-12-02T10:00:00Z",
             "ended_at": "2026-12-02T10:30:00Z",
             "transcript": _transcript_payload(),
             # The run's max call duration is not the caller's to change.
-            "call_metadata": {"max_call_duration_in_minutes": 1000},
+            "call_metadata": {
+                "max_call_duration_in_minutes": 1000,
+                "max_call_seconds": 60000,
+            },
         }
 
         with patch(
@@ -1776,16 +1780,131 @@ class TestResultIngest:
         call.refresh_from_db()
         assert call.duration_seconds == 600
         assert call.call_metadata["max_call_duration_in_minutes"] == 10
+        assert call.call_metadata["max_call_seconds"] == 600
+
+    def test_voice_duration_cap_follows_the_run_simulator_agent(
+        self, auth_client, run_test, scenario, organization, workspace
+    ):
+        """The cap is the call ceiling the hosted runner gives the run (the
+        run's simulator agent), not the scenario's own simulator agent."""
+        scenario.simulator_agent = SimulatorAgent.objects.create(
+            name="Scenario Simulator",
+            prompt="You are a customer.",
+            voice_provider="livekit",
+            voice_name="alk-simulator",
+            model="gpt-4o",
+            initial_message="Hi!",
+            max_call_duration_in_minutes=5,
+            organization=organization,
+            workspace=workspace,
+        )
+        scenario.save(update_fields=["simulator_agent"])
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        call = CallExecution.objects.get(id=call_id)
+        assert call.call_metadata["max_call_duration_in_minutes"] == 5
+        assert call.call_metadata["max_call_seconds"] == 1800
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:12:00Z",
+            "transcript": _transcript_payload(),
+        }
+
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 720
+
+    @pytest.mark.parametrize(
+        ("ended_at", "expected"),
+        [
+            ("2026-12-02T10:01:50Z", 110),
+            ("2026-12-02T10:05:00Z", 120),
+        ],
+    )
+    def test_voice_duration_cap_is_never_below_two_minutes(
+        self, auth_client, run_test, simulator_agent, ended_at, expected
+    ):
+        """A one-minute simulator agent gets the runner's two-minute minimum,
+        so a call within two minutes is stored at its full length."""
+        simulator_agent.max_call_duration_in_minutes = 1
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call_id = call_ids[0]
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": ended_at,
+            "transcript": _transcript_payload(),
+        }
+
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call = CallExecution.objects.get(id=call_id)
+        assert call.call_metadata["max_call_seconds"] == 120
+        assert call.duration_seconds == expected
+
+    def test_voice_duration_is_capped_after_a_rerun_reset(
+        self, auth_client, run_test, simulator_agent
+    ):
+        """A rerun reset clears call_metadata; when /batch adopts the row again
+        it gets its call ceiling back, so the rerun result is capped too."""
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_call_execution_batch,
+        )
+        from simulate.services.call_rerun import clear_call_for_rerun
+
+        simulator_agent.max_call_duration_in_minutes = 10
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        te_id, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.save(update_fields=["status"])
+
+        clear_call_for_rerun(call)
+        call.refresh_from_db()
+        assert "max_call_seconds" not in (call.call_metadata or {})
+
+        execution = SimTestExecution.objects.get(id=te_id)
+        batch = create_alk_sim_call_execution_batch(execution)
+        assert str(call.id) in [str(cid) for cid in batch.call_execution_ids]
+        call.refresh_from_db()
+        assert call.call_metadata["max_call_seconds"] == 600
+
+        body = {
+            "status": "completed",
+            "started_at": "2026-12-02T10:00:00Z",
+            "ended_at": "2026-12-02T10:30:00Z",
+            "transcript": _transcript_payload(),
+        }
+        with patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"):
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/", body, format="json"
+            )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 600
 
     @pytest.mark.parametrize(
         ("call_metadata", "expected"),
         [
-            ({"max_call_duration_in_minutes": 10}, 600),
-            ({"max_call_duration_in_minutes": "10"}, 600),
-            ({"max_call_duration_in_minutes": None}, None),
-            ({"max_call_duration_in_minutes": 0}, None),
-            ({"max_call_duration_in_minutes": "ten"}, None),
-            ({"max_call_duration_in_minutes": True}, None),
+            ({"max_call_seconds": 600}, 600),
+            ({"max_call_seconds": "600"}, 600),
+            ({"max_call_seconds": None}, None),
+            ({"max_call_seconds": 0}, None),
+            ({"max_call_seconds": "ten"}, None),
+            ({"max_call_seconds": True}, None),
+            ({"max_call_duration_in_minutes": 10}, None),
             ({}, None),
             (None, None),
         ],
@@ -2281,6 +2400,32 @@ class TestTextModeIngestion:
         # turn_count = number of ASSISTANT rows (one agent turn in the fixture).
         cmd = call.conversation_metrics_data or {}
         assert cmd.get("turn_count") == 1
+
+    def test_text_result_duration_is_not_capped_at_the_voice_max_call_duration(
+        self, auth_client, text_run_test, simulator_agent
+    ):
+        """A text call is not limited by the simulator agent's max call
+        duration, so its stored duration is the full span of the chat."""
+        simulator_agent.max_call_duration_in_minutes = 10
+        simulator_agent.save(update_fields=["max_call_duration_in_minutes"])
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert "max_call_seconds" not in call.call_metadata
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "started_at": "2026-12-02T10:00:00Z",
+                "ended_at": "2026-12-02T10:45:00Z",
+                "transcript": _transcript_payload(),
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+
+        call.refresh_from_db()
+        assert call.duration_seconds == 2700
 
     def test_text_result_ingest_keeps_the_receipt_times_on_chat_messages(
         self, auth_client, text_run_test

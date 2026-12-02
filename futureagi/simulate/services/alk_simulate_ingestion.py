@@ -70,6 +70,9 @@ DEFAULT_BATCH_SIZE = 9
 # The origin of a run test's one scenario that holds every persona as a dataset row.
 GROUPED_SCENARIOS_ORIGIN = "alk_sdk_ingestion_grouped"
 _ALK_BATCH_CLAIMED_KEY = "alk_batch_claimed"
+# The per-call ceiling in seconds the hosted runner gives a voice call, stamped
+# on the row at allocation. The stored and billed duration is capped at it.
+MAX_CALL_SECONDS_KEY = "max_call_seconds"
 # Bookkeeping keys the backend owns inside ``call_metadata``. A result PATCH
 # merges caller-supplied ``call_metadata`` caller-wins, so the caller must not be
 # able to set these — otherwise a PATCH could release a claimed row
@@ -98,6 +101,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_recording_artifacts",
         # The run's max call duration caps the billed duration.
         "max_call_duration_in_minutes",
+        MAX_CALL_SECONDS_KEY,
     }
 )
 
@@ -834,6 +838,7 @@ def create_alk_sim_call_execution_batch(
                 and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
             )
             if is_unclaimed:
+                _restore_max_call_seconds(existing_call, expected_call)
                 available.append((existing_call, True))
 
         if not available:
@@ -1367,6 +1372,7 @@ PREALLOCATED_CALL_METADATA_KEYS = (
     "interrupt_sensitivity",
     "finished_speaking_sensitivity",
     "max_call_duration_in_minutes",
+    MAX_CALL_SECONDS_KEY,
     "initial_message_delay",
     "system_prompt",
     "harness_execution_key",
@@ -1393,7 +1399,7 @@ def _build_call_execution(
         agent_description = agent_definition.description
     system_prompt = row_data_info.get("dynamic_prompt", base_prompt)
     is_text = call_type == CallExecution.SimulationCallType.TEXT
-    return CallExecution(
+    call_execution = CallExecution(
         test_execution=test_execution,
         scenario=scenario,
         phone_number="",
@@ -1422,24 +1428,59 @@ def _build_call_execution(
             "system_prompt": system_prompt,
         },
     )
+    if not is_text:
+        call_execution.call_metadata[MAX_CALL_SECONDS_KEY] = _run_max_call_seconds(
+            test_execution
+        )
+    return call_execution
+
+
+def _run_max_call_seconds(test_execution: TestExecution) -> int:
+    """The per-call ceiling in seconds the hosted runner gives this run's voice
+    calls: the execution's simulator agent, else the run test's, with the
+    runner's default and minimum."""
+    from simulate.services.hosted_runner import _max_call_minutes, _max_seconds_for
+
+    simulator_agent = (
+        test_execution.simulator_agent or test_execution.run_test.simulator_agent
+    )
+    return int(_max_seconds_for(_max_call_minutes(simulator_agent)))
+
+
+def _restore_max_call_seconds(
+    call_execution: CallExecution, expected_call: CallExecution
+) -> None:
+    """Give a row whose call_metadata was cleared by a rerun reset the call
+    ceiling of the row the run expects in its place."""
+    metadata = call_execution.call_metadata or {}
+    expected = expected_call.call_metadata or {}
+    if MAX_CALL_SECONDS_KEY in metadata or MAX_CALL_SECONDS_KEY not in expected:
+        return
+    call_execution.call_metadata = {
+        **metadata,
+        MAX_CALL_SECONDS_KEY: expected[MAX_CALL_SECONDS_KEY],
+    }
 
 
 def _max_call_duration_seconds(call_execution: CallExecution) -> int | None:
-    """The run's max call duration in seconds, from the value copied onto the
-    row at allocation. None when it is missing, not a number, or not positive,
-    in which case the duration is not capped."""
-    minutes = (call_execution.call_metadata or {}).get("max_call_duration_in_minutes")
-    if minutes is None or isinstance(minutes, bool):
+    """The call ceiling in seconds stamped on the row at allocation. None when
+    it is missing, not a number, or not positive, in which case the duration is
+    not capped."""
+    seconds = (call_execution.call_metadata or {}).get(MAX_CALL_SECONDS_KEY)
+    if seconds is None or isinstance(seconds, bool):
         return None
     try:
-        seconds = int(float(minutes) * 60)
+        seconds = int(float(seconds))
     except (TypeError, ValueError, OverflowError):
         return None
     return seconds if seconds > 0 else None
 
 
 def _capped_duration(call_execution: CallExecution, seconds: int | None) -> int | None:
-    """``seconds`` no longer than the run's max call duration, when it has one."""
+    """``seconds`` no longer than a voice call's ceiling, when it has one. Text
+    calls are not limited by it."""
+    if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        return seconds
     max_seconds = _max_call_duration_seconds(call_execution)
     if seconds is None or max_seconds is None:
         return seconds
@@ -1460,8 +1501,9 @@ def _apply_payload(call_execution: CallExecution, payload: dict[str, Any]) -> No
     # Voice billing reads duration_seconds. When the call's start and end
     # times are both known, the duration is derived from them and a reported
     # duration_seconds is ignored; it is used only when one of them is missing.
-    # Either way the duration is capped at the run's max call duration, which
-    # callers cannot change (it is a reserved call_metadata key).
+    # Either way a voice call's duration is capped at the call ceiling stamped
+    # on the row, which callers cannot change (it is a reserved call_metadata
+    # key).
     duration = payload.get("duration_seconds")
     if call_execution.started_at and call_execution.ended_at:
         elapsed = call_execution.ended_at - call_execution.started_at
