@@ -17,6 +17,7 @@ Endpoints covered:
 import json
 import time
 import uuid
+from concurrent.futures import Future
 from unittest.mock import Mock, patch
 
 import pytest
@@ -27,7 +28,7 @@ from rest_framework.test import APIClient, APITestCase
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.api_key import SecretModel
+from model_hub.models.api_key import ApiKey, SecretModel
 from model_hub.models.choices import (
     CellStatus,
     DatasetSourceChoices,
@@ -42,6 +43,7 @@ from model_hub.views.dynamic_columns import (
     ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
+    add_vector_db_column_async,
 )
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
@@ -50,6 +52,9 @@ from tfc.middleware.workspace_context import set_workspace_context
 @pytest.mark.django_db
 class DynamicColumnsBaseTestCase(APITestCase):
     """Base test case for Dynamic Columns API tests."""
+
+    organization: Organization
+    workspace: Workspace
 
     @classmethod
     def setUpTestData(cls):
@@ -491,9 +496,7 @@ class TestExtractEntitiesView(DynamicColumnsBaseTestCase):
             mock_resp.choices[0].message = Mock()
             mock_resp.choices[0].message.content = '["Paris", "France"]'
             mock_resp.choices[0].message.tool_calls = None
-            mock_resp.usage = Mock(
-                prompt_tokens=1, completion_tokens=1, total_tokens=2
-            )
+            mock_resp.usage = Mock(prompt_tokens=1, completion_tokens=1, total_tokens=2)
             mock_resp.model = "gpt-4o"
             return ResponseFormatter.format_llm_response(
                 response=mock_resp,
@@ -914,14 +917,114 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         column.refresh_from_db()
         assert column.status == StatusType.COMPLETED.value
         assert list(
-            Cell.objects.filter(column=column).order_by("row__order").values_list(
-                "value", "value_infos", "status"
-            )
+            Cell.objects.filter(column=column)
+            .order_by("row__order")
+            .values_list("value", "value_infos", "status")
         ) == [
             ("original", {"reason": "kept"}, CellStatus.PASS.value),
             ("original", {"reason": "kept"}, CellStatus.PASS.value),
             ("original", {"reason": "kept"}, CellStatus.PASS.value),
         ]
+
+    def _vector_rerun_column(self, model="owner/model"):
+        _, columns, _ = self.create_test_dataset()
+        column = columns[0]
+        column.metadata = {
+            "column_id": str(columns[1].id),
+            "sub_type": "pinecone",
+            "embedding_config": {"type": "huggingface", "model": model},
+        }
+        column.status = StatusType.COMPLETED.value
+        column.save(update_fields=["metadata", "status"])
+        Cell.objects.filter(column=column).update(
+            value="original",
+            value_infos={"reason": "kept"},
+            status=CellStatus.PASS.value,
+        )
+        return column
+
+    def _post_vector_rerun(self, column, **overrides):
+        url = reverse("rerun-operation", kwargs={"column_id": str(column.id)})
+        return self.client.post(
+            url, {"operation_type": "vector_db", **overrides}, format="json"
+        )
+
+    def _assert_refused_vector_rerun(self, column, mock_task, **overrides):
+        original_metadata = column.metadata
+        response = self._post_vector_rerun(column, **overrides)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert b"Hugging Face model id" in response.content
+        column.refresh_from_db()
+        assert column.metadata == original_metadata
+        assert column.status == StatusType.COMPLETED.value
+        assert (
+            list(
+                Cell.objects.filter(column=column).values_list(
+                    "value", "value_infos", "status"
+                )
+            )
+            == [("original", {"reason": "kept"}, CellStatus.PASS.value)] * 3
+        )
+        mock_task.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_a_non_hub_model_override_without_changes(
+        self, mock_task
+    ):
+        column = self._vector_rerun_column()
+        for model in ("/srv/model", "../model", "https://example.invalid/m"):
+            with self.subTest(model=model):
+                self._assert_refused_vector_rerun(
+                    column,
+                    mock_task,
+                    config={
+                        "embedding_config": {"type": "huggingface", "model": model}
+                    },
+                )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_a_stored_non_hub_model(self, mock_task):
+        self._assert_refused_vector_rerun(
+            self._vector_rerun_column("/srv/model"), mock_task
+        )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_a_non_dict_embedding_config(self, mock_task):
+        self._assert_refused_vector_rerun(
+            self._vector_rerun_column(),
+            mock_task,
+            config={"embedding_config": "owner/model"},
+        )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_falsy_non_dict_embedding_config(self, mock_task):
+        column = self._vector_rerun_column()
+        for config in ([], "", 0, False):
+            with self.subTest(embedding_config=config):
+                self._assert_refused_vector_rerun(
+                    column, mock_task, config={"embedding_config": config}
+                )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_refuses_a_non_string_provider_type(self, mock_task):
+        embedding_config = {"type": ["huggingface"], "model": "owner/model"}
+        self._assert_refused_vector_rerun(
+            self._vector_rerun_column(),
+            mock_task,
+            config={"embedding_config": embedding_config},
+        )
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_rerun_vector_db_accepts_a_hub_model_override(self, mock_task):
+        column = self._vector_rerun_column()
+        embedding_config = {"type": "huggingface", "model": "BAAI/bge-small-en-v1.5"}
+        response = self._post_vector_rerun(
+            column, config={"embedding_config": embedding_config}
+        )
+        assert response.status_code == status.HTTP_200_OK
+        mock_task.assert_called_once()
+        column.refresh_from_db()
+        assert column.metadata["embedding_config"] == embedding_config
 
     def test_rerun_invalid_override_does_not_mutate_metadata_or_cells(self):
         """Test invalid override config rejects before any rerun state mutation."""
@@ -957,9 +1060,9 @@ class TestRerunOperationView(DynamicColumnsBaseTestCase):
         assert column.metadata == original_metadata
         assert column.status == StatusType.COMPLETED.value
         assert list(
-            Cell.objects.filter(column=column).order_by("row__order").values_list(
-                "value", "value_infos", "status"
-            )
+            Cell.objects.filter(column=column)
+            .order_by("row__order")
+            .values_list("value", "value_infos", "status")
         ) == [
             ("original", {"reason": "kept"}, CellStatus.PASS.value),
             ("original", {"reason": "kept"}, CellStatus.PASS.value),
@@ -1247,7 +1350,9 @@ class TestAddApiColumnViewHelpers(DynamicColumnsBaseTestCase):
         """Test _resolve_cell_value with deeply nested path."""
         dataset, column, rows = self.create_json_dataset()
 
-        result = AddApiColumnView._resolve_cell_value(f"{column.id}.nested.key", rows[1])
+        result = AddApiColumnView._resolve_cell_value(
+            f"{column.id}.nested.key", rows[1]
+        )
         assert result == "value1"
 
     def test_replace_variables_multiple_in_string(self):
@@ -1389,3 +1494,178 @@ class TestAddVectorDBColumnView(DynamicColumnsBaseTestCase):
         assert not Column.objects.filter(
             dataset=dataset, name="Vector Result", deleted=False
         ).exists()
+
+    def _check_vector_failure(self, failure, *, rerun=False, preview=False):
+        dataset, (source,), rows = self.create_test_dataset(num_columns=1, num_rows=2)
+        destination = Column.objects.create(
+            dataset=dataset,
+            name="Matches",
+            data_type=source.data_type,
+            source=source.source,
+        )
+        if rerun:
+            # A rerun may have both a stale cell and a newly added row.
+            Cell.objects.create(
+                dataset=dataset, column=destination, row=rows[0], value="stale"
+            )
+        if failure != "missing key":
+            ApiKey.objects.create(
+                organization=self.organization,
+                workspace=self.workspace,
+                provider="huggingface",
+                key="fixture",
+            )
+        config = {
+            "column_id": str(source.id),
+            "sub_type": "pinecone",
+            "embedding_config": {
+                "type": "huggingface",
+                "model": "not/a/hub-id" if failure == "model" else "owner/model",
+            },
+        }
+        reason = {
+            "model": "The embedding model must be a Hugging Face model id, like owner/name.",
+            "missing key": "API key not configured for huggingface. Please add your API key in settings.",
+            "index": "index unavailable",
+        }[failure]
+
+        def submit(fn, *args):
+            future: Future[object] = Future()
+            future.set_result(fn(*args))
+            return future
+
+        with (
+            patch("model_hub.views.dynamic_columns.ThreadPoolExecutor") as pool,
+            patch("model_hub.views.dynamic_columns.require_serving"),
+            patch(
+                "agentic_eval.core.embeddings.serving_client.serving_available",
+                return_value=True,
+            ),
+            patch("requests.Session.post") as post,
+            patch(
+                "model_hub.views.dynamic_columns.AddVectorDBColumnView._query_pinecone",
+                side_effect=RuntimeError("index unavailable"),
+            ) as query,
+        ):
+            pool.return_value.__enter__.return_value.submit.side_effect = submit
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = {"embeddings": [[0.1, 0.2]]}
+            if preview:
+                url = reverse(
+                    "preview-dataset-operation",
+                    kwargs={"dataset_id": dataset.id, "operation_type": "vector_db"},
+                )
+                response = self.client.post(
+                    url, {"column_id": str(source.id), "config": config}, format="json"
+                )
+                assert response.status_code == status.HTTP_200_OK
+                result = response.json()["result"]["preview_results"]
+                assert [item.get("details") for item in result] == [
+                    {"reason": reason}
+                ] * len(rows)
+                assert all(reason in item["output"] for item in result)
+            else:
+                add_vector_db_column_async._original_func(
+                    config,
+                    dataset.id,
+                    1,
+                    source.id,
+                    self.organization.id,
+                    destination.id,
+                    self.workspace.id,
+                    is_rerun=rerun,
+                )
+                cells = list(Cell.objects.filter(column=destination))
+                assert len(cells) == len(rows)
+                assert [cell.status for cell in cells] == [
+                    CellStatus.ERROR.value
+                ] * len(rows)
+                assert all(
+                    cell.value is None
+                    and isinstance(cell.value_infos, str)
+                    and json.loads(cell.value_infos) == {"reason": reason}
+                    for cell in cells
+                )
+                destination.refresh_from_db()
+                assert destination.status == StatusType.FAILED.value
+            assert (
+                query.call_count
+                == post.call_count
+                == (len(rows) if failure == "index" else 0)
+            )
+
+    def test_worker_refused_model(self):
+        self._check_vector_failure("model")
+
+    def test_worker_refused_model_rerun(self):
+        self._check_vector_failure("model", rerun=True)
+
+    def test_worker_missing_key(self):
+        self._check_vector_failure("missing key")
+
+    def test_worker_missing_key_rerun(self):
+        self._check_vector_failure("missing key", rerun=True)
+
+    def test_worker_index_failure(self):
+        self._check_vector_failure("index")
+
+    def test_worker_index_failure_rerun(self):
+        self._check_vector_failure("index", rerun=True)
+
+    def test_vector_preview_reports_reason(self):
+        self._check_vector_failure("index", preview=True)
+
+    def _vector_db_request(self):
+        dataset, columns, _ = self.create_test_dataset()
+        secret = SecretModel.objects.create(
+            name="Test Pinecone Key",
+            key="test-pinecone-api-key",
+            organization=self.organization,
+        )
+        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+        data = {
+            "column_id": str(columns[0].id),
+            "new_column_name": "Vector Result",
+            "sub_type": "pinecone",
+            "api_key": str(secret.id),
+            "index_name": "test-index",
+        }
+        return dataset, url, data
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_refuses_a_hugging_face_model_that_is_not_a_hub_id(
+        self, mock_task
+    ):
+        dataset, url, data = self._vector_db_request()
+        for model in ["/srv/model", "../model", "owner/name/extra"]:
+            data["embedding_config"] = {"type": "huggingface", "model": model}
+            response = self.client.post(url, data=data, format="json")
+            assert response.status_code == status.HTTP_400_BAD_REQUEST, model
+            assert "Hugging Face model id" in json.dumps(response.json())
+        assert not Column.objects.filter(
+            dataset=dataset, name="Vector Result", deleted=False
+        ).exists()
+        mock_task.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_refuses_an_empty_list_embedding_config(self, mock_task):
+        dataset, url, data = self._vector_db_request()
+        data["embedding_config"] = []
+        response = self.client.post(url, data=data, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert b"Hugging Face model id" in response.content
+        assert not Column.objects.filter(
+            dataset=dataset, name="Vector Result", deleted=False
+        ).exists()
+        mock_task.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_vector_db_accepts_a_hugging_face_hub_id(self, mock_task):
+        _, url, data = self._vector_db_request()
+        data["embedding_config"] = {
+            "type": "huggingface",
+            "model": "BAAI/bge-small-en-v1.5",
+        }
+        response = self.client.post(url, data=data, format="json")
+        assert response.status_code == status.HTTP_200_OK
+        mock_task.assert_called_once()
