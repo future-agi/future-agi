@@ -210,13 +210,15 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
 export function useContextComparison(contextId, { eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [contextId, eventId, windowValue, projects]);
+  // No `as_of`, on the first page or a cursor page: the server reads "now" from
+  // its own clock, so a refetch after a context release answers for the latest
+  // move whatever the browser clock says (useExecuteReleaseRequest invalidates it).
   return useSkillV11Query({
-    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'contextComparison',
       path: { context_id: contextId },
-      params: () => ({ as_of: asOf, resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(contextId) && enabled,
   });
