@@ -328,6 +328,84 @@ describe("UsersGrid deterministic pagination", () => {
     });
   });
 
+  it("manual refresh re-requests a cached later page without the stale cursor and ignores the old generation", async () => {
+    const pageRows = (start) =>
+      Array.from({ length: 25 }, (_, index) => row(start + index));
+    let resolveStale;
+    getMock
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(0),
+          totalCount: 80,
+          hasMore: true,
+          nextCursor: "old-page-two",
+        }),
+      )
+      .mockResolvedValueOnce(
+        usersResponse({
+          rows: pageRows(25),
+          totalCount: 80,
+          hasMore: true,
+          nextCursor: "old-page-three",
+        }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(usersResponse({ rows: [row(200)] }));
+    const gridRef = React.createRef();
+    renderGrid({ ref: gridRef });
+
+    // Pages one and two are loaded, so page two is cached with a cursor for
+    // page three; a page-three read is still in flight on that cursor.
+    await readPage(makeGridParams());
+    const cachedPageTwo = makeGridParams({ startRow: 25, endRow: 50 });
+    cachedPageTwo.api.paginationGoToFirstPage = vi.fn();
+    await readPage(cachedPageTwo);
+    expect(getMock.mock.calls[1][1].params.cursor).toBe("old-page-two");
+    const staleParams = makeGridParams({ startRow: 50, endRow: 75 });
+    gridState.api = staleParams.api;
+    staleParams.api.paginationGoToFirstPage = vi.fn();
+    let staleRead;
+    act(() => {
+      staleRead = gridState.props.serverSideDatasource.getRows(staleParams);
+    });
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(3));
+    expect(getMock.mock.calls[2][1].params.cursor).toBe("old-page-three");
+
+    act(() => gridRef.current.refresh());
+    expect(staleParams.api.refreshServerSide).toHaveBeenCalledWith({
+      purge: false,
+    });
+
+    // refreshServerSide({ purge: false }) makes AG Grid re-request the cached
+    // page-two block after the cursor reset. No page-one cursor exists yet, so
+    // the reset cursor map yields the numbered request and no cursor at all.
+    const rerequestedPageTwo = makeGridParams({ startRow: 25, endRow: 50 });
+    await readPage(rerequestedPageTwo);
+    expect(getMock).toHaveBeenCalledTimes(4);
+    const rerequestParams = getMock.mock.calls[3][1].params;
+    expect(rerequestParams.current_page_index).toBe(1);
+    expect(rerequestParams).not.toHaveProperty("cursor");
+    expect(rerequestParams).not.toHaveProperty("cursor_mode");
+    expect(rerequestedPageTwo.success).toHaveBeenCalledWith(
+      expect.objectContaining({ rowData: [row(200)] }),
+    );
+    for (const [, options] of getMock.mock.calls.slice(3)) {
+      expect(options.params.cursor).not.toBe("old-page-two");
+      expect(options.params.cursor).not.toBe("old-page-three");
+    }
+
+    // The pre-refresh generation's late response is dropped.
+    resolveStale(usersResponse({ rows: pageRows(50) }));
+    await act(async () => staleRead);
+    expect(staleParams.success).not.toHaveBeenCalled();
+    expect(staleParams.fail).toHaveBeenCalledTimes(1);
+  });
+
   it("opts the first unsorted request into cursor mode with the active filters", async () => {
     getMock.mockResolvedValue(usersResponse());
     renderGrid();
