@@ -1025,7 +1025,7 @@ class TestParsedAdapterCopyKeys:
         spans = self._parsed("gen_ai_tool")
         normalize_span_attributes(spans)
         attributes = spans[0]["attributes"]
-        assert attributes["gen_ai.trace.source"] == "otel_genai"
+        assert attributes["gen_ai.trace.source"] == "traceai"
         assert attributes["gen_ai.tool.call.arguments"] == self.ARGUMENTS
 
         stored = self._converted(spans)
