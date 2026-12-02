@@ -759,7 +759,7 @@ class SimulationEvaluator(Evaluator):
             temperature=0.4,
         )
 
-        def evaluate_single_issue(issue: Dict[str, Any]) -> Optional[float]:
+        def evaluate_single_issue(issue: dict[str, Any]) -> float | None:
             """Evaluate a single issue; ``None`` when the judge gave no score."""
             # Extract issue details
             heading = issue.get("heading", "")
@@ -809,7 +809,7 @@ Return ONLY a number between 0.0 and 1.0."""
                 score = float(score_str)  # empty/garbled output raises
                 return max(0.0, min(1.0, score))
             except Exception as e:
-                logger.warning(f"Issue evaluation failed, leaving it unscored: {e}")
+                logger.warning("issue_evaluation_unscored", error=str(e))
                 return None
 
         # Build weighted issues (high priority = more weight)
