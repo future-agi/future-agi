@@ -2557,8 +2557,9 @@ def make_production(
 ) -> ProductionOutcome:
     """Make a connected agent's version its production one: the active version the
     Agents page shows and the one following environments move to. With
-    ``only_if_none`` an agent that already has one keeps it; a discarded version
-    never becomes production."""
+    ``only_if_none`` an agent that already has one keeps it, unless it was made
+    before versions were checked and so can't be built; a discarded version never
+    becomes production."""
     Statuses = AgentVersion.StatusChoices
     with transaction.atomic():
         lock_agent_production(version.agent_definition_id)
@@ -2567,6 +2568,7 @@ def make_production(
             and AgentVersion._base_manager.filter(
                 agent_definition_id=version.agent_definition_id,
                 status=Statuses.ACTIVE,
+                harness_runtime__isnull=False,
             )
             .exclude(id=version.id)
             .exists()

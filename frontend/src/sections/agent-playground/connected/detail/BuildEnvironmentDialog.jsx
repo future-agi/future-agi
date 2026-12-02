@@ -34,6 +34,8 @@ import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
 
 const DEFAULT_SCENARIO_COUNT = 10;
+const SPENT_KEY_TEXT =
+  "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const QUICK_COUNTS = [10, 25, 50, 100].filter((n) => n <= MAX_SCENARIO_COUNT);
 
 const scenarioCountOf = (text) => {
@@ -149,10 +151,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
-      if (e?.error === "idempotency_conflict")
-        buildKey.current = harnessIdempotencyKey();
+      const spent = e?.error === "idempotency_conflict";
+      if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
-      enqueueSnackbar(errorMessage(e), { variant: "error" });
+      enqueueSnackbar(spent ? SPENT_KEY_TEXT : errorMessage(e), {
+        variant: "error",
+      });
     } finally {
       inFlight.current = false;
     }

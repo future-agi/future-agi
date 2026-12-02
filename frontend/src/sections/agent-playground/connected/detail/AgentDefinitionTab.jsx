@@ -293,6 +293,12 @@ export default function AgentDefinitionTab() {
   const facts = factsOf(agent ?? {}, version ?? {}, details?.agent);
   const source = agent?.source ?? version?.config?.provider;
   const readFrom = source ? sourceLabel(source) : null;
+  const provenance =
+    source === "phone"
+      ? "Read-only · entered by you"
+      : readFrom
+        ? `Read-only · read from ${readFrom}`
+        : "Read-only";
   // Facts wait for the selected version, so another version's never show
   // under its label.
   const factsNote =
@@ -487,7 +493,7 @@ export default function AgentDefinitionTab() {
           )
         )}
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {readFrom ? `Read-only · read from ${readFrom}` : "Read-only"}
+          {provenance}
         </Typography>
       </Stack>
       {loading ? (

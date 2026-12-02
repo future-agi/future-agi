@@ -15,10 +15,15 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
 from simulate.services.agent_connect import found_check
-from simulate.services.agent_versions import set_production
-from simulate.services.harness_agent_versions import POLICY_KEY
+from simulate.services.agent_versions import (
+    connected_payload,
+    manual_version,
+    set_production,
+)
+from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     _body,
@@ -382,3 +387,100 @@ def test_a_creation_straight_from_a_repository_keeps_the_public_only_check(
         _post(client, workspace, _body())
 
     public_only.assert_called()
+
+
+@pytest.fixture
+def hosted(user, workspace):
+    definition = AgentDefinition.objects.create(
+        agent_name="harbor",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+        assistant_id="asst-1",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = create_agent_version(
+        definition,
+        parent=None,
+        env=None,
+        source={"kind": "provider"},
+        agent_payload=connected_payload(
+            "vapi", target="asst-1", inbound=True, speaks_first=False
+        ),
+        secret_values={"VAPI_API_KEY": "val-vapi-1"},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+    )
+    with patch(NUDGE):
+        _preflight(version)
+    version.refresh_from_db()
+    return version
+
+
+def test_a_hosted_agent_builds_from_its_connect_version(
+    client,
+    workspace,
+    gates,
+    hosted,  # noqa: F811
+):
+    definition = hosted.agent_definition
+    dialog_request = _body(
+        source={"kind": "provider", "visibility": "public"},
+        metadata={
+            "agent_definition_id": str(definition.id),
+            "agent_version_id": str(hosted.id),
+        },
+    )
+
+    job = _job(_post(client, workspace, dialog_request))
+
+    assert job.agent_version_id == hosted.id
+    assert job.payload["source"]["kind"] == "provider"
+    agent = job.payload["agent"]
+    assert (agent["connector"], agent["mode"]) == ("vapi", "connect_only")
+    assert agent["config"]["assistant_id"] == "asst-1"
+    assert set(agent["secret_refs"]) == {"VAPI_API_KEY"}
+    assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+    assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+
+
+def test_an_older_livekit_agent_builds_once_a_version_is_added(
+    auth_client, user, workspace
+):
+    definition = AgentDefinition.objects.create(
+        agent_name="front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    first = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="active"
+    )
+    ProviderCredentials.objects.create(
+        agent_version=first,
+        provider_type="livekit",
+        api_key="lk-key-123456",
+        api_secret="lk-secret-123456",
+        server_url="wss://lk.example.com",
+        agent_name="old",
+    )
+    url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+
+    assert auth_client.get(url).json()["checks"][0]["message"] == (
+        "v1 can't be built from here: it was made before agent versions were"
+        " checked. Add a version of the agent to make a version that can be built"
+    )
+
+    version = manual_version(definition, settings={"agent_name": "new"})
+    with patch(NUDGE):
+        _preflight(version)
+
+    body = auth_client.get(url).json()
+    assert body["ok"] is True, body
+    assert body["version_id"] == str(version.id)
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+    first.refresh_from_db()
+    assert first.status == AgentVersion.StatusChoices.ARCHIVED
