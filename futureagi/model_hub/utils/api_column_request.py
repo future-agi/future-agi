@@ -1,0 +1,369 @@
+"""Outbound requests and saved-config checks for dataset API-call columns.
+
+Every request goes through ``safe_fetch``: the host is resolved, every answer
+is checked, and the connection goes to the checked address, so a later DNS
+answer cannot move it to an internal address. Redirects are not followed; a
+3xx is the response. Secrets are looked up only within the dataset's
+organization and workspace, and a secret owned elsewhere reads exactly like a
+missing one.
+"""
+
+import ipaddress
+import json
+import socket
+import time
+from urllib.parse import urlencode, urlsplit, urlunsplit
+
+import structlog
+from django.core.exceptions import ValidationError
+from django.db.models import Q
+from requests.utils import requote_uri
+
+from model_hub.models.api_key import SecretModel
+from tfc.utils.ssrf_guard import (
+    METADATA_HOSTNAMES,
+    HostNotResolved,
+    IPClass,
+    SsrfBlocked,
+    assert_url_host_public,
+    classify_ip,
+    safe_fetch,
+)
+
+logger = structlog.get_logger(__name__)
+
+ADDRESS_REFUSED_MESSAGE = "This address cannot be called from a dataset column."
+HOST_NOT_RESOLVED_MESSAGE = "The API host could not be resolved."
+URL_CREDENTIALS_MESSAGE = (
+    "The API URL cannot contain a user name or password; send them in a header."
+)
+SECRET_NOT_FOUND_MESSAGE = "The selected secret was not found."
+INVALID_CONFIG_MESSAGE = "Invalid API call configuration."
+INVALID_URL_MESSAGE = "The API URL must be an http or https address with a host."
+METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
+# Vector-DB kinds whose client connects to a URL the user sets.
+VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
+INVALID_METHOD_MESSAGE = f"The API method must be one of: {', '.join(METHODS)}."
+REQUEST_TIMEOUT_SECONDS = 30
+# How long a vendor client's host names may take to resolve, all together.
+CLIENT_LOOKUP_TIMEOUT_SECONDS = 10
+# Framing headers come from the transport; a configured value could only clash.
+_TRANSPORT_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection"}
+)
+# Characters of the shorthand IPv4 forms a resolver accepts (127.1, 0x7f.1).
+_IPV4_SHORTHAND_CHARS = frozenset("0123456789abcdefx.")
+
+
+class ApiColumnError(ValueError):
+    """A message that is safe to show in a cell or in a 400 response."""
+
+
+def dataset_for_cell(cell):
+    """The dataset a cell belongs to, through its row when it has no dataset."""
+    if cell is None:
+        return None
+    if cell.dataset_id:
+        return cell.dataset
+    if cell.row_id:
+        return cell.row.dataset
+    return None
+
+
+def scoped_secrets(dataset):
+    """Secrets ``dataset`` may use: its organization's, limited to its
+    workspace when it has one (a default workspace also sees secrets of the
+    organization's default workspace and organization-wide ones)."""
+    organization_id = getattr(dataset, "organization_id", None)
+    if not organization_id:
+        return SecretModel.no_workspace_objects.none()
+    secrets = SecretModel.no_workspace_objects.filter(organization_id=organization_id)
+    if not dataset.workspace_id:
+        return secrets
+    workspace = dataset.workspace
+    if not workspace.is_default:
+        return secrets.filter(workspace_id=workspace.id)
+    return secrets.filter(
+        Q(workspace_id=workspace.id)
+        | Q(workspace__is_default=True, workspace__organization_id=organization_id)
+        | Q(workspace__isnull=True)
+    )
+
+
+def resolve_secret_value(secret_id, dataset):
+    """The value of a secret ``dataset`` may use. A missing secret and one
+    owned by another organization or workspace raise the same error."""
+    try:
+        secret = scoped_secrets(dataset).filter(id=secret_id).first()
+    except (ValidationError, ValueError, TypeError):
+        secret = None
+    if secret is None:
+        raise ApiColumnError(SECRET_NOT_FOUND_MESSAGE)
+    return secret.actual_key
+
+
+def _ip_literal(name):
+    try:
+        return ipaddress.ip_address(name)
+    except ValueError:
+        pass
+    if name and set(name) <= _IPV4_SHORTHAND_CHARS:
+        try:
+            return ipaddress.IPv4Address(socket.inet_aton(name))
+        except OSError:
+            return None
+    return None
+
+
+def refused_host(host):
+    """True when ``host`` names an internal address without any lookup: a
+    metadata or localhost name, or an IP literal that is not public."""
+    name = host.rstrip(".").lower()
+    if name in METADATA_HOSTNAMES or name == "localhost":
+        return True
+    if name.endswith(".localhost"):
+        return True
+    address = _ip_literal(name)
+    return address is not None and classify_ip(address) is not IPClass.PUBLIC
+
+
+def url_address_error(url):
+    """The 400 message for a URL a dataset column connects to, or None. Makes
+    no DNS lookup: http or https with a host, no user name or password, and
+    not a metadata or localhost name or a non-public IP literal."""
+    if not isinstance(url, str):
+        return INVALID_URL_MESSAGE
+    try:
+        parsed = urlsplit(url.strip())
+    except ValueError:
+        return INVALID_URL_MESSAGE
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return INVALID_URL_MESSAGE
+    if parsed.username is not None or parsed.password is not None:
+        return URL_CREDENTIALS_MESSAGE
+    if refused_host(parsed.hostname):
+        return ADDRESS_REFUSED_MESSAGE
+    return None
+
+
+def api_config_error(config, dataset):
+    """The 400 message for an API-call column config, or None when it can be
+    saved. Makes no DNS lookup; every connection is checked again when made."""
+    if not isinstance(config, dict):
+        return INVALID_CONFIG_MESSAGE
+    url_error = url_address_error(config.get("url"))
+    if url_error:
+        return url_error
+    if str(config.get("method", "")).upper() not in METHODS:
+        return INVALID_METHOD_MESSAGE
+    for section in ("params", "headers"):
+        entries = config.get(section) or {}
+        if not isinstance(entries, dict):
+            continue
+        for entry in entries.values():
+            if isinstance(entry, dict) and entry.get("type") == "Secret":
+                try:
+                    resolve_secret_value(entry.get("value"), dataset)
+                except ApiColumnError as exc:
+                    return str(exc)
+    return None
+
+
+def vector_db_config_error(config):
+    """The 400 message for a vector-DB column config, or None. Qdrant and
+    Weaviate connect to the URL the user sets, so it gets the same checks as
+    an API-call URL; Pinecone takes only a key and an index name."""
+    if not isinstance(config, dict):
+        return None
+    sub_type = config.get("sub_type")
+    if sub_type not in VECTOR_DB_URL_SUB_TYPES:
+        return None
+    url = config.get("url")
+    if sub_type == "weaviate":
+        url = weaviate_cluster_url(url)
+    return url_address_error(url)
+
+
+def weaviate_cluster_url(url):
+    """A Weaviate cluster may be saved as a bare host name (the cloud client's
+    cluster URL is documented as a host name); ``https://`` is added so it
+    gets the same checks as a URL, and the client strips it again as it does
+    for any https cluster URL. Anything else is returned unchanged."""
+    if isinstance(url, str) and url.strip() and "://" not in url:
+        return f"https://{url.strip()}"
+    return url
+
+
+def weaviate_grpc_url(cluster_url):
+    """The second address the Weaviate cloud client connects to, derived from
+    the cluster URL's host part the way its ``connect_to_wcs`` does:
+    ``<id>.grpc.<domain>`` for ``*.weaviate.network``, else ``grpc-<host>``.
+    The rule is not confirmed against the pinned client version, so a derived
+    name that does not resolve is let through (``check_weaviate_address``)."""
+    netloc = urlsplit(cluster_url).netloc
+    if netloc.endswith(".weaviate.network"):
+        ident, domain = netloc.split(".", 1)
+        return f"https://{ident}.grpc.{domain}"
+    return f"https://grpc-{netloc}"
+
+
+def conditional_api_config_error(branches, dataset):
+    """``api_config_error`` for each API-call branch of a conditional column,
+    and ``vector_db_config_error`` for each retrieval branch."""
+    if not isinstance(branches, list):
+        return None
+    for branch in branches:
+        node = branch.get("branch_node_config") if isinstance(branch, dict) else None
+        if not isinstance(node, dict):
+            continue
+        node_config = node.get("config")
+        if node.get("type") == "retrieval":
+            error = vector_db_config_error(node_config)
+            if error:
+                return error
+            continue
+        if node.get("type") != "api_call":
+            continue
+        api_config = (
+            node_config.get("config") if isinstance(node_config, dict) else None
+        )
+        if isinstance(api_config, dict):
+            error = api_config_error(api_config, dataset)
+            if error:
+                return error
+    return None
+
+
+def _check_resolved_host(url, deadline, *, unresolved_ok=False):
+    """Raise ``ApiColumnError`` unless every address ``url``'s host resolves
+    to before ``deadline`` is public. With ``unresolved_ok``, a host that does
+    not resolve passes; a lookup past the deadline never does."""
+    try:
+        assert_url_host_public(url, deadline=deadline)
+    except HostNotResolved as exc:
+        if unresolved_ok:
+            return
+        logger.warning("vector_db_host_not_resolved", error_type=type(exc).__name__)
+        raise ApiColumnError(HOST_NOT_RESOLVED_MESSAGE) from None
+    except SsrfBlocked as exc:
+        logger.warning("vector_db_address_refused", error_type=type(exc).__name__)
+        raise ApiColumnError(ADDRESS_REFUSED_MESSAGE) from None
+    except TimeoutError as exc:
+        logger.warning("vector_db_host_lookup_timeout", error_type=type(exc).__name__)
+        raise ApiColumnError(HOST_NOT_RESOLVED_MESSAGE) from None
+
+
+def check_client_address(url, *, deadline=None):
+    """Raise ``ApiColumnError`` unless ``url`` passes ``url_address_error`` and
+    every address its host resolves to is public; return the checked URL, to
+    be passed to the client as is. For vendor clients that open their own
+    connections, so the checked address cannot be pinned: the client resolves
+    the host again when it connects, which narrows but does not fully close a
+    change of DNS answer between this check and the connection. The lookup
+    ends at ``deadline`` (``time.monotonic()``), by default
+    ``CLIENT_LOOKUP_TIMEOUT_SECONDS`` from now."""
+    error = url_address_error(url)
+    if error:
+        raise ApiColumnError(error)
+    url = url.strip()
+    if deadline is None:
+        deadline = time.monotonic() + CLIENT_LOOKUP_TIMEOUT_SECONDS
+    _check_resolved_host(url, deadline)
+    return url
+
+
+def check_weaviate_address(url):
+    """``check_client_address`` for a Weaviate cluster, which may be a bare
+    host name, and for the gRPC host its client derives from it. That derived
+    host is refused when it resolves to an internal address; one that does not
+    resolve passes, so a client version that derives another name keeps
+    working. Returns the cluster URL to pass to the client."""
+    deadline = time.monotonic() + CLIENT_LOOKUP_TIMEOUT_SECONDS
+    cluster_url = check_client_address(weaviate_cluster_url(url), deadline=deadline)
+    grpc_url = weaviate_grpc_url(cluster_url)
+    grpc_error = url_address_error(grpc_url)
+    if grpc_error == ADDRESS_REFUSED_MESSAGE:
+        raise ApiColumnError(grpc_error)
+    if grpc_error is None:
+        _check_resolved_host(grpc_url, deadline, unresolved_ok=True)
+    return cluster_url
+
+
+def _with_params(url, params):
+    """Add query params as requests does, then quote what must be quoted (a
+    cell value substituted into the URL may contain spaces)."""
+    pairs = [(key, value) for key, value in (params or {}).items() if value is not None]
+    if pairs:
+        parts = urlsplit(url)
+        query = urlencode(pairs, doseq=True)
+        if parts.query:
+            query = f"{parts.query}&{query}"
+        url = urlunsplit(parts._replace(query=query))
+    return requote_uri(url)
+
+
+def send_api_request(*, method, url, params=None, headers=None, body=None):
+    """Make one API-call column request and return the ``SsrfResponse``.
+
+    A dict or list body is sent as JSON and a non-empty string as is, as
+    before. A 3xx is returned, not followed. Raises ``ApiColumnError`` when the
+    address is refused, the host does not resolve, or the URL carries a user
+    name or password; only the error type is logged.
+    """
+    method = str(method).upper()
+    if method not in METHODS:
+        raise ApiColumnError(INVALID_METHOD_MESSAGE)
+    target = _with_params(url, params)
+    try:
+        parts = urlsplit(target)
+    except ValueError:
+        raise ApiColumnError(INVALID_URL_MESSAGE) from None
+    if parts.username is not None or parts.password is not None:
+        raise ApiColumnError(URL_CREDENTIALS_MESSAGE)
+    request_headers = {
+        str(name): value if isinstance(value, str) else str(value)
+        for name, value in (headers or {}).items()
+        if value is not None and str(name).lower() not in _TRANSPORT_HEADERS
+    }
+    payload = None
+    if isinstance(body, (dict, list)):
+        payload = json.dumps(body).encode("utf-8")
+        if not any(name.lower() == "content-type" for name in request_headers):
+            request_headers["Content-Type"] = "application/json"
+    elif isinstance(body, str) and body:
+        payload = body.encode("utf-8")
+    try:
+        return safe_fetch(
+            target,
+            method=method,
+            timeout=REQUEST_TIMEOUT_SECONDS,
+            headers=request_headers,
+            body=payload,
+            follow_redirects=False,
+        )
+    except HostNotResolved as exc:
+        logger.warning("api_column_host_not_resolved", error_type=type(exc).__name__)
+        raise ApiColumnError(HOST_NOT_RESOLVED_MESSAGE) from None
+    except SsrfBlocked as exc:
+        logger.warning("api_column_address_refused", error_type=type(exc).__name__)
+        raise ApiColumnError(ADDRESS_REFUSED_MESSAGE) from None
+
+
+def redirect_message(status_code):
+    return (
+        f"The API answered with a redirect (HTTP {status_code}); "
+        "redirects are not followed."
+    )
+
+
+def response_text(response):
+    """The response body as text, in its declared charset (UTF-8 if none)."""
+    charset = "utf-8"
+    for part in response.headers.get("Content-Type", "").split(";")[1:]:
+        key, _, value = part.partition("=")
+        if key.strip().lower() == "charset" and value.strip(" \"'"):
+            charset = value.strip(" \"'")
+    try:
+        return response.content.decode(charset, errors="replace")
+    except LookupError:
+        return response.content.decode("utf-8", errors="replace")
