@@ -420,6 +420,39 @@ class TestPush:
         [row] = _push_rows(environment)
         assert row.agent_payload["source_access"]["installation_id"] == "42"
 
+    def test_a_version_from_a_push_keeps_the_subfolder(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            "push-subfolder",
+            storage,
+            edit=lambda p: p["source"].update(subfolder="apps/support"),
+        )
+        parent = _side(_a1(environment))
+        assert parent.source["subfolder"] == "apps/support"
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {str(environment.id): "created"}
+
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.source["subfolder"] == "apps/support"
+        assert row.source["repository"] == "acme/agent"
+        # Only the revision moved: every other fact is the parent's.
+        assert {k: v for k, v in row.source.items() if k != "commit_sha"} == {
+            k: v for k, v in parent.source.items() if k != "commit_sha"
+        }
+        assert row.source_kind == parent.source_kind
+        assert row.parent.agent_version_id == parent.agent_version_id
+
+    def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
+        environment = _environment(user, workspace, "push-no-parent", storage)
+
+        assert changes._parent_github_source(environment, None, "acme/agent") == {}
+
     def test_a_version_from_a_push_on_a_private_source_stays_private(
         self, user, workspace, storage, gh, scheduled
     ):
