@@ -295,6 +295,84 @@ def test_move_comparison_same_agent_adoption(
     assert all(row["delta"] is None for row in result["same_agents"]["metrics"])
 
 
+def test_usage_and_comparison_exclude_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    make_skill_files,
+    project,
+    live_service,
+    settings,
+):
+    from accounts.models.workspace import Workspace
+
+    v1 = publish_skill(hub_skill).version
+    v2 = publish_skill(
+        hub_skill,
+        files=make_skill_files(
+            hub_skill.name, body="Updated instructions for the second version."
+        ),
+    ).version
+    event = HubSkillLabelEvent.objects.create(
+        skill=hub_skill, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+    rows = [
+        load(project, v1, start_time=START - timedelta(minutes=5)),
+        load(project, v2),
+        # An old version after the move, reported only by the denied host.
+        load(project, v1),
+    ]
+    for row, via in zip(
+        rows, ["sdk.read_file", "sdk.read_file", "host.claude-code"], strict=True
+    ):
+        row["span_attributes"]["fi.skill.load.via"] = via
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    other_workspace = Workspace.objects.create(
+        organization=organization,
+        created_by=workspace.created_by,
+        name="other-runtime-via-workspace",
+    )
+
+    def observed():
+        usage = get(user, organization, workspace, params(hub_skill))
+        assert usage.status_code == 200, usage.data
+        comparison = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(hub_skill.pk),
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert comparison.status_code == 200, comparison.data
+        result = comparison.data["result"]
+        (adoption,) = result["adoption"]
+        return (
+            usage.data["result"]["summary"]["loads"],
+            result["same_agents"]["agents"],
+            adoption["share"],
+            adoption["not_moved_reason"],
+        )
+
+    allowed = (2, 1, 0.5, "got_old_after_move")
+    denied = (1, 1, 1.0, "got_new")
+    for denylist, expected in (
+        ({}, allowed),
+        ({str(workspace.pk): ["host.claude-code"]}, denied),
+        ({"*": ["host.claude-code"]}, denied),
+        ({str(other_workspace.pk): ["host.claude-code"]}, allowed),
+        ({str(workspace.pk): ["host.codex"]}, allowed),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert observed() == expected, denylist
+
+
 def test_comparison_rejects_foreign_event_and_bad_windows(
     user, organization, workspace, hub_skill
 ):
