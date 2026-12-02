@@ -796,41 +796,26 @@ def _design_failure(code: str, message: str) -> dict[str, Any]:
 
 def _register(
     job: HostedHarnessJob, output: Path, attempt_id
-) -> tuple[dict[str, Any], str | None, dict | None]:
-    """The registered releases, the agent type the builder settled on (chat, voice or None), and
-    the failure if any."""
+) -> tuple[dict[str, Any], dict | None]:
     try:
         result = json.loads((output / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return (
-            {},
-            None,
-            _design_failure("design_result_missing", "the design wrote no result.json"),
+        return {}, _design_failure(
+            "design_result_missing", "the design wrote no result.json"
         )
     if result.get("attempt_id") != str(attempt_id):
-        return (
-            {},
-            None,
-            _design_failure(
-                "design_attempt_mismatch",
-                "The design output belongs to another attempt.",
-            ),
+        return {}, _design_failure(
+            "design_attempt_mismatch", "The design output belongs to another attempt."
         )
     if result.get("status") == "failed":
         failure = result.get("failure") or {}
-        return (
-            {},
-            None,
-            _design_failure(
-                str(failure.get("code") or "design_failed"),
-                str(failure.get("message") or "the design failed"),
-            ),
+        return {}, _design_failure(
+            str(failure.get("code") or "design_failed"),
+            str(failure.get("message") or "the design failed"),
         )
     if result.get("status") != "completed":
-        return (
-            {},
-            None,
-            _design_failure("design_result_invalid", "result.json has no final status"),
+        return {}, _design_failure(
+            "design_result_invalid", "result.json has no final status"
         )
     # Both digests are recomputed and every file checked before anything is stored; the
     # release is the organization's, never a system release.
@@ -840,27 +825,23 @@ def _register(
         organization=job.organization,
         expected_design=_expected_design(job, result),
     )
-    return (
-        {
-            "environment": {
-                "id": str(environment.id),
-                "digest": environment.digest,
-                "name": environment.name,
-            },
-            "suite": {
-                "id": str(suite.id),
-                "digest": suite.digest,
-                "name": suite.name,
-                "scenarios": len(suite.personas),
-            },
+    return {
+        "environment": {
+            "id": str(environment.id),
+            "digest": environment.digest,
+            "name": environment.name,
         },
-        (
-            result["modality"]
-            if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
-            else None
-        ),
-        None,
-    )
+        "suite": {
+            "id": str(suite.id),
+            "digest": suite.digest,
+            "name": suite.name,
+            "scenarios": len(suite.personas),
+        },
+        # The agent type the builder settled on; absent from an older ALK's result.
+        "modality": result.get("modality")
+        if result.get("modality") in (AGENT_TYPE_CHAT, AGENT_TYPE_VOICE)
+        else None,
+    }, None
 
 
 def _expected_design(job, result):
@@ -910,13 +891,12 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
     if job.current_attempt_number != attempt.attempt_number or job.terminal_at:
         return job
     design_result: dict[str, Any] = {}
-    approved: str | None = None
     failure: dict | None
     if output is None:
         failure = _design_failure("design_result_missing", "the design left no output")
     else:
         try:
-            design_result, approved, failure = _register(job, Path(output), attempt.id)
+            design_result, failure = _register(job, Path(output), attempt.id)
         except HostedHarnessError as exc:
             failure = _design_failure(exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - recorded on the job, which then fails
@@ -941,10 +921,10 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         **(payload.get("metadata") or {}),
         "design_result": design_result or None,
     }
-    if design_result and approved:
+    if design_result.get("modality"):
         payload["metadata"]["design"] = {
             **payload["metadata"]["design"],
-            "modality": approved,
+            "modality": design_result["modality"],
         }
     job.payload = payload
     if world:
