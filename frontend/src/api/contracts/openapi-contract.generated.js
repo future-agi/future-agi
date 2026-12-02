@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1396,
+  endpointCount: 1397,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -25950,6 +25950,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "desc",
             },
           },
+          frontmatter_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+          frontmatter_op: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "equals",
+                "contains",
+                "is_set",
+                "not_equals",
+                "not_contains",
+                "is_not_set",
+              ],
+            },
+          },
+          frontmatter_value: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
         },
         responses: {
           200: {
@@ -37292,10 +37320,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         responses: {
           200: {
-            type: "array",
-            items: {
-              $ref: "#/definitions/AgentDefinitionListResponse",
-            },
+            $ref: "#/definitions/AgentDefinitionListPaginatedResponse",
           },
           400: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
@@ -43152,9 +43177,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       post: {
         operationId: "simulate_api_harness_ingress_create",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43174,9 +43202,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       put: {
         operationId: "simulate_api_harness_ingress_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43196,9 +43227,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       patch: {
         operationId: "simulate_api_harness_ingress_partial_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43244,9 +43278,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       post: {
         operationId: "simulate_api_harness_ingress_create",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43266,9 +43303,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       put: {
         operationId: "simulate_api_harness_ingress_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -43288,9 +43328,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
       patch: {
         operationId: "simulate_api_harness_ingress_partial_update",
         runtimeRequestValidation: true,
-        runtimeResponseValidation: true,
+        runtimeResponseValidation: false,
         requestBody: {
-          $ref: "#/definitions/HarnessIngressProxyRequest",
+          description:
+            "Original callback bytes, forwarded with the incoming Content-Type.",
+          type: "string",
+          format: "binary",
         },
         queryParameters: {},
         responses: {
@@ -46203,6 +46246,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ErrorResponse",
           },
           503: {
+            $ref: "#/definitions/ErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/test-executions/{test_execution_id}/status/": {
+      get: {
+        operationId: "simulate_test-executions_status_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ExecutionStatusOnly",
+          },
+          404: {
             $ref: "#/definitions/ErrorResponse",
           },
           default: {
@@ -63512,266 +63575,48 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
-    AgentDefinitionListResponse: {
+    AgentDefinitionListPaginatedResponse: {
+      required: [
+        "count",
+        "next",
+        "previous",
+        "total_pages",
+        "current_page",
+        "results",
+      ],
       type: "object",
       properties: {
-        id: {
-          title: "Id",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
+        count: {
+          title: "Count",
+          type: "integer",
         },
-        agent_name: {
-          title: "Agent name",
-          description: "Name of the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        agent_type: {
-          title: "Agent type",
-          type: "string",
-          enum: ["voice", "text"],
-          readOnly: true,
-        },
-        contact_number: {
-          title: "Contact number",
-          description: "Phone number associated with the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        inbound: {
-          title: "Inbound",
-          description: "Whether the agent handles inbound calls",
-          type: "boolean",
-          readOnly: true,
-        },
-        target_speaks_first: {
-          title: "Target speaks first",
-          description:
-            "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-          type: "boolean",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        description: {
-          title: "Description",
-          description:
-            "Detailed description of the AI agent's purpose and capabilities",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-        },
-        assistant_id: {
-          title: "Assistant id",
-          description: "External identifier for the assistant",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        provider: {
-          title: "Provider",
-          description: "Provider of the AI agent",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        language: {
-          title: "Language",
-          description: "Language of the agent",
-          type: "string",
-          enum: [
-            "ar",
-            "bg",
-            "zh",
-            "cs",
-            "da",
-            "nl",
-            "en",
-            "fi",
-            "fr",
-            "de",
-            "el",
-            "hi",
-            "hu",
-            "id",
-            "it",
-            "ja",
-            "ko",
-            "ms",
-            "no",
-            "pl",
-            "pt",
-            "ro",
-            "ru",
-            "sk",
-            "es",
-            "sv",
-            "tr",
-            "uk",
-            "vi",
-          ],
-          readOnly: true,
-          "x-nullable": true,
-        },
-        languages: {
-          type: "array",
-          items: {
-            title: "Languages",
-            description: "Language of the agent",
-            type: "string",
-            enum: [
-              "ar",
-              "bg",
-              "zh",
-              "cs",
-              "da",
-              "nl",
-              "en",
-              "fi",
-              "fr",
-              "de",
-              "el",
-              "hi",
-              "hu",
-              "id",
-              "it",
-              "ja",
-              "ko",
-              "ms",
-              "no",
-              "pl",
-              "pt",
-              "ro",
-              "ru",
-              "sk",
-              "es",
-              "sv",
-              "tr",
-              "uk",
-              "vi",
-            ],
-          },
-          readOnly: true,
-          "x-nullable": true,
-        },
-        websocket_url: {
-          title: "Websocket url",
-          description:
-            "WebSocket URL for real-time communication with the agent",
+        next: {
+          title: "Next",
           type: "string",
           format: "uri",
-          readOnly: true,
           minLength: 1,
           "x-nullable": true,
         },
-        websocket_headers: {
-          title: "Websocket headers",
-          description: "Headers to be sent to the websocket server",
-          type: "object",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        workspace: {
-          title: "Workspace",
+        previous: {
+          title: "Previous",
           type: "string",
-          format: "uuid",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        knowledge_base: {
-          title: "Knowledge base",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        organization: {
-          title: "Organization",
-          description: "Organization this agent definition belongs to",
-          type: "string",
-          format: "uuid",
-          readOnly: true,
-        },
-        created_at: {
-          title: "Created at",
-          type: "string",
-          format: "date-time",
-          readOnly: true,
-        },
-        updated_at: {
-          title: "Updated at",
-          type: "string",
-          format: "date-time",
-          readOnly: true,
-        },
-        latest_version: {
-          title: "Latest version",
-          type: "string",
-          readOnly: true,
-        },
-        latest_version_id: {
-          title: "Latest version id",
-          type: "string",
-          readOnly: true,
-        },
-        model_details: {
-          title: "Model details",
-          description: "Details of the model",
-          type: "object",
-          readOnly: true,
-          "x-nullable": true,
-        },
-        model: {
-          title: "Model",
-          description: "Model of the agent",
-          type: "string",
-          readOnly: true,
+          format: "uri",
           minLength: 1,
           "x-nullable": true,
         },
-        agent_kind: {
-          title: "Agent kind",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        source: {
-          title: "Source",
-          type: "string",
-          readOnly: true,
-          minLength: 1,
-          "x-nullable": true,
-        },
-        version_count: {
-          title: "Version count",
+        total_pages: {
+          title: "Total pages",
           type: "integer",
-          readOnly: true,
         },
-        environment_count: {
-          title: "Environment count",
+        current_page: {
+          title: "Current page",
           type: "integer",
-          readOnly: true,
         },
-        tested_by_environment: {
-          title: "Tested by environment",
-          type: "boolean",
-          readOnly: true,
-        },
-        environments: {
+        results: {
           type: "array",
           items: {
-            $ref: "#/definitions/RunEnvironmentRef",
+            $ref: "#/definitions/AgentDefinitionListResponse",
           },
-          readOnly: true,
-        },
-        observe_project: {
-          $ref: "#/definitions/ObserveProjectRef",
         },
       },
     },
@@ -79775,6 +79620,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExecutionStatusOnly: {
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+      },
+    },
     ExperimentAddEvalResponse: {
       required: ["status", "result"],
       type: "object",
@@ -85084,15 +84940,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Agent version id",
           type: "string",
           format: "uuid",
-        },
-      },
-    },
-    HarnessIngressProxyRequest: {
-      type: "object",
-      properties: {
-        payload: {
-          title: "Payload",
-          type: "object",
         },
       },
     },
@@ -118175,6 +118022,274 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AgentDefinitionListResponse: {
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        agent_name: {
+          title: "Agent name",
+          description: "Name of the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        agent_type: {
+          title: "Agent type",
+          type: "string",
+          enum: ["voice", "text"],
+          readOnly: true,
+        },
+        contact_number: {
+          title: "Contact number",
+          description: "Phone number associated with the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        inbound: {
+          title: "Inbound",
+          description: "Whether the agent handles inbound calls",
+          type: "boolean",
+          readOnly: true,
+        },
+        target_speaks_first: {
+          title: "Target speaks first",
+          description:
+            "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+          type: "boolean",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        description: {
+          title: "Description",
+          description:
+            "Detailed description of the AI agent's purpose and capabilities",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        assistant_id: {
+          title: "Assistant id",
+          description: "External identifier for the assistant",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider: {
+          title: "Provider",
+          description: "Provider of the AI agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        language: {
+          title: "Language",
+          description: "Language of the agent",
+          type: "string",
+          enum: [
+            "ar",
+            "bg",
+            "zh",
+            "cs",
+            "da",
+            "nl",
+            "en",
+            "fi",
+            "fr",
+            "de",
+            "el",
+            "hi",
+            "hu",
+            "id",
+            "it",
+            "ja",
+            "ko",
+            "ms",
+            "no",
+            "pl",
+            "pt",
+            "ro",
+            "ru",
+            "sk",
+            "es",
+            "sv",
+            "tr",
+            "uk",
+            "vi",
+          ],
+          readOnly: true,
+          "x-nullable": true,
+        },
+        languages: {
+          type: "array",
+          items: {
+            title: "Languages",
+            description: "Language of the agent",
+            type: "string",
+            enum: [
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ],
+          },
+          readOnly: true,
+          "x-nullable": true,
+        },
+        websocket_url: {
+          title: "Websocket url",
+          description:
+            "WebSocket URL for real-time communication with the agent",
+          type: "string",
+          format: "uri",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        websocket_headers: {
+          title: "Websocket headers",
+          description: "Headers to be sent to the websocket server",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        workspace: {
+          title: "Workspace",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        knowledge_base: {
+          title: "Knowledge base",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        organization: {
+          title: "Organization",
+          description: "Organization this agent definition belongs to",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        updated_at: {
+          title: "Updated at",
+          type: "string",
+          format: "date-time",
+          readOnly: true,
+        },
+        latest_version: {
+          title: "Latest version",
+          description: "Get the latest version number for the agent.",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        latest_version_id: {
+          title: "Latest version id",
+          description: "Get the latest version id for the agent.",
+          type: "string",
+          format: "uuid",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        model_details: {
+          title: "Model details",
+          description: "Details of the model",
+          type: "object",
+          readOnly: true,
+          "x-nullable": true,
+        },
+        model: {
+          title: "Model",
+          description: "Model of the agent",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        agent_kind: {
+          title: "Agent kind",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        source: {
+          title: "Source",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version_count: {
+          title: "Version count",
+          type: "integer",
+          readOnly: true,
+        },
+        environment_count: {
+          title: "Environment count",
+          type: "integer",
+          readOnly: true,
+        },
+        tested_by_environment: {
+          title: "Tested by environment",
+          type: "boolean",
+          readOnly: true,
+        },
+        environments: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RunEnvironmentRef",
+          },
+          readOnly: true,
+        },
+        observe_project: {
+          $ref: "#/definitions/ObserveProjectRef",
+        },
+      },
+    },
     AgentFixAttemptTier: {
       required: ["name", "status", "detail"],
       type: "object",
@@ -135794,6 +135909,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scenario id",
           type: "string",
           format: "uuid",
+          "x-nullable": true,
         },
         name: {
           title: "Name",
@@ -188879,7 +188995,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         better: {
           title: "Better",
+          description:
+            "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
           type: "boolean",
+          "x-nullable": true,
         },
         change: {
           title: "Change",

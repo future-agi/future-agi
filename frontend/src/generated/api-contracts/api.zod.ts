@@ -32313,6 +32313,12 @@ export const modelHubSkillsListQueryPageSizeMax = 100;
 
 export const modelHubSkillsListQuerySortDefault = `updated`;
 export const modelHubSkillsListQueryOrderDefault = `desc`;
+export const modelHubSkillsListQueryFrontmatterKeyMax = 128;
+
+export const modelHubSkillsListQueryFrontmatterKeyRegExp = new RegExp(
+  "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+);
+export const modelHubSkillsListQueryFrontmatterValueMax = 200;
 
 export const ModelHubSkillsListQueryParams = zod.object({
   page: zod.number().min(1).default(modelHubSkillsListQueryPageDefault),
@@ -32328,6 +32334,34 @@ export const ModelHubSkillsListQueryParams = zod.object({
     .enum(["updated", "name", "created"])
     .default(modelHubSkillsListQuerySortDefault),
   order: zod.enum(["asc", "desc"]).default(modelHubSkillsListQueryOrderDefault),
+  frontmatter_key: zod
+    .string()
+    .max(modelHubSkillsListQueryFrontmatterKeyMax)
+    .regex(modelHubSkillsListQueryFrontmatterKeyRegExp)
+    .optional()
+    .describe(
+      "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+    ),
+  frontmatter_op: zod
+    .enum([
+      "equals",
+      "contains",
+      "is_set",
+      "not_equals",
+      "not_contains",
+      "is_not_set",
+    ])
+    .optional()
+    .describe(
+      "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+    ),
+  frontmatter_value: zod
+    .string()
+    .max(modelHubSkillsListQueryFrontmatterValueMax)
+    .optional()
+    .describe(
+      "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+    ),
 });
 
 export const ModelHubSkillsListResponse = zod.object({
@@ -54515,160 +54549,220 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
   limit: zod.number().min(1).optional(),
 });
 
-export const SimulateAgentDefinitionsListResponseItem = zod.object({
-  id: zod.string().uuid().optional(),
-  agent_name: zod.string().min(1).optional().describe("Name of the AI agent"),
-  agent_type: zod.enum(["voice", "text"]).optional(),
-  contact_number: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Phone number associated with the AI agent"),
-  inbound: zod
-    .boolean()
-    .optional()
-    .describe("Whether the agent handles inbound calls"),
-  target_speaks_first: zod
-    .boolean()
-    .optional()
-    .describe(
-      "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
-    ),
-  description: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Detailed description of the AI agent's purpose and capabilities",
-    ),
-  assistant_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("External identifier for the assistant"),
-  provider: zod.string().min(1).optional().describe("Provider of the AI agent"),
-  language: zod
-    .enum([
-      "ar",
-      "bg",
-      "zh",
-      "cs",
-      "da",
-      "nl",
-      "en",
-      "fi",
-      "fr",
-      "de",
-      "el",
-      "hi",
-      "hu",
-      "id",
-      "it",
-      "ja",
-      "ko",
-      "ms",
-      "no",
-      "pl",
-      "pt",
-      "ro",
-      "ru",
-      "sk",
-      "es",
-      "sv",
-      "tr",
-      "uk",
-      "vi",
-    ])
-    .optional()
-    .describe("Language of the agent"),
-  languages: zod
-    .array(
-      zod
-        .enum([
-          "ar",
-          "bg",
-          "zh",
-          "cs",
-          "da",
-          "nl",
-          "en",
-          "fi",
-          "fr",
-          "de",
-          "el",
-          "hi",
-          "hu",
-          "id",
-          "it",
-          "ja",
-          "ko",
-          "ms",
-          "no",
-          "pl",
-          "pt",
-          "ro",
-          "ru",
-          "sk",
-          "es",
-          "sv",
-          "tr",
-          "uk",
-          "vi",
+export const SimulateAgentDefinitionsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.union([zod.string().url().min(1), zod.null()]),
+  previous: zod.union([zod.string().url().min(1), zod.null()]),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .union([
+          zod
+            .string()
+            .min(1)
+            .describe("Phone number associated with the AI agent"),
+          zod.null(),
         ])
-        .describe("Language of the agent"),
-    )
-    .optional(),
-  websocket_url: zod
-    .string()
-    .url()
-    .min(1)
-    .optional()
-    .describe("WebSocket URL for real-time communication with the agent"),
-  websocket_headers: zod
-    .object({})
-    .passthrough()
-    .optional()
-    .describe("Headers to be sent to the websocket server"),
-  workspace: zod.string().uuid().optional(),
-  knowledge_base: zod.string().uuid().optional(),
-  organization: zod
-    .string()
-    .uuid()
-    .optional()
-    .describe("Organization this agent definition belongs to"),
-  created_at: zod.string().datetime({ offset: true }).optional(),
-  updated_at: zod.string().datetime({ offset: true }).optional(),
-  latest_version: zod.string().optional(),
-  latest_version_id: zod.string().optional(),
-  model_details: zod
-    .object({})
-    .passthrough()
-    .optional()
-    .describe("Details of the model"),
-  model: zod.string().min(1).optional().describe("Model of the agent"),
-  agent_kind: zod.string().min(1).optional(),
-  source: zod.string().min(1).optional(),
-  version_count: zod.number().optional(),
-  environment_count: zod.number().optional(),
-  tested_by_environment: zod.boolean().optional(),
-  environments: zod
-    .array(
-      zod.object({
-        id: zod.string().uuid(),
-        name: zod.string().min(1),
-      }),
-    )
-    .optional(),
-  observe_project: zod
-    .object({
-      id: zod.string().uuid(),
-      name: zod.string().min(1),
-    })
-    .optional(),
+        .optional(),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .union([
+          zod
+            .boolean()
+            .describe(
+              "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .union([
+          zod.string().min(1).describe("External identifier for the assistant"),
+          zod.null(),
+        ])
+        .optional(),
+      provider: zod
+        .union([
+          zod.string().min(1).describe("Provider of the AI agent"),
+          zod.null(),
+        ])
+        .optional(),
+      language: zod
+        .union([
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+          zod.null(),
+        ])
+        .optional(),
+      languages: zod
+        .union([
+          zod.array(
+            zod
+              .enum([
+                "ar",
+                "bg",
+                "zh",
+                "cs",
+                "da",
+                "nl",
+                "en",
+                "fi",
+                "fr",
+                "de",
+                "el",
+                "hi",
+                "hu",
+                "id",
+                "it",
+                "ja",
+                "ko",
+                "ms",
+                "no",
+                "pl",
+                "pt",
+                "ro",
+                "ru",
+                "sk",
+                "es",
+                "sv",
+                "tr",
+                "uk",
+                "vi",
+              ])
+              .describe("Language of the agent"),
+          ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_url: zod
+        .union([
+          zod
+            .string()
+            .url()
+            .min(1)
+            .describe(
+              "WebSocket URL for real-time communication with the agent",
+            ),
+          zod.null(),
+        ])
+        .optional(),
+      websocket_headers: zod
+        .union([
+          zod
+            .object({})
+            .passthrough()
+            .describe("Headers to be sent to the websocket server"),
+          zod.null(),
+        ])
+        .optional(),
+      workspace: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      knowledge_base: zod.union([zod.string().uuid(), zod.null()]).optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      latest_version: zod
+        .union([
+          zod.number().describe("Get the latest version number for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      latest_version_id: zod
+        .union([
+          zod
+            .string()
+            .uuid()
+            .describe("Get the latest version id for the agent."),
+          zod.null(),
+        ])
+        .optional(),
+      model_details: zod
+        .union([
+          zod.object({}).passthrough().describe("Details of the model"),
+          zod.null(),
+        ])
+        .optional(),
+      model: zod
+        .union([zod.string().min(1).describe("Model of the agent"), zod.null()])
+        .optional(),
+      agent_kind: zod.union([zod.string().min(1), zod.null()]).optional(),
+      source: zod.union([zod.string().min(1), zod.null()]).optional(),
+      version_count: zod.number().optional(),
+      environment_count: zod.number().optional(),
+      tested_by_environment: zod.boolean().optional(),
+      environments: zod
+        .array(
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+        )
+        .optional(),
+      observe_project: zod
+        .union([
+          zod.object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          }),
+          zod.null(),
+        ])
+        .optional(),
+    }),
+  ),
 });
-export const SimulateAgentDefinitionsListResponse = zod.array(
-  SimulateAgentDefinitionsListResponseItem,
-);
 
 /**
  * Bulk soft-delete agent definitions.
@@ -72620,7 +72714,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                       zod
                         .object({
                           up: zod.boolean(),
-                          better: zod.boolean(),
+                          better: zod.union([
+                            zod
+                              .boolean()
+                              .describe(
+                                "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                              ),
+                            zod.null(),
+                          ]),
                           change: zod
                             .number()
                             .describe(
@@ -72639,7 +72740,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           zod
                             .object({
                               up: zod.boolean(),
-                              better: zod.boolean(),
+                              better: zod.union([
+                                zod
+                                  .boolean()
+                                  .describe(
+                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                  ),
+                                zod.null(),
+                              ]),
                               change: zod
                                 .number()
                                 .describe(
@@ -72662,7 +72770,14 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           zod
                             .object({
                               up: zod.boolean(),
-                              better: zod.boolean(),
+                              better: zod.union([
+                                zod
+                                  .boolean()
+                                  .describe(
+                                    "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                                  ),
+                                zod.null(),
+                              ]),
                               change: zod
                                 .number()
                                 .describe(
@@ -87895,10 +88010,6 @@ export const SimulateApiHarnessIngressCreateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressCreateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressCreateResponse = zod.instanceof(File);
 
 /**
@@ -87909,10 +88020,6 @@ export const SimulateApiHarnessIngressUpdateParams = zod.object({
   target_path: zod.string(),
 });
 
-export const SimulateApiHarnessIngressUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
-});
-
 export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 
 /**
@@ -87921,10 +88028,6 @@ export const SimulateApiHarnessIngressUpdateResponse = zod.instanceof(File);
 export const SimulateApiHarnessIngressPartialUpdateParams = zod.object({
   token: zod.string(),
   target_path: zod.string(),
-});
-
-export const SimulateApiHarnessIngressPartialUpdateBody = zod.object({
-  payload: zod.object({}).passthrough().optional(),
 });
 
 export const SimulateApiHarnessIngressPartialUpdateResponse =
@@ -96609,6 +96712,17 @@ export const SimulateTestExecutionsRerunCallsCreateResponse = zod.object({
   success_count: zod.number(),
   failure_count: zod.number(),
   dispatch_error: zod.string().min(1).optional(),
+});
+
+/**
+ * Read this execution's grading status without loading call results.
+ */
+export const SimulateTestExecutionsStatusListParams = zod.object({
+  test_execution_id: zod.string(),
+});
+
+export const SimulateTestExecutionsStatusListResponse = zod.object({
+  status: zod.string().min(1).optional(),
 });
 
 /**

@@ -24,6 +24,7 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.adapters import
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor import (
     AudioProcessor,
 )
+from model_hub.utils.custom_model_credentials import audio_credential_kwargs
 
 logger = structlog.get_logger(__name__)
 
@@ -75,8 +76,14 @@ class StandardSTTHandler(BaseModelHandler):
         buf = AudioProcessor.create_audio_buffer(audio_bytes, file_ext)
 
         # Call litellm.transcription with drop_params=True
+        # A saved credential goes only to its own provider.
         response = litellm.transcription(
-            model=self.context.model, file=buf, api_key=api_key, drop_params=True
+            model=self.context.model,
+            file=buf,
+            drop_params=True,
+            **audio_credential_kwargs(
+                api_key, self.context.provider, self.context.model
+            ),
         )
 
         # Validate response is not None
