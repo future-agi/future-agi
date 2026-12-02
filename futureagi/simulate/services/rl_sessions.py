@@ -123,28 +123,31 @@ class Playable:
         )
 
 
+def active_locks(request):
+    """Active locks of environments the caller may see, latest first."""
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        unlocked_at__isnull=True,
+        environment__in=scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=request_organization(request), environment__isnull=True
+            ),
+            request,
+        ),
+    ).order_by("-locked_at")
+
+
 def _published_locks(request):
-    """Active, published locks of environments the caller may see, latest first."""
+    """Active locks served as sealed releases, which is what a trainer's sandbox runs."""
     organization = request_organization(request)
     return (
-        HarnessLockedVersion.no_workspace_objects.filter(
-            unlocked_at__isnull=True,
-            environment_release__isnull=False,
-            suite_release__isnull=False,
-            environment__in=scope_jobs(
-                HostedHarnessJob.no_workspace_objects.filter(
-                    organization=organization, environment__isnull=True
-                ),
-                request,
-            ),
-        )
+        active_locks(request)
+        .filter(environment_release__isnull=False, suite_release__isnull=False)
         # A lock only ever names releases its organization may use.
         .filter(
             Q(environment_release__organization=organization)
             | Q(environment_release__organization__isnull=True)
         )
         .select_related("environment", "environment_release", "suite_release")
-        .order_by("-locked_at")
     )
 
 
@@ -189,7 +192,8 @@ def check_create(body: Mapping[str, object], playable: Playable) -> dict[str, ob
     """Refuse a `/create` that names another environment or reaches a test task, by
     either form. Fails closed: a handle not in the train roster never reaches the sandbox.
     Returns the body to relay: the protocol's fields only, as vetted here."""
-    if body.get("env_name") not in (None, "", playable.name):
+    named = body.get("env_name")
+    if named not in (None, "") and named != playable.name:
         raise _refuse(
             "environment_mismatch", "env_name is not this session's environment.", 400
         )
