@@ -94,7 +94,7 @@ test("only a run that restores starts shards 2 and 3 with load", () => {
   assert.deepEqual(startingLoads(8, "distributed", "true"), [
     0, 660, 870, 0, 0, 0, 0, 0,
   ]);
-  for (const restores of [undefined, "", "false", "TRUE"])
+  for (const restores of ["", "false", "TRUE"])
     assert.deepEqual(startingLoads(8, "distributed", restores), new Array(8).fill(0));
   // A run restores only with both of those legs.
   assert.deepEqual(startingLoads(2, "distributed", "true"), [0, 0]);
@@ -102,6 +102,24 @@ test("only a run that restores starts shards 2 and 3 with load", () => {
   // A stack without measured loads splits evenly.
   assert.deepEqual(startingLoads(6, "other", "true"), new Array(6).fill(0));
   assert.deepEqual(Object.keys(DB_REUSE_LOADS), ["distributed", "standalone"]);
+});
+
+test("whether a run restores is read from the environment unless it is given", () => {
+  // Set and cleared here: a leg of a restoring run has it set when these tests run.
+  const { E2E_DB_RESTORES } = process.env;
+  const none = new Array(8).fill(0);
+  try {
+    process.env.E2E_DB_RESTORES = "true";
+    assert.deepEqual(startingLoads(8, "distributed"), startingLoads(8, "distributed", "true"));
+    assert.deepEqual(startingLoads(8, "distributed", "false"), none);
+    process.env.E2E_DB_RESTORES = "false";
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+    delete process.env.E2E_DB_RESTORES;
+    assert.deepEqual(startingLoads(8, "distributed"), none);
+  } finally {
+    if (E2E_DB_RESTORES === undefined) delete process.env.E2E_DB_RESTORES;
+    else process.env.E2E_DB_RESTORES = E2E_DB_RESTORES;
+  }
 });
 
 test("a starting load takes tests off that shard and keeps every file once", () => {
