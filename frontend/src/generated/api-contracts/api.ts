@@ -99,6 +99,7 @@ import type {
   AgentFixCheckRunCreatedApi,
   AgentFixCheckRunRequestApi,
   AgentFixCodingAgentBriefApi,
+  AgentFixCodingAgentChangesApi,
   AgentFixEngineReportApi,
   AgentFixEngineStateApi,
   AgentFixIssueCreateApi,
@@ -80995,9 +80996,6 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       simulateApiAgentFixRunsSubmitAttemptBody.source_run_id,
     );
   }
-  if (simulateApiAgentFixRunsSubmitAttemptBody?.tree !== undefined) {
-    formData.append(`tree`, simulateApiAgentFixRunsSubmitAttemptBody.tree);
-  }
   if (simulateApiAgentFixRunsSubmitAttemptBody?.summary !== undefined) {
     formData.append(
       `summary`,
@@ -81021,6 +81019,9 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       simulateApiAgentFixRunsSubmitAttemptBody.budget_credits.toString(),
     );
   }
+  if (simulateApiAgentFixRunsSubmitAttemptBody?.tree !== undefined) {
+    formData.append(`tree`, simulateApiAgentFixRunsSubmitAttemptBody.tree);
+  }
 
   return apiMutator<simulateApiAgentFixRunsSubmitAttemptResponse>(
     getSimulateApiAgentFixRunsSubmitAttemptUrl(),
@@ -81028,6 +81029,54 @@ export const simulateApiAgentFixRunsSubmitAttempt = async (
       ...options,
       method: "POST",
       body: formData,
+    },
+  );
+};
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse201 =
+  {
+    data: AgentFixRunApi;
+    status: 201;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 201>;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseSuccess =
+  simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseError =
+  simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse =
+  | simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseSuccess
+  | simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponseError;
+
+export const getSimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesUrl =
+  () => {
+    return `/simulate/api/agent-fix-runs/coding-agent-attempts/changes/`;
+  };
+
+/**
+ * Submit a coding agent's fix for a finished run as its changes on the run's
+ */
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChanges = async (
+  agentFixCodingAgentChangesApi: AgentFixCodingAgentChangesApi,
+  options?: RequestInit,
+): Promise<simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse> => {
+  return apiMutator<simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesResponse>(
+    getSimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentFixCodingAgentChangesApi),
     },
   );
 };
