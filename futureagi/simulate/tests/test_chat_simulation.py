@@ -3649,6 +3649,133 @@ class TestChatSendMessageViewInitiateOnce:
         assert call_execution.status == CallExecution.CallStatus.ONGOING
         assert call_execution.started_at is not None
 
+    def test_an_initiate_in_progress_is_refused(
+        self, auth_client, chat_service, call_execution
+    ):
+        # Another initiate holds the claim: PENDING, with a start just written.
+        claimed_at = timezone.now()
+        CallExecution.objects.filter(id=call_execution.id).update(
+            started_at=claimed_at
+        )
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert call_execution.started_at == claimed_at
+        chat_service.create_assistant.assert_not_called()
+
+    def test_a_first_initiate_that_read_the_row_before_a_claim_is_refused(
+        self, auth_client, chat_service, call_execution
+    ):
+        # Read before the other initiate claimed the call; the claim leaves
+        # the status PENDING, so only the start in the claim tells them apart.
+        stale = CallExecution.objects.get(id=call_execution.id)
+        claimed_at = timezone.now()
+        CallExecution.objects.filter(id=call_execution.id).update(
+            started_at=claimed_at
+        )
+
+        with patch(
+            "simulate.views.chat_simulation.get_object_or_404", return_value=stale
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert call_execution.started_at == claimed_at
+        chat_service.create_assistant.assert_not_called()
+
+    def test_an_abandoned_claim_can_be_initiated_again(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The initiate that claimed the call died before storing a message.
+        from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT
+
+        abandoned_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            started_at=abandoned_at
+        )
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.started_at > abandoned_at
+        assert (
+            ChatMessageModel.objects.filter(call_execution=call_execution).count() == 1
+        )
+
+    def test_an_old_start_with_messages_since_is_not_claimed_again(
+        self, auth_client, chat_service, call_execution, organization, workspace
+    ):
+        # A failed chat that stored turns: its start counts them for the
+        # charge, so it is not moved.
+        from simulate.views.chat_simulation import CHAT_START_CLAIM_TIMEOUT
+
+        started_at = timezone.now() - CHAT_START_CLAIM_TIMEOUT - timedelta(minutes=1)
+        CallExecution.objects.filter(id=call_execution.id).update(
+            started_at=started_at, status=CallExecution.CallStatus.FAILED
+        )
+        _store_message(
+            call_execution, organization, workspace, tokens=self.TURN_TOKENS
+        )
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == started_at
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        chat_service.create_assistant.assert_not_called()
+
+    def test_a_failure_after_initiate_wrote_its_own_start_releases_it(
+        self, auth_client, chat_service, call_execution
+    ):
+        # The first message insert fails after initiate_chat wrote its start.
+        with patch("simulate.services.chat_sim.ChatMessageModel") as messages:
+            messages.objects.create.side_effect = RuntimeError("insert failed")
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 500, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at is None
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.started_at is not None
+
+    def test_an_initiate_stopped_by_a_non_exception_releases_its_claim(
+        self, auth_client, chat_service, call_execution
+    ):
+        class Stopped(BaseException):
+            pass
+
+        with (
+            patch(
+                "simulate.views.chat_simulation.initiate_chat",
+                side_effect=Stopped(),
+            ),
+            pytest.raises(Stopped),
+        ):
+            self._initiate(auth_client, call_execution)
+
+        call_execution.refresh_from_db()
+        assert call_execution.started_at is None
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+
     @requires_ee_usage
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.tasks.chat_sim.notify_simulation_update")
