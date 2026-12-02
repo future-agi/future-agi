@@ -596,7 +596,7 @@ class TestNotIndexed:
 
         from simulate.services.harness_versioning import release_versions
 
-        migration = import_module("simulate.migrations.0137_release_backed_versions")
+        migration = import_module("simulate.migrations.0138_release_backed_versions")
 
         broken = compositions._hosted(
             organization,
@@ -618,7 +618,7 @@ class TestNotIndexed:
         broken.save(update_fields=["payload"])
         apps = (
             MigrationExecutor(connection)
-            .loader.project_state(("simulate", "0137_release_backed_versions"))
+            .loader.project_state(("simulate", "0138_release_backed_versions"))
             .apps
         )
 
