@@ -91,6 +91,12 @@ _ZIP_TYPES = {
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
+_AUDIO_TYPES = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4"}
+_AUDIO_MAGIC = {
+    ".wav": lambda b: b[:4] == b"RIFF" and b[8:12] == b"WAVE",
+    ".mp3": lambda b: b[:3] == b"ID3" or (len(b) > 1 and b[0] == 0xFF and b[1] & 0xE0 == 0xE0),
+    ".m4a": lambda b: b[4:8] == b"ftyp",
+}
 _SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -99,7 +105,7 @@ _SLUG = re.compile(r"[^a-z0-9]+")
 
 def document_type(name: str, body: bytes) -> str:
     """The document's content type, decided by its signature and checked before it is stored:
-    a PDF, a docx or xlsx whose zip would not expand too far, or UTF-8 text."""
+    a PDF, a docx or xlsx whose zip would not expand too far, a wav, mp3 or m4a, or UTF-8 text."""
     suffix = Path(name).suffix.lower()
     if body.startswith(b"%PDF-"):
         if suffix != ".pdf":
@@ -127,6 +133,12 @@ def document_type(name: str, body: bytes) -> str:
                 "document_unsupported", f"{name} expands too far to be read safely", 415
             )
         return _ZIP_TYPES[suffix]
+    if suffix in _AUDIO_TYPES:
+        if not _AUDIO_MAGIC[suffix](body):
+            raise _error(
+                "document_unsupported", f"{name} is not a valid {suffix} audio file", 415
+            )
+        return _AUDIO_TYPES[suffix]
     if suffix in _TEXT_TYPES:
         try:
             body.decode("utf-8")
@@ -137,7 +149,7 @@ def document_type(name: str, body: bytes) -> str:
         return _TEXT_TYPES[suffix]
     raise _error(
         "document_unsupported",
-        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or Markdown file",
+        f"{name}: upload a PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT, Markdown, WAV, MP3 or M4A file",
         415,
     )
 
@@ -453,7 +465,7 @@ def design_payload(
     *,
     name: str,
     requirements: str,
-    modality: str,
+    modality: str | None,
     template_suite: HarnessSuiteRelease | None = None,
     document_ids: list[Any] | None = None,
     source_selection: dict | None = None,
@@ -546,7 +558,7 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
         organization,
         name=str((job.payload.get("metadata") or {}).get("name") or design["name"]),
         requirements=str(design.get("requirements") or ""),
-        modality=str(design.get("modality") or "chat"),
+        modality=design.get("modality"),
         template_suite=(
             _visible(HarnessSuiteRelease, organization, template["suite"]["digest"])
             if template
@@ -816,6 +828,17 @@ def _register(
     }, None
 
 
+def _approved_modality(output: Path) -> str | None:
+    """The agent type the builder settled on, from the `design.json` it left in the output."""
+    for candidate in (output / "design.json", output / "environment" / "design.json"):
+        try:
+            value = json.loads(candidate.read_text(encoding="utf-8")).get("modality")
+        except (OSError, ValueError, AttributeError):
+            continue
+        return value if value in ("chat", "voice") else None
+    return None
+
+
 def _expected_design(job, result):
     metadata = job.payload["metadata"]
     pin = metadata.get("design_source_pin")
@@ -893,6 +916,11 @@ def complete_design(attempt, output: Path | None) -> HostedHarnessJob:
         **(payload.get("metadata") or {}),
         "design_result": design_result or None,
     }
+    if design_result and (approved := _approved_modality(Path(output))):
+        payload["metadata"]["design"] = {
+            **payload["metadata"]["design"],
+            "modality": approved,
+        }
     job.payload = payload
     if world:
         # The workspace shows the sealed world beside what the session checkpointed.
