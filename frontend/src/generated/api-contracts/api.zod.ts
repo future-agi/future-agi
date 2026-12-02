@@ -69551,6 +69551,10 @@ export const simulateApiHarnessEnvironmentsCapabilitiesQueryKeysItemMax = 255;
 
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryKeysMax = 200;
 
+export const simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysMax = 200;
+
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsCapabilitiesQueryTrialsMax = 20;
 
@@ -69570,6 +69574,20 @@ export const SimulateApiHarnessEnvironmentsCapabilitiesQueryParams = zod.object(
       .optional()
       .describe(
         "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+      ),
+    exclude_keys: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysItemMax,
+          ),
+      )
+      .max(simulateApiHarnessEnvironmentsCapabilitiesQueryExcludeKeysMax)
+      .optional()
+      .describe(
+        "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
       ),
     trials: zod
       .number()
@@ -70288,6 +70306,10 @@ export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsItem
 
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsSelectCapabilitiesBodyTrialsMax = 20;
 
@@ -70304,7 +70326,24 @@ export const SimulateApiHarnessEnvironmentsSelectCapabilitiesBody = zod.object({
           simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsItemMax,
         ),
     )
-    .max(simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax),
+    .max(simulateApiHarnessEnvironmentsSelectCapabilitiesBodyScenarioIdsMax)
+    .optional(),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsItemMax,
+        ),
+    )
+    .max(
+      simulateApiHarnessEnvironmentsSelectCapabilitiesBodyExcludeScenarioIdsMax,
+    )
+    .optional()
+    .describe(
+      "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
+    ),
   trials: zod
     .number()
     .min(1)
@@ -71032,6 +71071,10 @@ export const simulateApiHarnessEnvironmentsCapabilityCasesQueryKeysItemMax = 255
 
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryKeysMax = 200;
 
+export const simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysMax = 200;
+
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsCapabilityCasesQueryTrialsMax = 20;
 
@@ -71053,6 +71096,20 @@ export const SimulateApiHarnessEnvironmentsCapabilityCasesQueryParams =
       .optional()
       .describe(
         "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+      ),
+    exclude_keys: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysItemMax,
+          ),
+      )
+      .max(simulateApiHarnessEnvironmentsCapabilityCasesQueryExcludeKeysMax)
+      .optional()
+      .describe(
+        "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
       ),
     trials: zod
       .number()
@@ -79723,6 +79780,12 @@ export const SimulateApiHarnessEnvironmentsRunPlanQueryParams = zod.object({
     .describe(
       "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     ),
+  exclude_scenario_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
+    ),
   split: zod
     .enum(["train", "test"])
     .optional()
@@ -79840,6 +79903,10 @@ export const simulateApiHarnessEnvironmentsRunBodyScenarioIdsItemMax = 255;
 
 export const simulateApiHarnessEnvironmentsRunBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessEnvironmentsRunBodyTrialsDefault = 1;
 export const simulateApiHarnessEnvironmentsRunBodyTrialsMax = 20;
 
@@ -79855,6 +79922,18 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .optional()
     .describe(
       "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsRunBodyExcludeScenarioIdsMax)
+    .optional()
+    .describe(
+      "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
     ),
   split: zod
     .enum(["train", "test"])
@@ -85423,6 +85502,10 @@ export const simulateApiHarnessJobsRunsBodyScenarioIdsItemMax = 255;
 
 export const simulateApiHarnessJobsRunsBodyScenarioIdsMax = 1000;
 
+export const simulateApiHarnessJobsRunsBodyExcludeScenarioIdsItemMax = 255;
+
+export const simulateApiHarnessJobsRunsBodyExcludeScenarioIdsMax = 1000;
+
 export const simulateApiHarnessJobsRunsBodyTrialsDefault = 1;
 export const simulateApiHarnessJobsRunsBodyTrialsMax = 20;
 
@@ -85435,6 +85518,18 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .optional()
     .describe(
       "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+    ),
+  exclude_scenario_ids: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiHarnessJobsRunsBodyExcludeScenarioIdsItemMax),
+    )
+    .max(simulateApiHarnessJobsRunsBodyExcludeScenarioIdsMax)
+    .optional()
+    .describe(
+      "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
     ),
   split: zod
     .enum(["train", "test"])

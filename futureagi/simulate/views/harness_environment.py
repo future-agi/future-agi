@@ -1,3 +1,4 @@
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from django.utils import timezone
@@ -238,6 +239,9 @@ from tracer.utils.workspace_scope import (
     project_workspace_scope_q,
 )
 
+if TYPE_CHECKING:
+    from simulate.services.harness_readiness import Pairing
+
 
 def _refused(code: str, errors: dict) -> Response:
     """A request its serializer refuses, answered as the service refuses one: `code` (400)."""
@@ -330,10 +334,33 @@ def _bound_by_name(run_test, name):
     return None
 
 
-def _selection_report(job, picks, *, keys, trials):
+def _selected_keys(
+    pairing: "Pairing", *, keys: list[str] | None, exclude: list[str] | None
+) -> list[str] | None:
+    """The keys a readiness read selects: ``keys``, or the pairing's suite without ``exclude``."""
+    from simulate.services.harness_scenario_needs import case_needs
+    from simulate.services.hosted_harness import exclude_from_suite
+
+    # TODO: a suite version with no member rows reads in document order here, while
+    # all_run_keys (the run and plan) finds no scenarios for it.
+    return exclude_from_suite(
+        exclude,
+        include=keys,
+        suite=lambda: [
+            one.key
+            for one in case_needs(
+                environment_version=pairing.environment_version,
+                suite_version=pairing.suite_version,
+            )
+        ],
+    )
+
+
+def _selection_report(job, picks, *, keys, exclude, trials):
     from simulate.services.harness_readiness import resolve_pairing, selection_report
 
     pairing = resolve_pairing(job, **picks)
+    keys = _selected_keys(pairing, keys=keys, exclude=exclude)
     return selection_report(pairing, keys=keys, trials=trials)
 
 
@@ -2090,8 +2117,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         query = dict(request.validated_query_data)
         keys = query.pop("keys", None)
+        exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
-        return Response(_selection_report(job, query, keys=keys, trials=trials))
+        return Response(
+            _selection_report(job, query, keys=keys, exclude=exclude, trials=trials)
+        )
 
     @validated_request(
         request_serializer=HarnessCapabilitySelectionSerializer,
@@ -2106,9 +2136,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         body = dict(request.validated_data)
-        keys = body.pop("scenario_ids")
+        keys = body.pop("scenario_ids", None)
+        exclude = body.pop("exclude_scenario_ids", None)
         trials = body.pop("trials")
-        return Response(_selection_report(job, body, keys=keys, trials=trials))
+        return Response(
+            _selection_report(job, body, keys=keys, exclude=exclude, trials=trials)
+        )
 
     # Only this POST carries read filters; other environment actions still require writes.
     select_capabilities._read_query_post = True
@@ -2151,8 +2184,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         options = {
             name: query.pop(name, None) for name in ("keys", "bucket", "row", "cursor")
         }
+        exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
         pairing = resolve_pairing(job, **query)
+        options["keys"] = _selected_keys(pairing, keys=options["keys"], exclude=exclude)
         return Response(case_page(pairing, trials=trials, **options))
 
     @validated_request(
@@ -2232,6 +2267,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """The versions a run of these picks would use, what to warn about and whether
         it would start; no writes. An absent pick is the environment's default."""
         from simulate.services.harness_versioning.run_warnings import preview_run
+        from simulate.services.hosted_harness import all_run_keys, exclude_from_suite
 
         query = request.validated_query_data
         picks = VersionPicks(
@@ -2247,11 +2283,18 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # A coding agent may plan only on the default suite, and never reads its held-back cases.
         refuse_coding_agent_split(request, query.get("split"))
         hidden = _held_back_from(request, job, query.get("suite_version_id"))
+        # The keys the run would resolve for the same exclude.
+        scenario_keys = exclude_from_suite(
+            query.get("exclude_scenario_keys"),
+            include=query.get("scenario_keys"),
+            split=query.get("split"),
+            suite=lambda: all_run_keys(job, picks=picks, hidden=hidden),
+        )
         return Response(
             preview_run(
                 job,
                 picks,
-                scenario_keys=query.get("scenario_keys"),
+                scenario_keys=scenario_keys,
                 hidden=hidden,
                 split=query.get("split"),
             )

@@ -2823,14 +2823,32 @@ class HarnessCapabilitySelectionQuerySerializer(HarnessCapabilityQuerySerializer
         max_length=200,
         help_text="Scenario keys; more than 200 go in the POST body as scenario_ids.",
     )
+    exclude_keys = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        max_length=200,
+        help_text=(
+            "Select the whole suite but these scenario keys; more than 200 go in the"
+            " POST body as exclude_scenario_ids. Refused with keys."
+        ),
+    )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
 
 
 class HarnessCapabilitySelectionSerializer(HarnessCapabilityQuerySerializer):
-    """The pairing and a large selection of cases to read it for."""
+    """The pairing and a large selection of cases to read it for; neither list selects the whole suite."""
 
     scenario_ids = serializers.ListField(
-        child=serializers.CharField(max_length=255), max_length=1000
+        child=serializers.CharField(max_length=255), max_length=1000, required=False
+    )
+    exclude_scenario_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        max_length=1000,
+        required=False,
+        help_text=(
+            "Select the whole suite but these; empty excludes none. Refused with"
+            " scenario_ids."
+        ),
     )
     trials = serializers.IntegerField(min_value=1, max_value=20, default=1)
 
@@ -3032,6 +3050,12 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
         allow_blank=True,
         help_text="The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
     )
+    exclude_scenario_keys = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="The scenarios the run would leave out of the whole suite, comma-separated; absent or blank "
+        "excludes none. Refused with scenario_keys or a split.",
+    )
     split = serializers.ChoiceField(
         choices=TaskSplit.choices,
         required=False,
@@ -3048,6 +3072,9 @@ class HarnessRunPlanQuerySerializer(serializers.Serializer):
                 f"Select at most {RUN_PLAN_MAX_SCENARIOS} scenarios."
             )
         return keys
+
+    def validate_exclude_scenario_keys(self, value: str) -> list[str] | None:
+        return self.validate_scenario_keys(value)
 
 
 class HarnessBlockedScenarioSerializer(serializers.Serializer):

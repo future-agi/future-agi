@@ -74941,6 +74941,19 @@
                         "maxItems": 200
                     },
                     {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
                         "name": "trials",
                         "in": "query",
                         "required": false,
@@ -75042,6 +75055,19 @@
                         "name": "keys",
                         "in": "query",
                         "description": "Scenario keys; more than 200 go in the POST body as scenario_ids.",
+                        "required": false,
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "minLength": 1
+                        },
+                        "maxItems": 200
+                    },
+                    {
+                        "name": "exclude_keys",
+                        "in": "query",
+                        "description": "Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.",
                         "required": false,
                         "type": "array",
                         "items": {
@@ -76717,6 +76743,13 @@
                         "name": "scenario_keys",
                         "in": "query",
                         "description": "The scenarios the run would select, comma-separated; absent or blank selects every scenario.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "exclude_scenario_keys",
+                        "in": "query",
+                        "description": "The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.",
                         "required": false,
                         "type": "string"
                     },
@@ -198570,9 +198603,6 @@
             }
         },
         "HarnessCapabilitySelection": {
-            "required": [
-                "scenario_ids"
-            ],
             "type": "object",
             "properties": {
                 "agent_version_id": {
@@ -198591,6 +198621,16 @@
                     "format": "uuid"
                 },
                 "scenario_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Select the whole suite but these; empty excludes none. Refused with scenario_ids.",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -204865,6 +204905,16 @@
             "properties": {
                 "scenario_ids": {
                     "description": "The scenarios to run, at most 1000. Leave it out to run every scenario of the chosen suite version, or of the split when one is given, resolved by the server; an empty list is refused.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    },
+                    "maxItems": 1000
+                },
+                "exclude_scenario_ids": {
+                    "description": "Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.",
                     "type": "array",
                     "items": {
                         "type": "string",

@@ -31951,7 +31951,12 @@ export interface HarnessCapabilitySelectionApi {
   environment_version_id?: string;
   suite_version_id?: string;
   /** @maxItems 1000 */
-  scenario_ids: string[];
+  scenario_ids?: string[];
+  /**
+   * Select the whole suite but these; empty excludes none. Refused with scenario_ids.
+   * @maxItems 1000
+   */
+  exclude_scenario_ids?: string[];
   /**
    * @minimum 1
    * @maximum 20
@@ -34712,6 +34717,11 @@ export interface HarnessRunCreateApi {
    * @maxItems 1000
    */
   scenario_ids?: string[];
+  /**
+   * Run every scenario of the chosen suite version but these, at most 1000; empty excludes none. Refused with scenario_ids or a split.
+   * @maxItems 1000
+   */
+  exclude_scenario_ids?: string[];
   /** Run this split of the locked version of the run's versions; absent or null runs scenario_ids, or every scenario when they are left out. */
   split?: HarnessRunCreateApiSplit;
   /**
@@ -60692,6 +60702,11 @@ export type SimulateApiHarnessEnvironmentsCapabilitiesParams = {
    */
   keys?: string[];
   /**
+   * Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+   * @maxItems 200
+   */
+  exclude_keys?: string[];
+  /**
    * @minimum 1
    * @maximum 20
    */
@@ -60707,6 +60722,11 @@ export type SimulateApiHarnessEnvironmentsCapabilityCasesParams = {
    * @maxItems 200
    */
   keys?: string[];
+  /**
+   * Select the whole suite but these scenario keys; more than 200 go in the POST body as exclude_scenario_ids. Refused with keys.
+   * @maxItems 200
+   */
+  exclude_keys?: string[];
   /**
    * @minimum 1
    * @maximum 20
@@ -60848,6 +60868,10 @@ export type SimulateApiHarnessEnvironmentsRunPlanParams = {
    * The scenarios the run would select, comma-separated; absent or blank selects every scenario.
    */
   scenario_keys?: string;
+  /**
+   * The scenarios the run would leave out of the whole suite, comma-separated; absent or blank excludes none. Refused with scenario_keys or a split.
+   */
+  exclude_scenario_keys?: string;
   /**
    * The split of the locked version the run would run; absent previews the scenarios selected.
    */
