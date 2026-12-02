@@ -606,7 +606,7 @@ def test_a_build_from_an_agent_waits_for_approval(
     [{}, {"document_ids": [], "knowledge_base": []}],
     ids=["no-keys", "all-empty"],
 )
-def test_a_build_with_an_empty_source_choice_still_waits_for_approval(
+def test_a_build_with_an_empty_source_choice_is_refused(
     selection,
     client,
     user,
@@ -616,27 +616,7 @@ def test_a_build_with_an_empty_source_choice_still_waits_for_approval(
 ):
     settings.HARNESS_DESIGN_REVIEW_ENABLED = True
     settings.HARNESS_VERSIONING_ENABLED = False
-    runtime = SimpleNamespace(
-        agent_version_id=None,
-        source_kind="github",
-        credential_names=[],
-        credential_fingerprints={},
-    )
-    with (
-        patch(
-            "simulate.services.harness_provider._connected_build_runtime",
-            return_value=runtime,
-        ),
-        patch(
-            "simulate.services.harness_provider._connected_build_source",
-            side_effect=lambda _runtime, payload: payload["source"],
-        ),
-        patch(
-            "simulate.services.harness_design_review.review_contract_for",
-            return_value=CONTRACT,
-        ),
-        patch("simulate.services.harness_source_reviews.create_review") as create,
-    ):
+    with patch("simulate.services.harness_source_reviews.create_review") as create:
         response = client.post(
             "/simulate/api/harness-jobs/",
             {**_body(), "source_selection": selection},
@@ -645,14 +625,10 @@ def test_a_build_with_an_empty_source_choice_still_waits_for_approval(
             HTTP_X_WORKSPACE_ID=str(workspace.id),
         )
 
-    assert response.status_code == 202, response.content
-    job = HostedHarnessJob.no_workspace_objects.get(id=response.json()["job"]["job_id"])
-    assert (job.state, job.current_stage) == (
-        HostedHarnessJob.State.RECEIVED,
-        AWAITING_STAGE,
-    )
-    assert stored_review(job)["status"] == AWAITING_APPROVAL
-    assert "build_source_selection" not in job.payload["metadata"]
+    assert response.status_code == 422, response.content
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        organization=user.organization
+    ).exists()
     create.assert_not_called()
     gates.start.assert_not_called()
 
