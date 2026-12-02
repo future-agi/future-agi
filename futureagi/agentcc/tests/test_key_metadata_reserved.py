@@ -22,6 +22,7 @@ from agentcc.services.key_metadata import (
     RESERVED_KEY_METADATA_MESSAGE,
     platform_key_metadata,
     platform_speech_marker,
+    platform_speech_relay,
     reserved_key_metadata_names,
 )
 
@@ -602,3 +603,19 @@ class TestPlatformSpeechRelayMarker:
         assert gateway_client.create_key.call_args.kwargs["metadata"] == expected
         api_key.refresh_from_db()
         assert api_key.metadata == expected
+
+
+@pytest.mark.unit
+class TestPlatformSpeechRelayCheck:
+    """platform_speech_relay never raises, whatever the stored value holds."""
+
+    @pytest.mark.parametrize("value", ["\ud800", "x\udfffy", "naïve", "", None, 0])
+    def test_a_value_that_is_not_the_marker_is_false(self, value):
+        assert platform_speech_relay({"auth_platform_speech": value}, "gw") is False
+
+    def test_the_platforms_value_for_the_key_is_true(self):
+        marker = platform_speech_marker("gw")
+
+        assert platform_speech_relay({"auth_platform_speech": marker}, "gw") is True
+        assert platform_speech_relay({"auth_platform_speech": marker}, "gw2") is False
+        assert platform_speech_relay({"auth_platform_speech": marker}, "") is False

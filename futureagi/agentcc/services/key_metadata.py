@@ -63,7 +63,8 @@ def platform_speech_relay(metadata, gateway_key_id):
     # Compared as bytes: a stored value is caller data, and compare_digest on
     # str raises on any non-ASCII character, which would fail every key's sync.
     return isinstance(value, str) and hmac.compare_digest(
-        value.encode("utf-8"), platform_speech_marker(gateway_key_id).encode()
+        value.encode("utf-8", "surrogatepass"),
+        platform_speech_marker(gateway_key_id).encode(),
     )
 
 
