@@ -426,7 +426,8 @@ def test_context_members_judge_the_winning_via(settings):
     # The winning revision's via, after the replay; '' (context.load) stays.
     assert (
         "state.2 < fromUnixTimestamp64Micro(%(skill_window_end_us)s) "
-        "AND state.4['fi.skill.load.via'] NOT IN ('host.codex', 'lock') LIMIT 20001"
+        "AND if(state.1 = 'skill.load', state.4['fi.skill.load.via'], '') "
+        "NOT IN ('host.codex', 'lock') LIMIT 20001"
     ) in sql
 
 
