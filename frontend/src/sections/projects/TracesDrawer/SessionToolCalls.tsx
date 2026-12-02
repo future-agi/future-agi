@@ -29,7 +29,7 @@ export default function SessionToolCalls({
 }: SessionToolCallsProps) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
-  const { data, isLoading, isError, refetch } = useGetTraceDetail(
+  const { data, isSuccess, isError, refetch } = useGetTraceDetail(
     expanded ? traceId : null,
     { projectId },
   );
@@ -40,7 +40,10 @@ export default function SessionToolCalls({
 
   let body = null;
   if (expanded) {
-    if (isLoading) {
+    // Only a successful read can say there are no tool calls. A pending read,
+    // including one that is paused (offline, or a cancelled first fetch, where
+    // isLoading is false but there is still no data), keeps the loader.
+    if (!isSuccess && !isError) {
       body = (
         <ContentSkeleton
           variant="panel"
@@ -48,7 +51,7 @@ export default function SessionToolCalls({
           data-testid="session-tool-calls-loading"
         />
       );
-    } else if (isError) {
+    } else if (!isSuccess) {
       body = (
         <Stack
           direction="row"

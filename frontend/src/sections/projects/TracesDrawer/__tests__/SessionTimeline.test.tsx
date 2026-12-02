@@ -12,7 +12,7 @@ const T2 = "2a1b2c3d4e5f60718293a4b5c6d7e8f9";
 const row = (
   traceId: string,
   startTime: string | null,
-  latencyMs = 500,
+  latencyMs: number | null = 500,
 ): SessionTraceRow => ({
   trace_id: traceId,
   input: "",
@@ -100,6 +100,60 @@ describe("SessionTimeline", () => {
     expect(text).toBe(first.getAttribute("aria-label"));
     expect(text).not.toContain(T0);
     expect(text).not.toContain(T1);
+  });
+
+  it("says the latency is unknown, not 0ms, when the trace reports none", async () => {
+    // The model gives a bar a null latency when its row reports none.
+    const timeline = buildTimeline([row(T0, "2026-12-01T10:00:00Z", null)]);
+    expect(timeline.bars[0].latencyMs).toBeNull();
+    render(
+      <SessionTimeline
+        timeline={timeline}
+        selectedTraceId={null}
+        onSelectTrace={vi.fn()}
+      />,
+    );
+    const bar = screen.getByTestId("session-timeline-bar");
+    const label = bar.getAttribute("aria-label") ?? "";
+    expect(label).toMatch(/^Trace 1, \d{2}:\d{2}:\d{2}, unknown$/);
+    expect(label).not.toContain("0ms");
+
+    fireEvent.mouseOver(bar);
+    const tooltip = await screen.findByRole("tooltip");
+    const text = tooltip.textContent?.trim() ?? "";
+    expect(text).toBe(label);
+    expect(text).not.toContain("0ms");
+  });
+
+  it("keeps a focused bar's ring clear of the scroll box and the next lane", () => {
+    renderTimeline([
+      row(T0, "2026-12-01T10:00:00Z", 4000),
+      row(T1, "2026-12-01T10:00:01Z", 1000),
+    ]);
+    const [first, second] = screen.getAllByTestId("session-timeline-bar");
+    // The test theme's spacing unit is 0.25rem: lanes are 2 units apart and
+    // the rail is padded by half a unit, room for the 4px ring in the app's
+    // 8px unit.
+    expect(second.getAttribute("data-lane")).toBe("1");
+    expect(second).toHaveStyle({ top: "0.5rem" });
+    expect(
+      screen.getByRole("group", { name: "Timeline" }).parentElement,
+    ).toHaveStyle({ padding: "0.125rem" });
+
+    // jsdom can't match :focus-visible, so read the rule emotion wrote for the
+    // bar's own class: the DS ring sits 2px off the bar.
+    const rules = Array.from(document.styleSheets).flatMap((sheet) =>
+      Array.from(sheet.cssRules, (rule) => rule.cssText),
+    );
+    const ring = rules.find((rule) =>
+      Array.from(first.classList).some(
+        (name) =>
+          name.startsWith("css-") &&
+          rule.includes(`.${name}.Mui-focusVisible`),
+      ),
+    );
+    expect(ring).toMatch(/outline: 2px solid/);
+    expect(ring).toMatch(/outline-offset: 2px/);
   });
 
   it("counts traces without a start time instead of drawing them", () => {

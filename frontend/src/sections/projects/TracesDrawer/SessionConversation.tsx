@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -9,7 +10,15 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { Box, Button, IconButton, Stack, Typography } from "@mui/material";
+import { flushSync } from "react-dom";
+import {
+  Box,
+  Button,
+  Chip,
+  IconButton,
+  Stack,
+  Typography,
+} from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
 import { useForkRef } from "@mui/material/utils";
 import { LoadingButton } from "@mui/lab";
@@ -22,6 +31,7 @@ import Iconify from "src/components/iconify";
 import TraceDetailDrawerV2Js from "src/components/traceDetail/TraceDetailDrawerV2";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
 import CellMarkdownJs from "src/sections/common/CellMarkdown";
+import { fCurrency } from "src/utils/format-number";
 import { formatMs, formatStartTimeByRequiredFormat } from "src/utils/utils";
 
 import SessionTimeline from "./SessionTimeline";
@@ -45,6 +55,9 @@ export interface SessionConversationProps {
   traces: SessionTraceRow[];
   // The first page is loading and nothing is shown yet.
   loading: boolean;
+  // The session query has returned at least once for this session. The empty
+  // state needs it: a disabled or not-yet-started read is not an empty session.
+  loaded: boolean;
   isFetchingNextPage: boolean;
   // More pages exist and may be read (gated by TracesDrawer).
   hasNextPage: boolean;
@@ -139,6 +152,157 @@ function matchCount(count: number): string {
 function loadedTraces(count: number): string {
   return `${count} loaded trace${count === 1 ? "" : "s"}`;
 }
+
+// The search applies this long after the last keystroke, so a long session is
+// not re-searched and re-highlighted on every character. The component test
+// mirrors this value.
+const SEARCH_DEBOUNCE_MS = 150;
+
+type UnknownRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): UnknownRecord | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as UnknownRecord)
+    : null;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+interface TraceEvalItem {
+  key: string;
+  name: string;
+  result: string;
+}
+
+interface TraceDetailsData {
+  cost: string | null;
+  tokens: string | null;
+  userId: string | null;
+  evals: TraceEvalItem[];
+}
+
+// One eval's result as the old session card showed it. The session query sends
+// `score` as a 0-100 number (bool evals arrive as a pass rate), or null with
+// `error: true` or a lifecycle `status`. Literal booleans and strings (other
+// reads send "Passed" / "Failed" or choice labels) are shown as they are.
+function evalResult(metric: UnknownRecord): string {
+  if (metric.error === true) return "Error";
+  const { score } = metric;
+  if (typeof score === "boolean") return score ? "Pass" : "Fail";
+  const numeric = asNumber(score);
+  if (numeric !== null) return `${Number(numeric.toFixed(2))}%`;
+  if (typeof score === "string" && score.trim()) return score.trim();
+  if (Array.isArray(score) && score.length > 0) {
+    return score.map(String).join(", ");
+  }
+  const choice = asRecord(score);
+  const choices = choice ? (choice.choices ?? choice.choice) : undefined;
+  if (Array.isArray(choices) && choices.length > 0) {
+    return choices.map(String).join(", ");
+  }
+  if (typeof choices === "string" && choices.trim()) return choices.trim();
+  if (typeof metric.status === "string" && metric.status) {
+    return metric.status.charAt(0).toUpperCase() + metric.status.slice(1);
+  }
+  return "—";
+}
+
+// The per-trace facts the old session card showed: cost, tokens, the user and
+// the trace's eval results. SessionTraceRow types only what the conversation
+// reads, so these fields are read as unknown and narrowed here. The backend
+// sends 0 for a missing cost or token count; like the old card, 0 is absent.
+function readTraceDetails(row: SessionTraceRow): TraceDetailsData {
+  const fields = row as unknown as UnknownRecord;
+  const metrics = asRecord(fields.system_metrics);
+  const cost = asNumber(metrics?.total_cost);
+  const tokens = asNumber(metrics?.total_tokens);
+  const user = metrics?.user_id;
+  let userId: string | null = null;
+  if (typeof user === "string" && user.trim()) userId = user.trim();
+  else if (typeof user === "number" && Number.isFinite(user)) {
+    userId = String(user);
+  }
+  const evals: TraceEvalItem[] = [];
+  for (const [key, value] of Object.entries(
+    asRecord(fields.evals_metrics) ?? {},
+  )) {
+    const metric = asRecord(value);
+    if (!metric) continue;
+    const name =
+      typeof metric.name === "string" && metric.name.trim()
+        ? metric.name.trim()
+        : key;
+    evals.push({ key, name, result: evalResult(metric) });
+  }
+  return {
+    cost: cost ? fCurrency(cost, true) : null,
+    tokens: tokens
+      ? `${tokens.toLocaleString("en-US")} ${tokens === 1 ? "token" : "tokens"}`
+      : null,
+    userId,
+    evals,
+  };
+}
+
+// The compact row under a trace's header. Memoised on the row, so typing in
+// the search does not rebuild every trace's details.
+const TraceDetails = memo(function TraceDetails({
+  row,
+}: {
+  row: SessionTraceRow;
+}) {
+  const { cost, tokens, userId, evals } = readTraceDetails(row);
+  if (!cost && !tokens && !userId && evals.length === 0) return null;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      flexWrap="wrap"
+      data-testid="session-trace-details"
+      sx={{ columnGap: 1.5, rowGap: 0.5, mt: 0.5 }}
+    >
+      {cost && (
+        <Typography data-testid="session-trace-cost" sx={metaSx}>
+          {`Cost ${cost}`}
+        </Typography>
+      )}
+      {tokens && (
+        <Typography data-testid="session-trace-tokens" sx={metaSx}>
+          {tokens}
+        </Typography>
+      )}
+      {userId && (
+        <Typography
+          data-testid="session-trace-user"
+          sx={{
+            typography: "s3",
+            color: "text.secondary",
+            minWidth: 0,
+            overflowWrap: "anywhere",
+          }}
+        >
+          {`User ${userId}`}
+        </Typography>
+      )}
+      {evals.map((item) => (
+        <Chip
+          key={item.key}
+          size="small"
+          variant="outlined"
+          label={`${item.name}: ${item.result}`}
+          data-testid="session-trace-eval"
+        />
+      ))}
+    </Stack>
+  );
+});
 
 interface SearchIndex {
   total: number;
@@ -267,6 +431,7 @@ const TurnRow = memo(function TurnRow({
 export default function SessionConversation({
   traces,
   loading,
+  loaded,
   isFetchingNextPage,
   hasNextPage,
   loadingAll,
@@ -295,7 +460,11 @@ export default function SessionConversation({
     return map;
   }, [turns]);
 
+  // `input` is the field's text; `query` is the search that is applied, set
+  // SEARCH_DEBOUNCE_MS after the last keystroke (at once when cleared).
+  const [input, setInput] = useState("");
   const [query, setQuery] = useState("");
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeMatch, setActiveMatch] = useState<number | null>(null);
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   // The traceId stays after close so the drawer keeps its content while it
@@ -324,18 +493,63 @@ export default function SessionConversation({
     (openedDetail as TraceDetailProject | undefined)?.trace?.project ||
     undefined;
 
-  const handleQueryChange = (event: ChangeEvent<HTMLInputElement>) => {
-    setQuery(event.target.value);
+  // A search still waiting on its timer is dropped when the view unmounts.
+  useEffect(
+    () => () => {
+      if (searchTimer.current !== null) clearTimeout(searchTimer.current);
+    },
+    [],
+  );
+
+  const cancelSearchTimer = () => {
+    if (searchTimer.current === null) return;
+    clearTimeout(searchTimer.current);
+    searchTimer.current = null;
+  };
+
+  const applyQuery = (value: string) => {
+    setQuery(value);
     setActiveMatch(null);
   };
 
+  const handleQueryChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const { value } = event.target;
+    setInput(value);
+    cancelSearchTimer();
+    if (!value.trim()) {
+      applyQuery(value);
+      return;
+    }
+    searchTimer.current = setTimeout(() => {
+      searchTimer.current = null;
+      applyQuery(value);
+    }, SEARCH_DEBOUNCE_MS);
+  };
+
   const stepMatch = (direction: 1 | -1) => {
-    if (total === 0) return;
-    let next: number;
-    if (current === null) next = direction === 1 ? 0 : total - 1;
-    else next = (current + direction + total) % total;
+    // A query still waiting on its timer applies now, so a step never moves
+    // through the previous query's matches.
+    const pending = input !== query;
+    if (pending) cancelSearchTimer();
+    const stepTotal = pending ? indexMatches(turns, input).total : total;
+    const from = pending ? null : current;
+    if (stepTotal === 0) {
+      if (pending) applyQuery(input);
+      return;
+    }
+    const first = direction === 1 ? 0 : stepTotal - 1;
+    const next =
+      from === null ? first : (from + direction + stepTotal) % stepTotal;
     // Stepping moves the current match only; selection comes from the timeline.
-    setActiveMatch(next);
+    if (pending) {
+      // The new query's marks must be in the DOM before scrolling to one.
+      flushSync(() => {
+        setQuery(input);
+        setActiveMatch(next);
+      });
+    } else {
+      setActiveMatch(next);
+    }
     // Every mark is already rendered; only its data-active flag changes.
     streamNodeRef.current
       ?.querySelector<HTMLElement>(`[data-match-index="${next}"]`)
@@ -390,7 +604,8 @@ export default function SessionConversation({
       </Box>
     );
   } else if (!hasTraces) {
-    content = (
+    // Empty only once the session was read; before that there is nothing to say.
+    content = loaded ? (
       <Box data-testid="session-conversation-empty">
         <EmptyState
           icon="solar:chat-round-line-linear"
@@ -398,7 +613,7 @@ export default function SessionConversation({
           description="Traces sent with this session.id appear here."
         />
       </Box>
-    );
+    ) : null;
   } else {
     content = (
       <>
@@ -423,13 +638,8 @@ export default function SessionConversation({
               data-trace-index={traceIndex}
               data-selected={selected ? "true" : "false"}
             >
-              <Stack
-                direction="row"
-                alignItems="center"
-                flexWrap="wrap"
+              <Box
                 sx={{
-                  columnGap: 1.5,
-                  rowGap: 0.5,
                   px: 1.5,
                   py: 0.75,
                   borderTop: traceIndex === 0 ? 0 : 1,
@@ -437,47 +647,57 @@ export default function SessionConversation({
                   bgcolor: selected ? "action.selected" : "transparent",
                 }}
               >
-                <Typography
-                  sx={{
-                    typography: "s1",
-                    fontWeight: "fontWeightMedium",
-                    color: "text.primary",
-                  }}
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  flexWrap="wrap"
+                  sx={{ columnGap: 1.5, rowGap: 0.5 }}
                 >
-                  {`Trace ${traceIndex + 1}`}
-                </Typography>
-                <Typography
-                  data-testid="session-trace-id"
-                  sx={{
-                    typography: "s3",
-                    fontFamily: "monospace",
-                    color: "text.secondary",
-                    minWidth: 0,
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {row.trace_id}
-                </Typography>
-                {startText && <Typography sx={metaSx}>{startText}</Typography>}
-                {typeof latencyMs === "number" && (
-                  <Typography sx={metaSx}>{formatMs(latencyMs)}</Typography>
-                )}
-                <Box sx={{ flex: 1 }} />
-                <Button
-                  variant="text"
-                  color="inherit"
-                  size="small"
-                  startIcon={
-                    <Iconify icon="solar:arrow-right-up-linear" width={16} />
-                  }
-                  onClick={() =>
-                    setOpenTrace({ traceId: row.trace_id, open: true })
-                  }
-                  data-testid="session-open-trace"
-                >
-                  Open trace
-                </Button>
-              </Stack>
+                  <Typography
+                    sx={{
+                      typography: "s1",
+                      fontWeight: "fontWeightMedium",
+                      color: "text.primary",
+                    }}
+                  >
+                    {`Trace ${traceIndex + 1}`}
+                  </Typography>
+                  <Typography
+                    data-testid="session-trace-id"
+                    sx={{
+                      typography: "s3",
+                      fontFamily: "monospace",
+                      color: "text.secondary",
+                      minWidth: 0,
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {row.trace_id}
+                  </Typography>
+                  {startText && (
+                    <Typography sx={metaSx}>{startText}</Typography>
+                  )}
+                  {typeof latencyMs === "number" && (
+                    <Typography sx={metaSx}>{formatMs(latencyMs)}</Typography>
+                  )}
+                  <Box sx={{ flex: 1 }} />
+                  <Button
+                    variant="text"
+                    color="inherit"
+                    size="small"
+                    startIcon={
+                      <Iconify icon="solar:arrow-right-up-linear" width={16} />
+                    }
+                    onClick={() =>
+                      setOpenTrace({ traceId: row.trace_id, open: true })
+                    }
+                    data-testid="session-open-trace"
+                  >
+                    Open trace
+                  </Button>
+                </Stack>
+                <TraceDetails row={row} />
+              </Box>
               <Stack spacing={1} sx={{ px: 1.5, pt: 0.5, pb: 1 }}>
                 {positions.length === 0 ? (
                   <Typography
@@ -562,7 +782,7 @@ export default function SessionConversation({
         >
           <Stack direction="row" alignItems="center" spacing={1}>
             <FormSearchField
-              searchQuery={query}
+              searchQuery={input}
               onChange={handleQueryChange}
               onKeyDown={handleSearchKeyDown}
               placeholder="Search messages"
@@ -585,7 +805,7 @@ export default function SessionConversation({
               size="small"
               aria-label="Previous match"
               data-testid="session-search-prev"
-              disabled={total === 0}
+              disabled={total === 0 && input === query}
               onClick={() => stepMatch(-1)}
             >
               <Iconify icon="solar:alt-arrow-up-linear" width={16} />
@@ -594,7 +814,7 @@ export default function SessionConversation({
               size="small"
               aria-label="Next match"
               data-testid="session-search-next"
-              disabled={total === 0}
+              disabled={total === 0 && input === query}
               onClick={() => stepMatch(1)}
             >
               <Iconify icon="solar:alt-arrow-down-linear" width={16} />

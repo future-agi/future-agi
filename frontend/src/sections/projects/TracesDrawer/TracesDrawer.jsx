@@ -129,14 +129,31 @@ const TracesDrawer = ({
   const loadError = contextInScope && Boolean(isError);
 
   // "Load all traces": fetch the remaining pages up to MAX_LOADED_TRACES.
-  // Each run gets an id; a session change or close bumps it, which stops an
-  // in-flight loop after its current page.
+  // loadAllRun holds the id of the only run allowed to keep paging; the loop
+  // checks it before every page, so bumping it stops an in-flight run after
+  // its current page.
   const loadAllRun = React.useRef(0);
-  const [loadingAll, setLoadingAll] = React.useState(false);
+  // The run shown as loading and the session it pages; null when none runs.
+  const [loadAllShown, setLoadAllShown] = React.useState(null);
+  // Derived, so a close or a session change hides it at once, even before a
+  // cancelled run's last page settles.
+  const loadingAll =
+    open &&
+    loadAllShown !== null &&
+    loadAllShown.sessionId === activeSessionId;
   const stopLoadAll = () => {
     loadAllRun.current += 1;
-    setLoadingAll(false);
+    setLoadAllShown(null);
   };
+  // The parent can also close the drawer or swap the session without going
+  // through handleClose or the arrows. Either change, or an unmount, cancels
+  // the running loop. Only the ref changes here; no state is derived.
+  React.useEffect(
+    () => () => {
+      loadAllRun.current += 1;
+    },
+    [open, activeSessionId],
+  );
   const handleLoadAll = async () => {
     if (
       loadingAll ||
@@ -147,7 +164,7 @@ const TracesDrawer = ({
     }
     const run = loadAllRun.current + 1;
     loadAllRun.current = run;
-    setLoadingAll(true);
+    setLoadAllShown({ run, sessionId: activeSessionId });
     try {
       // cancelRefetch: false joins a page fetch that is already running.
       let result = await fetchNextPage({ cancelRefetch: false });
@@ -160,12 +177,15 @@ const TracesDrawer = ({
         result = await fetchNextPage({ cancelRefetch: false });
       }
     } finally {
-      if (run === loadAllRun.current) setLoadingAll(false);
+      // Clear only this run's entry, even when it was cancelled, so a newer
+      // run keeps its indicator and a stopped one never sticks.
+      setLoadAllShown((shown) => (shown?.run === run ? null : shown));
     }
   };
 
-  // useScrollEnd attaches its listener only when these deps change; the ref
-  // moves when the tab switches and when SessionConversation remounts.
+  // useScrollEnd binds through a callback ref, so the listener follows the
+  // node: the Evals box, a remounted SessionConversation, or a reopened
+  // drawer. It always calls the latest callback, so it needs no deps.
   const scrollRef = useScrollEnd(() => {
     if (
       !contextInScope ||
@@ -177,29 +197,26 @@ const TracesDrawer = ({
       return;
     }
     fetchNextPage();
-  }, [
-    contextInScope,
-    hasListContext,
-    isPlaceholderData,
-    isFetchingNextPage,
-    isLoading,
-    loadingAll,
-    activeTab,
-    activeSessionId,
-  ]);
+  });
 
   const sessionMetadata =
     _traceDetail?.pages[0]?.data?.result?.session_metadata;
   const captureCoverage =
     _traceDetail?.pages[0]?.data?.result?.capture_coverage;
-  const traces =
-    _traceDetail?.pages?.reduce((acc, page) => {
-      logger.debug({ page });
-      return [...acc, ...page.data.result.response];
-    }, []) || [];
+  // Stable between renders, so the conversation's turn and search memos only
+  // rebuild when a page actually arrives.
+  const traces = React.useMemo(
+    () =>
+      _traceDetail?.pages?.reduce((acc, page) => {
+        logger.debug({ page });
+        return [...acc, ...page.data.result.response];
+      }, []) || [],
+    [_traceDetail],
+  );
 
   // On an infinite query, refetch() only re-reads pages already loaded. When a
-  // later page failed, retry that page; refetch only when nothing is loaded.
+  // later page failed, retry that page; otherwise (nothing loaded, or no next
+  // page to retry) refetch.
   const handleRetry = () => {
     if (traces.length > 0 && canLoadMore) {
       fetchNextPage({ cancelRefetch: false });
@@ -524,6 +541,7 @@ const TracesDrawer = ({
           <SessionConversation
             key={activeSessionId}
             traces={traces}
+            loaded={Boolean(_traceDetail?.pages?.length)}
             loading={isInitialLoading}
             isFetchingNextPage={isFetchingNextPage}
             hasNextPage={canLoadMore}

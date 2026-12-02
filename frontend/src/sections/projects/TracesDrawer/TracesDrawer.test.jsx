@@ -17,7 +17,6 @@ const state = vi.hoisted(() => ({
   placeholder: false,
   history: null,
   scroll: null,
-  scrollDeps: null,
   fetchNext: vi.fn(),
   hasNext: false,
   isError: false,
@@ -77,13 +76,17 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: state.workspace }),
 }));
-vi.mock("src/hooks/use-scroll-end", () => ({
-  useScrollEnd: (callback, deps) => {
-    state.scroll = callback;
-    state.scrollDeps = deps;
-    return { current: null };
-  },
-}));
+// The real hook binds the listener; state.scroll lets a test call the latest
+// callback directly.
+vi.mock("src/hooks/use-scroll-end", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    useScrollEnd: (callback, deps) => {
+      state.scroll = callback;
+      return actual.useScrollEnd(callback, deps);
+    },
+  };
+});
 vi.mock("./Header", () => ({
   default: (props) => {
     state.header = props;
@@ -94,7 +97,7 @@ vi.mock("./SessionConversation", () => ({
   default: (props) => {
     state.history = props;
     return (
-      <div data-testid="session-history">
+      <div data-testid="session-history" ref={props.scrollRef}>
         {props.traces.map((row) => row.id).join(",")}
       </div>
     );
@@ -146,7 +149,6 @@ describe("Session drawer navigation request", () => {
     state.realQuery = false;
     state.placeholder = false;
     state.history = null;
-    state.scrollDeps = null;
     state.fetchNext.mockReset();
     state.hasNext = false;
     state.isError = false;
@@ -496,7 +498,6 @@ describe("Session conversation paging", () => {
     state.placeholder = false;
     state.history = null;
     state.header = null;
-    state.scrollDeps = null;
     state.fetchNext.mockReset();
     state.hasNext = false;
     state.isError = false;
@@ -541,6 +542,43 @@ describe("Session conversation paging", () => {
     state.history.onRetry();
     expect(state.refetch).toHaveBeenCalledTimes(1);
     expect(state.fetchNext).not.toHaveBeenCalled();
+  });
+
+  it("refetches on retry when rows are loaded and no next page remains", () => {
+    state.hasNext = false;
+    state.isError = true;
+    renderSession();
+    expect(state.history.traces).toEqual([{ id: "cached-row" }]);
+    expect(state.history.hasNextPage).toBe(false);
+    expect(state.history.error).toBe(true);
+    state.history.onRetry();
+    expect(state.refetch).toHaveBeenCalledTimes(1);
+    expect(state.fetchNext).not.toHaveBeenCalled();
+  });
+
+  it("marks the conversation loaded only once the first page is in", () => {
+    const ui = () => (
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        rowData={{ session_id: "session-1" }}
+      />
+    );
+    state.loading = true;
+    state.noData = true;
+    const view = render(ui());
+    expect(state.history.loaded).toBe(false);
+
+    state.loading = false;
+    state.noData = false;
+    view.rerender(ui());
+    expect(state.history.loaded).toBe(true);
+    view.unmount();
+
+    // Pages hidden as out of scope are not a loaded first page.
+    state.workspace = "workspace-2";
+    renderSession({ navigationContext: context });
+    expect(state.history.loaded).toBe(false);
   });
 
   it("never offers or loads more pages from another context's placeholder rows", async () => {
@@ -675,6 +713,100 @@ describe("Session conversation paging", () => {
     expect(state.fetchNext).toHaveBeenCalledTimes(1);
   });
 
+  // The parent can close the drawer or swap the session through props alone,
+  // without handleClose or the arrows. Either must stop a running load-all,
+  // and the stopped run must not leave the indicator stuck.
+  const pendingThenDone = () => {
+    let resolveFetch;
+    state.fetchNext
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFetch = resolve;
+          }),
+      )
+      .mockResolvedValue({
+        hasNextPage: false,
+        isError: false,
+        data: { pages: [rowsPage(10)] },
+      });
+    return (result) => resolveFetch(result);
+  };
+  const morePages = {
+    hasNextPage: true,
+    isError: false,
+    data: { pages: [rowsPage(10), rowsPage(10, 10)] },
+  };
+
+  it("stops loading all when the parent closes the drawer", async () => {
+    state.hasNext = true;
+    const resolveFetch = pendingThenDone();
+    const ui = (open) => (
+      <TracesDrawer
+        open={open}
+        onClose={vi.fn()}
+        rowData={{ session_id: "session-1" }}
+      />
+    );
+    const view = render(ui(true));
+    let loading;
+    await act(async () => {
+      loading = state.history.onLoadAll();
+    });
+    expect(state.history.loadingAll).toBe(true);
+    view.rerender(ui(false));
+    await act(async () => {
+      resolveFetch(morePages);
+      await loading;
+    });
+    // The page in flight finished; no further page was requested.
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+
+    view.rerender(ui(true));
+    await waitFor(() =>
+      expect(screen.getByTestId("session-history")).toBeInTheDocument(),
+    );
+    expect(state.history.loadingAll).toBe(false);
+    await act(async () => {
+      await state.history.onLoadAll();
+    });
+    expect(state.fetchNext).toHaveBeenCalledTimes(2);
+    expect(state.history.loadingAll).toBe(false);
+  });
+
+  it("stops loading all when the parent swaps the session", async () => {
+    state.hasNext = true;
+    const resolveFetch = pendingThenDone();
+    const ui = (sessionId) => (
+      <TracesDrawer
+        open
+        onClose={vi.fn()}
+        rowData={{ session_id: sessionId }}
+      />
+    );
+    const view = render(ui("session-1"));
+    let loading;
+    await act(async () => {
+      loading = state.history.onLoadAll();
+    });
+    expect(state.history.loadingAll).toBe(true);
+    view.rerender(ui("session-9"));
+    expect(state.history.activeSessionId).toBe("session-9");
+    expect(state.history.loadingAll).toBe(false);
+    await act(async () => {
+      resolveFetch(morePages);
+      await loading;
+    });
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+    expect(state.history.loadingAll).toBe(false);
+
+    // The new session can load all on its own.
+    await act(async () => {
+      await state.history.onLoadAll();
+    });
+    expect(state.fetchNext).toHaveBeenCalledTimes(2);
+  });
+
   it("does not page on scroll while loading all", async () => {
     state.hasNext = true;
     let resolveFetch;
@@ -705,32 +837,21 @@ describe("Session conversation paging", () => {
     expect(state.fetchNext).toHaveBeenCalledTimes(2);
   });
 
-  // useScrollEnd binds its listener only when its deps change, so each of
-  // these must be a dep or the listener keeps a stale callback or element.
-  const depsChanged = (before, after) =>
-    before.length !== after.length ||
-    before.some((value, i) => !Object.is(value, after[i]));
-
-  it("re-binds the scroll listener when loading all, the session or the tab changes", async () => {
+  // Real scroll events on real nodes: the listener must follow the node and
+  // call the latest callback across load-all, a session change and a tab.
+  it("pages on scroll from the bound node across load-all, session and tab changes", async () => {
     state.hasNext = true;
-    let resolveFetch;
-    state.fetchNext.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
+    const resolveFetch = pendingThenDone();
     renderSession();
-    expect(Array.isArray(state.scrollDeps)).toBe(true);
-
-    // loadingAll: the only value that changes while a load-all is running.
-    let deps = state.scrollDeps;
     let loading;
     await act(async () => {
       loading = state.history.onLoadAll();
     });
     expect(state.history.loadingAll).toBe(true);
-    expect(depsChanged(deps, state.scrollDeps)).toBe(true);
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+    // While loading all, scrolling does not page.
+    fireEvent.scroll(screen.getByTestId("session-history"));
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
     await act(async () => {
       resolveFetch({
         hasNextPage: false,
@@ -740,18 +861,60 @@ describe("Session conversation paging", () => {
       await loading;
     });
     expect(state.history.loadingAll).toBe(false);
+    // The listener sees the settled callback without any rebind.
+    fireEvent.scroll(screen.getByTestId("session-history"));
+    expect(state.fetchNext).toHaveBeenCalledTimes(2);
 
-    // activeSessionId: SessionConversation remounts with a new stream node.
-    deps = state.scrollDeps;
+    // Session change: SessionConversation remounts with a new stream node.
+    const before = screen.getByTestId("session-history");
     await act(async () => state.header.handleNextTrace());
     expect(state.history.activeSessionId).toBe("session-2");
-    expect(depsChanged(deps, state.scrollDeps)).toBe(true);
-    expect(state.scrollDeps).toContain("session-2");
+    const after = screen.getByTestId("session-history");
+    expect(after).not.toBe(before);
+    fireEvent.scroll(after);
+    expect(state.fetchNext).toHaveBeenCalledTimes(3);
+    // The old node is no longer bound.
+    fireEvent.scroll(before);
+    expect(state.fetchNext).toHaveBeenCalledTimes(3);
 
-    // activeTab: the ref moves to the Evals scroll box.
-    deps = state.scrollDeps;
+    // Tab change: the ref moves to the Evals scroll box.
     fireEvent.click(screen.getByRole("tab", { name: "Evals" }));
-    expect(depsChanged(deps, state.scrollDeps)).toBe(true);
+    expect(screen.queryByTestId("session-history")).not.toBeInTheDocument();
+    const evalsBox = state.history.scrollRef.current;
+    expect(evalsBox).toBeInstanceOf(HTMLElement);
+    fireEvent.scroll(evalsBox);
+    expect(state.fetchNext).toHaveBeenCalledTimes(4);
+  });
+
+  it("re-binds scroll paging when the same session row is closed and reopened", async () => {
+    state.hasNext = true;
+    const ui = (open) => (
+      <TracesDrawer
+        open={open}
+        onClose={vi.fn()}
+        rowData={{ session_id: "session-1" }}
+      />
+    );
+    const view = render(ui(true));
+    const first = screen.getByTestId("session-history");
+    fireEvent.scroll(first);
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+
+    view.rerender(ui(false));
+    // Wait out the exit transition so the closed drawer drops its content.
+    await waitFor(() =>
+      expect(screen.queryByTestId("session-history")).not.toBeInTheDocument(),
+    );
+    fireEvent.scroll(first);
+    expect(state.fetchNext).toHaveBeenCalledTimes(1);
+
+    // Same row, nothing else changed: only the node is new.
+    view.rerender(ui(true));
+    const reopened = await screen.findByTestId("session-history");
+    expect(reopened).not.toBe(first);
+    expect(state.history.activeSessionId).toBe("session-1");
+    fireEvent.scroll(reopened);
+    expect(state.fetchNext).toHaveBeenCalledTimes(2);
   });
 
   it("forwards the initial and next-page loading flags", () => {

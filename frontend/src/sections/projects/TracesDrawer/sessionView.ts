@@ -42,9 +42,12 @@ function toolArguments(value: unknown): string | object {
   return String(value);
 }
 
+// No output means no result card: null, undefined, "" and whitespace-only
+// strings all map to null. Other strings pass through unchanged.
 function toolResult(value: unknown): string | object | null {
   if (value === null || value === undefined) return null;
-  if (typeof value === "string" || typeof value === "object") return value;
+  if (typeof value === "string") return value.trim() === "" ? null : value;
+  if (typeof value === "object") return value;
   return String(value);
 }
 

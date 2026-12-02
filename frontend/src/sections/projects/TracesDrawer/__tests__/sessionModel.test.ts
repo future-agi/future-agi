@@ -52,6 +52,15 @@ describe("userText", () => {
     const input = chat(["user", [{ type: "text", text: "look" }]]);
     expect(userText(input)).toBe('[{"type":"text","text":"look"}]');
   });
+
+  it("reads an array without role items as raw text, not as a chat", () => {
+    const docs = JSON.stringify(["doc one", "doc two"]);
+    expect(userText(docs)).toBe(docs);
+    const parts = JSON.stringify([{ type: "text", text: "Refund issued" }]);
+    expect(userText(parts)).toBe(parts);
+    const wrapped = JSON.stringify({ messages: ["doc one", "doc two"] });
+    expect(userText(wrapped)).toBe(wrapped);
+  });
 });
 
 describe("agentText", () => {
@@ -76,6 +85,26 @@ describe("agentText", () => {
   it("reads plain text as is", () => {
     expect(agentText("Sure, here it is.")).toBe("Sure, here it is.");
   });
+
+  it("reads the agent's field of an object, never the user's question", () => {
+    expect(agentText(JSON.stringify({ input: "Q", answer: "A" }))).toBe("A");
+    expect(agentText(JSON.stringify({ query: "Q", result: "R" }))).toBe("R");
+    expect(agentText(JSON.stringify({ input: "Q", response: "S" }))).toBe("S");
+  });
+
+  it("falls back to the raw text for an object without an agent field", () => {
+    const output = JSON.stringify({ input: "Q", query: "q", score: 1 });
+    expect(agentText(output)).toBe(output);
+  });
+
+  it("reads an array without role items as raw text", () => {
+    const docs = JSON.stringify(["doc one", "doc two"]);
+    expect(agentText(docs)).toBe(docs);
+    const parts = JSON.stringify([{ type: "text", text: "Refund issued" }]);
+    expect(agentText(parts)).toBe(parts);
+    const wrapped = JSON.stringify({ messages: ["doc one", "doc two"] });
+    expect(agentText(wrapped)).toBe(wrapped);
+  });
 });
 
 describe("readableText", () => {
@@ -92,7 +121,7 @@ const row = (
   input: unknown,
   output: unknown,
   start: string | null,
-  latency = 1000,
+  latency: number | null = 1000,
 ): SessionTraceRow => ({
   trace_id: id,
   input,
@@ -131,6 +160,25 @@ describe("buildConversation", () => {
       traceIndex: 0,
       startedAt: null,
     });
+  });
+
+  it("keeps the Agent turn when the output is an array without roles", () => {
+    const output = JSON.stringify([{ type: "text", text: "Refund issued" }]);
+    const turns = buildConversation([row("t1", "refund?", output, null)]);
+    expect(turns.map((t) => [t.role, t.text])).toEqual([
+      ["user", "refund?"],
+      ["agent", output],
+    ]);
+  });
+
+  it("never shows the user's question as the Agent turn", () => {
+    const turns = buildConversation([
+      row("t1", "Q", JSON.stringify({ input: "Q", answer: "A" }), null),
+    ]);
+    expect(turns.map((t) => [t.role, t.text])).toEqual([
+      ["user", "Q"],
+      ["agent", "A"],
+    ]);
   });
 });
 
@@ -183,6 +231,55 @@ describe("buildTimeline", () => {
     expect(timeline.omitted).toBe(2);
     const fast = timeline.bars.find((bar) => bar.traceId === "fast");
     expect(fast?.widthPct).toBeGreaterThanOrEqual(MIN_BAR_PCT);
+  });
+
+  it("keeps the last trace visible when its latency is null", () => {
+    const timeline = buildTimeline([
+      row("a", "", "", "2026-12-01T10:00:00Z", 1000),
+      row("b", "", "", "2026-12-01T10:00:05Z", null),
+    ]);
+    const [a, b] = timeline.bars;
+    expect(a.latencyMs).toBe(1000);
+    expect(b.latencyMs).toBeNull();
+    expect(b.widthPct).toBeGreaterThanOrEqual(MIN_BAR_PCT);
+    expect(b.leftPct).toBeLessThanOrEqual(100 - b.widthPct);
+    expect(b.leftPct).toBeGreaterThan(0);
+  });
+
+  it("reads a missing latency as null, not 0", () => {
+    const timeline = buildTimeline([
+      {
+        trace_id: "a",
+        system_metrics: { start_time: "2026-12-01T10:00:00Z" },
+      },
+      row("b", "", "", "2026-12-01T10:00:01Z", 0),
+    ]);
+    expect(timeline.bars.map((bar) => bar.latencyMs)).toEqual([null, 0]);
+    for (const bar of timeline.bars) {
+      expect(bar.widthPct).toBeGreaterThanOrEqual(MIN_BAR_PCT);
+      expect(bar.leftPct).toBeLessThanOrEqual(100 - bar.widthPct);
+    }
+  });
+
+  it("keeps a tiny latency at the session's end visible", () => {
+    const timeline = buildTimeline([
+      row("a", "", "", "2026-12-01T10:00:00Z", 10_000),
+      row("b", "", "", "2026-12-01T10:00:10Z", 1),
+    ]);
+    const b = timeline.bars[1];
+    expect(b.widthPct).toBeGreaterThanOrEqual(MIN_BAR_PCT);
+    expect(b.leftPct).toBeGreaterThanOrEqual(0);
+    expect(b.leftPct).toBeLessThanOrEqual(100 - b.widthPct);
+  });
+
+  it("packs lanes by the clamped left of a bar", () => {
+    // b's bar is pulled left onto a's, so it takes its own lane.
+    const timeline = buildTimeline([
+      row("a", "", "", "2026-12-01T10:00:00Z", 10_000),
+      row("b", "", "", "2026-12-01T10:00:10Z", null),
+    ]);
+    expect(timeline.lanes).toBe(2);
+    expect(timeline.bars.map((bar) => bar.lane)).toEqual([0, 1]);
   });
 
   it("is empty for no timed traces", () => {

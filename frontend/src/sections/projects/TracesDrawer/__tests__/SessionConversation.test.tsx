@@ -1,6 +1,14 @@
 import { createRef } from "react";
 import type { ComponentProps, ComponentType, ReactElement } from "react";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -212,6 +220,7 @@ const renderConversation = (overrides: Partial<ConversationProps> = {}) => {
   const props: ConversationProps = {
     traces: ROWS,
     loading: false,
+    loaded: true,
     isFetchingNextPage: false,
     hasNextPage: false,
     loadingAll: false,
@@ -235,10 +244,32 @@ const section = (traceId: string) => {
   return found;
 };
 
-const searchFor = (value: string) =>
+const typeQuery = (value: string) =>
   fireEvent.change(screen.getByTestId("session-search-input"), {
     target: { value },
   });
+
+// SessionConversation's search debounce (SEARCH_DEBOUNCE_MS there).
+const SEARCH_DEBOUNCE_MS = 150;
+
+// Types a query and lets the search debounce run out. Only for tests under
+// fake timers; the TracesDrawer cases type and then await the result.
+const searchFor = (value: string) => {
+  typeQuery(value);
+  act(() => {
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+  });
+};
+
+// The search debounce runs on these; nothing else in the view needs faking.
+const withSearchTimers = () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+};
 
 const countText = () =>
   screen.queryByTestId("session-search-count")?.textContent?.trim() ?? "";
@@ -423,6 +454,88 @@ describe("SessionConversation", () => {
     expect(within(section("3a1b2c3d")).queryAllByTestId("session-turn")).toHaveLength(0);
   });
 
+  describe("per-trace details", () => {
+    const DETAILED = {
+      ...row(T0, "Where is my refund?", "Today.", "2026-12-01T10:00:00Z"),
+      system_metrics: {
+        start_time: "2026-12-01T10:00:00Z",
+        total_latency_ms: 500,
+        total_cost: 0.0123,
+        total_tokens: 1234,
+        user_id: "user-42",
+      },
+      evals_metrics: {
+        "cfg-1": { name: "Toxicity", score: 87.5, explanation: null },
+        "cfg-2": { name: "Is helpful", score: 100, explanation: null },
+        "cfg-3": { name: "Tone", score: null, explanation: null, error: true },
+        "cfg-4": {
+          name: "Groundedness",
+          score: null,
+          explanation: null,
+          status: "running",
+        },
+        "cfg-5": { name: "Passes policy", score: false },
+        "cfg-6": { name: "Verdict", score: "Passed" },
+      },
+    } as SessionTraceRow;
+    // The backend's defaults for a trace without cost, tokens or evals.
+    const BARE = {
+      ...row(T1, "Thanks", "Bye", "2026-12-01T10:00:02Z"),
+      system_metrics: {
+        start_time: "2026-12-01T10:00:02Z",
+        total_latency_ms: 300,
+        total_cost: 0,
+        total_tokens: 0,
+        user_id: null,
+      },
+      evals_metrics: {},
+    } as SessionTraceRow;
+
+    it("shows each trace's cost, tokens, user and eval results under its header", () => {
+      renderConversation({ traces: [DETAILED, BARE] });
+      const details = within(section(T0)).getByTestId("session-trace-details");
+      expect(within(details).getByTestId("session-trace-cost")).toHaveTextContent(
+        "Cost $0.0123",
+      );
+      expect(
+        within(details).getByTestId("session-trace-tokens"),
+      ).toHaveTextContent("1,234 tokens");
+      expect(within(details).getByTestId("session-trace-user")).toHaveTextContent(
+        "User user-42",
+      );
+      expect(
+        within(details)
+          .getAllByTestId("session-trace-eval")
+          .map((el) => el.textContent),
+      ).toEqual([
+        "Toxicity: 87.5%",
+        "Is helpful: 100%",
+        "Tone: Error",
+        "Groundedness: Running",
+        "Passes policy: Fail",
+        "Verdict: Passed",
+      ]);
+      // The details are not part of the conversation's turns.
+      for (const turn of within(section(T0)).getAllByTestId("session-turn")) {
+        expect(within(turn).queryByTestId("session-trace-details")).toBeNull();
+      }
+    });
+
+    it("leaves out zero cost and tokens, a missing user and an empty eval list", () => {
+      renderConversation({ traces: [DETAILED, BARE] });
+      expect(
+        within(section(T1)).queryByTestId("session-trace-details"),
+      ).toBeNull();
+      expect(within(section(T1)).queryByText(/\$0/)).toBeNull();
+      expect(within(section(T1)).queryByText(/tokens/)).toBeNull();
+    });
+
+    it("shows no details row for rows without the extra fields", () => {
+      renderConversation();
+      expect(screen.queryAllByTestId("session-trace-details")).toHaveLength(0);
+    });
+  });
+
   it("forks the infinite-scroll ref onto the stream", () => {
     const scrollRef = createRef<HTMLDivElement>();
     renderConversation({ scrollRef });
@@ -432,6 +545,8 @@ describe("SessionConversation", () => {
   });
 
   describe("search", () => {
+    withSearchTimers();
+
     it("counts case-insensitive matches and marks them without scrolling", () => {
       renderConversation();
       // The live region is mounted, empty, before any query so the first
@@ -553,9 +668,86 @@ describe("SessionConversation", () => {
       // Markdown mode is back: the message is shown in full again.
       expect(screen.getByText("Where is my refund?")).toBeVisible();
     });
+
+    it("applies the query once typing pauses, restarting the wait on each keystroke", () => {
+      renderConversation();
+      const input = screen.getByTestId("session-search-input");
+
+      typeQuery("ref");
+      // The field shows the text at once; the search has not run.
+      expect(input).toHaveValue("ref");
+      expect(countText()).toBe("");
+      expect(marks()).toHaveLength(0);
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1);
+      });
+      expect(countText()).toBe("");
+      expect(marks()).toHaveLength(0);
+
+      // Another keystroke restarts the wait.
+      typeQuery("refund");
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1);
+      });
+      expect(input).toHaveValue("refund");
+      expect(countText()).toBe("");
+      expect(marks()).toHaveLength(0);
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(countText()).toMatch(/^3 matches$/);
+      expect(marks().map((el) => el.textContent)).toEqual([
+        "refund",
+        "Refund",
+        "refund",
+      ]);
+      expect(scrolled).toHaveLength(0);
+    });
+
+    it("applies a query still waiting on the debounce when Enter steps", () => {
+      renderConversation();
+      const input = screen.getByTestId("session-search-input");
+      typeQuery("refund");
+      expect(countText()).toBe("");
+
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(countText()).toMatch(/^1 of 3$/);
+      expect(activeFlags()).toEqual(["true", "false", "false"]);
+      expect(scrolled.at(-1)).toBe(marks()[0]);
+
+      // The cancelled timer never fires and resets the current match.
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2);
+      });
+      expect(countText()).toMatch(/^1 of 3$/);
+      expect(activeFlags()).toEqual(["true", "false", "false"]);
+    });
+
+    it("starts from the last match when Shift+Enter applies a waiting query", () => {
+      renderConversation();
+      const input = screen.getByTestId("session-search-input");
+      typeQuery("refund");
+      fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+      expect(countText()).toMatch(/^3 of 3$/);
+      expect(scrolled.at(-1)).toBe(marks()[2]);
+    });
+
+    it("clears marks and count at once when the field is emptied", () => {
+      renderConversation();
+      searchFor("refund");
+      expect(marks()).toHaveLength(3);
+
+      typeQuery("");
+      // No wait: clearing is immediate.
+      expect(countText()).toBe("");
+      expect(marks()).toHaveLength(0);
+    });
   });
 
   describe("search scope over loaded traces", () => {
+    withSearchTimers();
+
     it("explains the scope and offers Load all traces only with a query and more pages", () => {
       const onLoadAll = vi.fn();
       const view = renderConversation({ hasNextPage: true, onLoadAll });
@@ -734,12 +926,23 @@ describe("SessionConversation", () => {
       expect(screen.queryByTestId("session-conversation-empty")).toBeNull();
     });
 
-    it("shows the empty state for a session without traces", () => {
-      renderConversation({ traces: [] });
+    it("shows the empty state for a session read without traces", () => {
+      renderConversation({ traces: [], loaded: true });
       expect(screen.getByTestId("session-conversation-empty")).toHaveTextContent(
         "No traces in this session",
       );
       expect(screen.queryByTestId("session-timeline")).toBeNull();
+    });
+
+    it("renders nothing before the session is read, instead of calling it empty", () => {
+      renderConversation({ traces: [], loaded: false, loading: false });
+      const stream = screen.getByTestId("session-conversation-stream");
+      expect(stream).toBeEmptyDOMElement();
+      expect(screen.queryByTestId("session-conversation-empty")).toBeNull();
+      expect(screen.queryByText("No traces in this session")).toBeNull();
+      expect(screen.queryByTestId("session-conversation-loading")).toBeNull();
+      expect(screen.queryByTestId("session-conversation-error")).toBeNull();
+      expect(screen.queryByTestId("session-search-input")).toBeNull();
     });
 
     it("shows the error state with Retry when nothing loaded", () => {
@@ -800,7 +1003,9 @@ describe("Load all traces from the session drawer", () => {
     },
   });
 
-  const startLoadAll = () => {
+  // Real timers here: the search applies after its debounce, so the notice is
+  // awaited rather than read at once.
+  const startLoadAll = async () => {
     sessionQuery.rows = pageOf(0).data.result.response;
     sessionQuery.hasNext = true;
     withProviders(
@@ -810,10 +1015,10 @@ describe("Load all traces from the session drawer", () => {
         rowData={{ session_id: "session-1" }}
       />,
     );
-    searchFor("question");
-    expect(screen.getByTestId("session-search-scope-notice")).toHaveTextContent(
-      `Search covers ${PAGE_SIZE} loaded traces.`,
-    );
+    typeQuery("question");
+    expect(
+      await screen.findByTestId("session-search-scope-notice"),
+    ).toHaveTextContent(`Search covers ${PAGE_SIZE} loaded traces.`);
     fireEvent.click(screen.getByRole("button", { name: "Load all traces" }));
   };
 
@@ -833,7 +1038,7 @@ describe("Load all traces from the session drawer", () => {
       return observerResult(calls + 1, calls < 3);
     });
 
-    startLoadAll();
+    await startLoadAll();
     await waitFor(() => expect(sessionQuery.fetchNext).toHaveBeenCalledTimes(3));
     await settled();
 
@@ -852,7 +1057,7 @@ describe("Load all traces from the session drawer", () => {
       return observerResult(calls + 1, calls < 40);
     });
 
-    startLoadAll();
+    await startLoadAll();
     // The first page holds 10 rows; each call adds 10, so the 19th call
     // reaches MAX_LOADED_TRACES (10 + 19 * 10 = 200) and the loop stops.
     const expectedCalls = (MAX_LOADED_TRACES - PAGE_SIZE) / PAGE_SIZE;

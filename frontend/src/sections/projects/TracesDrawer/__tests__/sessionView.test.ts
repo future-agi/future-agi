@@ -130,14 +130,18 @@ describe("toolCallsOf", () => {
     expect(calls[3].arguments).toBe(args);
   });
 
-  it("maps output to result: null means no result", () => {
+  it("maps output to result: no output means no result", () => {
     const result = { status: "shipped" };
     const detail = {
       observation_spans: [
         node(span("root"), [
+          // The backend sends "" for a span with no output.
+          node(tool("no-output", { output: "" })),
+          node(tool("blank-output", { output: "  \n\t " })),
           node(tool("null-output", { output: null })),
-          node(tool("no-output")),
+          node(tool("missing-output")),
           node(tool("string-output", { output: "done" })),
+          node(tool("padded-output", { output: " done " })),
           node(tool("object-output", { output: result })),
           node(tool("bool-output", { output: false })),
         ]),
@@ -147,11 +151,14 @@ describe("toolCallsOf", () => {
     expect(calls.map((c) => c.result)).toEqual([
       null,
       null,
+      null,
+      null,
       "done",
+      " done ",
       result,
       "false",
     ]);
-    expect(calls[3].result).toBe(result);
+    expect(calls[6].result).toBe(result);
   });
 });
 

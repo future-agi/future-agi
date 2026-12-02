@@ -34,17 +34,24 @@ const focusRing = (t: Theme) =>
   `2px solid ${(t.palette as DsPalette).border?.focus ?? t.palette.primary.main}`;
 
 // Vertical rhythm of the rail, in theme spacing units: each lane is a bar plus
-// the gap below it.
+// the gap below it. The focus ring is a 2px outline 2px off the bar (the DS
+// focus spec), so it reaches 4px past the bar: RAIL_PADDING keeps it inside
+// the scroll box, and the gap between lanes (LANE_PITCH - BAR_HEIGHT) keeps it
+// clear of the next lane's bars. MAX_RAIL_HEIGHT (padding included) shows four
+// lanes in full and the top of a fifth, so a taller rail visibly scrolls.
 const BAR_HEIGHT = 1;
-const LANE_PITCH = 1.5;
-const MAX_RAIL_HEIGHT = 7;
+const LANE_PITCH = 2;
+const RAIL_PADDING = 0.5;
+const MAX_RAIL_HEIGHT = 9;
 
 // What a bar says, to screen readers and in its tooltip. It names the trace by
 // its position, never by its ID, so the ID appears only in the trace's header.
+// A trace that reports no latency says so rather than claiming 0ms.
 function barLabel(bar: TimelineBar): string {
   const time =
     formatStartTimeByRequiredFormat(bar.startedAt, "HH:mm:ss") ?? bar.startedAt;
-  return `Trace ${bar.traceIndex + 1}, ${time}, ${formatMs(bar.latencyMs)}`;
+  const latency = bar.latencyMs === null ? "unknown" : formatMs(bar.latencyMs);
+  return `Trace ${bar.traceIndex + 1}, ${time}, ${latency}`;
 }
 
 // The session's traces on one time axis: a bar per trace, placed by its start
@@ -75,7 +82,7 @@ export default function SessionTimeline({
         // The padding keeps a focused bar's outline inside the scroll box.
         <Box
           sx={{
-            p: 0.25,
+            p: RAIL_PADDING,
             maxHeight: (t: Theme) => t.spacing(MAX_RAIL_HEIGHT),
             overflowX: "hidden",
             overflowY: "auto",
@@ -127,7 +134,7 @@ export default function SessionTimeline({
                       },
                       "&.Mui-focusVisible, &:focus-visible": {
                         outline: focusRing,
-                        outlineOffset: 0,
+                        outlineOffset: "2px",
                       },
                     }}
                   />

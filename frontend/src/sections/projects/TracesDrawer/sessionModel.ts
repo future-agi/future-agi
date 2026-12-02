@@ -5,9 +5,19 @@
 // Each trace's input/output is the root span's raw text. Chat apps often send
 // the whole history as the input, so the user turn is the input's LAST user
 // message and the agent turn the output's LAST agent message; a trace then adds
-// only its new exchange. These rules mirror the backend's `message_text`
-// (tracer/services/instant_eval_rows.py) and `_agent_text`
-// (tracer/selectors/observe_evidence.py), which Insights reads sessions with.
+// only its new exchange. The user side mirrors the backend's `message_text`
+// (tracer/services/instant_eval_rows.py), and the agent side's chat rule
+// mirrors `_agent_text` (tracer/selectors/observe_evidence.py), which Insights
+// reads sessions with.
+//
+// The agent side deliberately differs from `_agent_text` in two cases:
+// - An object reads only the agent's keys (content, text, message, output,
+//   answer, result, response), never `input` or `query`; an object without
+//   an agent key shows its raw text. The backend falls back to `message_text`
+//   there, which can return the user's question.
+// - An array (or {"messages": [...]}) counts as chat only when some item has
+//   a role; any other array, e.g. a list of documents, shows its raw text. The
+//   backend returns nothing there, which would drop the Agent turn.
 
 export interface SessionTraceRow {
   trace_id: string;
@@ -35,6 +45,16 @@ export interface ConversationTurn {
 const USER_ROLES = new Set(["user", "human"]);
 const AGENT_ROLES = new Set(["assistant", "ai", "agent", "model", "bot"]);
 const TEXT_KEYS = ["content", "text", "message", "output", "input", "query"];
+// The agent side never reads `input` or `query`: those hold the user's side.
+const AGENT_TEXT_KEYS = [
+  "content",
+  "text",
+  "message",
+  "output",
+  "answer",
+  "result",
+  "response",
+];
 const DATA_URI = /data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=]*/g;
 const BASE64_RUN = /[A-Za-z0-9+/=]{200,}/g;
 
@@ -79,45 +99,68 @@ function lastMessage(messages: unknown[], roles: Set<string>): string | null {
   return null;
 }
 
-// The user's text in a trace's input: a chat array's last user message, a
-// text field of an object, or the value itself.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+// A chat is an array (or an object holding one under `messages`) in which some
+// item has a role. Any other array, e.g. a list of documents or content parts,
+// is not a chat.
+function chatMessages(parsed: unknown): unknown[] | null {
+  const messages =
+    isRecord(parsed) && Array.isArray(parsed.messages)
+      ? parsed.messages
+      : parsed;
+  if (!Array.isArray(messages)) return null;
+  const hasRole = messages.some(
+    (item) => isRecord(item) && typeof item.role === "string",
+  );
+  return hasRole ? messages : null;
+}
+
+function firstTextField(
+  object: Record<string, unknown>,
+  keys: string[],
+): string | null {
+  for (const key of keys) {
+    if (typeof object[key] === "string") return object[key] as string;
+  }
+  return null;
+}
+
+// The user's text in a trace's input: a text field of an object, a chat's last
+// user message, or the value itself.
 export function userText(value: unknown): string {
   const text = asText(value);
   const parsed = parseJSON(text);
   if (parsed === undefined) return text;
-  let messages: unknown = parsed;
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const object = parsed as Record<string, unknown>;
-    for (const key of TEXT_KEYS) {
-      if (typeof object[key] === "string") return object[key] as string;
-    }
-    messages = Array.isArray(object.messages) ? object.messages : parsed;
+  if (isRecord(parsed)) {
+    const field = firstTextField(parsed, TEXT_KEYS);
+    if (field !== null) return field;
   }
-  if (Array.isArray(messages)) {
+  const messages = chatMessages(parsed);
+  if (messages) {
     const found = lastMessage(messages, USER_ROLES);
     if (found !== null) return found;
   }
   return text;
 }
 
-// The agent's reply in a trace's output: a chat array (or an object holding one
-// under `messages`) gives its last agent message, and nothing when it holds
-// none, since its user message is not the reply.
+// The agent's reply in a trace's output: a chat gives its last agent message,
+// and nothing when it holds none, since its user message is not the reply. An
+// object gives one of the agent's text fields, never the user's (`input`,
+// `query`). Anything else is shown as its raw text.
 export function agentText(value: unknown): string {
   const text = asText(value);
   const parsed = parseJSON(text);
   if (parsed === undefined) return text;
-  let messages: unknown = parsed;
-  if (
-    parsed &&
-    typeof parsed === "object" &&
-    !Array.isArray(parsed) &&
-    Array.isArray((parsed as Record<string, unknown>).messages)
-  ) {
-    messages = (parsed as Record<string, unknown>).messages;
+  const messages = chatMessages(parsed);
+  if (messages) return lastMessage(messages, AGENT_ROLES) ?? "";
+  if (isRecord(parsed)) {
+    const field = firstTextField(parsed, AGENT_TEXT_KEYS);
+    if (field !== null) return field;
   }
-  if (!Array.isArray(messages)) return userText(text);
-  return lastMessage(messages, AGENT_ROLES) ?? "";
+  return text;
 }
 
 // Media and long binary runs are replaced, never rendered as text.
@@ -160,7 +203,8 @@ export interface TimelineBar {
   // Overlapping traces go to separate lanes; lane 0 is the top.
   lane: number;
   startedAt: string;
-  latencyMs: number;
+  // Null when the trace reports no latency; its bar is then MIN_BAR_PCT wide.
+  latencyMs: number | null;
 }
 
 export interface SessionTimeline {
@@ -173,16 +217,28 @@ export interface SessionTimeline {
 // A bar is never narrower than this, so a fast trace stays clickable.
 export const MIN_BAR_PCT = 0.6;
 
+// A trace's latency in ms: null when the row reports none (null, missing or
+// not a number), never negative.
+function readLatency(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const latency = Number(value);
+  return Number.isFinite(latency) ? Math.max(0, latency) : null;
+}
+
 export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
   const timed = rows
     .map((row, traceIndex) => {
       const startedAt = row.system_metrics?.start_time ?? null;
       const start = startedAt ? Date.parse(startedAt) : Number.NaN;
-      const latency = Math.max(
-        0,
-        Number(row.system_metrics?.total_latency_ms) || 0,
-      );
-      return { row, traceIndex, startedAt, start, latency };
+      const latencyMs = readLatency(row.system_metrics?.total_latency_ms);
+      return {
+        row,
+        traceIndex,
+        startedAt,
+        start,
+        latencyMs,
+        latency: latencyMs ?? 0,
+      };
     })
     .filter(
       (entry) => entry.startedAt !== null && Number.isFinite(entry.start),
@@ -200,10 +256,16 @@ export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
   // Greedy packing: each bar takes the first lane that is free when it starts.
   const laneEnds: number[] = [];
   const bars: TimelineBar[] = ordered.map((entry) => {
-    const leftPct = ((entry.start - first) / total) * 100;
+    // The width is clamped first and the bar then pulled left to fit, so a bar
+    // at the session's end (e.g. the last trace with no latency) is never
+    // squeezed to zero width.
     const widthPct = Math.min(
-      100 - leftPct,
+      100,
       Math.max((entry.latency / total) * 100, MIN_BAR_PCT),
+    );
+    const leftPct = Math.min(
+      ((entry.start - first) / total) * 100,
+      100 - widthPct,
     );
     let lane = laneEnds.findIndex((end) => end <= leftPct);
     if (lane === -1) {
@@ -218,7 +280,7 @@ export function buildTimeline(rows: SessionTraceRow[]): SessionTimeline {
       widthPct,
       lane,
       startedAt: entry.startedAt as string,
-      latencyMs: entry.latency,
+      latencyMs: entry.latencyMs,
     };
   });
   bars.sort((a, b) => a.traceIndex - b.traceIndex);
