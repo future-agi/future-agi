@@ -897,8 +897,12 @@ def reset_password_confirm(request, uidb64, token):
         ):
             return _gm.bad_request("Invalid reset link.")
 
-        # Check if the token is valid
-        decrypted_token_obj = decrypt_message(str(token))
+        # A token that does not decrypt (e.g. the literal "None") is an
+        # invalid link, answered like the other malformed-token cases.
+        try:
+            decrypted_token_obj = decrypt_message(str(token))
+        except AuthenticationFailed:
+            return _gm.bad_request("Invalid token.")
         user_id = decrypted_token_obj.get("user_id")
         token_id = decrypted_token_obj.get("id")
 

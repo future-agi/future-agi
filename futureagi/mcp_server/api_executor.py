@@ -182,6 +182,9 @@ class DjangoAPIExecutor:
             ) from exc
         request.resolver_match = match
         request.mcp_response = True
+        # The tool groups an OAuth token was granted (None for any other credential):
+        # a view reads less for a token that holds only a coding agent's tools.
+        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
