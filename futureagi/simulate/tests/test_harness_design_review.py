@@ -714,3 +714,48 @@ def test_a_build_with_chosen_sources_reads_its_agent_and_its_sources_at_once(
         document_id
     ]
     gates.start.assert_not_called()
+
+
+def test_removed_tool_is_not_left_required_by_other_tools():
+    edited = apply_edits_to_contract(
+        copy.deepcopy(CONTRACT),
+        [{"op": "remove", "kind": "tool", "id": "check_otp"}],
+    )
+    names = {tool["name"] for tool in edited["tools"]}
+    assert "check_otp" not in names
+    dangling = [
+        tool["name"]
+        for tool in edited["tools"]
+        if set(tool.get("requires") or []) - names
+    ]
+    assert dangling == []
+
+
+def test_removed_tool_is_not_left_as_another_tools_input_source():
+    edited = apply_edits_to_contract(
+        copy.deepcopy(CONTRACT),
+        [{"op": "remove", "kind": "tool", "id": "issue_refund"}],
+    )
+    notify = next(tool for tool in edited["tools"] if tool["name"] == "notify")
+    assert not notify["inputs_from"]
+
+
+@pytest.mark.django_db
+def test_approve_checks_the_authoring_allowance(
+    client, waiting, workspace, stored_contracts
+):
+    refusal = HostedHarnessError("usage_limit", "Out of allowance", status_code=402)
+    with (
+        patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            side_effect=refusal,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+    ):
+        response = _approve(client, workspace, waiting)
+    assert response.status_code == 402
+    start.assert_not_called()
+    waiting.refresh_from_db()
+    assert waiting.state == HostedHarnessJob.State.RECEIVED

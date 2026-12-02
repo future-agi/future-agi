@@ -1774,12 +1774,17 @@ def _environment_agent_maker(
     return make
 
 
-def _with_design_review(on_create, runtime, contract):
-    from simulate.services.harness_design_review import begin_design_review
+def _with_design_review(on_create, runtime, contract, moved=False):
+    from simulate.services.harness_design_review import (
+        begin_design_review,
+        move_build_to,
+    )
 
     def make(job) -> None:
         if on_create is not None:
             on_create(job)
+        if moved:
+            move_build_to(job, runtime)
         begin_design_review(job, runtime, contract)
 
     return make
@@ -2488,6 +2493,12 @@ class HostedHarnessProvider:
             if response is not None:
                 return response
             raise
+        design_runtime = connected_runtime
+        if review_pending and replayed is None:
+            from simulate.services.harness_design_review import refreshed_agent
+
+            design_runtime = refreshed_agent(connected_runtime)
+        design_moved = design_runtime is not connected_runtime
         try:
             with transaction.atomic():
                 # A same-key create waits here and then replays the first's job, so
@@ -2531,7 +2542,10 @@ class HostedHarnessProvider:
                     on_create = _secret_ref_minter(secret_values)
                 if review_pending:
                     on_create = _with_design_review(
-                        on_create, connected_runtime, review_contract
+                        on_create,
+                        design_runtime,
+                        None if design_moved else review_contract,
+                        design_moved,
                     )
                 job, created = create_hosted_job(
                     organization,

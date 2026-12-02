@@ -1,22 +1,35 @@
 import copy
+import uuid
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
 
-from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+)
 from simulate.services import agent_versions
 from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.harness_design_review import (
     AWAITING_APPROVAL,
     READING,
     READING_STAGE,
-    begin_design_review,
+    refreshed_agent,
     stored_review,
 )
-from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
+from simulate.services.harness_provider import _with_design_review
+from simulate.services.hosted_harness import (
+    BUILD_PIN_KEY,
+    HostedHarnessError,
+    create_hosted_job,
+)
 from simulate.services.provider_profile import _safe, profile_digest
 from simulate.tests.test_harness_design_review import CONTRACT
 from simulate.tests.test_harness_design_review_reading import _received
+from simulate.tests.test_harness_provider import _v1_payload
 
 pytestmark = pytest.mark.django_db
 
@@ -124,7 +137,10 @@ def _begin(job, *, live=None, failure=None, runtime=None, contract=None):
         patch(PREFLIGHT),
         patch(LOGGER) as logger,
     ):
-        begin_design_review(job, runtime, contract)
+        pinned = runtime or _runtime_of(job.agent_version)
+        current = refreshed_agent(pinned)
+        moved = current is not pinned
+        _with_design_review(None, current, None if moved else contract, moved)(job)
     job.refresh_from_db()
     return read, logger
 
@@ -230,3 +246,47 @@ class TestRefreshBeforeReview:
         read.assert_not_called()
         assert _versions(agent) == [1]
         assert stored_review(job)["agent_version_id"] == str(_first(agent).id)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_provider_is_not_called_inside_the_creation_transaction(
+    agent, user, workspace
+):
+    pinned = _pin(agent)
+    seen = []
+
+    def read(*args, **kwargs):
+        seen.append(connection.in_atomic_block)
+        return _safe(copy.deepcopy(_live()))
+
+    with (
+        patch(READ, side_effect=read),
+        patch(STORED, return_value=None),
+        patch(SCHEDULE),
+        patch(PREFLIGHT),
+    ):
+        runtime = _runtime_of(pinned)
+        current = refreshed_agent(runtime)
+        moved = current is not runtime
+        job, _ = create_hosted_job(
+            user.organization,
+            _v1_payload(scenario_count=4),
+            idempotency_key=uuid.uuid4().hex,
+            workspace=workspace,
+            on_create=_with_design_review(
+                lambda one: (
+                    setattr(one, "agent_version", pinned),
+                    one.save(update_fields=["agent_version", "updated_at"]),
+                ),
+                current,
+                None,
+                moved,
+            ),
+            state=HostedHarnessJob.State.RECEIVED,
+        )
+
+    assert seen == [False]
+    assert moved
+    job.refresh_from_db()
+    assert job.agent_version_id == current.agent_version_id
+    assert job.payload["metadata"][BUILD_PIN_KEY] == str(current.agent_version_id)

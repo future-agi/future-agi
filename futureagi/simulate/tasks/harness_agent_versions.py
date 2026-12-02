@@ -21,6 +21,7 @@ __all__ = [
     "schedule_agent_document_reading",
     "schedule_agent_preflight",
     "schedule_design_reading",
+    "sweep_stale_design_readings",
 ]
 
 logger = structlog.get_logger(__name__)
@@ -207,3 +208,14 @@ def schedule_agent_contract_reading(version_id: Any):
         task_id=f"harness-agent-contract-{version_id}",
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
     )
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def sweep_stale_design_readings() -> dict[str, int]:
+    from simulate.services.harness_design_review import sweep_stale_readings
+
+    close_old_connections()
+    try:
+        return sweep_stale_readings()
+    finally:
+        close_old_connections()

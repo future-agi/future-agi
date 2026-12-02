@@ -280,6 +280,51 @@ class TestApprove:
         assert _row(job).state == HarnessSourceReview.State.READY
         start.assert_not_called()
 
+    def test_approve_cannot_accept_another_builds_source_review(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+        django_capture_on_commit_callbacks,
+    ):
+        other = _sourced_build(user, workspace, documents)
+        other_row = _row(other)
+        revision = _revision(client, workspace, other)
+        inner = reviews.sources.execute_source_request
+
+        def refuse(payload):
+            if payload["operation"] == "accept":
+                raise OSError("down")
+            return inner(payload)
+
+        with (
+            patch.object(reviews.sources, "execute_source_request", refuse),
+            patch(START),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            first = _approve(
+                client, workspace, other, _sources_body(other_row), revision
+            )
+        assert first.status_code == 200, first.content
+        stuck = _row(other)
+        assert stuck.state == HarnessSourceReview.State.READY
+
+        mine = _sourced_build(user, workspace, documents)
+        with patch(START), django_capture_on_commit_callbacks(execute=True):
+            response = _approve(client, workspace, mine, _sources_body(stuck, "x-1"))
+
+        stuck.refresh_from_db()
+        mine.refresh_from_db()
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "design_sources_mismatch"
+        assert stuck.state != HarnessSourceReview.State.ACCEPTED
+        assert (mine.state, mine.current_stage) == (
+            HostedHarnessJob.State.RECEIVED,
+            AWAITING_STAGE,
+        )
+
     def test_one_approve_accepts_the_sources_and_builds_once(
         self,
         client,

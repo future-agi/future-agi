@@ -167,6 +167,16 @@ def _without(values: Any, removed: set[str]) -> Any:
     return [one for one in values if not (isinstance(one, str) and one in removed)]
 
 
+def _without_origins(inputs_from: Any, removed: set[str]) -> Any:
+    if not isinstance(inputs_from, dict):
+        return inputs_from
+    return {
+        arg: origin
+        for arg, origin in inputs_from.items()
+        if str(origin).split(".", 1)[0] not in removed
+    }
+
+
 def _drop_tools_and_tables(
     edited: dict[str, Any], tools: set[str], tables: set[str]
 ) -> None:
@@ -176,6 +186,8 @@ def _drop_tools_and_tables(
                 **tool,
                 "tables_read": _without(tool.get("tables_read"), tables),
                 "tables_changed": _without(tool.get("tables_changed"), tables),
+                "requires": _without(tool.get("requires"), tools),
+                "inputs_from": _without_origins(tool.get("inputs_from"), tools),
             }
             if isinstance(tool, dict)
             else tool

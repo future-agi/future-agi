@@ -27,6 +27,7 @@ from simulate.services.harness_design_review import (
     open_review_after_reading,
     review_revision,
     stored_review,
+    sweep_stale_readings,
 )
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
@@ -400,7 +401,48 @@ class TestReadingThatDies:
         job.refresh_from_db()
         assert stored_review(job)["status"] == READING
 
-    def test_a_reading_past_its_deadline_fails_on_the_next_read(
+    def test_the_sweep_fails_a_reading_past_its_deadline(
+        self, user, workspace, django_capture_on_commit_callbacks
+    ):
+        job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
+        _age_reading(job, DESIGN_READING_DEADLINE_SECONDS + 60)
+
+        assert sweep_stale_readings() == {"checked": 1, "failed": 1}
+
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert job.failure["code"] == READING_TIMED_OUT
+        assert job.failure["retryable"] is True
+        assert stored_review(job)["status"] == READING_FAILED
+
+    def test_the_sweep_leaves_a_fresh_reading_alone(
+        self, user, workspace, django_capture_on_commit_callbacks
+    ):
+        job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
+        _age_reading(job, DESIGN_READING_DEADLINE_SECONDS - 60)
+
+        assert sweep_stale_readings() == {"checked": 1, "failed": 0}
+
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.RECEIVED
+        assert stored_review(job)["status"] == READING
+
+    def test_one_failing_reading_does_not_stop_the_sweep(
+        self, user, workspace, django_capture_on_commit_callbacks
+    ):
+        job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
+        _age_reading(job, DESIGN_READING_DEADLINE_SECONDS + 60)
+
+        with patch(
+            "simulate.services.harness_design_review.fail_stale_reading",
+            side_effect=RuntimeError("boom"),
+        ):
+            assert sweep_stale_readings() == {"checked": 1, "failed": 0}
+
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.RECEIVED
+
+    def test_reading_the_design_page_leaves_a_stale_reading_unchanged(
         self,
         client,  # noqa: F811
         user,
@@ -410,14 +452,31 @@ class TestReadingThatDies:
         job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
         _age_reading(job, DESIGN_READING_DEADLINE_SECONDS + 60)
 
-        response = client.get(URL.format(job.id), HTTP_X_WORKSPACE_ID=str(workspace.id))
+        client.get(URL.format(job.id), HTTP_X_WORKSPACE_ID=str(workspace.id))
 
-        assert response.status_code == 404
         job.refresh_from_db()
-        assert job.state == HostedHarnessJob.State.FAILED
-        assert job.failure["code"] == READING_TIMED_OUT
-        assert job.failure["retryable"] is True
-        assert stored_review(job)["status"] == READING_FAILED
+        assert job.state == HostedHarnessJob.State.RECEIVED
+        assert stored_review(job)["status"] == READING
+
+    def test_the_sweep_runs_every_five_minutes_as_a_registered_activity(self):
+        from simulate.tasks.harness_agent_versions import sweep_stale_design_readings
+        from tfc.temporal.common import registry
+        from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+        from tfc.temporal.schedules import ALL_SCHEDULES
+
+        (config,) = [
+            schedule
+            for schedule in ALL_SCHEDULES
+            if schedule.schedule_id == "sweep-stale-design-readings"
+        ]
+        assert (config.activity_name, config.interval_seconds, config.queue) == (
+            sweep_stale_design_readings._activity_name,
+            300,
+            "default",
+        )
+        assert sweep_stale_design_readings._metadata["max_retries"] == 0
+        activities = registry.get_activities_for_queue("default")
+        assert _ACTIVITY_WRAPPERS["sweep_stale_design_readings"] in activities
 
     def test_a_reading_still_in_time_keeps_reading(
         self, user, workspace, django_capture_on_commit_callbacks

@@ -237,9 +237,6 @@ def begin_design_review(
             job.current_stage = "queued"
             job.save(update_fields=["state", "current_stage", "updated_at"])
             return
-    current = _current_agent(job, runtime)
-    if current is not runtime:
-        runtime, contract = current, None
     _build_as_read(job, runtime)
     if contract is None:
         contract = stored_read_contract(runtime.agent_version_id)
@@ -269,11 +266,13 @@ def _pins_a_profile(runtime: HarnessAgentVersionRuntime) -> bool:
     )
 
 
-def _current_agent(
-    job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime
-) -> HarnessAgentVersionRuntime:
-    if getattr(runtime, "source_kind", None) != SourceKind.PROVIDER or not (
-        _pins_a_profile(runtime)
+def refreshed_agent(
+    runtime: HarnessAgentVersionRuntime | None,
+) -> HarnessAgentVersionRuntime | None:
+    if (
+        runtime is None
+        or getattr(runtime, "source_kind", None) != SourceKind.PROVIDER
+        or not _pins_a_profile(runtime)
     ):
         return runtime
     from simulate.services.agent_versions import provider_sync
@@ -289,7 +288,6 @@ def _current_agent(
     except HostedHarnessError as exc:
         logger.warning(
             "design_review_agent_not_refreshed",
-            environment_id=str(job.id),
             agent_version_id=str(runtime.agent_version_id),
             code=exc.code,
             exc_info=True,
@@ -300,17 +298,15 @@ def _current_agent(
     current: HarnessAgentVersionRuntime | None = _side_row(version.id)
     if current is None:
         return runtime
-    _move_build_to(job, current)
     logger.info(
         "design_review_agent_refreshed",
-        environment_id=str(job.id),
         pinned_version_id=str(runtime.agent_version_id),
         agent_version_id=str(current.agent_version_id),
     )
     return current
 
 
-def _move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
+def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
     if metadata.get("agent_version_id"):
@@ -457,6 +453,30 @@ def fail_stale_reading(job: HostedHarnessJob) -> bool:
     if failed:
         logger.warning("design_reading_timed_out", environment_id=str(job.id))
     return failed
+
+
+def sweep_stale_readings() -> dict[str, int]:
+    job_ids = list(
+        HostedHarnessJob.no_workspace_objects.filter(
+            state=HostedHarnessJob.State.RECEIVED,
+            payload__metadata__design_review__status=READING,
+        ).values_list("id", flat=True)
+    )
+    counts = {"checked": 0, "failed": 0}
+    for job_id in job_ids:
+        counts["checked"] += 1
+        try:
+            with transaction.atomic():
+                job = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .filter(id=job_id)
+                    .first()
+                )
+                if job is not None and fail_stale_reading(job):
+                    counts["failed"] += 1
+        except Exception:
+            logger.exception("design_reading_sweep_failed", environment_id=str(job_id))
+    return counts
 
 
 def reopen_reading(job: HostedHarnessJob) -> None:
@@ -617,7 +637,6 @@ def _with_ids(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:
-    fail_stale_reading(job)
     review = review_for(job)
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
@@ -987,6 +1006,16 @@ def _sources_refusal(sourced: bool, sources: dict[str, Any] | None) -> None:
         )
 
 
+def _require_own_sources(job: HostedHarnessJob, sources: dict[str, Any] | None) -> None:
+    expected = ((job.payload or {}).get("metadata") or {}).get("source_review_id")
+    if sources is not None and expected and str(sources["review_id"]) != str(expected):
+        raise HostedHarnessError(
+            "design_sources_mismatch",
+            "These sources belong to a different build",
+            status_code=409,
+        )
+
+
 def _accept_sources(request: Any, sources: dict[str, Any]) -> None:
     from simulate.services.harness_source_reviews import accept_review
 
@@ -1038,8 +1067,11 @@ def approve(
     same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
     from simulate.services.harness_designs import AWAITING_REVIEW
+    from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+    require_harness_authoring(str(job.organization_id))
+    _require_own_sources(job, sources)
     retried = _retry_source_accept(job, revision, sources, request)
     if retried is not None:
         return retried
