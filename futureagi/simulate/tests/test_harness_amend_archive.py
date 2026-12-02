@@ -653,6 +653,7 @@ def test_an_unversioned_run_key_reused_for_other_trials_is_still_refused(
 ):
     settings.HARNESS_VERSIONING_ENABLED = False
     environment = _run_environment(user, workspace, "reused-key")
+    _unpinned(environment)
     create_selected_harness_run(
         environment, scenario_keys=[_key(NAMES[0])], trials=1, idempotency_key="K"
     )
