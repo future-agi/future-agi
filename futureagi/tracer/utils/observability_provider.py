@@ -1308,13 +1308,15 @@ _PROVIDER_LOG_MESSAGE_CHARS = 200
 _RawLogPath = tuple[str | int, ...]
 
 # What a provider's raw call payload keeps through redaction: the paths that
-# readers of the stored raw_log use to find, filter, cost and replay a call.
-# Readers: voice_filter_expressions.py (call-id, status, call-type, ended-reason
-# and cost filters), observability_providers.py _process_*_logs/_raw (call list
-# and detail), replay_session.py (replay agent config) and
-# conversation_evidence.py (Retell dossier). Ids no reader uses are kept as ids.
-# Keys ending in Url/_url are kept too (_url_paths), and phone numbers are
-# masked (_RAW_LOG_PHONE_PATHS).
+# readers of the stored raw_log use to find, filter, cost, play and replay a
+# call. Readers: voice_filter_expressions.py (call-id, status, call-type,
+# ended-reason and cost filters), observability_providers.py _process_*_logs/_raw
+# (call list and detail), replay_session.py (replay agent config),
+# conversation_evidence.py (Retell dossier) and eval_playground_span_context.py
+# (eval recording fields). Ids no reader uses are kept as ids. A URL is kept only
+# at a provider-defined path that one of these readers takes it from; any other
+# URL, such as one in customer data, is redacted like any other value. Phone
+# numbers are masked (_RAW_LOG_PHONE_PATHS).
 _VAPI_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("id",),  # call-id filter; detail call_id
     ("assistantId",),  # replay assistant_id; detail assistant_id
@@ -1337,7 +1339,19 @@ _VAPI_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("phoneCallProvider",),  # replay provider
     # The tenant's own line, not the caller's: replay writes it to the agent
     # definition's contact number, and the detail shows it as the agent phone.
-    ("phoneNumber",),
+    # Only the two fields they read; the rest of the object is scrubbed.
+    ("phoneNumber", "id"),
+    ("phoneNumber", "number"),
+    ("phoneNumber", "twilioPhoneNumber"),
+    # Recordings: detail recording_url (_process_vapi_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("artifact", "recording", "mono", "combinedUrl"),
+    ("recordingUrl",),
+    # Stereo recordings: detail stereo_recording_url (_process_vapi_logs); eval
+    # stereo_recording_url (eval_playground_span_context.py).
+    ("artifact", "recording", "stereoUrl"),
+    ("artifact", "stereoRecordingUrl"),  # _process_vapi_logs
+    ("stereoRecordingUrl",),  # eval_playground_span_context.py
 )
 _RETELL_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("call_id",),  # call-id filter; detail call_id
@@ -1350,6 +1364,10 @@ _RETELL_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("end_timestamp",),  # detail ended_at
     ("duration_ms",),  # detail duration; dossier
     ("call_cost",),  # cost filter (combined_cost); detail cost_breakdown
+    # Detail recording_url (_process_retell_logs); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
+    ("recording_multi_channel_url",),  # detail stereo_recording_url
 )
 _ELEVEN_LABS_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("conversation_id",),  # call-id filter; detail call_id
@@ -1368,6 +1386,9 @@ _BLAND_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("end_at",),
     ("call_length",),  # detail duration
     ("price",),  # cost filter; detail cost_cents
+    # Detail recording_url (_process_bland_raw); eval recording_url
+    # (eval_playground_span_context.py).
+    ("recording_url",),
 )
 _TWILIO_RAW_LOG_KEEP: tuple[_RawLogPath, ...] = (
     ("sid",),  # call-id filter; detail call_id
@@ -1398,21 +1419,8 @@ _RAW_LOG_PHONE_PATHS: dict[str, tuple[_RawLogPath, ...]] = {
     ProviderChoices.BLAND.value: (("to",), ("from",)),
     ProviderChoices.TWILIO.value: (("to",), ("from",)),
 }
-_URL_KEY_SUFFIXES = ("Url", "_url")
-# Customer-defined or model-extracted data inside a provider payload. No reader
-# takes a URL from it, so a URL there is redacted like any other value in it.
-_RAW_LOG_CUSTOMER_DATA_KEYS = frozenset(
-    {
-        "metadata",
-        "retell_llm_dynamic_variables",
-        "collected_dynamic_variables",
-        "custom_analysis_data",
-        "variableValues",
-        "variables",  # Vapi artifact.variables
-        "structuredData",  # Vapi analysis.structuredData
-        "structuredOutputs",
-    }
-)
+# What a keypad press (Retell ``role: dtmf``) holds in place of its digit.
+_DTMF_TOKEN = "<DTMF>"
 _MISSING = object()
 
 
@@ -1475,23 +1483,21 @@ def _set_path(tree, path: _RawLogPath, value) -> None:
         parent[key] = value
 
 
-def _url_paths(node, path: _RawLogPath = ()) -> list[_RawLogPath]:
-    """Paths of the string values under keys ending in Url/_url, outside
-    customer-defined data."""
-    found: list[_RawLogPath] = []
+def _mask_keypad_digits(node) -> None:
+    """Mask the digit of every keypad press (Retell ``role: dtmf``), keeping its
+    role and time.
+
+    Each press is its own item holding one digit, so a card or phone number
+    typed on the keypad would never be recognised digit by digit.
+    """
     if isinstance(node, dict):
-        for key, value in node.items():
-            if not isinstance(key, str) or key in _RAW_LOG_CUSTOMER_DATA_KEYS:
-                continue
-            if key.endswith(_URL_KEY_SUFFIXES):
-                if isinstance(value, str):
-                    found.append((*path, key))
-            else:
-                found.extend(_url_paths(value, (*path, key)))
+        if node.get("role") == "dtmf" and "digit" in node:
+            node["digit"] = _DTMF_TOKEN
+        for value in node.values():
+            _mask_keypad_digits(value)
     elif isinstance(node, list):
-        for index, item in enumerate(node):
-            found.extend(_url_paths(item, (*path, index)))
-    return found
+        for item in node:
+            _mask_keypad_digits(item)
 
 
 def _blank_words(node) -> None:
@@ -1531,7 +1537,7 @@ def _scrub_raw_log(raw_log, provider: str):
         return scrub_pii_in_value(raw_log, strict=True)
     work = copy.deepcopy(raw_log)
     restore: list[tuple[_RawLogPath, object]] = []
-    for path in (*_RAW_LOG_KEEP.get(provider, ()), *_url_paths(work)):
+    for path in _RAW_LOG_KEEP.get(provider, ()):
         value = _path_value(work, path)
         if value is not _MISSING:
             restore.append((path, copy.deepcopy(value)))
@@ -1548,6 +1554,7 @@ def _scrub_raw_log(raw_log, provider: str):
         # are masked too, as the scrubber may not recognise a bare number.
         work = _mask_numbers(work, frozenset(numbers))
     _blank_words(work)
+    _mask_keypad_digits(work)
     scrubbed = scrub_pii_in_value(work, strict=True)
     for path, value in restore:
         _set_path(scrubbed, path, value)

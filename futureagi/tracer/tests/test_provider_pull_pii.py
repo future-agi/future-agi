@@ -468,9 +468,8 @@ def test_structural_raw_log_values_are_unchanged(monkeypatch, provider_key):
     off = _only_span(*_run(monkeypatch, provider_key, [call], lookup=False))
 
     raw = _raw_log(on)
-    kept = [*op._RAW_LOG_KEEP[provider_key], *op._url_paths(call)]
     checked = 0
-    for path in kept:
+    for path in op._RAW_LOG_KEEP[provider_key]:
         original = op._path_value(call, path)
         if original is op._MISSING:
             continue
@@ -504,22 +503,91 @@ def test_vapi_replay_and_filter_paths_survive(monkeypatch):
     assert raw["assistant"]["model"]["model"] == f"model-{MARKER}"
     assert raw["phoneNumber"] == {"id": f"pn-{MARKER}", "number": TENANT_LINE}
     assert raw["createdAt"] == VAPI_CREATED
-    assert raw["artifact"]["recordingUrl"] == VAPI_RECORDING
     assert raw["artifact"]["recording"]["mono"]["combinedUrl"] == VAPI_RECORDING
     # Content around them is still redacted.
     [system] = raw["assistant"]["model"]["messages"]
     assert system["content"] == "Escalate to <EMAIL_ADDRESS>"
 
 
-def test_a_url_in_customer_data_is_redacted(monkeypatch):
+def _plant(call: dict, path: tuple[str, ...], value: object) -> None:
+    node = call
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = value
+
+
+# Customer-defined data, under a key named like a URL the readers use; only its
+# path tells it apart from that URL.
+@pytest.mark.parametrize(
+    "provider_key, path",
+    [
+        ("vapi", ("assistantOverrides", "variableValues", "recordingUrl")),
+        ("vapi", ("metadata", "recordingUrl")),
+        ("retell", ("retell_llm_dynamic_variables", "recording_url")),
+        ("retell", ("metadata", "callback_url")),
+        (
+            "eleven_labs",
+            ("conversation_initiation_client_data", "dynamic_variables", "crm_url"),
+        ),
+        ("bland", ("request_data", "recording_url")),
+        ("twilio", ("subresource_uris", "recordings_url")),
+    ],
+)
+def test_a_url_in_customer_data_is_redacted(monkeypatch, provider_key, path):
     _engines(monkeypatch)
+    call = _CALLS[provider_key]()
+    _plant(call, path, f"https://crm.example/profile?email={EMAIL}")
 
-    raw = _raw_log(
-        _only_span(*_run(monkeypatch, "retell", [_retell_call()], lookup=True))
-    )
+    span = _only_span(*_run(monkeypatch, provider_key, [call], lookup=True))
 
-    assert raw["metadata"]["callback_url"] == "https://crm.example/?who=<EMAIL_ADDRESS>"
-    assert raw["recording_url"] == f"https://retell.example/{MARKER}.wav"
+    redacted = "https://crm.example/profile?email=<EMAIL_ADDRESS>"
+    assert op._path_value(_raw_log(span), path) == redacted
+    assert EMAIL not in span["attributes"]["raw_log"]
+
+
+def test_only_the_read_fields_of_the_tenant_line_are_kept(monkeypatch):
+    _engines(monkeypatch)
+    call = _vapi_call()
+    _plant(call, ("phoneNumber", "fallbackDestination", "description"), EMAIL)
+
+    span = _only_span(*_run(monkeypatch, "vapi", [call], lookup=True))
+
+    phone = _raw_log(span)["phoneNumber"]
+    assert phone["number"] == TENANT_LINE
+    assert phone["fallbackDestination"]["description"] == "<EMAIL_ADDRESS>"
+    assert EMAIL not in span["attributes"]["raw_log"]
+
+
+# Where the readers take a provider's recording URLs from.
+_READER_URL_PATHS = {
+    "vapi": [
+        ("artifact", "recording", "mono", "combinedUrl"),
+        ("recordingUrl",),
+        ("artifact", "recording", "stereoUrl"),
+        ("artifact", "stereoRecordingUrl"),
+        ("stereoRecordingUrl",),
+    ],
+    "retell": [("recording_url",), ("recording_multi_channel_url",)],
+    "bland": [("recording_url",)],
+}
+
+
+@pytest.mark.parametrize("provider_key", sorted(_READER_URL_PATHS))
+def test_the_urls_the_readers_use_are_unchanged(monkeypatch, provider_key):
+    _engines(monkeypatch)
+    call = _CALLS[provider_key]()
+    expected: dict[tuple[str, ...], str] = {}
+    for index, path in enumerate(_READER_URL_PATHS[provider_key]):
+        # The marker would be replaced if the scrub saw it: only a restore
+        # keeps it.
+        url = f"https://media.example/{MARKER}/{index}.wav"
+        _plant(call, path, url)
+        expected[path] = url
+
+    raw = _raw_log(_only_span(*_run(monkeypatch, provider_key, [call], lookup=True)))
+
+    for path, url in expected.items():
+        assert op._path_value(raw, path) == url, path
 
 
 def test_twilio_price_and_times_survive(monkeypatch):
@@ -552,6 +620,43 @@ def test_retell_word_text_is_blanked_and_timings_kept(monkeypatch):
         for entry in raw["transcript_with_tool_calls"]
         for word in entry.get("words") or []
     )
+
+
+def test_retell_keypad_digits_are_masked_and_times_kept(monkeypatch):
+    from tracer.services.conversation_evidence import _retell_dossier
+
+    _engines(monkeypatch)
+    card = "4111111111111111"
+    # One keypad press per entry, as Retell reports them: no single entry
+    # holds more than one digit of the card number.
+    presses = [
+        {"role": "dtmf", "digit": digit, "time_sec": 10 + index / 2}
+        for index, digit in enumerate(card)
+    ]
+    call = _retell_call()
+    call["transcript_with_tool_calls"].extend(presses)
+
+    span = _only_span(*_run(monkeypatch, "retell", [call], lookup=True))
+
+    raw = _raw_log(span)
+    stored = [
+        entry
+        for entry in raw["transcript_with_tool_calls"]
+        if entry.get("role") == "dtmf"
+    ]
+    assert stored == [{**press, "digit": "<DTMF>"} for press in presses]
+    dossier = _retell_dossier(raw)
+    assert dossier is not None
+    turns = [turn for turn in dossier["turns"] if turn["role"] == "dtmf"]
+    assert [(turn["at"], turn["digit"]) for turn in turns] == [
+        (press["time_sec"], "<DTMF>") for press in presses
+    ]
+    for digits in (
+        "".join(str(entry["digit"]) for entry in stored),
+        "".join(str(turn["digit"]) for turn in turns),
+    ):
+        assert card not in digits
+    assert card not in json.dumps(span, default=str)
 
 
 def test_the_provider_payload_itself_is_not_changed(monkeypatch):
@@ -657,7 +762,7 @@ def test_a_url_in_extracted_or_variable_data_is_redacted(monkeypatch):
     redacted = "https://cal.example/book?email=<EMAIL_ADDRESS>"
     assert raw["analysis"]["structuredData"]["booking_url"] == redacted
     assert raw["artifact"]["variables"]["profile_url"] == redacted
-    assert raw["artifact"]["recordingUrl"] == VAPI_RECORDING
+    assert raw["artifact"]["recording"]["mono"]["combinedUrl"] == VAPI_RECORDING
 
 
 @pytest.mark.parametrize(
