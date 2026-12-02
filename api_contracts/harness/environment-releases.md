@@ -864,6 +864,24 @@ as jobs (`harness-jobs/{id}/`); only one in review is also listed as an
 environment, until its composition is. A message to a finished one is refused
 (409 `conversation_closed`).
 
+**Code agents.** A connected code agent (an uploaded folder or a GitHub
+repository) is adapted like a Retell or Vapi agent, from the reading of its code
+(`services/harness_code_agents.py`). Its `agent` is ALK's declared agent:
+`{connector: "mcp_client", config: {name, instructions, tools: [{name,
+description, parameters}], agent_id}}`, with `agent_id` its agent definition's
+id and each tool's parameters a JSON Schema object typed from the reading. The
+job also carries the version's `source` and `metadata.code_agent = {runtime,
+tool_entrypoints, runtime_dependencies, dependencies, framework}`, what the
+reading found about how its code starts, is talked to and where its tools are;
+the version's own keys are the job's secrets, as a provider key is. A connection
+given with the request is refused (409 `agent_connection_mismatch`), a version
+not read yet is refused (409 `agent_tools_unavailable`), and `mcp_client` is
+accepted only on an adaptation or a composition. The composition keeps `source`
+and `metadata.code_agent`, and every run composes with `--source /work/source`:
+ALK starts the agent's own code beside the world with the world's door in front
+of each tool it runs in its own process, routing every call through the binding
+to the world's MCP endpoint, so the agent's own backend is never called.
+
 **Binding mode.** `canonical` when every admitted tool is an environment tool with the
 same name and compatible arguments: every argument the agent sends is an
 environment argument of the same JSON type whose values the environment
@@ -943,7 +961,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 |---|---|---|
 | `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases and the organization's own, the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
 | `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?}`; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
-| `POST harness-adaptations/` | `{suite_id, agent_version_id, agent?, name, idempotency_key, parallelism?, pairing?, mode?}` (the key in the body; `parallelism` is the composition's, §7.3; `pairing` as in `fit/`; `mode` `review` or `run`, §7.5); `agent` as in a hosted job (`connector` `retell_chat`, `retell` or `vapi`, `mode: "provider_import"`, `config`, `secret_refs`), reaching the version's own provider agent (409 `agent_connection_mismatch`), and the version's own connection when left out; the agent definition's type must match the connector's modality (400 `agent_modality_mismatch`) | 202, the job (`HarnessJobReadSerializer`); the UI follows it like any harness job |
+| `POST harness-adaptations/` | `{suite_id, agent_version_id, agent?, name, idempotency_key, parallelism?, pairing?, mode?}` (the key in the body; `parallelism` is the composition's, §7.3; `pairing` as in `fit/`; `mode` `review` or `run`, §7.5); `agent` as in a hosted job (`connector` `retell_chat`, `retell` or `vapi`, `mode: "provider_import"`, `config`, `secret_refs`), reaching the version's own provider agent (409 `agent_connection_mismatch`), and the version's own connection when left out; a code agent takes none and is reached through its own code (§7.5, Code agents); the agent definition's type must match the connector's modality (400 `agent_modality_mismatch`) | 202, the job (`HarnessJobReadSerializer`); the UI follows it like any harness job |
 | `GET harness-adaptations/{id}/design/` | | `{state: "checking", "awaiting_approval", "building", "ready" or "failed", failure, composition_id, agent, world, suite, scenarios, fit, conflicts: {checked, conflicts}, check}`; `check` is the approval question's `data` while it is open |
 | `POST harness-adaptations/{id}/approve/` | | 202 `{id}`; answers the open approval question yes; 409 `adaptation_not_awaiting_approval` or `conversation_closed` |
 | `POST harness-hosted-agents/` (the only way our hosted agent is admitted: a hosted job or a preflight naming `hosted_agent` is refused) | `{suite_id, name, instructions, model, idempotency_key, parallelism?}`; `model` as in §6.4, `parallelism` as in §7.3 | 201 `{id, agent_version_id}`: the composition (an environment ID) and the new agent version; the same key with the same spec (and parallelism, when given) answers the same composition, with another 409 `idempotency_conflict` |
