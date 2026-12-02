@@ -238,6 +238,21 @@ func calShapes() []calShape {
 				sp.Attributes().PutStr("input.value", big)
 			})
 		}},
+		// The converter copies the first non-empty of these keys into the
+		// input and output columns (and the curated traces row of a root
+		// span) and keeps the attribute too, so each is written twice.
+		{"one large gen_ai.prompt on a root span", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big)
+			})
+		}},
+		{"one large gen_ai.output.messages on a root span", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.output.messages", big)
+			})
+		}},
 		{"one large bytes value", func() ptrace.Traces {
 			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 				sp.Attributes().PutEmptyBytes("b").FromRaw([]byte(big))

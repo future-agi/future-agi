@@ -162,14 +162,26 @@ const (
 	keyHotOutput
 	keyCurated
 	keyMetadata
+	keyAltInput
+	keyAltOutput
 )
 
+// classifyKey mirrors the converter's inputContentKeys and outputContentKeys
+// (converter.go): the column takes the first non-empty of input.value,
+// span.input, gen_ai.prompt and gen_ai.input.messages, and of output.value,
+// span.output, gen_ai.completion and gen_ai.output.messages. The alternates
+// are bounded by the largest one (spanAccum.altInput, altOutput), since the
+// converter picks only one.
 func classifyKey(k []byte) keyClass {
 	switch string(k) {
 	case "input.value":
 		return keyHotInput
 	case "output.value":
 		return keyHotOutput
+	case "span.input", "gen_ai.prompt", "gen_ai.input.messages":
+		return keyAltInput
+	case "span.output", "gen_ai.completion", "gen_ai.output.messages":
+		return keyAltOutput
 	case "user.id", "user.id.type", "user.id.hash", "user.metadata", "session.id":
 		return keyCurated
 	case "metadata":
@@ -389,6 +401,10 @@ type spanAccum struct {
 	nameJSON  int64
 	hotInput  int64
 	hotOutput int64
+	// altInput and altOutput are the largest column copy among the alternate
+	// content keys; endSpan folds them into hotInput and hotOutput.
+	altInput  int64
+	altOutput int64
 	curated   int64 // curated attribute values
 	root      bool
 	promoted  [11]int64 // last string for each alias, as adapter.Split keeps it
@@ -404,6 +420,10 @@ func firstPromotedJSON(lengths []int64) int64 {
 }
 
 func (s *otlpShape) endSpan(rs *rsAccum, sp *spanAccum) {
+	// The column holds one candidate, so the larger bound covers whichever
+	// key the converter picks.
+	sp.hotInput = max(sp.hotInput, sp.altInput)
+	sp.hotOutput = max(sp.hotOutput, sp.altOutput)
 	sp.json += sp.hotInput + sp.hotOutput
 	// model, provider, raw gen_ai_system and raw gen_ai_operation. These
 	// share string backing with attrs_string but each is encoded on the wire.
@@ -475,6 +495,16 @@ func (s *otlpShape) addKV(ctx kvContext, kv kvInfo, rs *rsAccum, sp *spanAccum) 
 			}
 		case keyHotOutput:
 			sp.hotOutput += kv.val.hotCopy()
+			if !kv.val.isString {
+				s.hotCopyBytes += kv.val.hotCopy()
+			}
+		case keyAltInput:
+			sp.altInput = max(sp.altInput, kv.val.hotCopy())
+			if !kv.val.isString {
+				s.hotCopyBytes += kv.val.hotCopy()
+			}
+		case keyAltOutput:
+			sp.altOutput = max(sp.altOutput, kv.val.hotCopy())
 			if !kv.val.isString {
 				s.hotCopyBytes += kv.val.hotCopy()
 			}
