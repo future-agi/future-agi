@@ -448,6 +448,29 @@ def test_each_task_sub_goals_outcome_comes_beside_the_reward(
     assert episode["grading"]["observations"] == {
         "sub_goals": {"looked_up": True, "refunded": False}
     }
+
+
+def test_an_episode_with_no_label_carries_no_sub_goal_outcomes(trainer, chat_agent):
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
+    run = HostedHarnessJob.no_workspace_objects.get(id=response.json()["run_id"])
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+    execution = run.scenario_executions.get()
+    # The agent never called the trainer: the verdict is not the model's, so nothing is labelled.
+    _receipt(
+        run,
+        attempt,
+        execution,
+        "passed",
+        policy_calls=0,
+        sub_goals=[{"name": "refunded", "held": True, "reason": None, "judged": False}],
+    )
+
+    episode = trainer.get(f"{BASE}/runs/{run.id}/episodes").json()["episodes"][0]
+
+    assert episode["reward"] is None
+    assert episode["grading"]["observations"] == {"sub_goals": {}}
     assert "private reason" not in json.dumps(episode)
 
 
