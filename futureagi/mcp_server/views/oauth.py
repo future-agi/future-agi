@@ -10,7 +10,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
@@ -177,7 +177,11 @@ class MCPOAuthAuthorizeView(APIView):
 class MCPOAuthConsentView(APIView):
     """POST /mcp/oauth/consent/ — Process user consent decision."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresUserSignIn,
+    ]
 
     @validated_request(
         request_serializer=MCPOAuthConsentRequestSerializer,
@@ -305,6 +309,17 @@ class MCPOAuthTokenView(APIView):
                 headers={"Retry-After": str(retry_after)},
             )
         return super().handle_exception(exc)
+
+    def _inactive_principal_response(self, user_id):
+        # The grant itself was valid, so this is not counted as a bad attempt.
+        logger.warning("mcp_oauth_token_user_inactive", user_id=str(user_id))
+        return Response(
+            {
+                "error": "invalid_grant",
+                "error_description": "The account is no longer active",
+            },
+            status=400,
+        )
 
     def _invalid_token_response(
         self,
@@ -450,6 +465,13 @@ class MCPOAuthTokenView(APIView):
             )
         clear_invalid_token_attempts(request)
 
+        # The code was issued to a user who may have left since. Imported here:
+        # the provider module needs the optional mcp package.
+        from mcp_server.oauth_provider import _principal_is_active
+
+        if not _principal_is_active(auth_code.user_id, auth_code.organization_id):
+            return self._inactive_principal_response(auth_code.user_id)
+
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
             user_id=auth_code.user.id,
@@ -560,6 +582,12 @@ class MCPOAuthTokenView(APIView):
             )
 
         clear_invalid_token_attempts(request)
+
+        # A refresh token outlives its user's access, so check the user again.
+        from mcp_server.oauth_provider import _principal_is_active
+
+        if not _principal_is_active(user_id, org_id):
+            return self._inactive_principal_response(user_id)
 
         # Get current scope from tool config
         try:
