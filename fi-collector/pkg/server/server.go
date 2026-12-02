@@ -72,7 +72,18 @@ type Config struct {
 	// once. 0 = 3 from a 512 MiB Go memory limit up (and with none), 2 from
 	// 384 MiB, else 1.
 	InsertConcurrency int `yaml:"insert_concurrency"`
+	// UsageQueueDepth bounds the deduplicated-request usage jobs waiting for
+	// a usage worker (0 = 4096). A drain whose job finds the queue full
+	// emits it inline; jobs are never dropped.
+	UsageQueueDepth int `yaml:"usage_queue_depth"`
+	// UsageWorkers is how many goroutines emit usage jobs (0 = 2).
+	UsageWorkers int `yaml:"usage_workers"`
 }
+
+const (
+	defaultUsageQueueDepth = 4096
+	defaultUsageWorkers    = 2
+)
 
 // Server owns the gRPC + HTTP OTLP listeners and the batch flusher goroutines.
 //
@@ -131,6 +142,21 @@ type Server struct {
 	// trajSentinelNameSpans counts dedup spans stored inline because a
 	// producer attribute carries a trajectory sentinel's name.
 	trajSentinelNameSpans atomic.Int64
+	// Usage dispatcher (usage_dispatch.go): drains hand deduplicated
+	// requests' usage jobs to usage workers. usageRunning is set while the
+	// workers run (Run); otherwise a drain emits its job inline.
+	usageCh      chan usageJob
+	usageStop    chan struct{}
+	usageWG      sync.WaitGroup
+	usageRunning atomic.Bool
+	usageInline  atomic.Int64
+	// usageFlight holds the jobs usage workers are writing (until their
+	// events are written or failed); usageAbandoned is set once shutdown
+	// stops starting jobs. Both under usageFlightMu.
+	usageFlightMu  sync.Mutex
+	usageFlight    map[*usageFlight]struct{}
+	usageAbandoned bool
+	usageCount     usageCounters
 	// grpcConns holds the open OTLP/gRPC connections by remote address, for
 	// grpcConnTracker.
 	grpcConns sync.Map
@@ -253,6 +279,12 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 	if cfg.BatchMaxAge <= 0 {
 		cfg.BatchMaxAge = 5 * time.Second
 	}
+	if cfg.UsageQueueDepth <= 0 {
+		cfg.UsageQueueDepth = defaultUsageQueueDepth
+	}
+	if cfg.UsageWorkers <= 0 {
+		cfg.UsageWorkers = defaultUsageWorkers
+	}
 	// The gRPC receive cap defaults to the OTLP/HTTP body cap, so both
 	// transports accept the same spans (Go gRPC's own default of 4 MiB
 	// refuses large single-span exports, e.g. an ended voice call with its
@@ -325,6 +357,8 @@ func New(cfg Config, writer *chwriter.Writer, authenticator *auth.Authenticator,
 		curated:       curatedwriter.New(writer),
 		pendCh:        make(chan struct{}, 1),
 		stopCh:        make(chan struct{}),
+		usageCh:       make(chan usageJob, cfg.UsageQueueDepth),
+		usageStop:     make(chan struct{}),
 		limits:        limits,
 		wire:          newMemPool("wire", limits.wire),
 		work:          newMemPool("work", limits.work),
@@ -492,6 +526,7 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		go func() { serveErr <- s.httpd.Serve(lis) }()
 	}
 
+	s.startUsageWorkers()
 	s.wg.Add(1)
 	go s.flushLoop()
 	if ready != nil {
@@ -527,6 +562,8 @@ func (s *Server) shutdown() {
 	close(s.stopCh)
 	s.wg.Wait()
 	s.drainNow(context.Background())
+	// After the final drain no job can be sent any more.
+	s.stopUsageWorkers(usageShutdownWait, usageShutdownDrain, usageShutdownJoin)
 }
 
 func (s *Server) closeAdmission() {
@@ -622,7 +659,8 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
 		return partialSuccessResponse(prepared.routed), false, nil
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
+	billingKey := h.s.billingKey(req.Traces())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions(billingKey))
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, err
 	}
@@ -630,16 +668,11 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if ctx.Err() != nil {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectProjectUnavailable)
 	}
-	var deferredUsage *pendingUsage
-	if res.Usage.DedupApplied {
-		deferredUsage = h.s.buildPendingUsage(ctx, req.Traces(), res.Usage)
-	}
-	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	reqUsage := h.s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
+	if h.s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(rejectShutdown)
 	}
-	if deferredUsage == nil {
-		h.s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
-	}
+	h.s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
 
 	resp := ptraceotlp.NewExportResponse()
 	setProjectPartialSuccess(resp, prepared.rejectedSpans)
@@ -753,7 +786,8 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		writeExportResponse(w, ct, partialSuccessResponse(prepared.routed))
 		return
 	}
-	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())
+	billingKey := s.billingKey(req.Traces())
+	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions(billingKey))
 	if err != nil {
 		// 4xx — the SDK shouldn't retry a malformed conversion.
 		s.rejectHTTP(w, ct, &rejection{reason: "convert", msg: "convert: " + err.Error()})
@@ -764,19 +798,14 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 		s.rejectHTTP(w, ct, rejectProjectUnavailable)
 		return
 	}
-	var deferredUsage *pendingUsage
-	if res.Usage.DedupApplied {
-		deferredUsage = s.buildPendingUsage(ctx, req.Traces(), res.Usage)
-	}
-	if s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, deferredUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
+	reqUsage := s.prepareUsage(ctx, req.Traces(), trajectoryResult{usage: res.Usage, batch: res.Trajectory}, billingKey)
+	if s.enqueueRoutedWithTrajectory(res.Rows, res.Identities, res.Trajectory, reqUsage, prepared.routed, prepared.organization, prepared.workspace, prepared.projects, prepared.hidden) != enqueueAccepted {
 		s.rejectHTTP(w, ct, rejectShutdown)
 		return
 	}
 	enqueued = len(res.Rows) > 0
 
-	if deferredUsage == nil {
-		s.emitUsageWithReport(ctx, req.Traces(), res.Usage)
-	}
+	s.emitRequestUsage(ctx, req.Traces(), res.Usage, reqUsage)
 
 	// ExportTraceServiceResponse — same wire shape, encoded to match the
 	// request's content-type. The spec requires the response media type to
@@ -1205,12 +1234,13 @@ func (s *Server) drainNow(ctx context.Context) {
 	defer func() { s.pendMu.Lock(); s.bufferedRows -= len(batch); s.pendMu.Unlock() }()
 
 	// Trajectory Store invariant: durably commit unique trajectory_items
-	// BEFORE inserting spans that point to them, and mark items seen in the
-	// 2-tier SeenStore ONLY AFTER the ClickHouse insert commits. If the gate
-	// closed since conversion, or trajectory_items fails, restore every
-	// extracted span in this drain to inline encoding and emit raw-byte usage
-	// so neither dangling pointers nor billing under-counts can occur.
-	trajFallback, pointerRows := s.commitTrajectory(ctx, traj, stamp)
+	// BEFORE inserting spans that point to them. Items are recorded in the
+	// SeenStore only after that insert committed, and a storage-billed
+	// request's items only after its usage event was written (settleUsage).
+	// If the gate closed since conversion, or trajectory_items fails, restore
+	// every extracted span in this drain to inline encoding and bill raw
+	// bytes, so neither dangling pointers nor billing under-counts can occur.
+	trajFallback, pointerRows, itemsStored := s.commitTrajectory(ctx, traj, stamp)
 
 	insertOpts := chwriter.InsertOptions{StrictColumns: pointerRows, HoldSchemaRefusals: pointerRows}
 	var deadLetteredPointerRows atomic.Int64
@@ -1240,13 +1270,9 @@ func (s *Server) drainNow(ctx context.Context) {
 		trajFallback = true
 		s.resendHeldInline(ctx, traj, batch, confirmed, held)
 	}
-	if len(usages) > 0 {
-		usageCtx, cancelUsage := context.WithTimeout(ctx, usageDrainSubmitTimeout)
-		for _, u := range usages {
-			s.emitPendingUsageContext(usageCtx, u, trajFallback)
-		}
-		cancelUsage()
-	}
+	// Billing knows the final storage outcome here: after the items insert,
+	// the spans insert, any inline resend and any dead-lettering.
+	s.settleUsage(ctx, usages, trajFallback, itemsStored, stamp)
 	roots = confirmedSidecars(roots, rootRows, confirmed)
 	property = confirmedSidecars(property, propertyRows, confirmed)
 	if s.traceNotifier != nil && len(roots) > 0 {
@@ -1285,30 +1311,42 @@ func (s *Server) drainNow(ctx context.Context) {
 // convertOptions is the converter's view of the trajectory configuration.
 // The gate is passed only when one is installed, so a nil gate stays a nil
 // interface (closed).
-func (s *Server) convertOptions() chexp.ConvertOptions {
-	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen}
+func (s *Server) convertOptions(billingKey string) chexp.ConvertOptions {
+	opts := chexp.ConvertOptions{Trajectory: s.trajCfg, Seen: s.trajSeen, BillingKey: billingKey}
 	if s.trajGate != nil {
 		opts.Gate = s.trajGate
 	}
 	return opts
 }
 
+// billingKey is billingKeyFor(traces) while the trajectory store is active,
+// else "" (the dormant path computes nothing extra).
+func (s *Server) billingKey(traces ptrace.Traces) string {
+	if !s.trajCfg.Active() {
+		return ""
+	}
+	return billingKeyFor(traces)
+}
+
 // commitTrajectory writes the drain's new trajectory_items before the spans
 // that point at them. It reports fallback when the drain's extracted spans
 // were restored inline (gate closed since conversion, or the items insert
-// failed), and pointerRows when the span batch still carries pointer rows.
-func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, stamp time.Time) (fallback, pointerRows bool) {
+// failed), pointerRows when the span batch still carries pointer rows, and
+// itemsStored when the drain's items are durably in trajectory_items (stamped
+// persisted_at = stamp). It records nothing in the seen store: settleUsage
+// does, once each request is settled.
+func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, stamp time.Time) (fallback, pointerRows, itemsStored bool) {
 	if traj == nil || len(traj.Fallbacks()) == 0 {
-		return false, false
+		return false, false, false
 	}
 	if s.trajGate == nil || !s.trajGate.Open() {
 		s.log.Warn("trajectory dedup gate closed since conversion; writing this drain's spans inline",
 			"event", "trajectory_dedup_inline_due_to_gate", "spans", len(traj.Fallbacks()), "items", len(traj.Items()))
 		traj.RestoreInline()
-		return true, false
+		return true, false, false
 	}
 	if len(traj.Items()) == 0 {
-		return false, true
+		return false, true, false
 	}
 	opts := chwriter.TableInsertOptions{
 		Settings:       s.trajGate.ItemsInsertSettings(),
@@ -1320,15 +1358,9 @@ func (s *Server) commitTrajectory(ctx context.Context, traj *trajectory.Batch, s
 			"event", "trajectory_items_fallback_inline", "items", len(traj.Items()), "spans", len(traj.Fallbacks()), "err", err)
 		s.trajGate.ReportItemsFailure(err)
 		traj.RestoreInline()
-		return true, false
+		return true, false, false
 	}
-	if s.trajSeen != nil {
-		// Record the commit in the generation of the persisted_at stamp the
-		// rows carry (ToRows(stamp)), not the time the insert returned, so the
-		// reuse bound is measured from the stored copy's own time.
-		s.trajSeen.MarkCommittedAt(ctx, traj.Items(), stamp)
-	}
-	return false, true
+	return false, true, true
 }
 
 // resendHeldInline restores the held rows of a refused pointer batch to

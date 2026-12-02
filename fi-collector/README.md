@@ -418,6 +418,17 @@ While usage events are enabled, the collector also checks those counters every
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
 
+A claimed storage usage event (written with its billed claim) is never
+discarded before a write is attempted, but it is not retried or spooled: when
+Redis is unavailable or refuses the write it is lost, as ordinary usage is.
+Such a failure is in `failed_total` and is also logged as a `usage loss` line
+with a `reason` (`claimed_batch_write_failed`, `claimed_inline_write_failed` or
+`claimed_close_write_failed`, for the worker batch, the caller's synchronous
+write, or the write at the shutdown deadline) and the fields
+`claimed_failed_total`, `claimed_failed_delta` and `interval_seconds`. On
+shutdown the collector takes one final reading after the usage worker drains,
+so a loss during the drain is logged too.
+
 ## End-to-end benchmark and current evidence
 
 See [benchmark design and runbook](benchmark/README.rst) for safe defaults, the

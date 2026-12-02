@@ -247,8 +247,11 @@ func TestNewSeenStoreForAppliesReuseAgeAndRedisCap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != int64(DefaultSeenRedisMaxMB)<<20 {
-		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d", s.MaxReuseAge(), s.maxBytes)
+	// No absolute cap unless set: used_memory counts the whole instance, so
+	// a fixed default would stop the store on any busy Redis. The maxmemory
+	// fraction still applies.
+	if s := NewSeenStoreFor(def, nil); s.MaxReuseAge() != DefaultMaxReuseAge || s.maxBytes != 0 || s.maxFrac != SeenDefaultRedisMaxFraction {
+		t.Fatalf("defaults: MaxReuseAge=%s maxBytes=%d maxFrac=%v", s.MaxReuseAge(), s.maxBytes, s.maxFrac)
 	}
 
 	cfg, err := ConfigFromEnv(Config{ProjectTTL: 2 * time.Hour}, envOf(map[string]string{

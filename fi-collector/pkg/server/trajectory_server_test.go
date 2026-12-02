@@ -226,6 +226,13 @@ func (f *fakeTrajectoryCH) snapshot() []recordedCHInsert {
 	return out
 }
 
+// makeAgentHTTPReq builds one agent turn: an LLM span of a session, exported
+// on its own. Each (traceByte, spanByte) pair is its own trace, as each turn
+// of an agent session is its own trace (and its own usage event key); the
+// same pair again is an identical re-poll. The span has a parent, as an LLM
+// call inside an agent trace does, so it is not the root whose input/output
+// is also copied into the curated traces table (a root earns no storage
+// credit; see TestConvertRootSpanCuratedCopyNotCredited).
 func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByte, spanByte byte, msgs []map[string]any, reply string) []byte {
 	t.Helper()
 	td := ptrace.NewTraces()
@@ -239,12 +246,14 @@ func makeAgentHTTPReq(t *testing.T, projectID, orgID, sessionID string, traceByt
 	sp := ss.Spans().AppendEmpty()
 	var tid [16]byte
 	tid[0] = traceByte
+	tid[1] = spanByte
 	tid[15] = 0x11
 	var sid [8]byte
 	sid[0] = spanByte
 	sid[7] = 0x22
 	sp.SetTraceID(pcommon.TraceID(tid))
 	sp.SetSpanID(pcommon.SpanID(sid))
+	sp.SetParentSpanID(pcommon.SpanID([8]byte{0xa0, 7: spanByte}))
 	sp.SetName("llm.turn")
 	now := time.Now().UTC()
 	sp.SetStartTimestamp(pcommon.NewTimestampFromTime(now))
@@ -651,9 +660,11 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	f.srv.usage = usage
 	t.Cleanup(usage.Close)
 
-	// Hold the worker on the first healthy XADD so the server drain must fill
-	// and then wait for the 1,024-entry queue. On the old nonblocking path it
-	// finishes early and counts the excess dedup usage as drops.
+	// Hold the first healthy XADD. The drain's deferred storage usage is one
+	// usage job; with no usage worker running it is emitted on the drain
+	// itself (dispatchUsage), so the drain waits for healthy Redis instead of
+	// dropping usage. The job is larger than the buffered request-path queue
+	// (1,024 entries), which an earlier drain path filled and then dropped.
 	started, release := make(chan struct{}), make(chan struct{})
 	var first, releaseOnce sync.Once
 	releaseWorker := func() { releaseOnce.Do(func() { close(release) }) }
@@ -675,9 +686,11 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	f.srv.pendUsage = make([]*pendingUsage, count)
 	for i := range f.srv.pendUsage {
 		f.srv.pendUsage[i] = &pendingUsage{
+			kind:  usageDeferred,
 			orgID: orgID, traceCount: 1, spanCount: 1, rawBytes: 100,
-			dedupKey: fmt.Sprintf("drain-%d", i),
-			report:   trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+			dedupKey:   fmt.Sprintf("drain-%d", i),
+			report:     trajectory.UsageReport{RawBytes: 100, OrigExtractedBytes: 100, NewItemBytes: 90, DedupApplied: true},
+			acceptedAt: time.Now().UTC(),
 		}
 	}
 	f.srv.pendMu.Unlock()
@@ -687,19 +700,13 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
-		t.Fatal("healthy Redis worker did not begin the first XADD")
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for usage.UsageSnapshot().Queued < authUsageQueueSize && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if got := usage.UsageSnapshot().Queued; got != authUsageQueueSize {
-		t.Fatal("usage queue did not fill; drain pressure was not exercised")
+		t.Fatal("the drain's usage job did not begin the first XADD")
 	}
 
-	// An unrelated inline-ingest emission must not need the exclusive lock held
-	// by the parked drain. It may be dropped because the queue is full, but it
-	// must return promptly while the dedup drain remains blocked on capacity.
+	// An unrelated inline-ingest emission must not wait for the parked drain:
+	// it is queued on the buffered request-path worker, which the drain's
+	// usage job does not use, and it must return promptly while the drain is
+	// still waiting for Redis.
 	inlineDone := make(chan struct{})
 	go func() {
 		usage.EmitIngestion(orgID, 1, 1, 100, "inline")
@@ -718,7 +725,7 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 	select {
 	case <-drainDone:
 		releaseWorker()
-		t.Fatal("dedup drain finished while its worker pipeline remained blocked")
+		t.Fatal("dedup drain finished while its usage write remained blocked")
 	default:
 	}
 	releaseWorker()
@@ -728,11 +735,17 @@ func TestDrainDedupUsageBackpressuresPastWorkerQueueWithoutDrops(t *testing.T) {
 		t.Fatal("server drain did not finish after healthy Redis resumed")
 	}
 	usage.Close()
-	if got := usage.UsageSnapshot(); got.Dropped != 1 || got.Failed != 0 || got.Written != count {
-		t.Fatalf("usage snapshot=%+v, want written=%d failed=0 and only the inline overflow dropped", got, count)
+	// Every deferred record was written by the drain's job, none failed.
+	if got := f.srv.UsageStats(); got.Jobs != 1 || got.Records != count || got.RecordsFailed != 0 {
+		t.Fatalf("server usage stats=%+v, want one job with %d records and none failed", got, count)
 	}
-	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count {
-		t.Fatalf("stream length=%d err=%v, want %d", got, err, count)
+	// The request-path queue no longer carries the drain's usage, so the
+	// inline emission is not an overflow: it is written, nothing is dropped.
+	if got := usage.UsageSnapshot(); got.Dropped != 0 || got.Failed != 0 || got.Written != 1 {
+		t.Fatalf("usage snapshot=%+v, want only the inline event written, failed=0 dropped=0", got)
+	}
+	if got, err := f.rdb.XLen(context.Background(), "usage:events").Result(); err != nil || got != count+1 {
+		t.Fatalf("stream length=%d err=%v, want %d", got, err, count+1)
 	}
 }
 
@@ -837,13 +850,23 @@ func requireNoPointerKeys(t *testing.T, rows []map[string]any) {
 	}
 }
 
-// recordingTrajUsage records which emission path each request took.
+// recordingTrajUsage records which emission path each request took. It is a
+// StorageUsageEmitter, so deduplicated storage requests reach
+// EmitStorageBatch. It honours claims as the real emitter does, within one
+// instance: a record with a Claim is first only for an event key no earlier
+// written record claimed.
 type recordingTrajUsage struct {
 	mu     sync.Mutex
 	legacy int
-	dedup  []bool // billDeduped per dedup event
+	dedup  []bool // deduped_storage per storage event
 	raw    []int64
 	stored []int64
+	recs   []auth.StorageUsageRecord
+	first  []bool // FirstBilled per storage event
+	// claimed holds the event keys claimed so far.
+	claimed map[string]bool
+	// fail makes EmitStorageBatch report every record as not written.
+	fail bool
 }
 
 func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
@@ -852,12 +875,31 @@ func (u *recordingTrajUsage) EmitIngestion(string, int, int, int64, string) {
 	u.legacy++
 }
 
-func (u *recordingTrajUsage) EmitIngestionDedup(_ string, _, _ int, raw, stored, _, _ int64, _, _ int, bill bool, _ string) {
+func (u *recordingTrajUsage) EmitStorageBatch(_ context.Context, recs []auth.StorageUsageRecord) []auth.StorageEmitResult {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.dedup = append(u.dedup, bill)
-	u.raw = append(u.raw, raw)
-	u.stored = append(u.stored, stored)
+	out := make([]auth.StorageEmitResult, len(recs))
+	for i, r := range recs {
+		if u.fail {
+			out[i].Err = fmt.Errorf("simulated XADD failure")
+			continue
+		}
+		u.dedup = append(u.dedup, r.Properties.BillingBasis == auth.BasisDedupedStorage)
+		u.raw = append(u.raw, r.Properties.RawBytes)
+		u.stored = append(u.stored, r.Properties.StoredBytes)
+		u.recs = append(u.recs, r)
+		first := true
+		if r.Claim != nil {
+			if u.claimed == nil {
+				u.claimed = map[string]bool{}
+			}
+			first = !u.claimed[r.DedupKey]
+			u.claimed[r.DedupKey] = true
+		}
+		u.first = append(u.first, first)
+		out[i].FirstBilled = first
+	}
+	return out
 }
 
 func (u *recordingTrajUsage) counts() (legacy, dedup int) {

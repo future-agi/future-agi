@@ -817,6 +817,28 @@ func (s *SeenStore) Check(ctx context.Context, items []Item, committer string) S
 	return res
 }
 
+// CheckWithinRequest classifies items without a seen store: the first
+// occurrence of each item is New and a repeat within items is a Duplicate.
+// CommitItems carries committer.
+func CheckWithinRequest(items []Item, committer string) SeenCheck {
+	c := strings.TrimSpace(committer)
+	if c == "" || strings.Contains(c, "|") {
+		c = SeenAnyCommitter
+	}
+	res := SeenCheck{Decisions: make([]SeenDecision, len(items)), committer: c}
+	seen := make(map[ItemKey]struct{}, len(items))
+	for i, it := range items {
+		k := it.Key()
+		if _, dup := seen[k]; dup {
+			res.Decisions[i] = SeenDecision{Item: it, Class: SeenDuplicate}
+			continue
+		}
+		seen[k] = struct{}{}
+		res.Decisions[i] = SeenDecision{Item: it, Class: SeenNew, Write: true}
+	}
+	return res
+}
+
 // CommitChecked records the Write decisions of check as committed by stamp.
 // Call it only after those items' trajectory_items insert has committed.
 // Refresh decisions are stored with the "|r" mark.

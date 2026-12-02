@@ -1,0 +1,77 @@
+{
+  "description": "usage:events entries exactly as fi-collector XADDs them (flat string fields): one observe_add per storage billing basis and one events-mode tracing_event. Generated and checked by fi-collector pkg/auth TestEmitIngestionGoldenFixture; parsed by ee/usage/tests/test_collector_usage_contract.py. The events entry's timestamp is the emit time and is not compared.",
+  "entries": [
+    {
+      "name": "deduped_storage",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4701",
+      "fields": {
+        "event_id": "6840bb09-8d4c-561b-8c5f-6bc0a01d9ae4",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "observe_add",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "4000",
+        "properties": "{\"spans\":3,\"source\":\"fi-collector\",\"billing_basis\":\"deduped_storage\",\"raw_bytes\":10000,\"stored_bytes\":4000,\"new_item_bytes\":1500,\"dedup_saved_bytes\":6000,\"new_items\":2,\"reused_items\":10,\"self_reused_bytes\":300,\"refresh_items\":1,\"refresh_item_bytes\":250,\"curated_copy_bytes\":0,\"item_meta_bytes\":200,\"promoted_copy_bytes\":8000,\"project_ids\":[\"11111111-1111-4111-8111-111111111111\"]}"
+      }
+    },
+    {
+      "name": "raw_shadow",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4702",
+      "fields": {
+        "event_id": "77445508-81f8-5216-8183-2a4807851320",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "observe_add",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "10000",
+        "properties": "{\"spans\":3,\"source\":\"fi-collector\",\"billing_basis\":\"raw_shadow\",\"raw_bytes\":10000,\"stored_bytes\":4000,\"new_item_bytes\":1500,\"dedup_saved_bytes\":6000,\"new_items\":2,\"reused_items\":10,\"self_reused_bytes\":300,\"refresh_items\":1,\"refresh_item_bytes\":250,\"curated_copy_bytes\":0,\"item_meta_bytes\":200,\"promoted_copy_bytes\":8000,\"project_ids\":[\"11111111-1111-4111-8111-111111111111\"]}"
+      }
+    },
+    {
+      "name": "raw",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4703",
+      "fields": {
+        "event_id": "b3b1c67a-bb1e-571b-8aa5-d531f1772cdb",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "observe_add",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "10000",
+        "properties": "{\"spans\":3,\"source\":\"fi-collector\",\"billing_basis\":\"raw\",\"raw_bytes\":10000,\"stored_bytes\":4000,\"new_item_bytes\":1500,\"dedup_saved_bytes\":6000,\"new_items\":2,\"reused_items\":10,\"self_reused_bytes\":300,\"refresh_items\":1,\"refresh_item_bytes\":250,\"curated_copy_bytes\":0,\"item_meta_bytes\":200,\"promoted_copy_bytes\":8000,\"project_ids\":[\"11111111-1111-4111-8111-111111111111\"]}"
+      }
+    },
+    {
+      "name": "raw_fallback",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4704",
+      "fields": {
+        "event_id": "1f88fc7a-dfed-52ea-9ff5-e5335a5607ea",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "observe_add",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "10000",
+        "properties": "{\"spans\":3,\"source\":\"fi-collector\",\"billing_basis\":\"raw_fallback\",\"raw_bytes\":10000,\"stored_bytes\":10000,\"new_item_bytes\":0,\"dedup_saved_bytes\":0,\"new_items\":0,\"reused_items\":0,\"self_reused_bytes\":0,\"refresh_items\":0,\"refresh_item_bytes\":0,\"curated_copy_bytes\":0,\"item_meta_bytes\":0,\"promoted_copy_bytes\":0,\"project_ids\":[\"11111111-1111-4111-8111-111111111111\"]}"
+      }
+    },
+    {
+      "name": "raw_mode_unknown",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4705",
+      "fields": {
+        "event_id": "9108d07b-d779-5a1d-8069-859fe4c8a740",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "observe_add",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "10000",
+        "properties": "{\"spans\":3,\"source\":\"fi-collector\",\"billing_basis\":\"raw_mode_unknown\",\"raw_bytes\":10000,\"stored_bytes\":10000,\"new_item_bytes\":0,\"dedup_saved_bytes\":0,\"new_items\":0,\"reused_items\":0,\"self_reused_bytes\":0,\"refresh_items\":0,\"refresh_item_bytes\":0,\"curated_copy_bytes\":0,\"item_meta_bytes\":0,\"promoted_copy_bytes\":0,\"project_ids\":[\"11111111-1111-4111-8111-111111111111\"]}"
+      }
+    },
+    {
+      "name": "events",
+      "dedup_key": "4bf92f3577b34da6a3ce929d0e0e4706",
+      "fields": {
+        "event_id": "1a6f8429-7c35-5c39-a1d3-c6934b15092b",
+        "org_id": "00000000-0000-4000-8000-0000000000a1",
+        "event_type": "tracing_event",
+        "timestamp": "2026-11-28T12:00:00Z",
+        "amount": "4",
+        "properties": "{\"traces\":4,\"source\":\"fi-collector\"}"
+      }
+    }
+  ]
+}
