@@ -43,6 +43,16 @@ export default function MUIWithSwiper() {
               component="img"
               src={isDark && s.darkImageUrl ? s.darkImageUrl : s.imageUrl}
               alt={s.title}
+              // The first slide is the largest contentful paint on the auth
+              // pages: fetch it first and never lazy-load it. Lower-case
+              // attribute because React 18.2 does not know `fetchPriority`.
+              {...(i === 0
+                ? {
+                    fetchpriority: "high",
+                    loading: "eager",
+                    decoding: "async",
+                  }
+                : {})}
               sx={{
                 width: "509px",
                 height: "450px",

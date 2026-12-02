@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { retryImport, isChunkError } from "../lazyWithRetry.js";
+import lazyWithRetry, { retryImport, isChunkError } from "../lazyWithRetry.js";
 import { CHUNK_IMPORT_TIMEOUT_MS } from "src/config/runtime_limits";
 
 const RELOAD_KEY = "chunk_reload_attempted";
@@ -126,5 +126,36 @@ describe("isChunkError", () => {
     );
     expect(isChunkError(null)).toBe(false);
     expect(isChunkError(undefined)).toBe(false);
+  });
+});
+
+describe("lazyWithRetry preload", () => {
+  afterEach(() => {
+    delete window.__fagiHoverPreloads;
+  });
+
+  it("counts a hover preload while it is in flight", async () => {
+    let release;
+    const importFn = vi.fn(
+      () => new Promise((resolve) => (release = () => resolve({}))),
+    );
+    lazyWithRetry(importFn).preload();
+    await vi.waitFor(() => expect(importFn).toHaveBeenCalledTimes(1));
+    expect(window.__fagiHoverPreloads).toBe(1);
+    release();
+    await vi.waitFor(() => expect(window.__fagiHoverPreloads).toBe(0));
+  });
+
+  it("leaves the counter alone for a boot preload, so preload errors still recover", async () => {
+    let release;
+    const importFn = vi.fn(
+      () => new Promise((resolve) => (release = () => resolve({}))),
+    );
+    lazyWithRetry(importFn).preload({ countAsHover: false });
+    await vi.waitFor(() => expect(importFn).toHaveBeenCalledTimes(1));
+    expect(window.__fagiHoverPreloads).toBeUndefined();
+    release();
+    await Promise.resolve();
+    expect(window.__fagiHoverPreloads).toBeUndefined();
   });
 });

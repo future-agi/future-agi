@@ -124,14 +124,20 @@ export default function lazyWithRetry(
   // a failed preload is ignored and the real import retries as usual. The
   // counter tells index.html's vite:preloadError handler not to reload the
   // page for a hover (a network blip or a stale tab would lose form state).
-  Component.preload = () => {
+  //
+  // A boot-time preload of the page the visitor is already on passes
+  // { countAsHover: false }: there the preloadError handler must keep its
+  // stale-deploy recovery (reload once), so the counter is left alone.
+  Component.preload = ({ countAsHover = true } = {}) => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    window.__fagiHoverPreloads = (window.__fagiHoverPreloads || 0) + 1;
+    if (countAsHover) {
+      window.__fagiHoverPreloads = (window.__fagiHoverPreloads || 0) + 1;
+    }
     Promise.resolve()
       .then(importFn)
       .catch(() => {})
       .finally(() => {
-        window.__fagiHoverPreloads -= 1;
+        if (countAsHover) window.__fagiHoverPreloads -= 1;
       });
   };
   return Component;

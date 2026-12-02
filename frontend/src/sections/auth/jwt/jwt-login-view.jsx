@@ -42,6 +42,7 @@ import {
 } from "@simplewebauthn/browser";
 import RightSectionAuth from "./RightSectionAuth";
 import { isValidUtm } from "src/utils/utmUtils";
+import { reportAuthPageTiming } from "src/utils/authPageTiming";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -54,6 +55,10 @@ export default function JwtLoginView() {
   const postLoginPath = usePostLoginPath();
   const router = useRouter();
   const [errorMsg, setErrorMsg] = useState("");
+  // One-time first-paint timing for this page load (see authPageTiming.js).
+  useEffect(() => {
+    reportAuthPageTiming("login");
+  }, []);
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get("returnTo");
   // Persist returnTo on a login action so it survives flows that drop the

@@ -11,11 +11,16 @@
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { markAuthTiming } from "src/utils/authPageTiming";
 
 export function useDeploymentMode() {
   const { data, isLoading, isSuccess } = useQuery({
     queryKey: ["deployment-info"],
-    queryFn: () => axios.get(endpoints.settings.v2.deploymentInfo),
+    queryFn: async () => {
+      const response = await axios.get(endpoints.settings.v2.deploymentInfo);
+      markAuthTiming("deployment_info_ms");
+      return response;
+    },
     select: (res) => res.data?.result,
     staleTime: Infinity,
     retry: 1,

@@ -6,6 +6,7 @@ export const Events = {
   resetPasswordRequest: "Password Reset Requested",
   passwordChangeEvents: "Password Change Events",
   newUserSignUp: "Signup_details_submitted",
+  authPageTiming: "auth_page_timing",
   signInPageVisited: "Sign In Page Visited", //
   forgotPassPageVisited: "Forgot Password Initial Page Visited", //
   changePassPageVisitied: "Forgot Password (Change Password Page)", //

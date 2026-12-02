@@ -14,13 +14,21 @@ import {
 import AuthClassicLayout from "src/layouts/auth/classic";
 
 import { SplashScreen } from "src/components/loading-screen";
+import { preloadAuthHero } from "src/sections/auth/heroPreload";
+import { markAuthTiming } from "src/utils/authPageTiming";
 
 // ----------------------------------------------------------------------
 
 // JWT
-const JwtLoginPage = lazyWithRetry(() => import("src/pages/auth/jwt/login"));
-const JwtRegisterPage = lazyWithRetry(
-  () => import("src/pages/auth/jwt/register"),
+const markAuthChunkLoaded = (module) => {
+  markAuthTiming("auth_chunk_loaded_ms");
+  return module;
+};
+const JwtLoginPage = lazyWithRetry(() =>
+  import("src/pages/auth/jwt/login").then(markAuthChunkLoaded),
+);
+const JwtRegisterPage = lazyWithRetry(() =>
+  import("src/pages/auth/jwt/register").then(markAuthChunkLoaded),
 );
 const ForgetPassword = lazyWithRetry(
   () => import("src/pages/auth/jwt/forget-password"),
@@ -39,6 +47,31 @@ const TwoFactorPage = lazyWithRetry(
 const InviteAccepted = lazyWithRetry(
   () => import("src/sections/auth/jwt/invite-accepted"),
 );
+
+// ----------------------------------------------------------------------
+
+// The router renders a splash until /api/deployment-info/ answers, so these
+// chunks would otherwise start downloading only after that round trip. When the
+// document is opened on login or register, start the page chunk and the hero
+// image now. Only these two paths: in-app routes fetch neither. countAsHover
+// is false so index.html's vite:preloadError recovery still applies.
+export function preloadAuthPage(pathname = window.location.pathname) {
+  try {
+    const path = pathname.replace(/\/+$/, "");
+    if (path === "/auth/jwt/login") {
+      JwtLoginPage.preload({ countAsHover: false });
+    } else if (path === "/auth/jwt/register") {
+      JwtRegisterPage.preload({ countAsHover: false });
+    } else {
+      return;
+    }
+    preloadAuthHero(path);
+  } catch {
+    // A failed warm-up must not stop the app from starting.
+  }
+}
+
+if (typeof window !== "undefined") preloadAuthPage();
 
 // ----------------------------------------------------------------------
 

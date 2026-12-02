@@ -34,6 +34,7 @@ import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
 import RightSectionAuth from "./RightSectionAuth";
 import { isValidUtm } from "src/utils/utmUtils";
+import { reportAuthPageTiming } from "src/utils/authPageTiming";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
 import {
@@ -44,6 +45,10 @@ import {
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
   const [errorMsg, setErrorMsg] = useState("");
+  // One-time first-paint timing for this page load (see authPageTiming.js).
+  useEffect(() => {
+    reportAuthPageTiming("register");
+  }, []);
   const [registerSuccess, setRegisterSuccess] = useState(false);
   // Confirmed read only: the hook falls back to "oss" when deployment-info
   // errors, and a cloud user must never be shown the password fields.

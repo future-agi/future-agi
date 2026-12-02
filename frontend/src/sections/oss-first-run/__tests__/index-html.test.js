@@ -100,6 +100,16 @@ describe("index.html third-party requests", () => {
     );
   });
 
+  it("requests only the non-blocking IBM Plex Sans font from Google APIs", () => {
+    // Inter is self-hosted; this one stylesheet (media=print until loaded) is
+    // the only Google font request and it never holds up first paint.
+    const { document } = new JSDOM(build({})).window;
+    const links = [...document.querySelectorAll('[href*="googleapis.com"]')];
+    expect(links.map((el) => el.tagName)).toEqual(["LINK"]);
+    expect(links[0].getAttribute("href")).toContain("family=IBM+Plex+Sans");
+    expect(links[0].getAttribute("media")).toBe("print");
+  });
+
   it("loads Tag Manager when the build sets VITE_GTM_ID", () => {
     expect(googleUrls({ VITE_GTM_ID: "GTM-TEST" })).toEqual([
       "https://www.googletagmanager.com/gtm.js?id=GTM-TEST",
