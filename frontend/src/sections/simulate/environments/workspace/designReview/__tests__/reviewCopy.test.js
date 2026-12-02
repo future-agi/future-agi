@@ -20,6 +20,14 @@ describe("design review copy", () => {
     expect(REVIEW_COPY.writtenAfterApproval(scenarios, useCases)).toBe(text);
   });
 
+  it.each([
+    [1, "1 item"],
+    [2, "2 items"],
+    [0, "0 items"],
+  ])("counts %i sources as %s", (count, text) => {
+    expect(REVIEW_COPY.sources.count(count)).toBe(text);
+  });
+
   it("says what happened to a removed item in a sentence", () => {
     expect(REVIEW_COPY.removedFromPlan(REVIEW_COPY.theUseCase)).toBe(
       "The use case was removed from the plan.",

@@ -164,7 +164,7 @@ export const REVIEW_COPY = {
     "Approved. The sources are being added, then the build starts.",
   sources: {
     label: "Sources",
-    count: (count) => plural(count, count === 1 ? "item" : "items"),
+    count: (count) => plural(count, "item"),
     subtitle: "Read alongside the agent; approved with the design",
     reading: "Reading",
     read: "Read",
