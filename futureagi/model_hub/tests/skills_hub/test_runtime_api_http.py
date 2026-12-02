@@ -697,6 +697,103 @@ def test_context_usage_and_closure_comparison(
     ]
 
 
+def test_context_comparison_excludes_denied_via(
+    user,
+    organization,
+    workspace,
+    hub_skill,
+    publish_skill,
+    project,
+    live_service,
+    settings,
+):
+    from model_hub.models.skills_hub import HubSkill, HubSkillVersion
+    from model_hub.models.skills_hub_v12 import HubSkillContextDependency
+
+    leaf = publish_skill(hub_skill).version
+    context = HubSkill.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="qa-via-context",
+        kind="agent_context",
+    )
+    _one, two = [
+        HubSkillVersion.objects.create(
+            skill=context,
+            number=n,
+            digest="sha256:" + str(n) * 64,
+            file_count=1,
+            total_bytes=1,
+            frontmatter={},
+            checks={},
+        )
+        for n in (1, 2)
+    ]
+    HubSkillContextDependency.objects.create(
+        organization=organization,
+        workspace=workspace,
+        parent_version=two,
+        child_version=leaf,
+        child_skill=hub_skill,
+        mount="skills/help-desk",
+        requested_selector={"version": 1},
+    )
+    context_attrs = {
+        "fi.context.id": str(context.pk),
+        "fi.context.version_id": str(two.pk),
+        "fi.context.digest": two.digest,
+    }
+    rows = [load(project, leaf), load(project, leaf)]
+    for row, via in zip(rows, ["sdk.read_file", "host.claude-code"], strict=True):
+        row["span_attributes"].update(context_attrs)
+        row["span_attributes"]["fi.skill.load.via"] = via
+    # context.load carries no via (''), which is never denied.
+    rows.append(
+        span(
+            str(project.pk),
+            str(uuid4()),
+            name="context.load",
+            span_attributes=context_attrs,
+        )
+    )
+    seed_ch_spans(rows, client=live_service, version_from_created_at=True)
+    event = HubSkillLabelEvent.objects.create(
+        skill=context, label="production", from_version=1, to_version=2
+    )
+    HubSkillLabelEvent.objects.filter(pk=event.pk).update(created_at=START)
+
+    def after_traces():
+        compared = get(
+            user,
+            organization,
+            workspace,
+            {
+                "resource_id": str(context.pk),
+                "kind": "agent_context",
+                "event_id": str(event.pk),
+                "window": "1h",
+            },
+            "comparison",
+        )
+        assert compared.status_code == 200, compared.data
+        traces = next(
+            row
+            for row in compared.data["result"]["all_agents"]["metrics"]
+            if row["metric"] == "traces"
+        )
+        return traces["after"]
+
+    # Cohort members: both leaf loads and the context.load, unless denied.
+    for denylist, expected in (
+        ({}, 3),
+        ({str(workspace.pk): ["host.claude-code"]}, 2),
+        ({"*": ["host.claude-code"]}, 2),
+        ({str(workspace.pk): ["host.codex"]}, 3),
+    ):
+        settings.SKILLS_LOAD_VIA_DENYLIST = denylist
+        assert after_traces() == expected, denylist
+
+
 def landing_ids(client, link, candidates):
     """Exercise the same serializer and bounded trace-list query as Observe."""
     from tracer.serializers.filters import FilterListField

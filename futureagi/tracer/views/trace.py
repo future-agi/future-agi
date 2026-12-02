@@ -11,7 +11,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import models
+from django.db import DatabaseError, InterfaceError, models
 from django.db.models import (
     Avg,
     BooleanField,
@@ -6080,12 +6080,24 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 )
 
                 probe_compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
-                # B7 workspace denials read Postgres. Resolve them here on the
-                # request thread, not on the throwaway probe thread.
-                probe_compiler.prime_skill_load_via_exclusions()
                 probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                 try:
                     read_deadline.remaining_ms()
+                    # B7 workspace denials read Postgres. Resolve them here on the
+                    # request thread, not on the throwaway probe thread. A failed
+                    # read degrades this optional hint and fails closed: the
+                    # project takes every workspace's denials.
+                    try:
+                        probe_compiler.prime_skill_load_via_exclusions()
+                    except (DatabaseError, InterfaceError) as exc:
+                        logger.warning(
+                            "trace_list_skill_links_denylist_degraded",
+                            error_type=type(exc).__name__,
+                            project_id=str(project_id),
+                            page_number=page_number,
+                            exc_info=True,
+                        )
+                        probe_compiler.deny_every_workspace_skill_load_via()
                     future = probe_pool.submit(
                         _probe_skill_links, client, probe_compiler
                     )

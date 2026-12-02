@@ -402,6 +402,34 @@ def test_sampled_load_via_denial_judges_the_admitted_winner(settings):
     ) in sampled
 
 
+def test_context_members_judge_the_winning_via(settings):
+    from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
+        SkillRuntimeQueryBuilder,
+    )
+
+    def members_sql():
+        sql, _ = SkillRuntimeQueryBuilder(
+            project_ids=[PROJECT], start=START, end=END
+        ).build_context_members(
+            resource_id=SKILL, identities=[(SKILL, VERSION, DIGEST)]
+        )
+        return sql
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    unset = members_sql()
+    assert "fi.skill.load.via" not in unset
+    # Byte-identical to a deployment that never set the denylist.
+    del settings.SKILLS_LOAD_VIA_DENYLIST
+    assert members_sql() == unset
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["lock", "host.codex"]}
+    sql = " ".join(members_sql().split())
+    # The winning revision's via, after the replay; '' (context.load) stays.
+    assert (
+        "state.2 < fromUnixTimestamp64Micro(%(skill_window_end_us)s) "
+        "AND state.4['fi.skill.load.via'] NOT IN ('host.codex', 'lock') LIMIT 20001"
+    ) in sql
+
+
 def test_invalid_runtime_load_via_denylist_fails_closed(settings):
     from django.core.exceptions import ImproperlyConfigured
 

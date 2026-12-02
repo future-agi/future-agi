@@ -357,6 +357,48 @@ def denied_load_vias(workspace_id, denylist=None) -> tuple[str, ...]:
     return tuple(sorted(denied))
 
 
+def _skill_load_via_project_ids(project_ids) -> list[str]:
+    identifiers = []
+    for value in project_ids or ():
+        try:
+            identifiers.append(str(uuid.UUID(str(value))))
+        except ValueError:
+            continue
+    return identifiers
+
+
+def _every_workspace_vias(denylist, global_vias) -> tuple[str, ...]:
+    """Every workspace-keyed via that "*" does not already deny."""
+    return tuple(
+        sorted(
+            {
+                via
+                for scope, vias in denylist.items()
+                if scope != ALL_WORKSPACES
+                for via in vias
+            }
+            - set(global_vias)
+        )
+    )
+
+
+def every_workspace_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
+    """Fail-closed B7 denials for when the projects' workspaces cannot be read.
+
+    Every project takes every workspace's denials, as an unplaced project does
+    in resolve_skill_load_via_exclusions. It reads no database.
+    """
+    denylist = skill_load_via_denylist()
+    global_vias = denied_load_vias(None, denylist)
+    identifiers = _skill_load_via_project_ids(project_ids)
+    every_workspace_via = _every_workspace_vias(denylist, global_vias)
+    if not identifiers or not every_workspace_via:
+        return SkillLoadViaExclusions(global_vias, ())
+    return SkillLoadViaExclusions(
+        global_vias, ((tuple(sorted(set(identifiers))), every_workspace_via),)
+    )
+
+
 def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
     """Resolve each project's workspace denials; no query without workspace keys.
 
@@ -369,12 +411,7 @@ def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
     """
     denylist = skill_load_via_denylist()
     global_vias = denied_load_vias(None, denylist)
-    identifiers = []
-    for value in project_ids or ():
-        try:
-            identifiers.append(str(uuid.UUID(str(value))))
-        except ValueError:
-            continue
+    identifiers = _skill_load_via_project_ids(project_ids)
     if not identifiers or not set(denylist) - {ALL_WORKSPACES}:
         return SkillLoadViaExclusions(global_vias, ())
     from accounts.models.workspace import Workspace
@@ -391,17 +428,7 @@ def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
         if organizations
         else {}
     )
-    every_workspace_via = tuple(
-        sorted(
-            {
-                via
-                for scope, vias in denylist.items()
-                if scope != ALL_WORKSPACES
-                for via in vias
-            }
-            - set(global_vias)
-        )
-    )
+    every_workspace_via = _every_workspace_vias(denylist, global_vias)
     groups: dict[tuple[str, ...], list[str]] = {}
     unplaced: set[str] = set()
     for project, workspace, organization in projects:
@@ -2149,6 +2176,16 @@ class ClickHouseFilterBuilder:
         thread, so the worker never opens its own database connection.
         """
         return self._skill_load_via_exclusions
+
+    def deny_every_workspace_skill_load_via(self) -> SkillLoadViaExclusions:
+        """Fail closed when priming could not read Postgres.
+
+        This compiler's projects take every workspace's denials from now on.
+        """
+        exclusions = every_workspace_skill_load_via_exclusions(self.project_ids or ())
+        # Replaces the cached snapshot, so every later SQL renders the same.
+        self._skill_load_via_exclusions = exclusions
+        return exclusions
 
     def _skill_load_via_predicate(self, column: str) -> str:
         return skill_load_via_exclusion_sql(column, self._skill_load_via_exclusions)
