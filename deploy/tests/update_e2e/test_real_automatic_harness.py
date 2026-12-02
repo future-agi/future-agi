@@ -1020,6 +1020,45 @@ class FailedCommandDiagnosticsTests(unittest.TestCase):
         self.assertNotIn('abcdef123456', text)
         self.assertNotIn('private-ref', text)
 
+    def test_timeout_reraise_never_carries_the_argv(self):
+        # ProductHarness.clickhouse() passes the database password in the argv.
+        def hang(argv, **kwargs):
+            raise real.subprocess.TimeoutExpired(argv, 5)
+        with patch.object(real.subprocess, 'run', side_effect=hang), \
+                self.assertRaises(real.subprocess.TimeoutExpired) as raised:
+            self.h.docker('exec', 'db', 'clickhouse-client', '--password',
+                          'synthetic-pw-123')
+        text, data = self.diagnostics()
+        self.assertEqual(raised.exception.cmd, ['docker exec'])
+        self.assertTrue(raised.exception.__suppress_context__)
+        self.assertNotIn('synthetic-pw-123', str(raised.exception))
+        self.assertNotIn('synthetic-pw-123', text)
+        self.assertEqual(data['commands'][0]['outcome'], 'timed_out')
+
+    def test_exec_output_is_the_products_and_gets_no_tail(self):
+        docker = self.fake('docker', b'app said private-app-detail\n', 1)
+        with self.assertRaises(RuntimeError) as raised:
+            self.h.command([str(docker), 'exec', 'app', 'python', 'snippet.py'])
+        text, data = self.diagnostics()
+        row = data['commands'][0]
+        self.assertEqual((row['operation'], row['exit_code']), ('exec', 1))
+        self.assertNotIn('stderr_tail', row)
+        self.assertIn('stderr tail withheld', str(raised.exception))
+        self.assertNotIn('private-app-detail', text)
+        self.assertNotIn('private-app-detail', str(raised.exception))
+
+    def test_failed_bin_update_is_listed_without_a_tail(self):
+        update = self.fake('update', b'setup failed for /private/path detail\n', 4)
+        result = self.h.command([str(update), 'setup', '--yes'], check=False)
+        self.assertEqual(result.returncode, 4)
+        text, data = self.diagnostics()
+        row = data['commands'][0]
+        self.assertEqual((row['executable'], row['outcome'], row['exit_code']),
+                         ('update', 'failed', 4))
+        self.assertNotIn('operation', row)
+        self.assertNotIn('stderr_tail', row)
+        self.assertNotIn('/private/path', text)
+
     def test_operation_names_only_fixed_words(self):
         cases = (
             (['docker', '--context', 'c', 'image', 'inspect', 'x'], 'image inspect'),

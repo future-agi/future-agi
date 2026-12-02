@@ -403,6 +403,8 @@ COMMAND_OPERATIONS = frozenset((
 # `docker compose --project-name ... up`).
 COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
 TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
+# Operations whose stderr is the product's own output rather than docker's.
+APP_OUTPUT_OPERATIONS = frozenset(('exec', 'run'))
 FAILED_COMMAND_TAIL_BYTES = 4096
 FAILED_COMMAND_TAIL_LINES = 20
 FAILED_COMMANDS_KEPT = 64
@@ -1357,9 +1359,14 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 result = subprocess.run(args, cwd=str(self.source), env=self.env,
                                         input=input, stdout=output or subprocess.PIPE,
                                         stderr=err, timeout=timeout, preexec_fn=limiter)
-        except subprocess.TimeoutExpired:
-            self.record_failed_command(name, args, "timed_out", None, started, stderr)
-            raise
+        except subprocess.TimeoutExpired as exc:
+            entry = self.record_failed_command(name, args, "timed_out", None, started,
+                                               stderr)
+            # The original names the full argv, which can carry a password, and the
+            # test log is uploaded: re-raise naming only the executable and operation.
+            described = " ".join(filter(None, (entry["executable"],
+                                               entry.get("operation"))))
+            raise subprocess.TimeoutExpired([described], exc.timeout) from None
         if output is None:
             (self.evidence / (name + ".stdout")).write_bytes(result.stdout)
         self.record(name + ".json", dict(args=args, seconds=time.monotonic() - started,
@@ -1372,9 +1379,11 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                 # failure text says why without the private logs. A command
                 # whose operation is not on the closed list shows no tail.
                 described = entry["executable"]
-                if "operation" not in entry:
+                if "stderr_tail" not in entry:
+                    if "operation" in entry:
+                        described += " " + entry["operation"]
                     raise RuntimeError("{} failed ({}, exit {}); stderr tail withheld"
-                                       " (operation not on the closed list)".format(
+                                       " (not a tool-only operation)".format(
                                            name, described, result.returncode))
                 raise RuntimeError(
                     "{} failed ({} {}, exit {}); stderr tail:\n{}".format(
@@ -1387,8 +1396,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
 
         The command-NNNN.* files stay private. This summary names only the
         executable and fixed operation, never the argv. It keeps a redacted
-        stderr tail only when the operation is on the closed list; otherwise
-        the stderr_tail key is left out. A null stderr_tail means the stderr
+        stderr tail only when the operation is on the closed list and is not
+        exec or run (the product's own output); otherwise the stderr_tail key
+        is left out. A null stderr_tail means the stderr
         file could not be read. Only the most recent failures are kept, so
         polling loops cannot grow it without bound.
         """
@@ -1397,7 +1407,9 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         operation = command_operation(args)
         if operation is not None:
             entry["operation"] = operation
-            entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
+            # exec and run print the product's own output, not docker's: no tail.
+            if operation.split()[-1] not in APP_OUTPUT_OPERATIONS:
+                entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
         if returncode is not None:
             entry["exit_code"] = returncode
         path = self.evidence / "command-diagnostics.json"
