@@ -32,6 +32,9 @@ os.environ.setdefault("FUTURE_AGI_LICENSE_URL", "http://127.0.0.1:9")
 from .settings import *  # noqa: F403,E402
 from .settings import INSTALLED_APPS  # noqa: E402
 
+# RL access on for every organization in tests; a test of the allow-list sets its own value.
+RL_ALLOWED_ORGANIZATIONS = "*"
+
 # Test mode indicator
 TESTING = True
 DEBUG = False

@@ -35,6 +35,7 @@ from typing import Any
 import requests
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Least
 from django.http import HttpResponse, StreamingHttpResponse
@@ -107,6 +108,39 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
     return HostedHarnessError(code, message, status_code=status_code)
 
 
+# A full organization's refusal tells the trainer when to ask again; the SDK waits it out.
+CAPACITY_RETRY_SECONDS = 30
+# A move's output kept on the session record is cut to this, and a session keeps at most this
+# many moves: enough to read the conversation back, bounded however long a trainer plays.
+_MOVE_TEXT_CHARS = 2000
+_MAX_MOVES = 500
+
+
+def _bound_environment_id(request):
+    """The one environment an RL trainer key is limited to, or None for an unbound key."""
+    key = getattr(request, "org_api_key", None)
+    if key is not None and key.type == "rl_trainer":
+        return key.simulation_environment_id
+    return None
+
+
+def require_rl_enabled(request) -> None:
+    """RL access is on only for organizations allowed to use it (``RL_ALLOWED_ORGANIZATIONS``:
+    comma-separated organization ids, or ``*`` for all), so sandboxes cannot run up cost for
+    an organization that has not been let in, until sessions are charged in credits."""
+    allowed = str(getattr(settings, "RL_ALLOWED_ORGANIZATIONS", "") or "").strip()
+    if allowed == "*":
+        return
+    organization = request_organization(request)
+    ids = {part.strip() for part in allowed.split(",") if part.strip()}
+    if organization is None or str(organization.id) not in ids:
+        raise _refuse(
+            "rl_not_enabled",
+            "RL access is not turned on for this organization.",
+            403,
+        )
+
+
 # --- what a trainer may play -------------------------------------------------------------
 
 
@@ -155,8 +189,9 @@ class Playable:
 
 
 def active_locks(request):
-    """Active locks of environments the caller may see, latest first."""
-    return HarnessLockedVersion.no_workspace_objects.filter(
+    """Active locks of environments the caller may see, latest first. A key bound to one
+    environment sees only that environment's."""
+    locks = HarnessLockedVersion.no_workspace_objects.filter(
         unlocked_at__isnull=True,
         environment__in=scope_jobs(
             HostedHarnessJob.no_workspace_objects.filter(
@@ -164,7 +199,11 @@ def active_locks(request):
             ),
             request,
         ),
-    ).order_by("-locked_at")
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        locks = locks.filter(environment_id=bound)
+    return locks.order_by("-locked_at")
 
 
 def _published_locks(request):
@@ -287,6 +326,17 @@ def open_session(request, playable: Playable) -> RlSession:
         sandbox_token=secrets.token_urlsafe(32),
         last_seen_at=now,
         expires_at=now + timedelta(seconds=IDLE_SECONDS),
+        release={
+            "environment": {
+                "name": playable.environment_release.name,
+                "digest": playable.environment_release.digest,
+            },
+            "suite": {
+                "name": playable.suite_release.name,
+                "digest": playable.suite_release.digest,
+            },
+            "lock": playable.lock.label,
+        },
     )
 
 
@@ -310,9 +360,26 @@ def session_of(request, session_id: str | None) -> RlSession:
         if key
         else None
     )
-    if session is None:
+    bound = _bound_environment_id(request)
+    if session is None or (
+        bound is not None and session.locked_version.environment_id != bound
+    ):
         raise _refuse("session_not_found", f"unknown session {session_id}", 404)
     return session
+
+
+def _lock_is_active(session: RlSession) -> bool:
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        id=session.locked_version_id, unlocked_at__isnull=True
+    ).exists()
+
+
+def cancel_sessions(sessions, reason: str) -> int:
+    """End live sessions as cancelled (not scored), keeping their record; the sweep deletes
+    their sandboxes. Returns how many ended."""
+    return sessions.filter(state__in=_LIVE).update(
+        state=RlSession.State.CLOSED, ended_at=timezone.now(), cancel_reason=reason
+    )
 
 
 def live_session(request, session_id: str | None) -> RlSession:
@@ -341,8 +408,16 @@ def live_session(request, session_id: str | None) -> RlSession:
             ),
         )
     )
-    if refreshed:
+    if refreshed and _lock_is_active(session):
         return session
+    if refreshed:
+        # Unlocked since it opened: the episode can no longer be compared, so it ends here.
+        cancel_sessions(RlSession.no_workspace_objects.filter(id=session.id), "unlocked")
+        raise _refuse(
+            "session_cancelled",
+            "the environment was unlocked; this session was cancelled and is not scored",
+            410,
+        )
     if session.state in _LIVE:
         _end_lapsed(now, id=session.id)
         session.refresh_from_db(fields=["state", "failure"])
@@ -415,11 +490,13 @@ def _require_sandbox_capacity(session: RlSession) -> None:
         expires_at__gt=timezone.now(),
     ).count()
     if held >= MAX_LIVE_SANDBOXES_PER_ORGANIZATION:
-        raise _refuse(
+        # Refused, not queued: the trainer asks again after Retry-After (the view sets it).
+        raise HostedHarnessError(
             "rl_session_limit",
             f"At most {MAX_LIVE_SANDBOXES_PER_ORGANIZATION} sessions may run an episode "
-            "at once; close one first.",
-            429,
+            f"at once; retry in {CAPACITY_RETRY_SECONDS} seconds or close one.",
+            status_code=429,
+            retryable=True,
         )
 
 
@@ -487,8 +564,19 @@ def _end_lapsed(now, **scope) -> tuple[int, int]:
 
 
 def sweep_sessions() -> dict[str, int]:
-    """End lapsed sessions and delete every ended session's sandbox still standing."""
+    """End lapsed sessions, cancel those whose key was revoked or whose environment was
+    unlocked, and delete every ended session's sandbox still standing."""
     timed_out, expired = _end_lapsed(timezone.now())
+    revoked = cancel_sessions(
+        RlSession.no_workspace_objects.filter(
+            Q(api_key__enabled=False) | Q(api_key__deleted=True)
+        ),
+        "key_revoked",
+    )
+    unlocked = cancel_sessions(
+        RlSession.no_workspace_objects.filter(locked_version__unlocked_at__isnull=False),
+        "unlocked",
+    )
     pending = list(
         RlSession.no_workspace_objects.filter(
             state__in=_TERMINAL, sandbox_deleted_at__isnull=True
@@ -501,6 +589,8 @@ def sweep_sessions() -> dict[str, int]:
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
+        "cancelled_key_revoked": revoked,
+        "cancelled_unlocked": unlocked,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
     }
@@ -619,9 +709,10 @@ def _boot(session_id) -> None:
     )
     sandbox = provider.create(
         SandboxLaunchSpec(
-            cpu_units=2,
-            memory_mb=4096,
-            disk_gb=10,
+            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
             ttl_seconds=MAX_SESSION_SECONDS,
             os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
             labels={"futureagi.rl_session": str(session.id)},
@@ -857,12 +948,13 @@ def _too_large() -> HostedHarnessError:
 
 
 async def _chunks(
-    upstream: requests.Response, *, event_stream: bool
+    upstream: requests.Response, *, event_stream: bool, on_done=None
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(next, thread_sensitive=False)
     chunks = upstream.iter_content(chunk_size=None)
     sent = 0
+    seen: list[bytes] = []
     try:
         while (chunk := await read(chunks, None)) is not None:
             sent += len(chunk)
@@ -873,7 +965,15 @@ async def _chunks(
                     yield b"\n\nevent: error\ndata: response_too_large\n\n"
                     return
                 raise _too_large()
+            if on_done is not None:
+                seen.append(chunk)
             yield chunk
+        if on_done is not None:
+            try:
+                # Thread-sensitive, as ORM work must be: the same connection as the request.
+                await sync_to_async(on_done, thread_sensitive=True)(b"".join(seen))
+            except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
+                logger.exception("rl episode record failed")
     finally:
         upstream.close()
 
@@ -882,7 +982,8 @@ def relay(
     session: RlSession, method: str, path: str, body: bytes, *, accept: str = "*/*"
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
-    comes, so a long tool call's SSE reaches the trainer chunk by chunk."""
+    comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
+    answer is also kept on the session's record once it has been sent."""
     upstream = _upstream(session, method, path, body, stream=True, accept=accept)
     if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
         upstream.close()
@@ -890,8 +991,16 @@ def relay(
     event_stream = upstream.headers.get("Content-Type", "").startswith(
         "text/event-stream"
     )
+    on_done = None
+    if path.endswith("/call") and method == "POST" and upstream.status_code == 200:
+        session_id = session.id
+
+        def on_done(answer: bytes) -> None:
+            record_call(session_id, body, answer)
+
     response = StreamingHttpResponse(
-        _chunks(upstream, event_stream=event_stream), status=upstream.status_code
+        _chunks(upstream, event_stream=event_stream, on_done=on_done),
+        status=upstream.status_code,
     )
     for name, value in upstream.headers.items():
         if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
@@ -910,3 +1019,121 @@ def relay_buffered(session: RlSession, method: str, path: str, body: bytes):
         upstream.content,
         upstream.headers.get("Content-Type", "application/json"),
     )
+
+
+# --- the episode's record ----------------------------------------------------------------
+
+
+def _cut(value: Any) -> Any:
+    """A JSON value kept short enough to store per move."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= _MOVE_TEXT_CHARS else text[:_MOVE_TEXT_CHARS] + "…"
+
+
+def _answer_of(stream: bytes) -> dict[str, Any] | None:
+    """The `RunToolOutput` an SSE answer carries, reassembled as a stock ORS client does:
+    the data of every `chunk` and the final `end`, joined."""
+    parts: list[str] = []
+    name = ""
+    for line in stream.decode("utf-8", "replace").split("\n"):
+        if line.startswith("event:"):
+            name = line[6:].strip()
+        elif line.startswith("data:") and name in ("chunk", "end"):
+            parts.append(line[5:].removeprefix(" "))
+    try:
+        answer = json.loads("".join(parts)) if parts else None
+    except ValueError:
+        return None
+    return answer if isinstance(answer, dict) else None
+
+
+def record_start(session: RlSession, vetted: Mapping[str, Any], playable: Playable) -> None:
+    """The train task an episode plays, kept when the sandbox accepted the episode."""
+    task = str(vetted.get("task_spec") or "")
+    if not task:
+        tasks = playable.train_tasks()
+        index = vetted.get("index") or 0
+        task = tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split="train")
+
+
+def record_call(session_id, request_body: bytes, stream: bytes) -> None:
+    """Keep one move on the session's record, and the reward once the episode finishes."""
+    answer = _answer_of(stream)
+    if answer is None:
+        return
+    try:
+        sent = json.loads(request_body or b"{}")
+    except ValueError:
+        sent = {}
+    output = answer.get("output") or {}
+    move = {
+        "tool": sent.get("name"),
+        "arguments": _cut(sent.get("input") or {}),
+        "ok": bool(answer.get("ok")),
+        "error": answer.get("error"),
+        "reason": answer.get("reason"),
+        "output": _cut(
+            "\n".join(str(b.get("text") or "") for b in output.get("blocks") or [])
+        )
+        if answer.get("ok")
+        else None,
+        "at": timezone.now().isoformat(),
+    }
+    with transaction.atomic():
+        session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
+        moves = list(session.moves or [])
+        if len(moves) < _MAX_MOVES:
+            moves.append(move)
+        fields = {"moves": moves}
+        if answer.get("ok") and output.get("finished") and session.finished_at is None:
+            grading = (output.get("metadata") or {}).get("futureagi_grading") or {}
+            fields.update(
+                finished_at=timezone.now(),
+                reward=output.get("reward") if grading.get("graded") else None,
+                grading=grading,
+            )
+        RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
+
+
+def session_view(session: RlSession) -> dict[str, Any]:
+    """What the trainer and the user read back about one session. The grading block is the
+    one the trainer already received; no hidden check or test answer is ever stored."""
+    grading = session.grading or {}
+    return {
+        "session_id": str(session.id),
+        "task": session.task or None,
+        "split": session.split or "train",
+        "release": session.release,
+        "reward_version": grading.get("reward_definition"),
+        "status": session.outcome,
+        "ended": grading.get("ended"),
+        "reward": session.reward if session.outcome in ("complete", "step_limit") else None,
+        "scored": session.outcome in ("complete", "step_limit"),
+        "grading": grading or None,
+        "cancel_reason": session.cancel_reason or None,
+        "moves": session.moves or [],
+        "opened_at": session.created_at.isoformat() if session.created_at else None,
+        "finished_at": session.finished_at.isoformat() if session.finished_at else None,
+        "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+    }
+
+
+def sessions_of(request, env_name: str | None, *, limit: int = 100) -> list[dict[str, Any]]:
+    """The caller's sessions on one environment (or on every environment it may see),
+    newest first, without their moves."""
+    sessions = scope_jobs(
+        RlSession.no_workspace_objects.filter(organization=request_organization(request)),
+        request,
+    )
+    bound = _bound_environment_id(request)
+    if bound is not None:
+        sessions = sessions.filter(locked_version__environment_id=bound)
+    if env_name:
+        sessions = sessions.filter(release__environment__name=env_name)
+    rows = []
+    for session in sessions.order_by("-created_at")[:limit]:
+        row = session_view(session)
+        row.pop("moves")
+        rows.append(row)
+    return rows

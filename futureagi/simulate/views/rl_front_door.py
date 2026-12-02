@@ -78,9 +78,16 @@ class _TrainerView(APIView):
     permission_classes = [IsAuthenticated]
     content_negotiation_class = _ProtocolReply
 
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        rl_sessions.require_rl_enabled(request)
+
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
-            return Response(exc.as_dict(), status=exc.status_code)
+            response = Response(exc.as_dict(), status=exc.status_code)
+            if exc.status_code == 429:
+                response["Retry-After"] = str(rl_sessions.CAPACITY_RETRY_SECONDS)
+            return response
         response = _usage_limit_response(exc)
         if response is not None:
             return response
@@ -136,15 +143,15 @@ class PingView(_OrsView):
 class CreateView(_OrsView):
     def post(self, request):
         session = rl_sessions.live_session(request, _sid(request))
-        vetted = rl_sessions.check_create(
-            _body(request), rl_sessions.Playable.of(session.locked_version)
-        )
+        playable = rl_sessions.Playable.of(session.locked_version)
+        vetted = rl_sessions.check_create(_body(request), playable)
         if not rl_sessions.ensure_booting(session):
             return rl_sessions.starting_response()
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "create", json.dumps(vetted).encode()
         )
         if 200 <= status < 300:
+            rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
         return HttpResponse(content, status=status, content_type=content_type)
 
@@ -235,3 +242,82 @@ class RunEpisodesView(_TrainerView):
     def get(self, request, run_id):
         run = rl_runs.run_of(request, run_id)
         return Response({**rl_runs.run_view(run), "episodes": rl_runs.episodes(run)})
+
+
+# --- the record of each session -------------------------------------------------------------
+
+
+class SessionView(_TrainerView):
+    """One session's record: task, split, release, reward version, status, reward, moves.
+    Readable after the session ended and its sandbox is gone."""
+
+    swagger_schema = None
+
+    def get(self, request, session_id):
+        return JsonResponse(rl_sessions.session_view(rl_sessions.session_of(request, session_id)))
+
+
+class SessionsView(_TrainerView):
+    """The caller's sessions, newest first; ``?env_name=`` limits them to one environment."""
+
+    swagger_schema = None
+
+    def get(self, request):
+        return JsonResponse(
+            {"sessions": rl_sessions.sessions_of(request, request.query_params.get("env_name"))}
+        )
+
+
+# --- the RL access screen (a signed-in user, not a trainer key) --------------------------------
+
+
+class RlAccessView(APIView):
+    """What the RL access tab shows for one environment: whether it can be trained on, its
+    lock, train and test task counts, the address and name a trainer uses, and its sessions."""
+
+    swagger_schema = None
+
+    def get(self, request, environment_id):
+        from simulate.models import HarnessLockedVersion, HostedHarnessJob
+        from simulate.services.harness_provider import request_organization, scope_jobs
+
+        environment = scope_jobs(
+            HostedHarnessJob.no_workspace_objects.filter(
+                id=environment_id, organization=request_organization(request), environment__isnull=True
+            ),
+            request,
+        ).first()
+        if environment is None:
+            return Response({"error": "environment_not_found"}, status=404)
+        lock = (
+            HarnessLockedVersion.no_workspace_objects.filter(environment=environment, unlocked_at__isnull=True)
+            .select_related("environment_version", "suite_version")
+            .order_by("-locked_at")
+            .first()
+        )
+        body = {"environment_id": str(environment.id), "locked": lock is not None, "lock": None, "sessions": []}
+        if lock is None:
+            return Response(body)
+        playable = rl_sessions.Playable.of(lock)
+        splits = list(playable.roster.values())
+        body["lock"] = {
+            "label": lock.label,
+            "train_tasks": splits.count("train"),
+            "test_tasks": splits.count("test"),
+            # A sealed release is what "train my whole agent" serves; without one only
+            # "train my model" can run this environment.
+            "served_to_trainers": playable.environment_release is not None,
+            "env_name": playable.environment_release.name if playable.environment_release else None,
+            "base_url": request.build_absolute_uri(f"/simulate/api/rl/v1"),
+            "reward_version": "futureagi.reward.v1",
+        }
+        sessions = RlSession.no_workspace_objects.filter(locked_version__environment=environment).order_by(
+            "-created_at"
+        )[:50]
+        rows = []
+        for session in sessions:
+            row = rl_sessions.session_view(session)
+            row.pop("moves")
+            rows.append(row)
+        body["sessions"] = rows
+        return Response(body)

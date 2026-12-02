@@ -60,6 +60,36 @@ class RlSession(BaseModel):
     # Cleanup is its own fact, so a failed delete never rewrites the outcome above.
     sandbox_deleted_at = models.DateTimeField(null=True, blank=True)
 
+    # --- the episode's record, kept after the sandbox is gone -------------------------------
+    # The train task the episode played (its scenario key), once the episode started.
+    task = models.CharField(max_length=255, blank=True, default="")
+    split = models.CharField(max_length=16, blank=True, default="train")
+    # The sealed releases it ran: {"environment": {"name", "digest"}, "suite": {...}}.
+    release = models.JSONField(null=True, blank=True)
+    # Set when the episode finished and was graded or failed to grade.
+    finished_at = models.DateTimeField(null=True, blank=True)
+    reward = models.FloatField(null=True, blank=True)
+    # The futureagi_grading block the trainer received: graded, status, reward_definition,
+    # how it ended, sub-goal observations. Never a hidden check or a test answer.
+    grading = models.JSONField(null=True, blank=True)
+    # Each move as the trainer saw it: tool, arguments, ok, error and reason, output (cut short).
+    moves = models.JSONField(default=list, blank=True)
+    # Why a session that never finished stopped: closed, expired, key_revoked, unlocked,
+    # sandbox_lost, boot_failed.
+    cancel_reason = models.CharField(max_length=32, blank=True, default="")
+
+    @property
+    def outcome(self) -> str:
+        """Complete, step limit, grading error, cancelled, running or not started."""
+        if self.finished_at is not None:
+            grading = self.grading or {}
+            if not grading.get("graded"):
+                return "grading_error"
+            return "step_limit" if grading.get("ended") == "step_limit" else "complete"
+        if self.state in (self.State.OPEN, self.State.STARTING, self.State.READY):
+            return "running" if self.task else "not_started"
+        return "cancelled" if self.task else "not_started"
+
     class Meta:
         db_table = "simulate_harness_rl_session"
         indexes = [

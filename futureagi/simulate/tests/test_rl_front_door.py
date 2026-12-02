@@ -725,6 +725,8 @@ class TestSweep:
         assert counts == {
             "boot_timeouts": 0,
             "expired": 1,
+            "cancelled_key_revoked": 0,
+            "cancelled_unlocked": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
         }
