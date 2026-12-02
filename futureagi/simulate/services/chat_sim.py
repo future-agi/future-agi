@@ -678,7 +678,7 @@ def finalize_chat_execution(call_execution: CallExecution):
 
     try:
         _aggregate_chat_metrics(call_execution)
-        TestExecutor._deduct_call_cost(call_execution)
+        TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
     except Exception:
         logger.exception(
             "finalize_chat_execution_metrics_error",

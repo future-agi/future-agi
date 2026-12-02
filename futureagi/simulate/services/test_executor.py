@@ -1,4 +1,6 @@
 # ruff: noqa: E402 -- imports follow the try/except stub blocks that define their fallbacks
+import contextlib
+import contextvars
 import gc
 import json
 import os
@@ -42,38 +44,143 @@ logger = structlog.get_logger(__name__)
 # UUID); uuid5 keeps a text call's charge id stable across repeated charging.
 _TEXT_CALL_EVENT_NAMESPACE = UUID("8f3b2c1e-6a4d-4c7b-9e2f-1d5a7b3c9e60")
 
+# Keys the id of an attempt whose ``started_at`` is not a datetime.
+_TEXT_CALL_NO_START_MARKER = "no-started-at"
 
-def text_call_usage_event_id(call_execution) -> str | None:
+# The call ids whose TEXT_CALL usage event was emitted inside the current
+# ``text_call_emission_scope`` (one prompt-chat attempt); None outside a scope.
+_text_call_emitted: contextvars.ContextVar[set[str] | None] = contextvars.ContextVar(
+    "simulate_text_call_emitted", default=None
+)
+
+
+def text_call_usage_event_id(call_execution) -> str:
     """The TEXT_CALL usage event id for one attempt of a chat call.
 
-    Charging the same attempt again (the chat-ended store running twice, a
-    retried activity) yields the same id, so the consumer keeps one charge. A
-    call rerun reuses the CallExecution row but resets ``started_at``, so each
-    attempt still gets its own id. Returns None when the call has no
-    ``started_at`` datetime (an unsaved value read from a payload may still be a
-    string): the event then keeps its default random id rather than risk
-    merging two attempts into one charge.
+    Every TEXT_CALL emit for an attempt (the chat-ended store, the finalize
+    step, the partial-usage charge of a failed or stopped chat, any of them
+    run twice) yields the same id, so the consumer keeps one charge. A call
+    rerun reuses the CallExecution row but resets ``started_at``, so each
+    attempt still gets its own id.
 
     The start is keyed as whole microseconds since the epoch, in integer
     arithmetic, so the same instant gives the same id in any offset. A naive
     ``started_at`` is read as UTC, so the id does not
-    depend on the process time zone."""
-    from datetime import datetime, timedelta
-    from datetime import timezone as dt_timezone
+    depend on the process time zone.
+
+    When ``started_at`` is not a datetime (missing, or an unsaved value read
+    from a payload as a string) the id is keyed on the call and a fixed
+    marker instead, so de-duplication still holds within the attempt. The
+    trade-off: two attempts of one call that both lack a start share that id,
+    and the consumer keeps only the first of their charges. Prompt chats
+    always set ``started_at`` before any message is stored."""
+    from datetime import UTC, datetime, timedelta
 
     started_at = getattr(call_execution, "started_at", None)
     if not isinstance(started_at, datetime):
-        return None
-    if started_at.utcoffset() is None:
-        started_at = started_at.replace(tzinfo=dt_timezone.utc)
-    epoch = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
-    started_us = (started_at - epoch) // timedelta(microseconds=1)
+        start_key = _TEXT_CALL_NO_START_MARKER
+    else:
+        if started_at.utcoffset() is None:
+            started_at = started_at.replace(tzinfo=UTC)
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        start_key = str((started_at - epoch) // timedelta(microseconds=1))
     return str(
         uuid5(
             _TEXT_CALL_EVENT_NAMESPACE,
-            f"simulate:{call_execution.id}:text_call:{started_us}",
+            f"simulate:{call_execution.id}:text_call:{start_key}",
         )
     )
+
+
+@contextlib.contextmanager
+def text_call_emission_scope():
+    """Record, for the code run inside it, which calls had their TEXT_CALL
+    usage event emitted; yields the set of their ids.
+
+    The record lives in a context variable, so it follows synchronous calls
+    in this thread (a direct ``store_chat_messages`` call, the finalize step)
+    and is not shared with other attempts or workers. An emit made elsewhere
+    (another process, a dispatched task) is not seen here; it still carries
+    the attempt's event id, so a second emit is de-duplicated downstream."""
+    emitted: set[str] = set()
+    token = _text_call_emitted.set(emitted)
+    try:
+        yield emitted
+    finally:
+        _text_call_emitted.reset(token)
+
+
+def text_call_usage_totals(
+    call_execution, *, since_start: bool = False
+) -> tuple[int, int]:
+    """(simulator turns, total tokens) over the call's stored messages.
+
+    With ``since_start``, only the messages stored at or after the call's
+    ``started_at``: the current attempt's. A call rerun keeps the earlier
+    attempts' messages, so without this an attempt would also charge their
+    tokens again, under its own event id. Native chats (``initiate_chat``)
+    write ``started_at`` before their first message, and ``created_at`` is
+    set on insert, so every message of the attempt is counted. When
+    ``started_at`` is not a datetime every stored message is counted."""
+    from datetime import datetime
+
+    messages = ChatMessageModel.objects.filter(call_execution=call_execution)
+    started_at = getattr(call_execution, "started_at", None)
+    if since_start and isinstance(started_at, datetime):
+        messages = messages.filter(created_at__gte=started_at)
+    turns = messages.filter(role=ChatMessageModel.RoleChoices.USER).count()
+    total_tokens = messages.aggregate(total=Sum("tokens"))["total"] or 0
+    return turns, total_tokens
+
+
+def emit_text_call_usage(
+    call_execution,
+    *,
+    org_id: str,
+    total_tokens: int,
+    turns: int,
+    outcome: str,
+) -> bool:
+    """Emit the attempt's TEXT_CALL usage event; True once ``emit`` returned.
+
+    Always uses ``text_call_usage_event_id``, so any two emits for one
+    attempt are one charge to the consumer. An emit is recorded in the
+    active ``text_call_emission_scope`` once ``emit`` returns. ``emit`` does
+    not raise when sending fails (it logs the error, and does nothing when
+    usage events are off), so such an event is still recorded and is not
+    sent again by a partial charge. Only an error before the send (building
+    the event) propagates, unrecorded.
+
+    No tokens, no event: an amount of 0 is not usage, so nothing is sent
+    (False). Without the usage module nothing is sent either."""
+    if total_tokens <= 0:
+        return False
+    try:
+        from ee.usage.schemas.event_types import BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return False
+
+    emit(
+        UsageEvent(
+            event_id=text_call_usage_event_id(call_execution),
+            org_id=str(org_id),
+            event_type=BillingEventType.TEXT_CALL,
+            amount=total_tokens,
+            properties={
+                "source": "simulate",
+                "source_id": str(call_execution.id),
+                "turns": turns,
+                "total_tokens": total_tokens,
+                "outcome": outcome,
+            },
+        )
+    )
+    emitted = _text_call_emitted.get()
+    if emitted is not None:
+        emitted.add(str(call_execution.id))
+    return True
 
 
 def build_eval_configs_map(call_execution) -> dict[str, "SimulateEvalConfig"]:
@@ -3726,27 +3833,25 @@ class TestExecutor:
             logger.exception(f"Error storing customer call artifacts.{e}")
 
     @staticmethod
-    def _deduct_call_cost(call_execution: CallExecution):
+    def _deduct_call_cost(
+        call_execution: CallExecution, *, attempt_messages_only: bool = False
+    ):
         """
         Deduct cost for completed voice call based on duration
 
         Args:
             call_execution: CallExecution object with duration information
+            attempt_messages_only: For a text call, charge only the messages
+                stored since ``started_at`` (this attempt's), not those of
+                earlier attempts a rerun kept. Native chats pass True.
         """
         try:
             # Get organization from the call execution
             organization = call_execution.test_execution.run_test.organization
 
             if call_execution.simulation_call_type == SimulationCallType.TEXT:
-                no_of_fagi_agent_turns = ChatMessageModel.objects.filter(
-                    call_execution=call_execution,
-                    role=ChatMessageModel.RoleChoices.USER,
-                ).count()
-                total_tokens = (
-                    ChatMessageModel.objects.filter(
-                        call_execution=call_execution
-                    ).aggregate(total=Sum("tokens"))["total"]
-                    or 0
+                no_of_fagi_agent_turns, total_tokens = text_call_usage_totals(
+                    call_execution, since_start=attempt_messages_only
                 )
 
                 # Legacy charge, kept apart from the usage event below: a
@@ -3786,40 +3891,23 @@ class TestExecutor:
                         call_execution_id=str(call_execution.id),
                     )
 
-                # Dual-write: emit usage event for text sim
+                # Dual-write: the TEXT_CALL usage event of a completed chat.
+                # Every emit for one attempt (this one run twice, or a
+                # partial-usage charge) carries the same event_id. No
+                # tokens, no event.
                 try:
-                    try:
-                        from ee.usage.schemas.event_types import BillingEventType
-                    except ImportError:
-                        BillingEventType = None
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    # This is the only TEXT_CALL event for a chat call; a
-                    # second charge of the same attempt reuses its event_id.
-                    event_id = text_call_usage_event_id(call_execution)
-                    emit(
-                        UsageEvent(
-                            **({"event_id": event_id} if event_id else {}),
-                            org_id=str(organization.id),
-                            event_type=BillingEventType.TEXT_CALL,
-                            amount=total_tokens,
-                            properties={
-                                "source": "simulate",
-                                "source_id": str(call_execution.id),
-                                "turns": no_of_fagi_agent_turns,
-                                "total_tokens": total_tokens,
-                            },
-                        )
+                    emit_text_call_usage(
+                        call_execution,
+                        org_id=str(organization.id),
+                        total_tokens=total_tokens,
+                        turns=no_of_fagi_agent_turns,
+                        outcome="completed",
                     )
                 except Exception:
-                    pass
+                    logger.exception(
+                        "text_call_usage_event_failed",
+                        call_execution_id=str(call_execution.id),
+                    )
 
                 return
 
