@@ -28,6 +28,14 @@ vi.mock("src/api/simulate-environments/sourceImports", () => ({
 
 const question = {
   message_id: "approval-1",
+  options: [
+    {
+      id: "approve",
+      label: "Build this",
+      description: "Approve the design and start building",
+    },
+    { id: "change", label: "Change something", description: "Say what" },
+  ],
   design_proposal: {
     one_liner: "Returns desk",
     summary: "A customer requests a refund.",
