@@ -101,7 +101,7 @@ class TestWhoMayStartASession:
 class TestWhoMayBeEntered:
     @pytest.mark.parametrize(
         "flags",
-        [{"is_staff": True}, {"is_staff": True, "is_superuser": True}],
+        [{"is_staff": True}, {"is_superuser": True}],
         ids=["staff", "superuser"],
     )
     def test_staff_and_superuser_accounts_are_refused(

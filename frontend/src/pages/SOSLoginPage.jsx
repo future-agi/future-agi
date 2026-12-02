@@ -6,8 +6,22 @@ import axiosInstance, { endpoints } from "src/utils/axios";
 
 // The hand-off link carries a one-time code in its fragment (#code=...), which
 // is exchanged here for the session's tokens. Tokens never appear in a URL.
-const readHandoffCode = () =>
-  new URLSearchParams(window.location.hash.replace(/^#/, "")).get("code");
+// index.html moves the code to sessionStorage before any analytics script
+// loads; the fragment is read only if that could not happen.
+const readHandoffCode = () => {
+  try {
+    const stored = window.sessionStorage.getItem("sosHandoffCode");
+    if (stored) {
+      window.sessionStorage.removeItem("sosHandoffCode");
+      return stored;
+    }
+  } catch {
+    // Storage unavailable: fall back to the fragment.
+  }
+  return new URLSearchParams(window.location.hash.replace(/^#/, "")).get(
+    "code",
+  );
+};
 
 const SOSLoginPage = () => {
   const navigate = useNavigate();
