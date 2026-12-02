@@ -7,6 +7,10 @@ class ErrorResponseSerializer(ApiTextErrorResponseSerializer):
     """Docs-only. Used in @swagger_auto_schema error responses."""
 
 
+class ExecutionStatusOnlySerializer(serializers.Serializer):
+    status = serializers.CharField(read_only=True)
+
+
 class CancelTestExecutionResponseSerializer(serializers.Serializer):
     """Response serializer for POST /test-executions/{test_execution_id}/cancel/"""
 
