@@ -243,11 +243,21 @@ function envVarRows(groups) {
     ...groups.secrets.map((name) => ({ key: name, kind: "Secret", masked: true })),
     ...Object.entries(groups.config).map(([key, value]) => ({
       key,
-      value: String(value),
+      value: configText(value),
       kind: "Config",
       masked: false,
     })),
   ];
+}
+
+// A code agent's config holds its declared tools: list them by name, and show any other
+// structured value as JSON rather than "[object Object]".
+function configText(value) {
+  if (Array.isArray(value) && value.every((item) => item?.name)) {
+    return value.map((item) => item.name).join(", ");
+  }
+  if (value !== null && typeof value === "object") return JSON.stringify(value);
+  return String(value);
 }
 
 /**

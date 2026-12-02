@@ -75,17 +75,23 @@ WORLD = "world"
 POLICY_TABLE = "environment_policy"
 # What `compose` builds (contract §6); anything else would fail inside the sandbox.
 HOSTED_AGENT = "hosted_agent"
+# A connected code agent, adapted as ALK's declared agent and run from its own code
+# (`harness_code_agents`); `metadata.code_agent` says how its run starts it.
+MCP_CLIENT = "mcp_client"
+CODE_AGENT = "code_agent"
 COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
     (HOSTED_AGENT, None),
+    (MCP_CLIENT, None),
 }
 MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
     HOSTED_AGENT: "text",
+    MCP_CLIENT: "text",
 }
 # Contract §2.4: a normalized binding always carries every field.
 BINDING_FIELDS = frozenset(
@@ -107,6 +113,8 @@ BINDING_FIELDS = frozenset(
 RELEASES_ROOT = "/work/releases"
 BINDING_PATH = "/work/binding.json"
 RUN_MANIFEST_PATH = "/work/run-manifest.json"
+# Where every run unpacks its job's source; a code agent's run starts the agent from here.
+CODE_SOURCE_PATH = "/work/source"
 BINDING_PROOF_PATH = "/work/binding-proof.json"
 
 
@@ -805,6 +813,8 @@ def create_composition(
     trajectories: dict[str, Any] | None = None,
     parallelism: int | None = None,
     request_digest: str | None = None,
+    source: dict[str, Any] | None = None,
+    code_agent: dict[str, Any] | None = None,
 ) -> HostedHarnessJob:
     """A completed environment that runs `agent` against `suite` and its environment.
 
@@ -840,6 +850,8 @@ def create_composition(
             "scenario_count": len(personas),
             "metadata": {"name": name},
             **({"runtime": {"parallelism": parallelism}} if parallelism else {}),
+            # A code agent's runs start its own code.
+            **({"source": source} if source else {}),
         },
         # Our hosted agent runs only on an environment it is composed with.
         context={"composition": True},
@@ -854,9 +866,16 @@ def create_composition(
         raise _error(
             "compose_unsupported",
             f"{connector} agents are not composed; retell_chat, retell and vapi agents "
-            "in provider_import mode and our hosted agent are",
+            "in provider_import mode, code agents and our hosted agent are",
         )
     _check_modality(agent_version, connector)
+    if connector == MCP_CLIENT:
+        if not code_agent or not source:
+            raise _error(
+                "compose_unsupported",
+                "a code agent is composed with its source and how its code starts",
+            )
+        payload["metadata"][CODE_AGENT] = code_agent
     chain = _chain(suite)
     config = payload["agent"].get("config") or {}
     target_key = "assistant_id" if connector == "vapi" else "agent_id"
@@ -1339,6 +1358,8 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
     )
     uploads.append((BINDING_PATH, json.dumps(composition["binding"]).encode()))
     uploads.append((RUN_MANIFEST_PATH, json.dumps(manifest).encode()))
+    # A code agent starts from its own code, which the run unpacks as any source run does.
+    runs_code = isinstance(metadata.get(CODE_AGENT), dict)
     # Compose runs a tool-routed binding only on the subset its proof proved, and needs the proof.
     proof = composition.get("binding_proof")
     if proof:
@@ -1351,6 +1372,7 @@ def release_launch_for(job: HostedHarnessJob) -> ReleaseLaunch | None:
             f"--releases {RELEASES_ROOT} --binding {BINDING_PATH} "
             f"--manifest {RUN_MANIFEST_PATH} --job /work/job.json --output /work/bundle"
             + (f" --binding-proof {BINDING_PROOF_PATH}" if proof else "")
+            + (f" --source {CODE_SOURCE_PATH}" if runs_code else "")
         ),
         simulator=manifest["simulator"],
         runtime=manifest["runtime"],
@@ -1488,13 +1510,17 @@ def adaptation_payload(
     pairing: dict[str, str | None] | None = None,
     mode: str = "review",
     secret_values: dict[str, str] | None = None,
+    source: dict[str, Any] | None = None,
+    code_agent: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The validated hosted job payload of an adaptation of `agent` to `suite`. `parallelism` is
     the composition's, kept until adaptation completes (unset: what the deployment admits).
     `pairing` is the tool pairing the person reviewed. `mode` "review" waits for the person to
     approve the design; "run" drafts and checks the binding without a session and runs the
     measurable cases once it is sealed. `secret_values` are the agent's own keys, taken out of
-    the payload before a job is made (`HostedHarnessProvider._submit`)."""
+    the payload before a job is made (`HostedHarnessProvider._submit`). A code agent
+    (`harness_code_agents`) also carries its `source` and `code_agent`, which its composition
+    keeps for its runs."""
     from simulate.serializers.harness_job import HarnessJobCreateSerializer
 
     if suite.organization_id not in (None, organization.id):
@@ -1508,7 +1534,9 @@ def adaptation_payload(
             "scenario_count": len(suite.personas),
             "metadata": {"name": name},
             **({"credential_values": secret_values} if secret_values else {}),
-        }
+            **({"source": source} if source else {}),
+        },
+        context={"adaptation": True},
     )
     if not serializer.is_valid():
         raise _error("adaptation_invalid", json.dumps(serializer.errors, default=str))
@@ -1518,9 +1546,16 @@ def adaptation_payload(
         raise _error(
             "compose_unsupported",
             f"{connector} agents are not adapted; retell_chat, retell and vapi agents "
-            "in provider_import mode are",
+            "in provider_import mode and code agents are",
         )
     _check_modality(agent_version, connector)
+    if connector == MCP_CLIENT:
+        if not code_agent or not source:
+            raise _error(
+                "adaptation_invalid",
+                "a code agent is adapted with its source and how its code starts",
+            )
+        payload["metadata"][CODE_AGENT] = code_agent
     payload["metadata"]["adaptation"] = {
         "environment": [
             {
@@ -1765,6 +1800,10 @@ def _adapt(
         name=str((job.payload.get("metadata") or {}).get("name") or suite.name),
         idempotency_key=f"adaptation:{job.id}",
         parallelism=adaptation.get("parallelism"),
+        source=job.payload.get("source")
+        if job.payload["agent"].get("connector") == MCP_CLIENT
+        else None,
+        code_agent=(job.payload.get("metadata") or {}).get(CODE_AGENT),
         binding=binding,
         alignment=alignment,
         binding_proof=binding_proof,

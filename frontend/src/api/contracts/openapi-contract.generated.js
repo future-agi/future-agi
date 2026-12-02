@@ -5,7 +5,7 @@
 export const OPENAPI_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1388,
+  endpointCount: 1389,
   endpoints: {
     "/accounts/2fa/recovery-codes/": {
       get: {
@@ -38120,6 +38120,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/": {
+      get: {
+        operationId: "simulate_agent-definitions_versions_values_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentVersionValuesResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/agents/connect/": {
       post: {
         operationId: "simulate_agents_connect_create",
@@ -65721,6 +65741,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        remove_names: {
+          type: "array",
+          items: {
+            type: "string",
+            pattern: "^[A-Za-z_][A-Za-z0-9_]*$",
+            maxLength: 128,
+            minLength: 1,
+          },
+          maxItems: 200,
+        },
       },
     },
     AgentVersionChangeResponse: {
@@ -65737,6 +65767,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         up_to_date: {
           title: "Up to date",
           type: "boolean",
+          readOnly: true,
+        },
+        missing_required_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        followers_to_rebuild: {
+          title: "Followers to rebuild",
+          type: "integer",
           readOnly: true,
         },
       },
@@ -66346,6 +66389,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         version: {
           $ref: "#/definitions/AgentVersionResponse",
+        },
+      },
+    },
+    AgentVersionValuesResponse: {
+      type: "object",
+      properties: {
+        names: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AgentValueName",
+          },
+          readOnly: true,
+        },
+        missing_required_names: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
+        },
+        made_by_environment: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          readOnly: true,
         },
       },
     },
@@ -84824,6 +84895,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         facts: {
           $ref: "#/definitions/HarnessNudgeFacts",
         },
+        missing_values: {
+          description:
+            "Required names the version a rebuild would use has no value for, read now; names only, and empty once the offer can't be answered.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         trigger_agent_version: {
           $ref: "#/definitions/RunVersionLabel",
         },
@@ -102375,6 +102455,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["project", "sampling_policy"],
       type: "object",
       properties: {
+        task: {
+          title: "Task",
+          description:
+            "Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them.",
+          type: "string",
+          format: "uuid",
+        },
         project: {
           title: "Project",
           type: "string",
@@ -117213,7 +117300,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["ok", "blocked"],
+          enum: ["ok", "warning", "blocked"],
           readOnly: true,
         },
         message: {
@@ -119680,6 +119767,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         process: {
           title: "Process",
           type: "string",
+        },
+      },
+    },
+    AgentValueName: {
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          readOnly: true,
+          minLength: 1,
+        },
+        required: {
+          title: "Required",
+          type: "boolean",
+          readOnly: true,
+        },
+        made_by_environment: {
+          title: "Made by environment",
+          type: "boolean",
+          readOnly: true,
+        },
+        provider_key: {
+          title: "Provider key",
+          type: "boolean",
+          readOnly: true,
         },
       },
     },
@@ -126212,6 +126325,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["version", "sampling_unit", "window"],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          description:
+            "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+          type: "string",
+          enum: ["overflow-v1"],
+        },
         version: {
           title: "Version",
           type: "integer",
@@ -133644,6 +133764,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "phone",
             "auto",
             "hosted_agent",
+            "mcp_client",
           ],
         },
         mode: {
@@ -145995,6 +146116,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     SamplingPreviewResult: {
       required: [
+        "attribute_semantics",
         "policy_version",
         "sampling_unit",
         "mode",
@@ -146012,6 +146134,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          type: "string",
+          enum: ["legacy", "overflow-v1"],
+        },
         policy_version: {
           title: "Policy version",
           type: "string",
@@ -163183,6 +163310,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["version", "sampling_unit", "window"],
       type: "object",
       properties: {
+        attribute_semantics: {
+          title: "Attribute semantics",
+          description:
+            "Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.",
+          type: "string",
+          enum: ["overflow-v1"],
+        },
         version: {
           title: "Version",
           type: "integer",
@@ -185261,7 +185395,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         value: {
           title: "Value",
           description:
-            "The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty.",
+            "The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true).",
           type: "string",
           "x-nullable": true,
         },
