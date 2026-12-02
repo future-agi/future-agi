@@ -173,6 +173,8 @@ const UsersGrid = React.forwardRef(
         generation,
         lastReachablePage: 0,
         deferredPages: new Set(),
+        deferredParams: new Map(),
+        pendingPredecessorPage: null,
       };
       setContinuationNotice(null);
       const refresh = () => {
@@ -326,7 +328,7 @@ const UsersGrid = React.forwardRef(
       cursorPagination.current.reset();
       cursorQueryKeyRef.current = null;
 
-      return {
+      const dataSource = {
         getRows: async (params) => {
           let requestCompleted = false;
           let loadingOwner = null;
@@ -448,7 +450,10 @@ const UsersGrid = React.forwardRef(
               // The old cache can ask for a later block while its predecessor
               // is paused. Release the loader slot without sending a numbered
               // request or replacing the predecessor's error/Continue notice.
+              // Keep the request so a missing predecessor can be loaded solely
+              // to establish the cursor before this block is retried.
               refreshPages.deferredPages.add(pageNumber);
+              refreshPages.deferredParams.set(pageNumber, params);
               return;
             }
             params.api.hideOverlay();
@@ -620,22 +625,74 @@ const UsersGrid = React.forwardRef(
             if (
               rebuildingPages &&
               cursorPagination.current.isCurrent(requestGeneration) &&
-              pageNumber === refreshPages.lastReachablePage &&
-              !isLastPage
+              pageNumber === refreshPages.lastReachablePage
             ) {
               const numbered =
                 cursorPagination.current.mode() === LIST_CURSOR_MODES.NUMBERED;
-              refreshPages.lastReachablePage = numbered
-                ? Infinity
-                : pageNumber + 1;
-              if (
-                refreshPages.deferredPages.has(pageNumber + 1) ||
-                (numbered && refreshPages.deferredPages.size > 0)
-              ) {
-                // The grid retries all failed stubs; any block still beyond
-                // this boundary will register again when the grid asks.
+              if (isLastPage) {
+                // No later block can be valid after a fresh terminal page.
                 refreshPages.deferredPages.clear();
-                retryServerSideCursorLoad(params.api);
+                refreshPages.deferredParams.clear();
+                refreshPages.pendingPredecessorPage = null;
+              } else {
+                refreshPages.lastReachablePage = numbered
+                  ? Infinity
+                  : pageNumber + 1;
+                const deferredPage = numbered
+                  ? null
+                  : Array.from(refreshPages.deferredPages)
+                      .filter(
+                        (candidate) =>
+                          candidate >= refreshPages.lastReachablePage,
+                      )
+                      .sort((left, right) => left - right)[0];
+                if (
+                  numbered ||
+                  deferredPage === refreshPages.lastReachablePage
+                ) {
+                  // The grid retries all failed stubs; any block still beyond
+                  // this boundary will register again when the grid asks.
+                  refreshPages.deferredPages.clear();
+                  refreshPages.deferredParams.clear();
+                  retryServerSideCursorLoad(params.api);
+                } else if (
+                  deferredPage !== undefined &&
+                  refreshPages.pendingPredecessorPage !==
+                    refreshPages.lastReachablePage
+                ) {
+                  // AG Grid may retain page N without retaining a failed stub
+                  // for page N-1. Load each missing predecessor in order so a
+                  // deferred page never runs on an unproven cursor.
+                  const deferredParams =
+                    refreshPages.deferredParams.get(deferredPage);
+                  if (deferredParams) {
+                    const predecessorPage = refreshPages.lastReachablePage;
+                    const deferredPageSize =
+                      deferredParams.request.endRow -
+                      deferredParams.request.startRow;
+                    refreshPages.pendingPredecessorPage = predecessorPage;
+                    const predecessorParams = {
+                      ...deferredParams,
+                      request: {
+                        ...deferredParams.request,
+                        startRow: predecessorPage * deferredPageSize,
+                        endRow: (predecessorPage + 1) * deferredPageSize,
+                      },
+                      // This request exists to advance the cursor chain when
+                      // no corresponding AG Grid block is waiting for it.
+                      success: () => {},
+                      fail: () => {},
+                    };
+                    void dataSource.getRows(predecessorParams).finally(() => {
+                      if (
+                        refreshPages.pendingPredecessorPage ===
+                        predecessorPage
+                      ) {
+                        refreshPages.pendingPredecessorPage = null;
+                      }
+                    });
+                  }
+                }
               }
             }
           } catch (error) {
@@ -698,6 +755,7 @@ const UsersGrid = React.forwardRef(
           }
         },
       };
+      return dataSource;
     }, [
       updatedObserveId,
       debouncedSearchQuery,
