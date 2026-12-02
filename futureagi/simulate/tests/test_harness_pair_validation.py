@@ -333,6 +333,17 @@ class TestStart:
 
         assert assembly.certify_scenario_count(job) == 3
 
+    def test_job_without_suite_certifies_with_its_own_count(
+        self, user, workspace, storage
+    ):
+        # An uploaded bundle on a new environment has no pinned suite yet.
+        environment = _pending(user, workspace, storage, "pv-no-suite")
+        job = _start(environment).job
+        job.suite_version_id = None
+        job.scenario_count = 4
+
+        assert assembly.certify_scenario_count(job) == 4
+
 
 class TestDispatch:
     def test_the_workflow_starts_on_commit(
