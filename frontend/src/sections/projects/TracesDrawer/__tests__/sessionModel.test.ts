@@ -9,7 +9,7 @@ import {
   searchTurns,
   userText,
   type SessionTraceRow,
-} from "../sessionConversation";
+} from "../sessionModel";
 
 const chat = (...messages: [string, unknown][]) =>
   JSON.stringify(messages.map(([role, content]) => ({ role, content })));

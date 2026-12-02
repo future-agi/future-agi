@@ -16,7 +16,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { readQuery, endpoints } from "src/utils/axios";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 
-import SessionHistory from "./SessionHistory";
+import SessionConversation from "./SessionConversation";
+import { MAX_LOADED_TRACES } from "./sessionView";
 import SessionEvalsList from "./SessionEvalsList";
 import logger from "src/utils/logger";
 import { format, parseISO } from "date-fns";
@@ -37,6 +38,13 @@ function a11yProps(index) {
     "aria-controls": `simple-tabpanel-${index}`,
   };
 }
+
+// Rows across every loaded page of the session-query infinite data.
+const countLoadedTraces = (data) =>
+  data?.pages?.reduce(
+    (count, page) => count + (page?.data?.result?.response?.length ?? 0),
+    0,
+  ) ?? 0;
 
 const TracesDrawer = ({
   open,
@@ -74,8 +82,11 @@ const TracesDrawer = ({
     isPlaceholderData,
     isLoading,
     fetchNextPage,
+    hasNextPage,
     isFetchingNextPage,
     isFetching,
+    isError,
+    refetch,
   } = useInfiniteQuery({
     queryKey: [
       "traceSession",
@@ -113,13 +124,55 @@ const TracesDrawer = ({
     contextInScope && (!hasListContext || !isPlaceholderData)
       ? queryData
       : undefined;
+  // Hidden or out-of-scope data never offers more pages or a load error.
+  const canLoadMore = Boolean(_traceDetail) && Boolean(hasNextPage);
+  const loadError = contextInScope && Boolean(isError);
 
+  // "Load all traces": fetch the remaining pages up to MAX_LOADED_TRACES.
+  // Each run gets an id; a session change or close bumps it, which stops an
+  // in-flight loop after its current page.
+  const loadAllRun = React.useRef(0);
+  const [loadingAll, setLoadingAll] = React.useState(false);
+  const stopLoadAll = () => {
+    loadAllRun.current += 1;
+    setLoadingAll(false);
+  };
+  const handleLoadAll = async () => {
+    if (
+      loadingAll ||
+      !contextInScope ||
+      (hasListContext && isPlaceholderData)
+    ) {
+      return;
+    }
+    const run = loadAllRun.current + 1;
+    loadAllRun.current = run;
+    setLoadingAll(true);
+    try {
+      // cancelRefetch: false joins a page fetch that is already running.
+      let result = await fetchNextPage({ cancelRefetch: false });
+      while (
+        run === loadAllRun.current &&
+        !result?.isError &&
+        result?.hasNextPage &&
+        countLoadedTraces(result?.data) < MAX_LOADED_TRACES
+      ) {
+        result = await fetchNextPage({ cancelRefetch: false });
+      }
+    } finally {
+      if (run === loadAllRun.current) setLoadingAll(false);
+    }
+  };
+
+  // useScrollEnd attaches its listener only when these deps change; the ref
+  // moves when the tab switches and when SessionConversation remounts.
   const scrollRef = useScrollEnd(() => {
     if (
       !contextInScope ||
       (hasListContext && isPlaceholderData) ||
       isFetchingNextPage ||
-      isLoading
+      isLoading ||
+      loadingAll
     ) {
       return;
     }
@@ -130,17 +183,30 @@ const TracesDrawer = ({
     isPlaceholderData,
     isFetchingNextPage,
     isLoading,
+    loadingAll,
+    activeTab,
+    activeSessionId,
   ]);
 
   const sessionMetadata =
     _traceDetail?.pages[0]?.data?.result?.session_metadata;
   const captureCoverage =
     _traceDetail?.pages[0]?.data?.result?.capture_coverage;
-  const traceDetail =
+  const traces =
     _traceDetail?.pages?.reduce((acc, page) => {
       logger.debug({ page });
       return [...acc, ...page.data.result.response];
     }, []) || [];
+
+  // On an infinite query, refetch() only re-reads pages already loaded. When a
+  // later page failed, retry that page; refetch only when nothing is loaded.
+  const handleRetry = () => {
+    if (traces.length > 0 && canLoadMore) {
+      fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    refetch();
+  };
 
   const handleTraceNavigation = (direction) => {
     const sessionIdKey =
@@ -148,6 +214,7 @@ const TracesDrawer = ({
     const targetId = sessionMetadata?.[sessionIdKey];
 
     if (targetId) {
+      stopLoadAll();
       setNavigationDirection(direction);
       setCurrentSessionId(targetId);
     }
@@ -157,6 +224,7 @@ const TracesDrawer = ({
   const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
 
   const handleClose = () => {
+    stopLoadAll();
     onClose();
     setCurrentSessionId(null);
     setNavigationDirection(null);
@@ -451,24 +519,27 @@ const TracesDrawer = ({
             <Filters viewType={viewType} setViewType={setViewType} />
           )}
         </Box>
-        <Box
-          sx={{
-            flex: 1,
-            overflow: "auto",
-          }}
-          ref={scrollRef}
-        >
-          {activeTab === 0 ? (
-            <SessionHistory
-              traceDetail={traceDetail}
-              loading={isInitialLoading}
-              isFetchingNextPage={isFetchingNextPage}
-              activeSessionId={activeSessionId}
-            />
-          ) : (
+        {activeTab === 0 ? (
+          // key resets search, selection and the open trace per session.
+          <SessionConversation
+            key={activeSessionId}
+            traces={traces}
+            loading={isInitialLoading}
+            isFetchingNextPage={isFetchingNextPage}
+            hasNextPage={canLoadMore}
+            loadingAll={loadingAll}
+            onLoadAll={handleLoadAll}
+            error={loadError}
+            onRetry={handleRetry}
+            activeSessionId={activeSessionId}
+            projectId={projectIdToUse}
+            scrollRef={scrollRef}
+          />
+        ) : (
+          <Box sx={{ flex: 1, overflow: "auto" }} ref={scrollRef}>
             <SessionEvalsList sessionId={activeSessionId} />
-          )}
-        </Box>
+          </Box>
+        )}
       </Box>
     </Drawer>
   );
