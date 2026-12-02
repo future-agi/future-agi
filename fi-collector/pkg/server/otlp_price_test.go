@@ -253,6 +253,42 @@ func calShapes() []calShape {
 				sp.Attributes().PutStr("gen_ai.output.messages", big)
 			})
 		}},
+		// Alternate content keys holding a map or an array, and spans that set
+		// more than one content key: the converter takes the first non-empty
+		// one, so the scan bounds the alternates by the largest.
+		{"span.input kvlist of 2 x calN strings", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				raw := make(map[string]any, 2*calN)
+				for k := 0; k < 2*calN; k++ {
+					raw[fmt.Sprintf("%d", k)] = "<&>"
+				}
+				_ = sp.Attributes().PutEmptyMap("span.input").FromRaw(raw)
+			})
+		}},
+		{"gen_ai.completion array of 2 x calN strings", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				a := sp.Attributes().PutEmptySlice("gen_ai.completion")
+				for k := 0; k < 2*calN; k++ {
+					a.AppendEmpty().SetStr("<&>")
+				}
+			})
+		}},
+		{"small input.value and one large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("input.value", "hi")
+				sp.Attributes().PutStr("span.input", big)
+			})
+		}},
+		{"large gen_ai.prompt and a smaller span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big)
+				sp.Attributes().PutStr("span.input", big[:len(big)/4])
+			})
+		}},
 		{"one large bytes value", func() ptrace.Traces {
 			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 				sp.Attributes().PutEmptyBytes("b").FromRaw([]byte(big))
@@ -518,6 +554,31 @@ func TestPriceCoversRowJSON(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestClassifyKeyCoversConverterContentKeys pins classifyKey to the converter's
+// inputContentKeys and outputContentKeys (exporter converter.go), copied here.
+func TestClassifyKeyCoversConverterContentKeys(t *testing.T) {
+	cases := []struct {
+		key  string
+		want keyClass
+	}{
+		{"input.value", keyHotInput},
+		{"span.input", keyAltInput},
+		{"gen_ai.prompt", keyAltInput},
+		{"gen_ai.input.messages", keyAltInput},
+		{"output.value", keyHotOutput},
+		{"span.output", keyAltOutput},
+		{"gen_ai.completion", keyAltOutput},
+		{"gen_ai.output.messages", keyAltOutput},
+	}
+	for _, c := range cases {
+		t.Run(c.key, func(t *testing.T) {
+			if got := classifyKey([]byte(c.key)); got != c.want {
+				t.Errorf("classifyKey(%q) = %d, want %d", c.key, got, c.want)
+			}
+		})
 	}
 }
 
