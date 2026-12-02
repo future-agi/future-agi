@@ -354,6 +354,30 @@ describe("Prebuild source review", () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 
+  it("takes back its ready report when it goes away, so a removed source can't enable Approve", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onAcceptable = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          onAcceptable={onAcceptable}
+        />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("checkbox", { name: refundRule });
+    expect(onAcceptable.mock.calls.at(-1)[0]).toMatchObject({ ready: true });
+    unmount();
+    expect(onAcceptable).toHaveBeenLastCalledWith(null);
+  });
+
   it("waits on an accept the server finishes in the background, then reports it once", async () => {
     const onAccepted = vi.fn();
     serverReview = { ...repair, state: "ready", preview: policyPreview };

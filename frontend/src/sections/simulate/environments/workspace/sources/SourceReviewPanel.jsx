@@ -339,6 +339,7 @@ function SourceReviewEditor({
           }
         : null,
     });
+    return () => onAcceptable(null);
   }, [
     onAcceptable,
     state,
