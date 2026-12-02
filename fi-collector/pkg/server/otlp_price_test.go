@@ -275,6 +275,8 @@ func calShapes() []calShape {
 				}
 			})
 		}},
+		// input.value wins the column here, so the scan over-counts under any
+		// fold: this shape does not prove the fold.
 		{"small input.value and one large span.input", func() ptrace.Traces {
 			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 				sp.SetParentSpanID(pcommon.SpanID{})
@@ -282,11 +284,49 @@ func calShapes() []calShape {
 				sp.Attributes().PutStr("span.input", big)
 			})
 		}},
+		// An empty input.value is skipped, so the column holds span.input while
+		// the hot input is non-zero: fails with no fold, or a fold that uses the
+		// alternate only when the hot input is zero.
+		{"empty input.value and one large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("input.value", "")
+				sp.Attributes().PutStr("span.input", big)
+			})
+		}},
+		// The output side of the shape above: the column holds gen_ai.completion.
+		{"empty output.value and one large gen_ai.completion", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("output.value", "")
+				sp.Attributes().PutStr("gen_ai.completion", big)
+			})
+		}},
+		// The column holds span.input, the smaller and last alternate: fails
+		// with no fold, but not for a last-wins, first-wins or min fold.
 		{"large gen_ai.prompt and a smaller span.input", func() ptrace.Traces {
 			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
 				sp.SetParentSpanID(pcommon.SpanID{})
 				sp.Attributes().PutStr("gen_ai.prompt", big)
 				sp.Attributes().PutStr("span.input", big[:len(big)/4])
+			})
+		}},
+		// The column holds span.input, the larger and first alternate: fails
+		// for a last-wins or min fold, which keeps the quarter-size gen_ai.prompt.
+		{"large span.input and a smaller gen_ai.prompt", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("span.input", big)
+				sp.Attributes().PutStr("gen_ai.prompt", big[:len(big)/4])
+			})
+		}},
+		// The column holds span.input, the larger and last alternate: fails
+		// for a first-wins or min fold, which keeps the quarter-size gen_ai.prompt.
+		{"smaller gen_ai.prompt and a large span.input", func() ptrace.Traces {
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				sp.SetParentSpanID(pcommon.SpanID{})
+				sp.Attributes().PutStr("gen_ai.prompt", big[:len(big)/4])
+				sp.Attributes().PutStr("span.input", big)
 			})
 		}},
 		{"one large bytes value", func() ptrace.Traces {
