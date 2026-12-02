@@ -598,6 +598,18 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
             None,
         ),
         ([_lc("HumanMessage", None, "hi"), _lc("AIMessageChunk", None, "hey")], "hey"),
+        (
+            [
+                _lc("HumanMessage", "human", "hi"),
+                {
+                    "lc": 1,
+                    "type": "constructor",
+                    "id": ["langchain", "schema", "messages", "ChatMessage"],
+                    "kwargs": {"content": "hello", "type": "chat", "role": "assistant"},
+                },
+            ],
+            "hello",
+        ),
     ],
     ids=[
         "messages-object",
@@ -612,6 +624,7 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         "langchain-constructor-array",
         "langchain-constructor-no-agent-message",
         "langchain-constructor-id-fallback",
+        "langchain-chat-message-role",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
@@ -622,6 +635,18 @@ def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
 
     agent = [t.text for t in found[session].turns if t.role == "agent"]
     assert agent == ([reply] if reply else [])
+
+
+@pytest.mark.django_db
+def test_a_deeply_nested_output_reads_as_its_raw_text(project):
+    session = _id()
+    deep = "[" * 5000 + "]" * 5000
+    roots = [_root(_id(), session=session, input="hi", output=deep)]
+
+    found, _ = _read(project, "session", [session], roots)
+
+    agent = [t.text for t in found[session].turns if t.role == "agent"]
+    assert len(agent) == 1 and agent[0].startswith("[[[")
 
 
 @pytest.mark.django_db

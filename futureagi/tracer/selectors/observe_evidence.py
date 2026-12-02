@@ -341,7 +341,7 @@ def _agent_text(value) -> str:
         return text or ""
     try:
         parsed = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
         return text
     messages = _chat_messages(parsed)
     if messages is not None:
@@ -384,8 +384,11 @@ def _as_message(item) -> tuple[str, object] | None:
     if constructor and isinstance(kwargs, dict):
         ids = item.get("id")
         name = ids[-1] if isinstance(ids, list) and ids else ""
-        role = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        return _LANGCHAIN_CLASSES.get(role, role), kwargs.get("content")
+        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
+        named = _LANGCHAIN_CLASSES.get(named, named)
+        if named == "chat" and isinstance(kwargs.get("role"), str):
+            named = kwargs["role"]
+        return named, kwargs.get("content")
     role = item.get("role")
     kind = item.get("type")
     kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
