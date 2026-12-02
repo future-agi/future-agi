@@ -18,7 +18,7 @@ from simulate.models import (
 from simulate.models.run_test import RunTest
 from simulate.services.agent_connect import found_check
 from simulate.services.agent_versions import set_production
-from simulate.services.harness_agent_versions import POLICY_KEY
+from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     _body,
@@ -239,6 +239,86 @@ def test_build_preflight_on_an_agent_with_no_version(auth_client, agent):
             }
         ],
     }
+
+
+def _dialog_build(client, workspace, definition, version):
+    return _post(
+        client,
+        workspace,
+        _body(
+            source={"kind": "provider", "visibility": "public"},
+            metadata={
+                "agent_definition_id": str(definition.id),
+                "agent_version_id": str(version.id),
+            },
+        ),
+    )
+
+
+def test_build_preflight_refuses_a_version_from_before_versions(
+    auth_client, client, workspace, gates, agent
+):
+    version = agent.create_version(
+        description="p", commit_message="before versions", status="active"
+    )
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["ok"] is False
+    assert body["version_id"] == str(version.id)
+    assert body["checks"][0] == {
+        "name": "version",
+        "status": "blocked",
+        "message": (
+            "v1 can't be built from here: it was made before agent versions were"
+            " checked. Create the environment from the Environments page instead"
+        ),
+    }
+    built = _dialog_build(client, workspace, agent, version)
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+
+
+@pytest.mark.parametrize("owner", ["connected", None])
+def test_build_preflight_and_the_build_both_refuse_a_provider_version(
+    auth_client, client, workspace, gates, agent, owner
+):
+    payload = {"connector": "vapi", "config": {}}
+    if owner is not None:
+        payload["definition_owner"] = owner
+    version = create_agent_version(
+        agent,
+        parent=None,
+        env=None,
+        source={"kind": "provider"},
+        agent_payload=payload,
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(version.id)},
+    ).json()
+
+    assert body["ok"] is False, body
+    assert body["checks"][0] == {
+        "name": "version",
+        "status": "blocked",
+        "message": (
+            "v1 can't be built from here: only a version with GitHub or uploaded"
+            " code can be built. Create the environment from the Environments"
+            " page instead"
+        ),
+    }
+    built = _dialog_build(client, workspace, agent, version)
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
 
 
 def test_a_guest_named_agent_never_replaces_the_connected_agent(

@@ -2512,6 +2512,30 @@ def connected_agent(definition_id: Any) -> bool:
     ).exists()
 
 
+VERSION_UNCHECKED = "unchecked"
+VERSION_PROVIDER = "provider"
+
+
+def version_build_refusal(
+    definition_id: Any, runtime: HarnessAgentVersionRuntime | None
+) -> str | None:
+    """Why a build naming this version can't build it from here, or None when it can.
+
+    A version needs a checked runtime. A GitHub or upload version carries its own
+    source; any other builds only for an agent made by environments.
+    """
+    if runtime is None:
+        return VERSION_UNCHECKED
+    if runtime.source_kind in (
+        HarnessAgentVersionRuntime.SourceKind.GITHUB,
+        HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+    ):
+        return None
+    if environment_owned(definition_id):
+        return None
+    return VERSION_PROVIDER
+
+
 def agent_definition_owner(job: HostedHarnessJob) -> str:
     """``environment`` for an agent made with the environment, else ``legacy``."""
     metadata = (job.payload or {}).get("metadata") or {}

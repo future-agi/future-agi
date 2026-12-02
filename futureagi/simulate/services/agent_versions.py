@@ -855,7 +855,11 @@ def build_preflight(
     """What a build from this agent would find: the version to build from, its
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
-    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_agent_versions import (
+        VERSION_UNCHECKED,
+        version_build_refusal,
+        version_credential_names,
+    )
     from simulate.services.harness_versioning.archives import archive_exists
     from simulate.services.hosted_harness_gateway import _source_object_key
 
@@ -871,18 +875,27 @@ def build_preflight(
         check("version", False, "This agent has no version to build from yet")
         return {"ok": False, "version_id": None, "checks": checks}
     runtime = _runtime(version)
-    ready = runtime is None or runtime.preflight_status in (
-        Status.PASSED,
-        Status.LEGACY,
-    )
-    check(
-        "version",
-        ready,
-        f"v{version.version_number} "
-        + (
-            "is ready" if ready or runtime is None else f"is {runtime.preflight_status}"
-        ),
-    )
+    label = f"v{version.version_number}"
+    refusal = version_build_refusal(definition.id, runtime)
+    if refusal is not None:
+        reason = (
+            "it was made before agent versions were checked"
+            if refusal == VERSION_UNCHECKED
+            else "only a version with GitHub or uploaded code can be built"
+        )
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: {reason}. Create the environment"
+            " from the Environments page instead",
+        )
+    else:
+        ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
+        check(
+            "version",
+            ready,
+            f"{label} is ready" if ready else f"{label} is {runtime.preflight_status}",
+        )
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = CodeArchive.no_workspace_objects.filter(
