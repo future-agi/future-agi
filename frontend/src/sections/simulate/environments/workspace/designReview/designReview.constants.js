@@ -160,6 +160,7 @@ export const REVIEW_COPY = {
   design: "Design",
   readingDesign: "Reading the agent…",
   readingDesignFor: (elapsed) => `Reading the agent… ${elapsed}`,
+  loadingDesign: "Loading the design",
   approvedAddingSources:
     "Approved. The sources are being added, then the build starts.",
   sources: {

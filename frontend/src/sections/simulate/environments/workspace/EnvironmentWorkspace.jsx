@@ -609,7 +609,7 @@ export default function EnvironmentWorkspace() {
     const readingSources =
       sourcedReview &&
       designReviewStatus === "awaiting_approval" &&
-      (!sourcedSources || sourcedSources.state === "reading");
+      (sourcedSources?.state ?? metadata.source_review?.state) === "reading";
     const headerEnv = readingSources
       ? {
           ...env,

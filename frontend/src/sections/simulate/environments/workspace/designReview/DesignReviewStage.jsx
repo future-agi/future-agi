@@ -230,7 +230,12 @@ export default function DesignReviewStage({
       />
     );
 
-  if (designReading) {
+  if (designReading || (sources && isLoading)) {
+    const pendingBlock = approveBlockedBy({
+      designReading,
+      sourceReview,
+      acceptable,
+    });
     return (
       <Box sx={{ height: "100%", overflow: "auto", px: 3, py: 2.5 }}>
         <Stack direction="row" alignItems="flex-start" spacing={2}>
@@ -238,17 +243,19 @@ export default function DesignReviewStage({
             <Typography sx={{ typography: "m2", fontWeight: 600 }}>
               {REVIEW_COPY.title}
             </Typography>
-            <Typography
-              role="status"
-              sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
-            >
-              {REVIEW_COPY.readingAgent}
-            </Typography>
+            {designReading && (
+              <Typography
+                role="status"
+                sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
+              >
+                {REVIEW_COPY.readingAgent}
+              </Typography>
+            )}
           </Box>
           <Box sx={{ flexShrink: 0 }}>
             <ApproveButton
               disabled
-              tip={REVIEW_COPY.approveBlocked.readingAgent}
+              tip={REVIEW_COPY.approveBlocked[pendingBlock] || ""}
             />
           </Box>
         </Stack>
@@ -258,7 +265,15 @@ export default function DesignReviewStage({
           sources={sources?.items?.map((item) => item.name)}
         />
         {sourcesSection(true, canEdit)}
-        <ReadingDesign since={readingSince} />
+        {designReading ? (
+          <ReadingDesign since={readingSince} />
+        ) : (
+          <ContentSkeleton
+            variant="panel"
+            label={REVIEW_COPY.loadingDesign}
+            sx={{ mt: 3 }}
+          />
+        )}
       </Box>
     );
   }

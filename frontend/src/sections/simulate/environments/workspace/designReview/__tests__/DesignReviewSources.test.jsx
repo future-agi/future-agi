@@ -44,6 +44,7 @@ const remove = { mutate: vi.fn(), isPending: false };
 let sourceReview;
 let acceptable;
 let designEnabled;
+let designLoading;
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -57,8 +58,8 @@ vi.mock(
     useDesignReview: (_envId, { enabled } = {}) => {
       designEnabled = enabled;
       return {
-        data: enabled === false ? undefined : review,
-        isLoading: false,
+        data: enabled === false || designLoading ? undefined : review,
+        isLoading: enabled !== false && designLoading,
         isError: false,
         refetch: vi.fn(),
       };
@@ -99,6 +100,7 @@ beforeEach(() => {
     preview: { sources: [readPolicy], diagnostics: [] },
   };
   acceptable = { state: "ready", ready: true, body: acceptBody };
+  designLoading = false;
 });
 
 describe("DesignReviewStage with sources", () => {
@@ -223,6 +225,108 @@ describe("DesignReviewStage with sources", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(approveButton()).toBeDisabled();
   });
+
+  it("keeps the page, its sources and the reason while the design loads", () => {
+    designLoading = true;
+    sourceReview = { state: "reading", preview: {} };
+    render(<DesignReviewStage envId="e1" sources={sources} />);
+    expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
+    expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
+    expect(screen.getByText(REVIEW_COPY.sources.reading)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(REVIEW_COPY.loadingDesign),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.readingAgent)).toBeNull();
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.readingSources,
+    );
+  });
+});
+
+describe("DesignReviewStage never renders a blank review", () => {
+  const failedRead = {
+    state: "needs_repair",
+    draft_digest: null,
+    preview: {
+      diagnostics: [
+        {
+          code: "source_processor_unavailable",
+          severity: "blocking",
+          span: {},
+        },
+      ],
+    },
+  };
+  const readingBrief = {
+    channel: "chat",
+    agent: { name: "Concierge", version: "v1" },
+  };
+  const cases = [];
+  [true, false].forEach((agentReading) =>
+    ["reading", "read", "failed"].forEach((sourceState) =>
+      [true, false].forEach((readingProps) =>
+        cases.push([agentReading, sourceState, readingProps]),
+      ),
+    ),
+  );
+  const badge = {
+    reading: REVIEW_COPY.sources.reading,
+    read: REVIEW_COPY.sources.read,
+    failed: REVIEW_COPY.sources.failed,
+  };
+  const block = {
+    reading: "readingSources",
+    read: null,
+    failed: "sourceFailed",
+  };
+
+  it.each(cases)(
+    "agent reading %s, sources %s, reading props %s",
+    (agentReading, sourceState, readingProps) => {
+      sourceReview = {
+        reading: { state: "reading", preview: {} },
+        read: sourceReview,
+        failed: failedRead,
+      }[sourceState];
+      if (sourceState === "failed")
+        acceptable = { state: "needs_repair", ready: false, body: null };
+      render(
+        <DesignReviewStage
+          envId="e1"
+          sources={sources}
+          designReading={agentReading}
+          {...(readingProps
+            ? { readingBrief, readingSince: new Date().toISOString() }
+            : {})}
+        />,
+      );
+      expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          `${REVIEW_COPY.sources.count(1)} · ${REVIEW_COPY.sources.subtitle}`,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
+      expect(screen.getByText(badge[sourceState])).toBeInTheDocument();
+      if (agentReading) {
+        expect(screen.getByTestId("design-reading")).toBeInTheDocument();
+      } else {
+        expect(screen.getByText("Greet the caller.")).toBeInTheDocument();
+      }
+      const expected = agentReading ? "readingAgent" : block[sourceState];
+      if (expected) {
+        expect(approveButton()).toBeDisabled();
+        expect(approveButton().parentElement).toHaveAttribute(
+          "aria-label",
+          REVIEW_COPY.approveBlocked[expected],
+        );
+      } else {
+        expect(approveButton()).toBeEnabled();
+      }
+    },
+  );
 });
 
 describe("approveBlockedBy", () => {
