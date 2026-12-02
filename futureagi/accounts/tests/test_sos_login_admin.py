@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 from django.contrib import admin
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
@@ -14,6 +14,7 @@ from accounts.admin import SOSLoginProxy
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from accounts.services.sos_service import SOS_OPERATORS_GROUP
 
 CHANGELIST_URL = "/admin/accounts/sosloginproxy/"
 LOGIN_URL = "/admin/accounts/sosloginproxy/login/"
@@ -37,8 +38,10 @@ def _make_user(organization, label, **flags):
 
 @pytest.fixture
 def sos_operator(db, organization):
-    """Staff, not superuser — staff status is the SOS grant."""
-    return _make_user(organization, "operator", is_staff=True, is_superuser=False)
+    """Staff, not superuser, in the SOS operators group: the SOS grant."""
+    operator = _make_user(organization, "operator", is_staff=True, is_superuser=False)
+    operator.groups.add(Group.objects.get_or_create(name=SOS_OPERATORS_GROUP)[0])
+    return operator
 
 
 @pytest.fixture
@@ -217,10 +220,10 @@ class TestSOSLoginAdminSession:
         response = sos_admin.start_sos_session_view(request)
 
         assert response.status_code == 302
-        assert "/sos?" in response["Location"]
+        assert "/sos#code=" in response["Location"]
         assert "app.futureagi.com" in response["Location"]
-        assert "access=" in response["Location"]
-        assert "refresh=" in response["Location"]
+        assert "access=" not in response["Location"]
+        assert "refresh=" not in response["Location"]
 
     def test_mints_one_access_and_one_refresh_token_for_the_target(
         self, sos_admin, sos_operator, user, settings
@@ -351,7 +354,7 @@ class TestSOSLoginAdminSession:
         response = sos_admin.start_sos_session_view(request)
 
         assert response.status_code == 302
-        assert "/sos?" in response["Location"]
+        assert "/sos#code=" in response["Location"]
         assert AuthToken.objects.filter(user=target).count() == 2
 
 
@@ -373,9 +376,9 @@ class TestSOSCopyLink:
 
         assert response.status_code == 200
         url = json.loads(response.content)["url"]
-        assert "app.futureagi.com/sos?" in url
-        assert "access=" in url
-        assert "refresh=" in url
+        assert "app.futureagi.com/sos#code=" in url
+        assert "access=" not in url
+        assert "refresh=" not in url
 
     def test_mints_a_token_pair_for_the_target(
         self, sos_admin, sos_operator, user, settings

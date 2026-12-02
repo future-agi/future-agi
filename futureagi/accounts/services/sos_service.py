@@ -1,26 +1,56 @@
 """SOS (support impersonation) session minting.
 
 The Django admin view, where the operator is the signed-in staff user, routes
-through here so that every mint leaves a record.
+through here so that every mint leaves a record: an AuditLog row written in the
+same transaction as the tokens, so no pair exists without one.
 
-This is a convention, not an invariant. `issue_sos_tokens` remains callable
-directly, so a future caller could mint a pair with no audit line; the ruff
-banned-api rule on that import is what keeps the convention honest in CI.
-Making it unforgeable needs the provenance on the row itself (an `is_sos` /
-`issued_by` column on AuthToken), which is tracked as follow-up work.
+`issue_sos_tokens` remains callable directly; the ruff banned-api rule on that
+import keeps callers routed through here.
+
+The tokens never travel in a URL. The hand-off URL carries a random one-time
+code in its fragment; the frontend's /sos page exchanges it for the tokens
+(`redeem_handoff_code`) once, within a few minutes.
 """
 
+import secrets
 from typing import TypedDict
 from urllib.parse import urlencode
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db import transaction
 
+from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from accounts.models.user import User
 from accounts.services.token_service import issue_sos_tokens
 
 logger = structlog.get_logger(__name__)
+
+# Members of this Django group (and superusers) may start support sessions.
+SOS_OPERATORS_GROUP = "SOS operators"
+# How long a hand-off code can be exchanged for its tokens.
+HANDOFF_CODE_TTL_SECONDS = 300
+_HANDOFF_KEY = "sos_handoff:{}"
+
+
+class SosTargetRefused(ValueError):
+    """The account may not be entered through a support session."""
+
+
+def refused_target_reason(target: User) -> str | None:
+    """Why ``target`` may not be entered, or None.
+
+    Staff and superuser accounts are never entered: a support session must not
+    reach the accounts that run support. An account with no organization has
+    nowhere to record the hand-off.
+    """
+    if target.is_staff or target.is_superuser:
+        return "Support login is not available for staff accounts."
+    if target.organization_id is None:
+        return "Support login needs the user to belong to an organization."
+    return None
 
 
 class SosTokens(TypedDict):
@@ -39,7 +69,18 @@ def start_sos_session(
 
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
-    tokens = issue_sos_tokens(target)
+    if reason := refused_target_reason(target):
+        raise SosTargetRefused(reason)
+    with transaction.atomic():
+        AuditLog.objects.create(
+            organization_id=target.organization_id,
+            actor=operator,
+            action=AuditAction.SOS_LOGIN_STARTED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=target.id,
+            metadata={"source": source},
+        )
+        tokens = issue_sos_tokens(target)
 
     logger.warning(
         "sos_login_started",
@@ -73,7 +114,23 @@ def build_sos_handoff_url(
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
-    tokens = start_sos_session(target, source=source, operator=operator)
+    if reason := refused_target_reason(target):
+        return None, reason
 
-    params = urlencode({"access": tokens["access"], "refresh": tokens["refresh"]})
-    return f"{settings.APP_BASE_URL}/sos?{params}", None
+    tokens = start_sos_session(target, source=source, operator=operator)
+    code = secrets.token_urlsafe(32)
+    cache.set(_HANDOFF_KEY.format(code), dict(tokens), timeout=HANDOFF_CODE_TTL_SECONDS)
+
+    # A fragment never reaches a server, so the code stays out of access logs.
+    return f"{settings.APP_BASE_URL}/sos#{urlencode({'code': code})}", None
+
+
+def redeem_handoff_code(code: str) -> SosTokens | None:
+    """The tokens a hand-off code stands for, once; None if unknown or used."""
+    key = _HANDOFF_KEY.format(code)
+    tokens = cache.get(key)
+    # Only the caller whose delete removed the entry gets the tokens, so two
+    # concurrent exchanges of one code cannot both succeed.
+    if not tokens or not cache.delete(key):
+        return None
+    return SosTokens(access=tokens["access"], refresh=tokens["refresh"])

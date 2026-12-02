@@ -19,6 +19,9 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    # Support login hand-offs. Kept out of CHOICES, which would change the
+    # field's definition; rows are written by code, never through a form.
+    SOS_LOGIN_STARTED = "support.sos_login"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),

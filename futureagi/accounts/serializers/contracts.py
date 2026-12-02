@@ -65,6 +65,10 @@ class AccountsJSONResponseSerializer(serializers.Serializer):
     error = serializers.JSONField(required=False, allow_null=True)
 
 
+class SosHandoffExchangeRequestSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128)
+
+
 class AccountsTokenPairResponseSerializer(serializers.Serializer):
     access = serializers.CharField(required=False)
     refresh = serializers.CharField(required=False)
