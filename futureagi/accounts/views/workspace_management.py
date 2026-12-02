@@ -1976,6 +1976,7 @@ class ManageTeamView(APIView):
                     org_id=str(organization.id),
                     org_name=org_display_name,
                     subscription=subscription,
+                    user_id=user.id,
                 )
             organization.is_new = False
             organization.save()

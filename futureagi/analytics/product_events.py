@@ -23,7 +23,14 @@ How the Mixpanel calls map onto PostHog:
   gets ``org_id``, set once. Mixpanel's writes were set-once; PostHog has no
   set-once for groups, so each process writes a given organization's group
   from events only once. ``set_details`` (at signup) and
-  ``update_org_details`` (on an organization rename) always write.
+  ``update_org_details`` (on an organization rename, when the renaming user
+  is known) always write.
+- PostHog records every group write as a ``$groupidentify`` event against a
+  person, so group writes go under the acting user's id only. An event
+  without a user, and a rename without a user, do not write the group (and
+  an event that skipped it leaves it unwritten for a later event with a
+  user); the frontend's ``posthog.group()`` and ``set_details`` at signup
+  still set it.
 - Profile property keys are renamed on purpose to the PostHog ones the
   frontend and ``PostHogTracker.set_organization`` already use: the person's
   ``$email`` and ``$name`` (Mixpanel's reserved names) are ``email`` and
@@ -143,16 +150,23 @@ class ProductEventTracker:
                 written.clear()
             written.add(key)
 
-    def update_org_details(self, org_id, org_name, subscription):
-        """Set the organization group's name and subscription tier."""
+    def update_org_details(self, org_id, org_name, subscription, *, user_id=None):
+        """Set the organization group's name and subscription tier.
+
+        The write needs ``user_id``, the user who made the change: PostHog
+        records every group write against a person, so it is sent under that
+        user's distinct id. Without a user nothing is written (and the group
+        is not remembered as written, so a later event with a user still
+        writes it)."""
         client = self.client
-        if client is None:
+        if client is None or user_id is None:
             return
         try:
             client.group_identify(
                 group_type=ORGANIZATION_GROUP,
                 group_key=str(org_id),
                 properties=_group_properties(org_name, subscription),
+                distinct_id=str(user_id),
             )
             self._remember(self._groups_written, str(org_id))
         except Exception:  # noqa: BLE001 - best-effort analytics never raises
@@ -193,6 +207,7 @@ class ProductEventTracker:
             group_type=ORGANIZATION_GROUP,
             group_key=str(org.id),
             properties=_group_properties(org_name, subscription),
+            distinct_id=str(user.id),
         )
         self._remember(self._groups_written, str(org.id))
         # Set once, as the Mixpanel profile was: a later signup path for the
@@ -211,13 +226,17 @@ class ProductEventTracker:
     def _write_event_profiles(self, properties: dict[str, Any], subscription: Any):
         """Mixpanel's per-event profile writes: the organization group's name
         (and tier), and the user's org_id. Never raises, so a rejected write
-        does not stop the event itself."""
+        does not stop the event itself. The group is written only under the
+        event's user; without one it is skipped and not remembered, so a
+        later event with a user still writes it."""
         client = self.client
         group_key = _organization_group(properties).get(ORGANIZATION_GROUP)
         org_name = properties.get("org_name")
+        user_id = properties.get("$user_id")
         if (
             group_key is not None
             and org_name is not None
+            and user_id is not None
             and not self._written(self._groups_written, group_key)
         ):
             try:
@@ -225,11 +244,11 @@ class ProductEventTracker:
                     group_type=ORGANIZATION_GROUP,
                     group_key=group_key,
                     properties=_group_properties(org_name, subscription),
+                    distinct_id=str(user_id),
                 )
                 self._remember(self._groups_written, group_key)
             except Exception:  # noqa: BLE001 - best-effort analytics never raises
                 logger.exception("product_analytics_event_group_write_failed")
-        user_id = properties.get("$user_id")
         if user_id is None:
             # Mixpanel wrote this to a "None" profile; there is no user here.
             return

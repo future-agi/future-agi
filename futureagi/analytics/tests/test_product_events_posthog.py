@@ -5,7 +5,9 @@ Each event the backend sends must reach the PostHog client exactly once, under
 the same event name, with exactly the properties ``get_mixpanel_properties``
 built (nothing dropped, nothing rewritten), keyed by the distinct id Mixpanel
 used, and must fill in the organization group and the user's org_id as the
-Mixpanel set-once writes did. The PostHog client is an autospec of the installed ``posthog.Posthog``,
+Mixpanel set-once writes did, except that the group is written only under a
+real user (PostHog records every group write against a person). The PostHog
+client is an autospec of the installed ``posthog.Posthog``,
 so a call the real SDK would reject fails here instead of being swallowed by
 the tracker's best-effort ``except``. No database or network needed.
 """
@@ -285,17 +287,21 @@ def test_each_event_reaches_posthog_with_its_name_and_properties(
         properties=expected,
         groups={"organization": str(ORG_ID)},
     )
-    # The profile writes Mixpanel made with every such event.
-    client.group_identify.assert_called_once_with(
-        group_type="organization",
-        group_key=str(ORG_ID),
-        properties={"name": "Acme"},
-    )
+    # The profile writes Mixpanel made with every such event. The group write
+    # goes under the user; without one there is no group write at all, since
+    # PostHog would record it against a made-up person.
     if "$user_id" in expected:
+        client.group_identify.assert_called_once_with(
+            group_type="organization",
+            group_key=str(ORG_ID),
+            properties={"name": "Acme"},
+            distinct_id=str(USER_ID),
+        )
         client.set_once.assert_called_once_with(
             distinct_id=str(USER_ID), properties={"org_id": [str(ORG_ID)]}
         )
     else:
+        client.group_identify.assert_not_called()
         client.set_once.assert_not_called()
 
 
@@ -478,6 +484,7 @@ class TestTrackEvent:
             group_type="organization",
             group_key="o-1",
             properties={"name": "Acme", "subscription_tier": "pro"},
+            distinct_id="u-1",
         )
         client.set_once.assert_called_once_with(
             distinct_id="u-1", properties={"org_id": ["o-1"]}
@@ -500,6 +507,7 @@ class TestTrackEvent:
 
         assert client.capture.call_count == 4
         client.group_identify.assert_called_once()
+        assert client.group_identify.call_args.kwargs["distinct_id"] == "u-1"
         people = [c.kwargs["distinct_id"] for c in client.set_once.call_args_list]
         assert people == ["u-1", "u-2"]
 
@@ -508,29 +516,52 @@ class TestTrackEvent:
         from analytics.utils import track_mixpanel_event
 
         mixpanel_tracker.update_org_details(
-            org_id="o-1", org_name="Acme Labs", subscription="pro"
+            org_id="o-1", org_name="Acme Labs", subscription="pro", user_id="u-1"
         )
         track_mixpanel_event(
-            "Eval_run_started", {"org_id": ["o-1"], "org_name": "Acme", "count": 1}
+            "Login_clicked",
+            {"$user_id": "u-2", "org_id": ["o-1"], "org_name": "Acme"},
         )
 
         client.group_identify.assert_called_once_with(
             group_type="organization",
             group_key="o-1",
             properties={"name": "Acme Labs", "subscription_tier": "pro"},
+            distinct_id="u-1",
         )
 
-    def test_an_event_without_a_user_writes_only_the_group(self, client):
+    def test_an_event_without_a_user_writes_no_profile(self, client):
+        """PostHog records a group write against a person, so without a user
+        there is no one to send it under: the event goes out alone."""
         from analytics.utils import track_mixpanel_event
 
         track_mixpanel_event(
             "Eval_run_started", {"org_id": ["o-1"], "org_name": "Acme", "count": 1}
         )
 
-        client.group_identify.assert_called_once_with(
-            group_type="organization", group_key="o-1", properties={"name": "Acme"}
-        )
+        client.group_identify.assert_not_called()
         client.set_once.assert_not_called()
+        assert client.capture.call_count == 1
+
+    def test_a_user_less_event_leaves_the_group_for_a_later_users_event(self, client):
+        from analytics.utils import track_mixpanel_event
+
+        track_mixpanel_event(
+            "Eval_run_started", {"org_id": ["o-1"], "org_name": "Acme", "count": 1}
+        )
+        client.group_identify.assert_not_called()
+        track_mixpanel_event(
+            "Login_clicked",
+            {"$user_id": "u-1", "org_id": ["o-1"], "org_name": "Acme"},
+        )
+
+        client.group_identify.assert_called_once_with(
+            group_type="organization",
+            group_key="o-1",
+            properties={"name": "Acme"},
+            distinct_id="u-1",
+        )
+        assert client.capture.call_count == 2
 
     def test_an_event_without_an_org_name_writes_no_profile(self, client):
         from analytics.utils import track_mixpanel_event
@@ -596,6 +627,7 @@ class TestProfiles:
             group_type="organization",
             group_key=str(ORG_ID),
             properties={"name": "Acme", "subscription_tier": "self-hosted"},
+            distinct_id=str(USER_ID),
         )
         client.set_once.assert_called_once_with(
             distinct_id=str(USER_ID),
@@ -609,31 +641,133 @@ class TestProfiles:
         )
         client.capture.assert_not_called()
 
-    def test_update_org_details_sets_the_org_group(self, client):
+    @pytest.mark.parametrize(
+        ("display_name", "expected"),
+        [("Acme Labs", "Acme Labs"), ("", "acme"), (None, "acme")],
+        ids=["renamed", "blank-display-name", "no-display-name"],
+    )
+    def test_the_group_name_is_the_display_name_else_the_name(
+        self, client, monkeypatch, display_name, expected
+    ):
+        """A rename sets only display_name, so it wins over name, on signup and
+        on events alike (and in the frontend's posthog.group call)."""
+        import accounts.utils
         from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.utils import get_mixpanel_properties, track_mixpanel_event
+
+        org = SimpleNamespace(id=ORG_ID, name="acme", display_name=display_name)
+        monkeypatch.setattr(accounts.utils, "get_user_organization", lambda user: org)
+
+        with (
+            patch(
+                "analytics.product_events.get_current_organization",
+                return_value=org,
+            ),
+            patch("analytics.product_events.OrganizationSubscription", None),
+        ):
+            mixpanel_tracker.set_details(_user())
+        mixpanel_tracker.reset_profile_cache()
+        properties = get_mixpanel_properties(user=_user())
+        track_mixpanel_event("Login_clicked", properties)
+
+        assert properties["org_name"] == expected
+        names = [
+            c.kwargs["properties"]["name"] for c in client.group_identify.call_args_list
+        ]
+        assert names == [expected, expected]
+        first_profile = client.set_once.call_args_list[0].kwargs["properties"]
+        assert first_profile["org_name"] == expected
+
+    def test_update_org_details_without_a_user_writes_nothing(self, client):
+        """PostHog records a group write against a person; with no renaming
+        user there is no one to send it under."""
+        from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.utils import track_mixpanel_event
 
         mixpanel_tracker.update_org_details(
             org_id=str(ORG_ID), org_name="Acme Labs", subscription="pro"
+        )
+
+        client.group_identify.assert_not_called()
+        # Not remembered as written either: a later event with a user writes it.
+        track_mixpanel_event(
+            "Login_clicked",
+            {"$user_id": "u-1", "org_id": [str(ORG_ID)], "org_name": "Acme"},
+        )
+        client.group_identify.assert_called_once_with(
+            group_type="organization",
+            group_key=str(ORG_ID),
+            properties={"name": "Acme"},
+            distinct_id="u-1",
+        )
+
+    def test_update_org_details_goes_under_the_user_who_renamed(self, client):
+        from analytics.mixpanel_util import mixpanel_tracker
+
+        mixpanel_tracker.update_org_details(
+            org_id=str(ORG_ID),
+            org_name="Acme Labs",
+            subscription="pro",
+            user_id=USER_ID,
         )
 
         client.group_identify.assert_called_once_with(
             group_type="organization",
             group_key=str(ORG_ID),
             properties={"name": "Acme Labs", "subscription_tier": "pro"},
+            distinct_id=str(USER_ID),
         )
 
     def test_an_unknown_subscription_does_not_blank_the_tier(self, client):
         from analytics.mixpanel_util import mixpanel_tracker
 
         mixpanel_tracker.update_org_details(
-            org_id=str(ORG_ID), org_name="Acme Labs", subscription=None
+            org_id=str(ORG_ID),
+            org_name="Acme Labs",
+            subscription=None,
+            user_id=USER_ID,
         )
 
         client.group_identify.assert_called_once_with(
             group_type="organization",
             group_key=str(ORG_ID),
             properties={"name": "Acme Labs"},
+            distinct_id=str(USER_ID),
         )
+
+    def test_every_group_write_goes_under_a_real_user(self, client):
+        """posthog's group_identify always sends a personful $groupidentify
+        event, so a write under anything but a real user's id (a random uuid4,
+        or a synthetic per-organization id) makes a fake person. User-less
+        paths therefore write no group."""
+        from analytics.mixpanel_util import mixpanel_tracker
+        from analytics.utils import track_mixpanel_event
+
+        with (
+            patch(
+                "analytics.product_events.get_current_organization",
+                return_value=_org(),
+            ),
+            patch("analytics.product_events.OrganizationSubscription", None),
+        ):
+            mixpanel_tracker.set_details(_user())
+        mixpanel_tracker.update_org_details("o-2", "Beta", "free")
+        mixpanel_tracker.update_org_details("o-3", "Gamma", "free", user_id="u-3")
+        track_mixpanel_event(
+            "Eval_run_started", {"org_id": ["o-4"], "org_name": "Delta", "count": 1}
+        )
+        track_mixpanel_event(
+            "Login_clicked", {"$user_id": "u-5", "org_id": ["o-5"], "org_name": "Eps"}
+        )
+
+        calls = client.group_identify.call_args_list
+        writes = [(c.kwargs["group_key"], c.kwargs["distinct_id"]) for c in calls]
+        # The user-less rename (o-2) and the user-less event (o-4) wrote nothing.
+        assert writes == [
+            (str(ORG_ID), str(USER_ID)),
+            ("o-3", "u-3"),
+            ("o-5", "u-5"),
+        ]
 
 
 class TestCompatibilityNames:

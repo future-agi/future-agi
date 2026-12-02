@@ -74,7 +74,9 @@ def test_a_rejected_group_write_fails_update_org_details_quietly(client):
     client.group_identify.side_effect = TypeError("unexpected keyword")
 
     with capture_logs() as records:
-        product_events.product_event_tracker.update_org_details("org-1", "Acme", "free")
+        product_events.product_event_tracker.update_org_details(
+            "org-1", "Acme", "free", user_id="user-1"
+        )
 
     assert [r["event"] for r in records if r["log_level"] == "error"] == [
         "product_analytics_update_org_details_failed"

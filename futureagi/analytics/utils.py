@@ -56,14 +56,24 @@ def track_mixpanel_event(event_name, properties):
 
 # Request paths that must not wait on analytics hand the event to this small
 # pool instead of sending it inline. (The PostHog client already queues
-# events and sends them from its own thread; the pool is kept so these call
+# events and uploads them from its own thread; the pool is kept so these call
 # sites behave as before.) The slots bound the backlog (ThreadPoolExecutor's
 # own queue is unbounded); when they are all taken the event is sent inline,
-# as before, rather than dropped. Workers are non-daemon: queued events are
-# sent only if the server shuts its worker processes down gracefully (Python
-# waits for the pool at exit). A stop that kills the process (SIGKILL, or a
-# container whose PID 1 exits first) loses events still queued for requests
-# that were already answered.
+# as before, rather than dropped.
+#
+# What is delivered when a process exits:
+# - A normal interpreter exit first waits for this pool (its workers are
+#   non-daemon), so every event handed to it reaches the PostHog client. The
+#   app does not flush the client at a normal exit; only the client's own
+#   atexit hook runs, which stops its upload threads after the batch in
+#   flight rather than draining the queue. Events still queued in the client
+#   beyond that batch are not guaranteed to be sent.
+# - The Temporal worker command ends with os._exit, which skips both. It calls
+#   posthog_tracker.shutdown() just before, which flushes the client's queue,
+#   and waits for it at most 10 seconds; events not sent by then, and events
+#   still waiting in this pool, are lost.
+# - A process that is killed (SIGKILL, or a container whose PID 1 exits
+#   first) loses every event still queued, here or in the client.
 MIXPANEL_BACKGROUND_WORKERS = 2
 MIXPANEL_BACKGROUND_BACKLOG = 256
 _background_sender = ThreadPoolExecutor(
