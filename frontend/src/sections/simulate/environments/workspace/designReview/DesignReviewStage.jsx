@@ -34,13 +34,12 @@ import {
 } from "src/api/simulate-environments/designReview";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import ViewerLock from "../../components/ViewerLock";
-import { stepOfStage } from "../buildSteps";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
-import BuildStrip from "./BuildStrip";
+import { ReadingSections, ReadingSubtitle } from "./ReadingParts";
 import ToolChip from "./ToolChip";
 import {
   AGENT_TOOL_SOURCES,
@@ -238,40 +237,32 @@ export default function DesignReviewStage({
     );
 
   const sourcesRead = sourcesStep(sources?.items, sourceReview);
-  const readingStrip = (agentDone) => (
-    <Box sx={{ mx: -2, mb: 1 }}>
-      <BuildStrip
-        name={readingName}
-        step={stepOfStage("understanding_agent", { readsAgent: true })}
-        startedAt={readingSince}
-        readsAgent
-        sources={sourcesRead}
-        sourcesSince={readingSince}
-        agentDone={agentDone}
-      />
-    </Box>
-  );
-
   if (designReading || (sources && isLoading)) {
     const pendingBlock = approveBlockedBy({
       designReading,
       sourceReview,
       acceptable,
     });
+    const filesReading = sourcesRead?.state === "now" ? sourcesRead.count : 0;
     return (
       <Box sx={{ height: "100%", overflow: "auto", px: 3, py: 2.5 }}>
-        {designReading && readingStrip(false)}
         <Stack direction="row" alignItems="flex-start" spacing={2}>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m2", fontWeight: 600 }}>
               {REVIEW_COPY.title}
             </Typography>
-            {designReading && (
+            {designReading || filesReading > 0 ? (
+              <ReadingSubtitle
+                since={readingSince}
+                agent={designReading}
+                files={filesReading}
+              />
+            ) : (
               <Typography
                 role="status"
                 sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
               >
-                {REVIEW_COPY.readingAgent}
+                {REVIEW_COPY.loadingSubtitle}
               </Typography>
             )}
           </Box>
@@ -282,21 +273,19 @@ export default function DesignReviewStage({
             />
           </Box>
         </Stack>
-        {!designReading && (
-          <ReviewBrief
-            reading
-            brief={readingBrief}
-            sources={sources?.items?.map((item) => item.name)}
-          />
-        )}
+        <ReviewBrief
+          reading
+          brief={readingBrief}
+          sources={sources?.items?.map((item) => item.name)}
+        />
         {sourcesSection(true, canEdit)}
-        {!designReading && (
-          <ContentSkeleton
-            variant="panel"
-            label={REVIEW_COPY.loadingDesign}
-            sx={{ mt: 3 }}
-          />
-        )}
+        <ReadingSections
+          text={
+            designReading
+              ? REVIEW_COPY.readingSection(readingName)
+              : REVIEW_COPY.loadingSection
+          }
+        />
       </Box>
     );
   }
@@ -698,28 +687,35 @@ export default function DesignReviewStage({
 
   return (
     <Box sx={{ height: "100%", overflow: "auto", px: 3, py: 2.5 }}>
-      {sourcesRead && sourcesRead.state !== "done" && readingStrip(true)}
       <Stack direction="row" alignItems="flex-start" spacing={2}>
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "m2", fontWeight: 600 }}>
             {REVIEW_COPY.title}
           </Typography>
-          <Typography
-            sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
-          >
-            {waiting
-              ? REVIEW_COPY.summary({
-                  tables: tables.length,
-                  tools: tools.length,
-                  rules: rules.length,
-                  useCases: useCases.length,
-                })
-              : review.status === REVIEW_STATUS.DISCARDED
-                ? REVIEW_COPY.discarded
-                : addingSources
-                  ? REVIEW_COPY.approvedAddingSources
-                  : REVIEW_COPY.approved}
-          </Typography>
+          {waiting && sourcesRead?.state === "now" ? (
+            <ReadingSubtitle
+              since={review.created_at}
+              agent={false}
+              files={sourcesRead.count}
+            />
+          ) : (
+            <Typography
+              sx={{ typography: "s1", color: "text.tertiary", mt: 0.25 }}
+            >
+              {waiting
+                ? REVIEW_COPY.summary({
+                    tables: tables.length,
+                    tools: tools.length,
+                    rules: rules.length,
+                    useCases: useCases.length,
+                  })
+                : review.status === REVIEW_STATUS.DISCARDED
+                  ? REVIEW_COPY.discarded
+                  : addingSources
+                    ? REVIEW_COPY.approvedAddingSources
+                    : REVIEW_COPY.approved}
+            </Typography>
+          )}
           {waiting && !emptyWorld && scenarioTotal > 0 && (
             <Typography
               sx={{ typography: "s1", color: "text.secondary", mt: 0.25 }}

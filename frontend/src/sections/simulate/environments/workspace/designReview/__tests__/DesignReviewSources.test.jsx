@@ -87,11 +87,26 @@ vi.mock("../../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
 }));
 
-const rowOf = (label) =>
-  screen
-    .getAllByText(label)
-    .map((node) => node.closest("tr"))
-    .find(Boolean);
+const SECTION_LABELS = ["Records and tools", "Rules", "Use cases"];
+
+const expectNoStrip = () => {
+  expect(screen.queryByTestId("build-strip")).toBeNull();
+  expect(screen.queryByText(/Building environment/)).toBeNull();
+};
+
+const expectSectionsReading = (text) => {
+  SECTION_LABELS.forEach((label) =>
+    expect(
+      within(screen.getByTestId("design-reading")).getByText(label),
+    ).toBeInTheDocument(),
+  );
+  expect(screen.getAllByText(text)).toHaveLength(SECTION_LABELS.length);
+};
+
+const expectBriefLoaders = () => {
+  expect(screen.getByText(REVIEW_COPY.brief)).toBeInTheDocument();
+  expect(screen.getAllByText(REVIEW_COPY.readingValue)).toHaveLength(2);
+};
 
 const approveButton = () =>
   screen.getByRole("button", { name: REVIEW_COPY.approve });
@@ -129,26 +144,8 @@ describe("DesignReviewStage with sources", () => {
     );
   });
 
-  it("waits for the agent while it is read, with the build steps and the sources shown", () => {
-    render(<DesignReviewStage envId="e1" sources={sources} designReading />);
-    expect(designEnabled).toBe(false);
-    expect(screen.getByText(REVIEW_COPY.readingAgent)).toBeInTheDocument();
-    expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(1);
-    expect(screen.getByTestId("build-strip")).toBeInTheDocument();
-    expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "now");
-    expect(screen.getByText("Now: Understanding agent")).toBeInTheDocument();
-    expect(screen.queryByText(REVIEW_COPY.brief)).toBeNull();
-    expect(screen.queryByTestId("design-reading")).toBeNull();
-    expect(screen.queryByLabelText(/loading$/)).toBeNull();
-    expect(screen.getByText("Read")).toBeInTheDocument();
-    expect(approveButton()).toBeDisabled();
-    expect(approveButton().parentElement).toHaveAttribute(
-      "aria-label",
-      REVIEW_COPY.approveBlocked.readingAgent,
-    );
-  });
-
-  it("shows the strip with the agent name and the clock while the agent is read", () => {
+  it("reads in place while both the agent and the file are read", () => {
+    sourceReview = { state: "reading", preview: {} };
     render(
       <DesignReviewStage
         envId="e1"
@@ -156,47 +153,103 @@ describe("DesignReviewStage with sources", () => {
         designReading
         readingName="Concierge"
         readingSince={new Date().toISOString()}
+        readingBrief={{ agent: { name: "Concierge", version: "v1" } }}
       />,
     );
+    expect(designEnabled).toBe(false);
+    expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
     expect(
-      screen.getByText(/Building environment Concierge · Reading the agent/),
+      screen.getByText(
+        "Reading the agent and 1 file… 0:00. Nothing is built until you approve.",
+      ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/0s so far/)).toBeInTheDocument();
+    expectNoStrip();
+    expectBriefLoaders();
+    expect(screen.getByText("Concierge · v1")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `${REVIEW_COPY.sources.count(1)} · ${REVIEW_COPY.sources.subtitle}`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
+    expect(screen.getByText(REVIEW_COPY.sources.reading)).toBeInTheDocument();
+    expectSectionsReading("Reading Concierge…");
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.readingAgent,
+    );
   });
 
-  it("shows the same strip without sources and no sources step", () => {
-    render(<DesignReviewStage envId="e1" designReading />);
-    expect(screen.getByTestId("build-strip")).toBeInTheDocument();
-    expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "now");
-    expect(screen.queryByText("Reading the sources")).toBeNull();
-    expect(screen.queryByText(REVIEW_COPY.brief)).toBeNull();
-    expect(screen.queryByText(REVIEW_COPY.sourcesValue)).toBeNull();
-    expect(screen.queryByTestId("design-reading")).toBeNull();
+  it("shows the file read while the agent is still read", () => {
+    render(
+      <DesignReviewStage
+        envId="e1"
+        sources={sources}
+        designReading
+        readingName="Concierge"
+      />,
+    );
+    expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Reading the agent… 0:00. Nothing is built until you approve.",
+      ),
+    ).toBeInTheDocument();
+    expectNoStrip();
+    expectBriefLoaders();
+    expect(screen.getByText("Read")).toBeInTheDocument();
+    expectSectionsReading("Reading Concierge…");
     expect(approveButton()).toBeDisabled();
   });
 
-  it("spins both steps while the agent and the sources are read", () => {
+  it("shows the design and the file still read when the agent is done first", () => {
     sourceReview = { state: "reading", preview: {} };
-    render(<DesignReviewStage envId="e1" sources={sources} designReading />);
-    expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "now");
-    expect(rowOf("Reading the sources")).toHaveAttribute("data-state", "now");
-    expect(screen.getByText(/Reading 1 file · 0s/)).toBeInTheDocument();
-    expect(screen.getAllByText(REVIEW_COPY.sources.reading)).toHaveLength(1);
+    render(
+      <DesignReviewStage
+        envId="e1"
+        sources={sources}
+        readingSince={new Date().toISOString()}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Reading 1 file… 0:00. Nothing is built until you approve.",
+      ),
+    ).toBeInTheDocument();
+    expectNoStrip();
+    expect(screen.queryByText(REVIEW_COPY.readingValue)).toBeNull();
+    expect(screen.getByText("Greet the caller.")).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.sources.reading)).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.readingSources,
+    );
   });
 
-  it("shows the sources done while the agent is still read", () => {
-    render(<DesignReviewStage envId="e1" sources={sources} designReading />);
-    expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "now");
-    expect(rowOf("Reading the sources")).toHaveAttribute("data-state", "done");
-  });
-
-  it("shows the agent done while the sources are still read", () => {
-    sourceReview = { state: "reading", preview: {} };
-    render(<DesignReviewStage envId="e1" sources={sources} />);
-    expect(screen.getByTestId("build-strip")).toBeInTheDocument();
-    expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "done");
-    expect(rowOf("Reading the sources")).toHaveAttribute("data-state", "now");
-    expect(screen.getAllByText("Reading the sources")).toHaveLength(2);
+  it("reads without files in the same layout, with no Sources section", () => {
+    render(
+      <DesignReviewStage
+        envId="e1"
+        designReading
+        readingBrief={{ channel: "chat", agent: { name: "Concierge" } }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Reading the agent… 0:00. Nothing is built until you approve.",
+      ),
+    ).toBeInTheDocument();
+    expectNoStrip();
+    expect(screen.getByText(REVIEW_COPY.brief)).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.sourcesValue)).toBeInTheDocument();
+    expect(screen.getAllByText(REVIEW_COPY.readingValue)).toHaveLength(1);
+    expect(
+      screen.queryByText(REVIEW_COPY.sources.subtitle, { exact: false }),
+    ).toBeNull();
+    expectSectionsReading("Reading the agent…");
+    expect(approveButton()).toBeDisabled();
   });
 
   it("marks a failed source read as needing attention with its reason", () => {
@@ -210,21 +263,21 @@ describe("DesignReviewStage with sources", () => {
       },
     };
     render(<DesignReviewStage envId="e1" sources={sources} designReading />);
-    expect(rowOf("Reading the sources")).toHaveAttribute(
-      "data-state",
-      "stopped",
-    );
     expect(
-      within(rowOf("Reading the sources")).getByText(
-        REVIEW_COPY.sources.failure.source_too_large,
-      ),
+      screen.getByText(REVIEW_COPY.sources.failure.source_too_large),
     ).toBeInTheDocument();
     expect(screen.getByText(REVIEW_COPY.sources.failed)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
+    expectNoStrip();
   });
 
-  it("shows no strip once the agent and the sources are read", () => {
+  it("shows the summary and no reading line once both are read", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
-    expect(screen.queryByTestId("build-strip")).toBeNull();
+    expectNoStrip();
+    expect(screen.queryByText(/^Reading /)).toBeNull();
+    expect(
+      screen.getByText(/Nothing is built until you approve/),
+    ).toBeInTheDocument();
   });
 
   it("waits while the sources are read", () => {
@@ -253,10 +306,11 @@ describe("DesignReviewStage with sources", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.sources.failed)).toBeInTheDocument();
     expect(
-      screen.getAllByText(
+      screen.getByText(
         REVIEW_COPY.sources.failure.source_processor_unavailable,
       ),
-    ).toHaveLength(2);
+    ).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.reading)).toBeNull();
     expect(approveButton()).toBeDisabled();
 
     fireEvent.click(
@@ -311,10 +365,8 @@ describe("DesignReviewStage with sources", () => {
     expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
     expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
     expect(screen.getByText(REVIEW_COPY.sources.reading)).toBeInTheDocument();
-    expect(
-      screen.getByLabelText(REVIEW_COPY.loadingDesign),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(REVIEW_COPY.readingAgent)).toBeNull();
+    expect(screen.getAllByText(REVIEW_COPY.loadingSection)).toHaveLength(3);
+    expectNoStrip();
     expect(approveButton()).toBeDisabled();
     expect(approveButton().parentElement).toHaveAttribute(
       "aria-label",
@@ -388,9 +440,9 @@ describe("DesignReviewStage never renders a blank review", () => {
       ).toBeInTheDocument();
       expect(screen.getAllByText("guest-policy.pdf").length).toBeGreaterThan(0);
       expect(screen.getAllByText(badge[sourceState]).length).toBeGreaterThan(0);
+      expectNoStrip();
       if (agentReading) {
-        expect(screen.getByTestId("build-strip")).toBeInTheDocument();
-        expect(rowOf("Reading the agent")).toHaveAttribute("data-state", "now");
+        expectSectionsReading(REVIEW_COPY.readingSection(null));
       } else {
         expect(screen.getByText("Greet the caller.")).toBeInTheDocument();
       }

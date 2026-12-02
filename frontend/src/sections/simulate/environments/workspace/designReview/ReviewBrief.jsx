@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { REVIEW_COPY } from "./designReview.constants";
+import { ReadingValue } from "./ReadingParts";
 
 export function ReviewBanner({ text, cta, onClick }) {
   return (
@@ -59,22 +60,26 @@ export default function ReviewBrief({
 }) {
   const agent = brief?.agent;
   const allRows = [
-    reading
-      ? null
-      : [
-          REVIEW_COPY.briefRows.description,
-          brief?.description || REVIEW_COPY.descriptionFallback,
-        ],
+    [
+      REVIEW_COPY.briefRows.description,
+      reading ? (
+        <ReadingValue />
+      ) : (
+        brief?.description || REVIEW_COPY.descriptionFallback
+      ),
+    ],
     [
       REVIEW_COPY.briefRows.sources,
       sources?.length ? sources.join(", ") : REVIEW_COPY.sourcesValue,
     ],
-    reading && !REVIEW_COPY.channel[brief?.channel]
-      ? null
-      : [
-          REVIEW_COPY.briefRows.channel,
-          REVIEW_COPY.channel[brief?.channel] || REVIEW_COPY.channel.chat,
-        ],
+    [
+      REVIEW_COPY.briefRows.channel,
+      reading && !REVIEW_COPY.channel[brief?.channel] ? (
+        <ReadingValue />
+      ) : (
+        REVIEW_COPY.channel[brief?.channel] || REVIEW_COPY.channel.chat
+      ),
+    ],
     reading && !agent?.name
       ? null
       : [

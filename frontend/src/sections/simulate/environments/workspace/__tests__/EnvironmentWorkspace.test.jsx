@@ -1217,8 +1217,8 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.getAllByText("policy.pdf").length).toBeGreaterThan(0);
       expect(screen.getAllByText(pill).length).toBeGreaterThan(0);
       if (agentReading) {
-        expect(screen.getByTestId("build-strip")).toBeInTheDocument();
-        expect(screen.queryByTestId("design-reading")).toBeNull();
+        expect(screen.queryByTestId("build-strip")).toBeNull();
+        expect(screen.getByTestId("design-reading")).toBeInTheDocument();
       } else {
         expect(
           await screen.findByText("Greet the caller."),
@@ -1242,7 +1242,7 @@ describe("EnvironmentWorkspace route shell", () => {
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Review the design")).toBeInTheDocument();
       expect(screen.getAllByText("policy.pdf").length).toBeGreaterThan(0);
-      expect(screen.getByLabelText("Loading the design")).toBeInTheDocument();
+      expect(screen.getAllByText("Loading the design…")).toHaveLength(3);
       expect(screen.getAllByText(pill).length).toBeGreaterThan(0);
       expect(
         screen.getByRole("button", { name: "Approve and build" }),

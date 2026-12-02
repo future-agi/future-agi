@@ -155,9 +155,17 @@ export const REVIEW_COPY = {
       .filter(Boolean)
       .join(" "),
   removeAnyway: "Remove anyway",
-  readingAgent:
-    "Reading the agent. Its tables, tools and rules show here once it's read.",
   loadingDesign: "Loading the design",
+  readingSubtitle: ({ agent, files, elapsed }) => {
+    const what = [agent && "the agent", files > 0 && plural(files, "file")]
+      .filter(Boolean)
+      .join(" and ");
+    return `Reading ${what}… ${elapsed}. Nothing is built until you approve.`;
+  },
+  loadingSubtitle: "Loading the design… Nothing is built until you approve.",
+  readingValue: "Reading…",
+  readingSection: (name) => (name ? `Reading ${name}…` : "Reading the agent…"),
+  loadingSection: "Loading the design…",
   approvedAddingSources:
     "Approved. The sources are being added, then the build starts.",
   sources: {
@@ -224,21 +232,15 @@ export const BUILD_COPY = {
   count: (no, total) => ` · ${no} of ${total}`,
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
-  sourcesLine: (name) =>
-    name ? `Reading the sources for ${name}` : "Reading the sources",
-  sourcesAttentionLine: (name) =>
-    name
-      ? `A source for ${name} could not be read`
-      : "A source could not be read",
-  sourcesLabel: "Reading the sources",
-  sourcesRange: "With the agent",
-  sourcesReading: (count, elapsed) =>
-    `Reading ${plural(count, "file")} · ${elapsed}`,
-  done: "Done",
 };
 
 export const elapsedWords = (ms) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+};
+
+export const clockWords = (ms) => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
