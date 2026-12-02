@@ -183,6 +183,70 @@ describe("agentText", () => {
     ]);
     expect(agentText(output)).toBe("role reply");
   });
+
+  it("reads the text parts of an OTel message with no content", () => {
+    const output = JSON.stringify([
+      {
+        role: "assistant",
+        parts: [
+          { type: "text", content: "Hello" },
+          { type: "text", content: "there" },
+        ],
+      },
+    ]);
+    expect(agentText(output)).toBe("Hello there");
+  });
+
+  it("reads the text parts of a Gemini message with null content", () => {
+    const output = JSON.stringify([
+      {
+        role: "model",
+        content: null,
+        parts: [{ text: "Gemini" }, { text: "reply" }],
+      },
+    ]);
+    expect(agentText(output)).toBe("Gemini reply");
+  });
+
+  it("reads the parts of the assistant after a user message", () => {
+    const output = JSON.stringify([
+      { role: "user", content: "q" },
+      { role: "assistant", parts: [{ type: "text", content: "answer" }] },
+    ]);
+    expect(agentText(output)).toBe("answer");
+  });
+
+  it("reads an assistant holding only tool calls as empty", () => {
+    const output = JSON.stringify([
+      { role: "user", content: "q" },
+      {
+        role: "assistant",
+        parts: [{ type: "tool_call", name: "lookup", arguments: {} }],
+      },
+    ]);
+    expect(agentText(output)).toBe("");
+  });
+
+  it("reads a text field of an object whose messages hold no agent", () => {
+    const output = JSON.stringify({
+      messages: [{ role: "user", content: "q" }],
+      output: "the reply",
+    });
+    expect(agentText(output)).toBe("the reply");
+    const answered = JSON.stringify({
+      messages: [{ role: "user", content: "q" }],
+      answer: "an answer",
+    });
+    expect(agentText(answered)).toBe("an answer");
+    const bare = JSON.stringify({ messages: [{ role: "user", content: "q" }] });
+    expect(agentText(bare)).toBe("");
+  });
+
+  it("is empty for a top-level array with only a user message", () => {
+    expect(agentText(JSON.stringify([{ role: "user", content: "q" }]))).toBe(
+      "",
+    );
+  });
 });
 
 describe("readableText", () => {

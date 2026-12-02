@@ -10,10 +10,14 @@
 //
 // The agent side (`agentText`): an array, or one under `messages`, is a chat
 // when some item is a message; it gives the content of its last message whose
-// role is assistant, ai, agent, model or bot, and nothing when there is none.
-// A message is an item with a string `role`, a LangChain or LangGraph message
-// with a `type` (human, ai, ..., or a class name such as AIMessageChunk) and
-// `content`, or a serialised constructor object (`lc`, `kwargs`). Any other
+// role is assistant, ai, agent, model or bot. An array with no such message
+// gives nothing; an object with `messages` and no such message gives its text
+// field as below, or nothing. A message is an item with a string `role`, a
+// LangChain or LangGraph message with a `type` (human, ai, ..., or a class
+// name such as AIMessageChunk) and `content`, or a serialised constructor
+// object (`lc`, `kwargs`). A role message with no `content` and a `parts` list
+// reads the text of its parts (OTel `{type: "text", content}` or Gemini
+// `{text}`), joined by a space, and nothing when no part has text. Any other
 // object gives its first string field among content, text, message, output,
 // answer, result and response, never `input` or `query`. Anything else shows
 // its raw text.
@@ -188,7 +192,16 @@ function asMessage(item: unknown): AgentMessage | null {
   ) {
     return { role: kind, content: item.content };
   }
-  if (typeof role === "string") return { role, content: item.content };
+  if (typeof role === "string") {
+    const content = item.content;
+    if (
+      (content === null || content === undefined) &&
+      Array.isArray(item.parts)
+    ) {
+      return { role, content: partsText(item.parts) };
+    }
+    return { role, content };
+  }
   return null;
 }
 
@@ -208,7 +221,8 @@ function agentChat(parsed: unknown): AgentMessage[] | null {
   return found.length > 0 ? found : null;
 }
 
-function lastAgentMessage(messages: AgentMessage[]): string {
+// The last agent message's text, or null when the chat holds none.
+function lastAgentMessage(messages: AgentMessage[]): string | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (AGENT_ROLES.has(messages[i].role)) {
       const content = messages[i].content;
@@ -217,7 +231,23 @@ function lastAgentMessage(messages: AgentMessage[]): string {
         : contentText(content);
     }
   }
-  return "";
+  return null;
+}
+
+// The text of a message's `parts`: a string `content` of a part typed "text"
+// (OTel GenAI) or else a string `text` (Gemini), joined by a space. Null when
+// no part yields text.
+function partsText(parts: unknown[]): string | null {
+  const texts: string[] = [];
+  for (const part of parts) {
+    if (!isRecord(part)) continue;
+    if (part.type === "text" && typeof part.content === "string") {
+      texts.push(part.content);
+    } else if (typeof part.text === "string") {
+      texts.push(part.text);
+    }
+  }
+  return texts.length > 0 ? texts.join(" ") : null;
 }
 
 function firstTextField(
@@ -257,7 +287,14 @@ export function agentText(value: unknown): string {
   const parsed = parseJSON(text);
   if (parsed === undefined) return text;
   const messages = agentChat(parsed);
-  if (messages) return lastAgentMessage(messages);
+  if (messages) {
+    const reply = lastAgentMessage(messages);
+    if (reply !== null) return reply;
+    // An array chat with no agent message has no reply; an object may still
+    // carry one in a text field beside its messages.
+    if (!isRecord(parsed)) return "";
+    return firstTextField(parsed, AGENT_TEXT_KEYS) ?? "";
+  }
   if (isRecord(parsed)) {
     const field = firstTextField(parsed, AGENT_TEXT_KEYS);
     if (field !== null) return field;
