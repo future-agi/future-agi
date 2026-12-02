@@ -922,6 +922,13 @@ async def test_protocol_agent_version_and_environment_run_reads(
         )
         assert not created.isError, created
         agent_id = created.structuredContent["agent"]["id"]
+        updated = await client.call_tool(
+            "update_agent",
+            {"agent_id": agent_id, "description": "Updated configuration"},
+        )
+        assert not updated.isError, updated
+        agent = await sync_to_async(AgentDefinition.objects.get)(pk=agent_id)
+        assert agent.description == "Updated configuration"
 
         changed = await client.call_tool(
             "change_agent_version",

@@ -5,7 +5,7 @@ import { mcpSession } from '../../lib/mcp-client';
 
 // futureagi/mcp_server/catalog/tools.yaml: the legacy simulation tools this catalog retired.
 const RETIRED_TOOLS = [
-  'create_agent_version', 'update_agent', 'list_scenarios', 'get_scenario', 'create_scenario',
+  'create_agent_version', 'list_scenarios', 'get_scenario', 'create_scenario',
   'update_scenario', 'list_simulation_tests', 'get_simulation_test', 'create_simulation_test',
   'run_simulation', 'get_test_execution', 'get_test_execution_analytics',
 ];

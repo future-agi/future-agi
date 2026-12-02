@@ -1,5 +1,5 @@
 version: 1
-expected_tool_count: 217
+expected_tool_count: 218
 
 # Pagination is an MCP-only page-size ceiling, so an oversized page is rejected
 # before the REST view queries and serializes it. The generator keeps a stricter
@@ -445,6 +445,11 @@ tools:
     group: simulation
     description: 'Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent''s versions are built from with create_environment_build''s agent version body.'
     operation: {method: POST, path: "/simulate/agent-definitions/create/"}
+    access: write
+  - name: update_agent
+    group: simulation
+    description: Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.
+    operation: {method: PUT, path: "/simulate/agent-definitions/{agent_id}/edit/"}
     access: write
   - name: scan_agent_source
     group: simulation

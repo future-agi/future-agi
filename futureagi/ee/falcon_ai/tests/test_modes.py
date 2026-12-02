@@ -129,7 +129,7 @@ def test_simulation_can_actually_be_executed():
         assert {"list_run_calls", "get_run_analytics", "list_test_executions"} <= (
             names
         ), mode
-        assert not {"run_simulation", "create_scenario", "update_agent"} & names, mode
+        assert not {"run_simulation", "create_scenario"} & names, mode
 
 
 def test_added_catalog_tools_are_reachable_in_general_mode():

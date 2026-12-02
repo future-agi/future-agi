@@ -48,6 +48,7 @@ OPERATIONS = [
     ),
     ("get_prompt_run", "GET", "/model-hub/prompt-templates/{id}/get-run-status/"),
     ("create_agent", "POST", "/simulate/agent-definitions/create/"),
+    ("update_agent", "PUT", "/simulate/agent-definitions/{agent_id}/edit/"),
     ("connect_agent", "POST", "/simulate/agents/connect/"),
     (
         "change_agent_version",
@@ -335,7 +336,6 @@ def test_environment_build_tools_accept_the_platform_body(provider):
 
 RETIRED_LEGACY_PATHS = [
     re.compile(r"^/simulate/agent-definitions/\{agent_id\}/versions/create/$"),
-    re.compile(r"^/simulate/agent-definitions/\{agent_id\}/edit/$"),
     re.compile(
         r"^/simulate/agent-definitions/\{agent_id\}/versions/\{version_id\}/"
         r"(activate|restore)/$"
@@ -370,7 +370,6 @@ def test_agent_versions_are_made_through_the_version_engine():
     }
     for retired in (
         "create_agent_version",
-        "update_agent",
         "create_scenario",
         "create_simulation_test",
         "run_simulation",

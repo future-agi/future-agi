@@ -75,6 +75,7 @@ def test_agents_group_matches_legacy_agents_category():
     }
     assert {tool.name for tool in registry.list_by_groups(["simulation"])} == {
         "create_agent",
+        "update_agent",
         "scan_agent_source",
         "get_agent_scan",
         "connect_agent",

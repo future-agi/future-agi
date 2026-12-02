@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "bd596f6f9d6b44c0fe27a02974cfd8cf2eb8980e95242d0bc08ff361b2f0f554",
-  "tool_count": 217,
+  "tool_names_sha256": "7d5dc22d54ca9437a5bf801575c5f3b3b66bd2c63058e1642c01f91efd00b45e",
+  "tool_count": 218,
   "tools": [
     {
       "name": "whoami",
@@ -8290,6 +8290,337 @@
       },
       "source": {
         "operationId": "simulate_agent-definitions_create_create"
+      }
+    },
+    {
+      "name": "update_agent",
+      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "observability_enabled": {
+            "title": "Observability enabled",
+            "type": "boolean"
+          },
+          "production_project_id": {
+            "anyOf": [
+              {
+                "title": "Production project id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_name": {
+            "title": "Agent name",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "agent_type": {
+            "title": "Agent type",
+            "type": "string",
+            "enum": [
+              "voice",
+              "text"
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "title": "Description",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "title": "Provider",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "title": "Api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "title": "Assistant id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authentication_method": {
+            "anyOf": [
+              {
+                "title": "Authentication method",
+                "type": "string",
+                "enum": [
+                  "api_key"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "anyOf": [
+              {
+                "title": "Language",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "languages": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_number": {
+            "anyOf": [
+              {
+                "title": "Contact number",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbound": {
+            "title": "Inbound",
+            "type": "boolean"
+          },
+          "target_speaks_first": {
+            "anyOf": [
+              {
+                "title": "Target speaks first",
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledge_base": {
+            "anyOf": [
+              {
+                "title": "Knowledge base",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "title": "Model",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_details": {
+            "anyOf": [
+              {
+                "title": "Model details",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_url": {
+            "anyOf": [
+              {
+                "title": "Websocket url",
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_headers": {
+            "anyOf": [
+              {
+                "title": "Websocket headers",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_url": {
+            "anyOf": [
+              {
+                "title": "Livekit url",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_key": {
+            "anyOf": [
+              {
+                "title": "Livekit api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_secret": {
+            "anyOf": [
+              {
+                "title": "Livekit api secret",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_agent_name": {
+            "anyOf": [
+              {
+                "title": "Livekit agent name",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_config_json": {
+            "anyOf": [
+              {
+                "title": "Livekit config json",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_max_concurrency": {
+            "anyOf": [
+              {
+                "title": "Livekit max concurrency",
+                "type": "integer",
+                "maximum": 25,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/simulate/agent-definitions/{agent_id}/edit/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": [
+            "observability_enabled",
+            "production_project_id",
+            "agent_name",
+            "agent_type",
+            "description",
+            "provider",
+            "api_key",
+            "assistant_id",
+            "authentication_method",
+            "language",
+            "languages",
+            "contact_number",
+            "inbound",
+            "target_speaks_first",
+            "knowledge_base",
+            "model",
+            "model_details",
+            "websocket_url",
+            "websocket_headers",
+            "livekit_url",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_edit_update"
       }
     },
     {
