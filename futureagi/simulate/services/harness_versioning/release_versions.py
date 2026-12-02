@@ -207,9 +207,33 @@ def land_release_pair(
 class ReleaseBackfillResult:
     job_id: str
     # "landed": a version was written; "present": both existed; "unnumbered": left
-    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped.
+    # unindexed on purpose (see UnnumberedScenarios); "error": failed and skipped; or,
+    # for an id named that is no live, completed copy, one of NOT_A_COPY.
     outcome: str
     note: str = ""
+
+
+# Why a named id was not indexed: the command exits with status 1 on any of them.
+NOT_A_COPY = frozenset(
+    {"not_found", "not_environment", "not_composition", "not_completed"}
+)
+FAILED_OUTCOMES = NOT_A_COPY | {"error"}
+
+
+def _not_a_copy(job_id: Any) -> str:
+    """Why a named id is not one ``_heads`` reads."""
+    job = (
+        HostedHarnessJob._base_manager.filter(id=job_id, deleted=False)
+        .only("id", "environment_id", "state", "payload")
+        .first()
+    )
+    if job is None:
+        return "not_found"
+    if job.environment_id is not None:
+        return "not_environment"
+    if _composition(job) is None:
+        return "not_composition"
+    return "not_completed"
 
 
 def _heads(job_ids: list[Any] | None) -> Iterator[Any]:
@@ -268,6 +292,12 @@ def backfill_release_versions(
 ) -> Iterator[ReleaseBackfillResult]:
     """Land the pair of every live composition, or only these ids, one environment
     per transaction; re-running it lands only what is missing. One that can't be
-    indexed is logged and skipped, never stopping the rest."""
+    indexed is logged and skipped, never stopping the rest. A named id that is no live,
+    completed copy is reported with the reason, never dropped."""
+    read = set()
     for job_id in _heads(job_ids):
+        read.add(job_id)
         yield _backfill_one(job_id)
+    for job_id in dict.fromkeys(job_ids or []):
+        if job_id not in read:
+            yield ReleaseBackfillResult(str(job_id), _not_a_copy(job_id))

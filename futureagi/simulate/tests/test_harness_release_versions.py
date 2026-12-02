@@ -6,7 +6,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
@@ -523,6 +523,33 @@ class TestNotIndexed:
         assert [one.outcome for one in again] == ["present"]
         assert [len(one) for one in _versions(bare)] == [1, 1]
 
+    def test_a_named_id_that_is_no_live_copy_is_reported_and_fails_the_command(
+        self, bare
+    ):
+        missing = uuid.uuid4()
+        # An environment that was never a copy.
+        del bare.payload["metadata"]["release_composition"]
+        HostedHarnessJob.no_workspace_objects.filter(id=bare.id).update(
+            payload=bare.payload
+        )
+
+        results = list(backfill_release_versions([missing, bare.id, missing]))
+        with pytest.raises(CommandError, match="2 environment"):
+            call_command(
+                "harness_versions_backfill",
+                "--releases",
+                "--job",
+                str(missing),
+                "--job",
+                str(bare.id),
+            )
+
+        assert [(one.job_id, one.outcome) for one in results] == [
+            (str(missing), "not_found"),
+            (str(bare.id), "not_composition"),
+        ]
+        assert [len(one) for one in _versions(bare)] == [0, 0]
+
     def test_a_failed_copy_is_not_read_and_an_unnumbered_one_is_left_on_purpose(
         self, bare, organization, workspace, archives
     ):
@@ -555,8 +582,10 @@ class TestNotIndexed:
         results = list(backfill_release_versions([bare.id, failed.id]))
         call_command("harness_versions_backfill", "--releases")
 
+        # Named, the failed copy is reported, not read.
         assert [(one.job_id, one.outcome) for one in results] == [
-            (str(bare.id), "unnumbered")
+            (str(bare.id), "unnumbered"),
+            (str(failed.id), "not_completed"),
         ]
         assert [len(one) for one in _versions(bare)] == [0, 0]
 
