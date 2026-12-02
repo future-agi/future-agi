@@ -63,12 +63,34 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
+class SingleFilePartHandler(FileUploadHandler):
+    """Reject a second file part before a later handler opens a file for it."""
+
+    def __init__(self, request=None):
+        super().__init__(request)
+        self.file_count = 0
+
+    def new_file(self, *args, **kwargs):
+        super().new_file(*args, **kwargs)
+        self.file_count += 1
+        if self.file_count > 1:
+            # Do not use StopUpload: Django would return the first file normally.
+            raise MultiPartParserError("Only one file part is accepted.")
+
+    def receive_data_chunk(self, raw_data, start):
+        return raw_data
+
+    def file_complete(self, file_size):
+        return None
+
+
 class RecordingMultiPartParser(MultiPartParser):
     """Write the recording to a temporary file whatever its size.
 
     The global FILE_UPLOAD_MAX_MEMORY_SIZE would keep recordings of up to 1 GB
     in memory. The request body itself is already capped by
-    ``RecordingBodyLimit`` before Django reads it.
+    ``RecordingBodyLimit`` before Django reads it. Only one file part is
+    accepted, so a request holds at most one temporary file.
     """
 
     def parse(self, stream, media_type=None, parser_context=None):
@@ -76,7 +98,10 @@ class RecordingMultiPartParser(MultiPartParser):
         request = context["request"]
         meta = request.META.copy()
         meta["CONTENT_TYPE"] = media_type
-        handlers: list[FileUploadHandler] = [TemporaryFileUploadHandler(request)]
+        handlers: list[FileUploadHandler] = [
+            SingleFilePartHandler(request),
+            TemporaryFileUploadHandler(request),
+        ]
         encoding = context.get("encoding", settings.DEFAULT_CHARSET)
         try:
             parser = DjangoMultiPartParser(meta, stream, handlers, encoding)

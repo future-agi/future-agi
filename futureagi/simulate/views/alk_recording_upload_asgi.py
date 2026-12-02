@@ -157,5 +157,6 @@ def spool_recordings_to_disk(handler):
             return await _read_recording_body(receive)
         return await default_read_body(receive)
 
-    handler.read_body = read_body
+    # Set on the instance dict so this handler's method is shadowed, not the class.
+    vars(handler)["read_body"] = read_body
     return handler
