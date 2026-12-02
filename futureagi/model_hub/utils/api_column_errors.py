@@ -3,23 +3,29 @@
 Both ``model_hub.views.dynamic_columns`` and ``model_hub.views.develop_dataset``
 use this module, so it must not import either of them.
 
-Messages are shown to users and stored on cells. They never include
-``str(exc)``: the text of ``HTTPError`` and ``ConnectionError`` contains the
-request URL, and Secret params are sent in its query string.
+Messages are shown to users and stored on cells. They are fixed texts or the
+fixed text of an ``ApiColumnError``, never the text of a transport error: that
+can contain the request URL, and Secret params are sent in its query string.
 """
 
+import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
-import requests
-from django.core.exceptions import ValidationError
+import structlog
+import urllib3
 
-from model_hub.models.api_key import SecretModel
-
-SECRET_UNAVAILABLE_MESSAGE = (
-    "A secret used by this column is missing or not accessible. "
-    "Update the column configuration."
+from model_hub.utils.api_column_request import (
+    ADDRESS_REFUSED_MESSAGE,
+    HOST_NOT_RESOLVED_MESSAGE,
+    INVALID_URL_MESSAGE,
+    SECRET_NOT_FOUND_MESSAGE,
+    URL_CREDENTIALS_MESSAGE,
+    ApiColumnError,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -41,45 +47,116 @@ UNEXPECTED_API_CALL_ERROR = ApiColumnCellError(
     code="unexpected",
     message="Unexpected error while calling the API.",
 )
+TLS_ERROR = ApiColumnCellError(
+    "tls_error", "Could not establish a secure (TLS) connection to the API host."
+)
+TIMEOUT_ERROR = ApiColumnCellError("timeout", "The API did not respond in time.")
+CONNECTION_ERROR = ApiColumnCellError(
+    "connection_error", "Could not connect to the API host."
+)
+INVALID_JSON_ERROR = ApiColumnCellError(
+    "invalid_json", "The API response was not valid JSON."
+)
+RESPONSE_TOO_LARGE_ERROR = ApiColumnCellError(
+    "response_too_large", "The API response was too large."
+)
+INVALID_URL_ERROR = ApiColumnCellError("request_invalid", INVALID_URL_MESSAGE)
+REQUEST_INVALID_ERROR = ApiColumnCellError(
+    "request_invalid", "The API request could not be sent as configured."
+)
+
+# Codes for the fixed messages of ``ApiColumnError``; any other is a request
+# that could not be sent as configured.
+_API_COLUMN_ERROR_CODES = {
+    SECRET_NOT_FOUND_MESSAGE: "secret_unavailable",
+    ADDRESS_REFUSED_MESSAGE: "address_refused",
+    HOST_NOT_RESOLVED_MESSAGE: "host_not_resolved",
+    URL_CREDENTIALS_MESSAGE: "url_credentials",
+}
+# ``SsrfResponse.raise_for_status`` raises a plain urllib3 ``HTTPError`` with
+# this fixed text.
+_HTTP_STATUS_TEXT = re.compile(r"HTTP (\d{3})")
+# ``safe_fetch`` raises a plain ``ValueError`` with this fixed text when the
+# response body is over its size limit.
+_BODY_LIMIT_TEXT = re.compile(r"URL body exceeds \d+ byte limit\.")
 
 
-def _response_status(exc: requests.RequestException) -> int | None:
-    # ``Response.__bool__`` is ``response.ok``, so an error response is falsy.
-    status_code = getattr(exc.response, "status_code", None)
-    return status_code if isinstance(status_code, int) else None
+def api_column_error_cell(exc: ApiColumnError) -> ApiColumnCellError:
+    """The cell error for an ``ApiColumnError``, whose text is a fixed message."""
+    message = str(exc)
+    return ApiColumnCellError(
+        _API_COLUMN_ERROR_CODES.get(message, "request_invalid"), message
+    )
+
+
+def handled_api_column_error(exc: ApiColumnError) -> ApiColumnCellError:
+    """Log an ``ApiColumnError`` for one cell as a handled failure (a warning,
+    without the traceback or its text) and return the cell error."""
+    error = api_column_error_cell(exc)
+    logger.warning(
+        "api_column_call_failed", reason=error.code, error_type=type(exc).__name__
+    )
+    return error
+
+
+def _transport_error(exc: BaseException) -> BaseException | None:
+    """The urllib3 error behind ``exc``. ``safe_fetch`` raises a plain
+    ``ValueError`` ``from None`` for it, which keeps it as ``__context__``."""
+    if isinstance(exc, urllib3.exceptions.HTTPError):
+        cause: BaseException = exc
+    elif isinstance(exc, ValueError) and isinstance(
+        exc.__context__, urllib3.exceptions.HTTPError
+    ):
+        cause = exc.__context__
+    else:
+        return None
+    if isinstance(cause, urllib3.exceptions.MaxRetryError) and isinstance(
+        cause.reason, BaseException
+    ):
+        cause = cause.reason
+    return cause
 
 
 def classify_api_call_error(exc: BaseException) -> ApiColumnCellError | None:
     """Return the handled cell error for ``exc``, or None if it is unexpected."""
-    if isinstance(exc, SecretModel.DoesNotExist | ValidationError):
-        return ApiColumnCellError("secret_unavailable", SECRET_UNAVAILABLE_MESSAGE)
-    if not isinstance(exc, requests.RequestException):
-        return None
-    # SSLError and ConnectTimeout are subclasses of ConnectionError, so the
-    # order of these checks matters.
-    if isinstance(exc, requests.exceptions.SSLError):
-        return ApiColumnCellError(
-            "tls_error",
-            "Could not establish a secure (TLS) connection to the API host.",
-        )
-    if isinstance(exc, requests.exceptions.Timeout):
-        return ApiColumnCellError("timeout", "The API did not respond in time.")
-    if isinstance(exc, requests.exceptions.ConnectionError):
-        return ApiColumnCellError(
-            "connection_error", "Could not connect to the API host."
-        )
-    if isinstance(exc, requests.exceptions.HTTPError):
-        status_code = _response_status(exc)
-        if status_code is None:
+    if isinstance(exc, ApiColumnError):
+        return api_column_error_cell(exc)
+    if isinstance(exc, json.JSONDecodeError):
+        return INVALID_JSON_ERROR
+    if type(exc) is urllib3.exceptions.HTTPError:
+        match = _HTTP_STATUS_TEXT.fullmatch(str(exc))
+        if match is None:
             return ApiColumnCellError("http_error", "The API returned an HTTP error.")
+        status_code = int(match.group(1))
         return ApiColumnCellError(
             "http_error", f"The API returned HTTP {status_code}.", status_code
         )
-    if isinstance(exc, requests.exceptions.JSONDecodeError):
-        return ApiColumnCellError(
-            "invalid_json", "The API response was not valid JSON."
-        )
-    return ApiColumnCellError(
-        "request_invalid",
-        f"The API request could not be sent ({type(exc).__name__}).",
-    )
+    cause = _transport_error(exc)
+    if cause is not None:
+        # NewConnectionError is a subclass of ConnectTimeoutError, so the
+        # order of these checks matters.
+        if isinstance(cause, urllib3.exceptions.SSLError):
+            return TLS_ERROR
+        if isinstance(
+            cause,
+            urllib3.exceptions.NewConnectionError | urllib3.exceptions.ProtocolError,
+        ):
+            return CONNECTION_ERROR
+        if isinstance(cause, urllib3.exceptions.TimeoutError):
+            return TIMEOUT_ERROR
+        return CONNECTION_ERROR
+    if isinstance(exc, TimeoutError):
+        return TIMEOUT_ERROR
+    # Other plain ValueErrors come up unwrapped from ``safe_fetch``: the body
+    # size limit, a bad URL port (``parsed.port``), and http.client refusing a
+    # header value with CR/LF or non-latin-1 text (UnicodeEncodeError is a
+    # ValueError). Their text can hold the header value, so it is never logged.
+    if type(exc) is ValueError:
+        text = str(exc)
+        if _BODY_LIMIT_TEXT.fullmatch(text):
+            return RESPONSE_TOO_LARGE_ERROR
+        if text.startswith("Port "):
+            return INVALID_URL_ERROR
+    if isinstance(exc, ValueError):
+        return REQUEST_INVALID_ERROR
+    return None
