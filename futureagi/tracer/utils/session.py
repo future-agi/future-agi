@@ -323,6 +323,10 @@ def _try_session_navigation_ch(
             )
             return None
 
+        from tracer.services.clickhouse.v2.query_builders.session_list import (
+            SESSION_MESSAGES_UNAVAILABLE_KEY,
+        )
+
         # Build result list matching PG format
         result = []
         for row in nav_result.data:
@@ -346,13 +350,17 @@ def _try_session_navigation_ch(
                     "session_id": sid,
                     "created_at": started_at,
                     "user_id": None,
+                    # The messages whose full content could not be read
+                    # (None above, never their previews).
+                    SESSION_MESSAGES_UNAVAILABLE_KEY: list(
+                        row.get(SESSION_MESSAGES_UNAVAILABLE_KEY) or ()
+                    ),
                 }
             )
 
         # Apply filters and sorting
         if filters:
-            filter_engine = FilterEngine(result)
-            result = filter_engine.apply_filters(filters)
+            result = _filter_navigation_rows(result, filters)
 
         if sort_params:
             for sort_param in reversed(sort_params):
@@ -443,10 +451,18 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
     each ref is replaced by its stored text, which nothing reads. Plain
     values (dev rows) are left as they are.
 
+    A hydrated message whose full content could not be read is set to None
+    (never its preview) and its column is listed under
+    ``SESSION_MESSAGES_UNAVAILABLE_KEY``: such a row is never matched by a
+    text filter on that column and sorts with the empty values.
+
     Returns False, reading no item, when the refs need more than
     ``NAVIGATION_MAX_ITEMS_QUERIES`` items queries: the navigation then has
     no arrows instead of ordering sessions by previews.
     """
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+    )
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         trajectory_read_state,
     )
@@ -481,8 +497,35 @@ def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadlin
         surface="session_navigation",
     )
     for (row, column), side in zip(slots, hydrated, strict=True):
+        if side.missing:
+            row[column] = None
+            row.setdefault(SESSION_MESSAGES_UNAVAILABLE_KEY, []).append(column)
+            continue
         row[column] = side.text if side.text is not None else ""
     return True
+
+
+def _filter_navigation_rows(result, filters):
+    """``FilterEngine`` over the navigation rows, except that a row whose
+    message is unavailable (only a preview was stored and its full content
+    could not be read) is never matched by a filter on that message: it
+    neither matches nor fails to match a text it cannot be compared with."""
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+    )
+
+    filtered_columns = {
+        item.get("column_id") or item.get("columnId")
+        for item in filters
+        if isinstance(item, dict)
+    } & set(_NAVIGATION_MESSAGE_COLUMNS)
+    if filtered_columns:
+        result = [
+            row
+            for row in result
+            if not filtered_columns & set(row.get(SESSION_MESSAGES_UNAVAILABLE_KEY, ()))
+        ]
+    return FilterEngine(result).apply_filters(filters)
 
 
 def get_session_navigation(

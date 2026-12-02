@@ -149,6 +149,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.query_builders.agent_graph import (
     AgentGraphQueryBuilderV2,
 )
@@ -211,6 +212,14 @@ ERROR_RESPONSES = {
     400: ApiErrorResponseSerializer,
     500: ApiErrorResponseSerializer,
 }
+
+# Trajectory-store read errors a list or export view leaves to the global
+# handler (accounts.authentication.custom_exception_handler): a 503, with
+# Retry-After when retrying can help, never a 500.
+_TRAJECTORY_READ_ERRORS = (
+    _trajectory_hydration.TrajectoryHydrationUnavailable,
+    _trajectory_hydration.TrajectoryContentUnavailable,
+)
 
 # All trace-list reads share a 9.5-second interactive ceiling.
 # Every candidate and enrichment statement receives only the request's
@@ -3863,6 +3872,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Trace filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(
@@ -3991,6 +4002,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Project not found")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
@@ -4724,6 +4737,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 filename=f"{project.name or 'project'}_traces.csv",
             )
 
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(

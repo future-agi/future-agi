@@ -337,6 +337,48 @@ def _execute_logical_read(query: str, params: dict, *, surface: str) -> list:
         raise TrajectoryHydrationUnavailable("rca_logical_search_failed") from e
 
 
+def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
+    """The dev predicates over the stored ``input`` / ``output`` columns.
+
+    While pointers are projected (READY or KILLED) these run only in a scope
+    the item gate found without items, so the stored column is the content;
+    each carries ``inline_scope_guard_sql`` so a compacted row the gate could
+    not see fails the statement (``LOGICAL_CONTENT_UNAVAILABLE``) rather than
+    match its preview. NOT_READY keeps the dev SQL byte for byte."""
+    preds = (
+        "positionCaseInsensitive(input, %(q)s) > 0",
+        "positionCaseInsensitive(output, %(q)s) > 0",
+    )
+    if not include_traj:
+        return preds
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return (
+        trajectory_sql.inline_scope_guard_sql(trajectory_sql.INPUT_SIDE, preds[0]),
+        trajectory_sql.inline_scope_guard_sql(trajectory_sql.OUTPUT_SIDE, preds[1]),
+    )
+
+
+def _execute_guarded_read(query: str, params: dict, *, surface: str) -> list:
+    """The read of a statement whose dev predicates carry the inline-scope
+    guard: a guard failure is a typed ``TrajectoryHydrationUnavailable`` (a
+    tool error), never "no matches"; any other failure keeps the dev
+    read's behaviour (logged, empty result)."""
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    try:
+        return _execute_read_raising(query, params)
+    except Exception as e:
+        typed = trajectory_sql.logical_content_error(e)
+        if typed is not None:
+            trajectory_sql.report_logical_content_failure(
+                typed, params, surface=surface
+            )
+            raise typed from e
+        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
+        return []
+
+
 def search_spans_in_traces(
     project_id: str,
     trace_ids: Iterable[str],
@@ -384,9 +426,10 @@ def search_spans_in_traces(
             query_cols,
         )
         return _hydrate_rca_rows(project_id, rows, read_state)
+    input_pred, output_pred = _rca_dev_text_preds(include_traj)
     text_pred = (
-        "(positionCaseInsensitive(input, %(q)s) > 0 "
-        "OR positionCaseInsensitive(output, %(q)s) > 0 "
+        f"({input_pred} "
+        f"OR {output_pred} "
         "OR positionCaseInsensitive(name, %(q)s) > 0 "
         "OR positionCaseInsensitive(ifNull(status_message, ''), %(q)s) > 0)"
     )
@@ -400,8 +443,13 @@ def search_spans_in_traces(
         LIMIT 1 BY id
         LIMIT %(limit)s
     """
-    rows = _rows_to_dicts(_execute_read(query, params), query_cols)
-    return _hydrate_rca_rows(project_id, rows, read_state) if include_traj else rows
+    if not include_traj:
+        return _rows_to_dicts(_execute_read(query, params), query_cols)
+    rows = _rows_to_dicts(
+        _execute_guarded_read(query, params, surface="cluster_rca_search"),
+        query_cols,
+    )
+    return _hydrate_rca_rows(project_id, rows, read_state)
 
 
 # group_by token → (CH column, extra predicate) for span_count aggregation.
@@ -640,11 +688,8 @@ def search_trace_ids(
     if not ids or not query_text:
         return []
     params = {"pid": str(project_id), "tids": ids, "q": query_text, "limit": limit}
-    logical = (
-        _rca_logical_text_preds(str(project_id))
-        if trajectory_read_state().projects_pointers
-        else None
-    )
+    include_traj = trajectory_read_state().projects_pointers
+    logical = _rca_logical_text_preds(str(project_id)) if include_traj else None
     if logical is not None:
         query = f"""
         {_RCA_TRACE_SCOPE_CTE}
@@ -658,17 +703,22 @@ def search_trace_ids(
     """
         rows = _execute_logical_read(query, params, surface="cluster_rca_search")
         return [r[0] for r in rows]
-    query = """
+    input_pred, output_pred = _rca_dev_text_preds(include_traj)
+    query = f"""
         SELECT DISTINCT toString(trace_id)
         FROM spans
         WHERE project_id = %(pid)s AND is_deleted = 0
           AND toString(trace_id) IN %(tids)s
-          AND (positionCaseInsensitive(input, %(q)s) > 0
-            OR positionCaseInsensitive(output, %(q)s) > 0
+          AND ({input_pred}
+            OR {output_pred}
             OR positionCaseInsensitive(name, %(q)s) > 0)
         LIMIT %(limit)s
     """
-    rows = _execute_read(query, params)
+    rows = (
+        _execute_guarded_read(query, params, surface="cluster_rca_search")
+        if include_traj
+        else _execute_read(query, params)
+    )
     return [r[0] for r in rows]
 
 

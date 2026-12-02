@@ -172,6 +172,34 @@ class SpanScope:
     trace_id: str | None
 
 
+@dataclass(frozen=True)
+class SpanScalarMetrics:
+    """A span's scalar metrics only, read WITHOUT any content or trajectory
+    pointer column. See ``CHSpanReader.scalar_metrics_by_trace_ids``."""
+
+    id: str
+    trace_id: str
+    parent_span_id: str
+    latency_ms: int
+    cost: float | None
+    total_tokens: int
+
+
+# The columns ``scalar_metrics_by_trace_ids`` reads, in ``SpanScalarMetrics``
+# order. No input/output and no trajectory pointer: the read never hydrates
+# and never asks for the trajectory read state, so neither a hydration delay
+# nor a failed read-state probe can fail it. ``cost`` is NULL where the
+# CHSpan decode would make it None (an unknown price is not a zero).
+_SCALAR_METRIC_COLUMNS: tuple[str, ...] = (
+    "id",
+    "trace_id",
+    "parent_span_id",
+    "latency_ms",
+    "if(attrs_string['fi.cost.kind'] = 'unknown', NULL, cost) AS cost",
+    "total_tokens",
+)
+
+
 # Stable column ordering for the CH query. JSON columns wrapped in toJSONString
 # so clickhouse-connect can decode them (it cannot yet handle the typed JSON
 # column type in result rows — see DECISIONS #015, #018 of the migration).
@@ -1557,6 +1585,49 @@ class CHSpanReader:
             [_row_to_chspan(r) for r in rows],
             scope=_ReadScope.of(project_id=project_id, project_ids=pids),
         )
+
+    def scalar_metrics_by_trace_ids(
+        self,
+        trace_ids: list[str],
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+    ) -> list[SpanScalarMetrics]:
+        """Latency, cost and tokens of every span of ``trace_ids``, with the
+        span, trace and parent ids, in (trace_id, start_time, id) order.
+
+        For a caller that needs no span content (run metrics). The statement
+        is the same with and without the trajectory store: it projects no
+        content and no pointer column, issues no items query and does not
+        consult the trajectory read state, so an items_v1 span reads exactly
+        like an inline one and a hydration delay cannot fail the read.
+
+        ``project_id`` or ``project_ids`` is required, as for
+        ``list_by_trace_ids``.
+        """
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "scalar_metrics_by_trace_ids", project_id=project_id, project_ids=pids
+        )
+        if not trace_ids or (pids is not None and not pids):
+            return []
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
+        where = ["trace_id IN %(trace_ids)s"]
+        params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
+        if project_id:
+            where.append("project_id = %(pid)s")
+            params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
+        rows = self._client.query(
+            f"SELECT {', '.join(_SCALAR_METRIC_COLUMNS)} FROM spans FINAL "
+            f"WHERE {' AND '.join(where)} "
+            "ORDER BY trace_id, start_time, id",
+            parameters=params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
+        ).result_rows
+        return [SpanScalarMetrics(*row) for row in rows]
 
     # ─── Root spans only (parentless) across many traces ─────────────────────
     def roots_by_trace_ids(

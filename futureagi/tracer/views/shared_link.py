@@ -54,6 +54,10 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -546,6 +550,11 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
+    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+        # The resource exists; its trace content cannot be read right now.
+        # The global handler answers 503 (with Retry-After when retrying can
+        # help), never the 404 "no longer exists".
+        raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
         return None

@@ -1968,6 +1968,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.TraceScanConfig",
         ),
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.scalar_metrics_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,

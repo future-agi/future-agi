@@ -5174,6 +5174,19 @@ def _persist_composite_evaluation(
         return None
 
 
+COMPOSITE_EVAL_CONSUMER = "composite_eval"
+
+
+def _require_full_composite_context(req) -> None:
+    """A span_context (or trace_context) the client built from a span or
+    trace row whose full content was not read carries the
+    ``content_unavailable`` marker: no child evaluates its preview as content.
+    Raises ``TrajectoryContentUnavailable`` (503 from the global handler)."""
+    require_full_content(
+        [req.span_context, req.trace_context], consumer=COMPOSITE_EVAL_CONSUMER
+    )
+
+
 class CompositeEvalExecuteView(APIView):
     """
     POST /model-hub/eval-templates/<template_id>/composite/execute/
@@ -5209,6 +5222,8 @@ class CompositeEvalExecuteView(APIView):
                 from tfc.utils.errors import format_request_error
 
                 return self._gm.bad_request(format_request_error(e))
+
+            _require_full_composite_context(req)
 
             org = getattr(request, "organization", None) or request.user.organization
 
@@ -5298,6 +5313,10 @@ class CompositeEvalExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The global handler answers 503: never a preview evaluated as
+            # content, never a 400 that reads like a bad request.
+            raise
         except Exception as exc:
             logger.exception(
                 "composite_eval_execute_failed",
@@ -5351,6 +5370,8 @@ class CompositeEvalAdhocExecuteView(APIView):
                 from tfc.utils.errors import format_request_error
 
                 return self._gm.bad_request(format_request_error(e))
+
+            _require_full_composite_context(req)
 
             if req.aggregation_function not in AGGREGATION_FUNCTIONS:
                 return self._gm.bad_request(
@@ -5461,6 +5482,10 @@ class CompositeEvalAdhocExecuteView(APIView):
             )
             return self._gm.success_response(response.model_dump())
 
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The global handler answers 503: never a preview evaluated as
+            # content, never a 400 that reads like a bad request.
+            raise
         except Exception as exc:
             logger.exception(
                 "composite_eval_adhoc_execute_failed",
@@ -7246,6 +7271,17 @@ class EvalPlayGroundAPIView(APIView):
             if trace_context is None and _trace_id:
                 try:
                     _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
+                    if _t and mapping:
+                        # Trace and voice rows send ``mapping`` values the
+                        # browser resolved from the trace or voice detail
+                        # (spans.N.input, ...), without the paths, so a value
+                        # cannot be tied to the span it came from. The spans
+                        # were re-read with hydration above: when any span's
+                        # full content is unavailable, the request is refused
+                        # (503) rather than a preview evaluated as content.
+                        require_full_content(
+                            _ch_spans, consumer=EVAL_PLAYGROUND_CONSUMER
+                        )
                     if _t:
                         # Aggregate all live spans; only the inline list is capped.
                         _span_count = len(_ch_spans)
@@ -7306,6 +7342,11 @@ class EvalPlayGroundAPIView(APIView):
                             "end_time": (str(_agg_end) if _agg_end else None),
                             "spans": _span_summaries,
                         }
+                except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+                    # Never evaluated against a preview, nor without the
+                    # trace's spans because their items were not readable
+                    # yet: the request answers 503.
+                    raise
                 except Exception as _e:
                     logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
             if session_context is None and _session_id:

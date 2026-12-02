@@ -3558,7 +3558,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
         eval_metrics_by_item = _eval_metrics_for_queue_items(items_list)
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        # A failed source read fails the export (503 for trajectory content
+        # not readable yet) instead of exporting the items as deleted.
+        ch_source_cache = CollectorSourceCache.for_items(
+            items_list, caller="export", raise_on_error=True
+        )
         cell_cache = dataset_cells_by_row(items_list)
 
         result = []
@@ -3835,23 +3839,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "Either dataset_id or dataset_name is required."
             )
 
-        if dataset_id:
-            try:
-                dataset = Dataset.objects.get(
-                    pk=dataset_id,
-                    organization=request.organization,
-                    deleted=False,
-                )
-            except Dataset.DoesNotExist:
-                return self._gm.not_found("Dataset not found.")
-        else:
-            dataset = Dataset.objects.create(
-                name=dataset_name,
-                organization=request.organization,
-                workspace=queue.workspace,
-                user=request.user,
-            )
-
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
         # dropped tracer tables would 500).
@@ -3870,8 +3857,30 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if status_filter:
             items_qs = items_qs.filter(status=status_filter)
         items_list = list(items_qs.order_by("order", "created_at"))
-        ch_source_cache = CollectorSourceCache.for_items(items_list)
+        # Read the sources before any dataset is created or written: a failed
+        # source read (503 for trajectory content not readable yet) fails the
+        # export visibly, never as blank rows or an empty new dataset.
+        ch_source_cache = CollectorSourceCache.for_items(
+            items_list, caller="export", raise_on_error=True
+        )
         cell_cache = dataset_cells_by_row(items_list)
+
+        if dataset_id:
+            try:
+                dataset = Dataset.objects.get(
+                    pk=dataset_id,
+                    organization=request.organization,
+                    deleted=False,
+                )
+            except Dataset.DoesNotExist:
+                return self._gm.not_found("Dataset not found.")
+        else:
+            dataset = Dataset.objects.create(
+                name=dataset_name,
+                organization=request.organization,
+                workspace=queue.workspace,
+                user=request.user,
+            )
 
         export_field_defs = _build_annotation_queue_export_fields(
             queue, sample_items=items_list[:100]
@@ -3968,7 +3977,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         # A source whose input or output is only the stored preview would land
         # in the dataset as that preview: its row is refused (never a silent
         # preview), as the trace-to-dataset task does, and the other rows are
-        # still created. ``rows_created`` counts only the rows written.
+        # still created. ``rows_created`` counts only the rows written;
+        # ``rows_refused`` / ``refused_item_ids`` report the refused items.
         contents_by_item = {}
         refused_item_ids = []
         for item in items_list:
@@ -4080,6 +4090,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "dataset_name": dataset.name,
                 "rows_created": len(rows_to_create),
                 "columns": [mapping["column"] for mapping in column_mapping],
+                # Items whose input or output was only a stored preview
+                # (full content unavailable): no row was written for them.
+                "rows_refused": len(refused_item_ids),
+                "refused_item_ids": refused_item_ids,
             }
         )
 

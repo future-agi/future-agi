@@ -295,9 +295,12 @@ CONTENT_READY_HANDLING: dict[str, str] = {
     "tracer/services/clickhouse/cluster_rca_spans.py": (
         "trace and session root I/O project the pointers in one argMin tuple and "
         "_hydrate_rca_rows hydrates and raises on a missing side; the text "
-        "search uses the logical predicates and fails closed (503); single-span "
-        "reads go through CHSpanReader with raise_if_content_unavailable; the "
-        "raw statements run only while NOT_READY"
+        "search uses the logical predicates and fails closed (503); in a scope "
+        "the item gate found without items its dev input/output predicates "
+        "carry inline_scope_guard_sql, so a compacted row fails the statement "
+        "instead of matching its preview; single-span reads go through "
+        "CHSpanReader with raise_if_content_unavailable; the unguarded raw "
+        "statements run only while NOT_READY"
     ),
     "tracer/services/clickhouse/filter_value_reads.py": (
         "session first/last message values read the logical text "
