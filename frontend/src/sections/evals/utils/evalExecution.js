@@ -6,8 +6,12 @@
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { verifySpanReadResponse } from "src/sections/projects/LLMTracing/spanReadReference";
+import {
+  knownUnavailableSides,
+  unavailableSideForKey,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 
-import { resolvePath } from "./rowPathWalker";
+import { resolvePath, unavailableSideForPath } from "./rowPathWalker";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 
 export const normalizeRowType = (value) => {
@@ -80,6 +84,60 @@ export const resolveMappingFromRow = (mapping, spanDetail, rowFields) => {
   return resolved;
 };
 
+// A voice-call detail keeps its root span's marker on `observation_span`,
+// while bare mapped paths resolve against the merged top level, so the root
+// span's sides describe the top level too.
+const voiceRootSides = (spanDetail) => {
+  const spans = spanDetail?.observation_span;
+  if (!Array.isArray(spans)) return [];
+  const root =
+    spans.find(
+      (s) => !s?.parent_span_id && s?.observation_type === "conversation",
+    ) || spans.find((s) => !s?.parent_span_id);
+  return knownUnavailableSides(root?.content_unavailable);
+};
+
+// The mapped variables whose value resolveMappingFromRow would read from a
+// side the API listed under `content_unavailable`. That side holds only the
+// stored preview, so it must never be evaluated as the content.
+export const findUnavailableMappedVariables = (
+  mapping,
+  spanDetail,
+  rowFields,
+  currentRow,
+) => {
+  const rootSides = voiceRootSides(spanDetail);
+  const rowSides = [
+    ...rootSides,
+    ...knownUnavailableSides(spanDetail?.content_unavailable),
+    ...knownUnavailableSides(currentRow?.content_unavailable),
+  ];
+  const blocked = [];
+  for (const [variable, field] of Object.entries(mapping || {})) {
+    if (!field) continue;
+    const hit = resolvePath(spanDetail, field);
+    const val = hit.status === "resolved" ? hit.value : undefined;
+    if (val !== undefined) {
+      if (val !== null && unavailableSideForPath(spanDetail, field, rootSides))
+        blocked.push(variable);
+      continue;
+    }
+    // The rowFields fallback reads the list row's own value.
+    if (!Array.isArray(rowFields)) continue;
+    const rf = rowFields.find((f) => f.key === field || f.colId === field);
+    if (rf?.raw === undefined || rf.raw === null) continue;
+    if (
+      unavailableSideForKey(rowSides, field) ||
+      unavailableSideForKey(rowSides, rf.colId ?? "")
+    )
+      blocked.push(variable);
+  }
+  return blocked;
+};
+
+export const contentUnavailableRunMessage = (variables) =>
+  `Can't run this test: the full content mapped to ${variables.join(", ")} could not be loaded, only a shortened preview. Retry in a moment or map a different field.`;
+
 // Returns: { ok, isComposite, output, reason, compositeResult, logId, raw, errorMessage }
 //
 // `singleEvalConfigExtras` / `compositeConfigExtras` are merged into the
@@ -110,6 +168,24 @@ export const executeEvalForRow = async ({
   const resolvedMapping = isSession
     ? {}
     : resolveMappingFromRow(mapping, spanDetail, rowFields);
+
+  // Refuse before any request rather than evaluate a stored preview.
+  const unavailableVariables = isSession
+    ? []
+    : findUnavailableMappedVariables(
+        mapping,
+        spanDetail,
+        rowFields,
+        currentRow,
+      );
+  if (unavailableVariables.length) {
+    return {
+      ok: false,
+      isComposite,
+      contentUnavailable: true,
+      errorMessage: contentUnavailableRunMessage(unavailableVariables),
+    };
+  }
 
   try {
     if (isComposite) {

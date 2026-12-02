@@ -1,4 +1,21 @@
 import { groupFlattenedMessageAttrs } from "src/components/traceDetailDrawer/DrawerRightRenderer/flattenedMessageAttrs";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+
+// A span whose input is listed under `content_unavailable` holds only the
+// stored preview of its prompt (span.input, input.value and the message
+// attributes alike), so it must not seed a prompt. Its output is never read.
+export const canSeedPromptFromSpan = (span) =>
+  !isSideUnavailable(span, "input");
+
+export const PROMPT_SEED_UNAVAILABLE_MESSAGE =
+  "The full input of this span could not be loaded, so it can't open in the prompt workbench. Retry in a moment.";
+
+export class PromptSeedUnavailableError extends Error {
+  constructor() {
+    super(PROMPT_SEED_UNAVAILABLE_MESSAGE);
+    this.name = "PromptSeedUnavailableError";
+  }
+}
 
 const INPUT_MESSAGE_PREFIXES = [
   "llm.input_messages",
@@ -329,6 +346,7 @@ export function extractParamsFromSpan(span) {
 }
 
 export function buildPromptConfigFromSpan(span) {
+  if (!canSeedPromptFromSpan(span)) throw new PromptSeedUnavailableError();
   const attrs = span?.span_attributes || span?.eval_attributes || {};
   const templateVars = parseTemplateVariables(attrs);
 

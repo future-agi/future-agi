@@ -79,6 +79,8 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableRunMessage,
+  findUnavailableMappedVariables,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
 import {
@@ -1800,6 +1802,20 @@ const TracingTestMode = React.forwardRef(
         const scopedMapping = {};
         for (const variable of variables) {
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
+        }
+        // A side marked content_unavailable is only the stored preview:
+        // refuse the run instead of evaluating the preview as content.
+        const unavailableVariables = findUnavailableMappedVariables(
+          scopedMapping,
+          spanDetail,
+          rowFields,
+          currentRow,
+        );
+        if (unavailableVariables.length) {
+          const errMsg = contentUnavailableRunMessage(unavailableVariables);
+          setError(errMsg);
+          onTestResult?.(false, errMsg);
+          return;
         }
         const evalMapping = resolveMappingFromRow(
           scopedMapping,

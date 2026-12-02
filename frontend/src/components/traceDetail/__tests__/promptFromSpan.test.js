@@ -6,6 +6,9 @@ import {
   extractParamsFromSpan,
   extractResponseFormatFromSpan,
   buildPromptConfigFromSpan,
+  canSeedPromptFromSpan,
+  PROMPT_SEED_UNAVAILABLE_MESSAGE,
+  PromptSeedUnavailableError,
 } from "../promptFromSpan";
 
 describe("normalizeMessagesFromSpan", () => {
@@ -529,5 +532,48 @@ describe("buildPromptConfigFromSpan", () => {
     const { messages } = buildPromptConfigFromSpan(span);
     const userMsg = messages.find((m) => m.role === "user");
     expect(userMsg.content[0].text).toBe("1 plus 1 is 11");
+  });
+});
+
+// An items_v1 span whose input could not be rebuilt lists it under
+// `content_unavailable`; its input, input.value and message attributes are
+// then only the stored preview.
+describe("prompt seeding from a span marked content_unavailable", () => {
+  const previewSpan = (contentUnavailable) => ({
+    input: "Weather in Mum",
+    span_attributes: {
+      "input.value": "Weather in Mum",
+      "gen_ai.input.messages.0.message.role": "user",
+      "gen_ai.input.messages.0.message.content": "Weather in Mum",
+      "gen_ai.request.model": "gpt-4o",
+    },
+    ...(contentUnavailable && { content_unavailable: contentUnavailable }),
+  });
+
+  it("unit: refuses to seed a prompt from a span whose input is only a preview", () => {
+    const span = previewSpan(["input"]);
+    expect(canSeedPromptFromSpan(span)).toBe(false);
+    expect(() => buildPromptConfigFromSpan(span)).toThrow(
+      PromptSeedUnavailableError,
+    );
+    expect(() => buildPromptConfigFromSpan(span)).toThrow(
+      PROMPT_SEED_UNAVAILABLE_MESSAGE,
+    );
+  });
+
+  it("unit: still seeds when only the output is marked (output is never read)", () => {
+    const span = previewSpan(["output"]);
+    expect(canSeedPromptFromSpan(span)).toBe(true);
+    const { messages, model } = buildPromptConfigFromSpan(span);
+    expect(messages.find((m) => m.role === "user").content[0].text).toBe(
+      "Weather in Mum",
+    );
+    expect(model).toBe("gpt-4o");
+  });
+
+  it("unit: an inline span with no marker seeds exactly as before", () => {
+    const span = previewSpan(undefined);
+    expect(canSeedPromptFromSpan(span)).toBe(true);
+    expect(buildPromptConfigFromSpan(span).messages).toHaveLength(2);
   });
 });
