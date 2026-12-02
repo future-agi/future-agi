@@ -238,6 +238,21 @@ class TestRlAccessScreen:
         assert body["sessions"][0]["session_id"] == sid
         assert SENTINEL not in json.dumps(body)
 
+    def test_a_session_that_never_started_an_episode_is_not_an_attempt_on_the_screen(
+        self, trainer, lock, provider, user
+    ):
+        played = _play(trainer)
+        idle = _open(trainer)
+        _call(trainer, "post", "/delete_session", idle)
+        client = _Client()
+        client.force_authenticate(user=user)
+        body = client.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
+        ).json()
+        shown = [row["session_id"] for row in body.get("result", body)["sessions"]]
+        assert played in shown and idle not in shown
+
     def test_another_organizations_user_gets_not_found(self, lock):
         from accounts.models import User
 

@@ -314,9 +314,13 @@ class RlAccessView(APIView):
             "base_url": request.build_absolute_uri(f"/simulate/api/rl/v1"),
             "reward_version": rl_sessions.REWARD_VERSION,
         }
-        sessions = RlSession.no_workspace_objects.filter(locked_version__environment=environment).order_by(
-            "-created_at"
-        )[:50]
+        # A session that ended without ever starting an episode (opened to list tasks, say) is no
+        # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.
+        sessions = (
+            RlSession.no_workspace_objects.filter(locked_version__environment=environment)
+            .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+            .order_by("-created_at")[:50]
+        )
         rows = []
         for session in sessions:
             row = rl_sessions.session_view(session)
