@@ -210,11 +210,7 @@ REFUSED = [
         "guardrails",
         {
             "key_policies": [
-                {
-                    "checks": {
-                        "custom-hook": {"config": {"endpoint": OUTBOUND_ENDPOINT}}
-                    }
-                }
+                {"checks": {"custom-hook": {"config": {"endpoint": OUTBOUND_ENDPOINT}}}}
             ]
         },
         "outbound.example.com",
