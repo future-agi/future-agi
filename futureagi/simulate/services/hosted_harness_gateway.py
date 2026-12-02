@@ -57,7 +57,10 @@ from simulate.models import (
 )
 from simulate.models.hosted_harness import MAX_SCENARIOS_PER_JOB
 from simulate.services import harness_reviewed_builds as reviewed_builds
-from simulate.services.agent_contracts import store_build_contract
+from simulate.services.agent_contracts import (
+    approved_design_ignored,
+    store_build_contract,
+)
 from simulate.services.chat_sandbox_cleanup import stop_detached_sandbox
 from simulate.services.code_archives import (
     store_commit_archive,
@@ -80,11 +83,15 @@ from simulate.services.harness_environment_evidence import (
 )
 from simulate.services.harness_versioning.hashing import INDEX_ONLY_FIELDS
 from simulate.services.hosted_harness import (
+    APPROVED_DESIGN_NOT_USED,
+    APPROVED_DESIGN_NOT_USED_MESSAGE,
     HostedHarnessError,
     NothingToLaunch,
     activate_attempt_capability,
     current_run_receipts,
+    design_ignored,
     executions_without_result,
+    fail_ignored_design,
     fail_lost_attempt,
     finish_deferred_delete,
     hash_secret,
@@ -4969,6 +4976,16 @@ class HostedHarnessGateway:
             return ""
 
         contract = _json("/work/authoring/contract.json")
+        if (
+            isinstance(contract, dict)
+            and platform_set_failure(attempt) is None
+            and approved_design_ignored(job, contract)
+        ):
+            structlog_logger.warning(
+                "hosted_build_approved_design_ignored", job_id=str(job.id)
+            )
+            fail_ignored_design(attempt)
+            return
         environment = _json("/work/authoring/environment.json")
         # The current hosted authoring pipeline writes the deterministic environment compiler
         # output under ``environment-bundle``.  Keep reading the legacy flat artifact for cached
@@ -5786,6 +5803,8 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
+        if exit_code is None and design_ignored(attempt):
+            return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
             attempt.save(update_fields=["heartbeat_at", "updated_at"])
@@ -6564,8 +6583,6 @@ def _safe_source_member(raw_path: str) -> str:
 def _seed_contract_for(job: HostedHarnessJob) -> bytes | None:
     """The raw contract of the version the build is tied to, when the sandbox's
     agent-learning-kit can start from one; None otherwise."""
-    if not getattr(settings, "HARNESS_SEED_CONTRACT_ENABLED", False):
-        return None
     from simulate.services.agent_contracts import (
         SEED_MAX_BYTES,
         contract_bytes,
@@ -6575,9 +6592,18 @@ def _seed_contract_for(job: HostedHarnessJob) -> bytes | None:
     from simulate.services.harness_design_review import approved_seed_key
     from simulate.services.hosted_harness import frozen_build_pin
 
+    approved_key = approved_seed_key(job)
+    if not getattr(settings, "HARNESS_SEED_CONTRACT_ENABLED", False):
+        if approved_key:
+            raise HostedHarnessError(
+                APPROVED_DESIGN_NOT_USED,
+                APPROVED_DESIGN_NOT_USED_MESSAGE,
+                status_code=503,
+                retryable=True,
+            )
+        return None
     pinned = frozen_build_pin(job)
     version_id = pinned.id if pinned is not None else job.agent_version_id
-    approved_key = approved_seed_key(job)
     if approved_key:
         contract = read_contract(approved_key)
         if not contract:

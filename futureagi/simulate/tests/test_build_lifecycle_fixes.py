@@ -296,6 +296,86 @@ class TestApprovedSeed:
         ):
             assert _seed_contract_for(job) == contract_bytes(edited)
 
+    def test_a_design_approved_before_seeding_was_switched_off_fails_the_build(
+        self, settings
+    ):
+        settings.HARNESS_SEED_CONTRACT_ENABLED = False
+        job = _approved_job(approved_contract_key=EDITED_KEY)
+
+        with pytest.raises(HostedHarnessError) as failed:
+            _seed_contract_for(job)
+
+        assert (failed.value.code, failed.value.retryable) == (
+            "approved_design_not_used",
+            True,
+        )
+
+
+@pytest.mark.django_db
+def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
+    from simulate.services.hosted_harness import record_cleanup
+
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key="design-ignored")
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    monkeypatch.setattr(
+        gateway,
+        "_delete_and_record",
+        lambda attempt, *, retry_pending=False: record_cleanup(
+            attempt.id,
+            provider_ref=str(attempt.provider_ref),
+            verified_absent=True,
+            retry_pending=retry_pending,
+            details={"provider": "test"},
+        ),
+    )
+    with patch(
+        f"{GATEWAY}.HostedSourceAcquirer.acquire", return_value=(b"archive", "")
+    ):
+        attempt = gateway.launch(job, endpoint_base_url=BASE_URL)
+    job.refresh_from_db()
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **(job.payload.get("metadata") or {}),
+            "seeded_contract": True,
+            REVIEW_KEY: {"status": APPROVED, "approved_contract_key": EDITED_KEY},
+        },
+    }
+    job.save(update_fields=["payload"])
+    authored = json.dumps({"agent": {"name": "the live agent"}}).encode()
+
+    def download(path, _timeout):
+        if path == "/work/authoring/contract.json":
+            return authored
+        raise FileNotFoundError(path)
+
+    sandbox = SimpleNamespace(fs=SimpleNamespace(download_file=download))
+
+    def inspect(current):
+        HostedHarnessGateway._sync_authoring_progress(current, sandbox)
+        return {"exit_code": None, "logs": ""}
+
+    monkeypatch.setattr(gateway, "inspect", inspect)
+
+    job = gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    assert attempt.terminal_failure["code"] == "approved_design_not_used"
+    assert job.state == HostedHarnessJob.State.FAILED
+    assert (job.failure["code"], job.failure["retryable"]) == (
+        "approved_design_not_used",
+        True,
+    )
+
 
 @pytest.mark.django_db
 @pytest.mark.usefixtures("review_on")

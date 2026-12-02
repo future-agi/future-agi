@@ -227,6 +227,16 @@ def seed_was_used(contract: dict[str, Any] | None) -> bool:
     return isinstance((contract or {}).get(_READING_INPUTS_KEY), dict)
 
 
+def approved_design_ignored(job, contract: dict[str, Any] | None) -> bool:
+    from simulate.services.harness_design_review import approved_seed_key
+
+    return (
+        bool(approved_seed_key(job))
+        and seeded_from_reading(job)
+        and not seed_was_used(contract)
+    )
+
+
 def approved_with_changes(job) -> bool:
     """Whether the build seeds from a design someone changed before approving, so its
     contract belongs to that environment and not to the agent version."""

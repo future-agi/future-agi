@@ -2649,7 +2649,12 @@ def platform_set_failure(attempt: HostedHarnessAttempt) -> dict[str, Any] | None
 
 
 def _fail_attempt_from_platform(
-    attempt: HostedHarnessAttempt, *, stage: str, code: str, message: str
+    attempt: HostedHarnessAttempt,
+    *,
+    stage: str,
+    code: str,
+    message: str,
+    retryable: bool = False,
 ) -> None:
     attempt.terminal_stage = "failed"
     attempt.terminal_failure = {
@@ -2657,10 +2662,30 @@ def _fail_attempt_from_platform(
         "stage": stage,
         "code": code,
         "message": message,
-        "retryable": False,
+        "retryable": retryable,
         "details": {"set_by": "platform"},
     }
     attempt.save(update_fields=["terminal_stage", "terminal_failure", "updated_at"])
+
+
+APPROVED_DESIGN_NOT_USED = "approved_design_not_used"
+APPROVED_DESIGN_NOT_USED_MESSAGE = (
+    "The build did not use the approved design; try the build again"
+)
+
+
+def fail_ignored_design(attempt: HostedHarnessAttempt) -> None:
+    _fail_attempt_from_platform(
+        attempt,
+        stage="understanding_agent",
+        code=APPROVED_DESIGN_NOT_USED,
+        message=APPROVED_DESIGN_NOT_USED_MESSAGE,
+        retryable=True,
+    )
+
+
+def design_ignored(attempt: HostedHarnessAttempt) -> bool:
+    return (platform_set_failure(attempt) or {}).get("code") == APPROVED_DESIGN_NOT_USED
 
 
 def _check_subfolder_echo(
