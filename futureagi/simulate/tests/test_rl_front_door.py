@@ -20,6 +20,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     RlSession,
 )
+from simulate.models.harness_versioning import HashKind
 from simulate.services import harness_releases, harness_usage, rl_sessions
 from simulate.services.harness_versioning.locked_versions import lock_version
 from simulate.services.hosted_sandbox import SandboxNotFoundError, SandboxPreview
@@ -289,10 +290,15 @@ def lock(user, workspace, storage, monkeypatch):
         manifest={},
     )
     locked = HarnessLockedVersion.no_workspace_objects.get(environment=environment)
-    locked.environment_release = release
-    locked.suite_release = suite
-    locked.save(update_fields=["environment_release", "suite_release"])
-    return locked
+    # As an environment started from a prebuilt one locks (future-agi#5143): its versions
+    # index the sealed releases, each hashed as its release's digest.
+    for version, digest in (
+        (locked.environment_version, release.digest),
+        (locked.suite_version, suite.digest),
+    ):
+        version.hash, version.hash_kind = digest, HashKind.RELEASE
+        version.save(update_fields=["hash", "hash_kind"])
+    return HarnessLockedVersion.no_workspace_objects.get(id=locked.id)
 
 
 class _Client(APIClient):
@@ -596,10 +602,10 @@ class TestRefusals:
         assert response.status_code == 404
         assert response.json()["error"] == "environment_not_found"
 
-    def test_a_lock_not_published_as_releases_is_404(self, trainer, lock):
-        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
-            environment_release=None, suite_release=None
-        )
+    def test_a_lock_of_an_authored_environment_is_404(self, trainer, lock):
+        """Its versions index no release, so there is nothing a trainer's sandbox can serve."""
+        lock.environment_version.hash_kind = HashKind.TREE_V1
+        lock.environment_version.save(update_fields=["hash_kind"])
         response = trainer.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
         assert response.status_code == 404
 

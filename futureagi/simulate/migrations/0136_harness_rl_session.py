@@ -5,41 +5,16 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    """A new, empty table for outside trainers' sessions, and two nullable columns naming the
-    releases a lock is served as. No existing row is read or written."""
+    """A new, empty table for outside trainers' sessions. No existing row is read or written."""
 
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
         ("simulate", "0135_merge_parked_jobs_and_source_review_accepting"),
+        # A lock's releases are the ones its release-backed versions index.
+        ("simulate", "0133_release_backed_versions"),
     ]
 
     operations = [
-        migrations.AddField(
-            model_name="harnesslockedversion",
-            name="environment_release",
-            field=models.ForeignKey(
-                blank=True,
-                db_constraint=False,
-                db_index=False,
-                null=True,
-                on_delete=django.db.models.deletion.PROTECT,
-                related_name="+",
-                to="simulate.harnessenvironmentrelease",
-            ),
-        ),
-        migrations.AddField(
-            model_name="harnesslockedversion",
-            name="suite_release",
-            field=models.ForeignKey(
-                blank=True,
-                db_constraint=False,
-                db_index=False,
-                null=True,
-                on_delete=django.db.models.deletion.PROTECT,
-                related_name="+",
-                to="simulate.harnesssuiterelease",
-            ),
-        ),
         migrations.CreateModel(
             name="RlSession",
             fields=[
