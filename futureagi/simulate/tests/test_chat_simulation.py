@@ -2476,6 +2476,88 @@ class TestPromptChatTextCallUsageEvent:
         assert text_calls[0].properties["outcome"] == "failed"
         _assert_attempt_event_id(text_calls, ongoing_call_execution)
 
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.ChatServiceManager")
+    @patch("simulate.services.test_executor.TestExecutor._check_call_balance")
+    def test_real_initiate_chat_failure_is_charged_under_its_own_start(
+        self,
+        mock_check_balance,
+        mock_chat_service_manager,
+        mock_conversation,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+    ):
+        """The real initiate_chat writes its own started_at after the claim,
+        stores the opening message, then raises: the attempt is charged once,
+        as failed, under the id keyed on initiate_chat's start (the id a
+        completed charge of the attempt would use), not the claim's."""
+        claimed = {}
+        updated = {}
+
+        def balance_ok(*_, **__):
+            # After the claim, before initiate_chat writes its own start.
+            claimed["started_at"] = CallExecution.objects.get(
+                id=ongoing_call_execution.id
+            ).started_at
+            return (True, 100.0, 10.0, None)
+
+        def notify_after_the_opening_message(*_, **__):
+            # The token estimator may not be installed: give the stored
+            # opening message its tokens here, then fail.
+            updated["rows"] = ChatMessageModel.objects.filter(
+                call_execution=ongoing_call_execution
+            ).update(tokens=7)
+            raise RuntimeError("notify failed")
+
+        mock_check_balance.side_effect = balance_ok
+        chat_service = MagicMock()
+        chat_service.provider.value = "langgraph"
+        chat_service.create_assistant.return_value = CreateAssistantResult(
+            success=True, assistant_id="asst-test-123"
+        )
+        chat_service.create_session.return_value = CreateSessionResult(
+            success=True, session_id="session-test-123", messages=[]
+        )
+        mock_chat_service_manager.return_value = chat_service
+
+        with (
+            patch(
+                "simulate.services.chat_sim.get_chat_initial_message",
+                return_value=("Hi!", "default"),
+            ),
+            patch(
+                "simulate.services.chat_sim.notify_simulation_update",
+                side_effect=notify_after_the_opening_message,
+            ),
+        ):
+            result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        chat_service.create_session.assert_called_once()
+        assert updated == {"rows": 1}
+        mock_conversation.assert_not_called()
+        mock_deduct_cost.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == CallExecution.CallStatus.FAILED
+        assert claimed["started_at"] is not None
+        assert ongoing_call_execution.started_at != claimed["started_at"]
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 7
+        assert text_calls[0].properties["outcome"] == "failed"
+        # Keyed on the row's started_at as initiate_chat wrote it.
+        _assert_attempt_event_id(text_calls, ongoing_call_execution)
+        assert text_calls[0].event_id != text_call_usage_event_id(
+            SimpleNamespace(
+                id=ongoing_call_execution.id, started_at=claimed["started_at"]
+            )
+        )
+
     def test_completed_prompt_chat_without_tokens_emits_no_event(
         self, conversation, usage_events, ongoing_call_execution
     ):
@@ -2544,6 +2626,49 @@ class TestPromptChatTextCallUsageEvent:
         assert text_calls[0].amount == 2 * stored_tokens
         assert text_calls[0].properties["total_tokens"] == 2 * stored_tokens
         assert text_calls[0].properties["outcome"] == ends
+        _assert_attempt_event_id(text_calls, ongoing_call_execution)
+
+    def test_finalize_exit_rerun_is_charged_only_the_tokens_of_its_own_attempt(
+        self,
+        conversation,
+        stored_tokens,
+        usage_events,
+        ongoing_call_execution,
+        organization,
+        workspace,
+    ):
+        """The finalize exit (the loop ends on an empty agent reply) of a
+        rerun: its charge counts only the messages stored since this
+        attempt's start, not the earlier attempt's the rerun kept."""
+        registered_at = timezone.now()
+        _store_message(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            tokens=1000,
+            at=registered_at - timedelta(minutes=10),
+        )
+        ongoing_call_execution.started_at = registered_at
+        ongoing_call_execution.save(update_fields=["started_at"])
+        conversation.adapter.generate_response.side_effect = (
+            self._agent_replies_then_stops()
+        )
+        conversation.chat_service.send_message.return_value = self._simulator_reply()
+
+        result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is True
+        assert conversation.adapter.generate_response.call_count == 2
+        ongoing_call_execution.refresh_from_db()
+        # Set by the finalize step, which made the charge.
+        assert ongoing_call_execution.status == CallExecution.CallStatus.ANALYZING
+        conversation.legacy_charge.assert_called_once()
+        assert _token_total(ongoing_call_execution) == 1000 + 2 * stored_tokens
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 2 * stored_tokens
+        assert text_calls[0].properties["total_tokens"] == 2 * stored_tokens
+        assert text_calls[0].properties["outcome"] == "completed"
         _assert_attempt_event_id(text_calls, ongoing_call_execution)
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
@@ -2632,6 +2757,179 @@ class TestPromptChatTextCallUsageEvent:
         assert retry.properties["outcome"] == "completed"
         _assert_attempt_event_id([retry], ongoing_call_execution)
         assert earlier.event_id != retry.event_id
+
+    @pytest.mark.parametrize(
+        "moved_to",
+        [
+            CallExecution.CallStatus.CANCELLED,
+            CallExecution.CallStatus.FAILED,
+            CallExecution.CallStatus.ANALYZING,
+        ],
+    )
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_retry_of_a_call_moved_out_of_ongoing_charges_the_interrupted_attempt(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        organization,
+        workspace,
+        moved_to,
+    ):
+        """An earlier run stored messages and its worker died before it
+        charged. Meanwhile a stop (CANCELLED), the chat timeout monitor
+        (FAILED) or its own chat-ended store (ANALYZING) moved the call out of
+        ONGOING. The retry starts nothing, yet charges those tokens once,
+        under the earlier attempt's event id."""
+        earlier_start = timezone.now() - timedelta(minutes=10)
+        ongoing_call_execution.started_at = earlier_start
+        ongoing_call_execution.save(update_fields=["started_at"])
+        _store_message(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            tokens=30,
+            at=earlier_start + timedelta(seconds=1),
+        )
+        CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+            status=moved_to
+        )
+
+        result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        usage_allowed.assert_not_called()
+        mock_initiate.assert_not_called()
+        mock_conversation.assert_not_called()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == moved_to
+        assert ongoing_call_execution.started_at == earlier_start
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 30
+        assert text_calls[0].properties["outcome"] == "failed"
+        assert text_calls[0].event_id == text_call_usage_event_id(
+            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+        )
+
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_retry_catch_up_counts_only_messages_stored_before_its_read(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        organization,
+        workspace,
+    ):
+        """A message stored after the retry read the call (a still-live run
+        wrote it, under a start this read did not see) is not charged under
+        the start the retry read."""
+        earlier_start = timezone.now() - timedelta(minutes=10)
+        ongoing_call_execution.started_at = earlier_start
+        ongoing_call_execution.save(update_fields=["started_at"])
+        _store_message(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            tokens=30,
+            at=earlier_start + timedelta(seconds=1),
+        )
+        _store_message(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            tokens=500,
+            at=timezone.now() + timedelta(minutes=10),
+        )
+        CallExecution.objects.filter(id=ongoing_call_execution.id).update(
+            status=CallExecution.CallStatus.ANALYZING
+        )
+
+        result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        mock_initiate.assert_not_called()
+        mock_conversation.assert_not_called()
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == 30
+        assert text_calls[0].event_id == text_call_usage_event_id(
+            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+        )
+
+    @pytest.mark.parametrize(
+        "left_as",
+        [CallExecution.CallStatus.ANALYZING, CallExecution.CallStatus.COMPLETED],
+    )
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    @patch("simulate.services.chat_sim.run_prompt_based_conversation")
+    @patch("simulate.services.chat_sim.initiate_chat")
+    def test_retry_after_the_attempt_charged_completed_reuses_its_event_id(
+        self,
+        mock_initiate,
+        mock_conversation,
+        mock_deduct_cost,
+        mock_close_connections,
+        usage_allowed,
+        usage_events,
+        ongoing_call_execution,
+        organization,
+        workspace,
+        left_as,
+    ):
+        """The earlier run's chat-ended store or finalize step charged its
+        completed chat, then the worker died before the activity returned.
+        The retry's catch-up charge carries that charge's event id, so the
+        consumer keeps one charge."""
+        from simulate.services.test_executor import TestExecutor
+
+        earlier_start = timezone.now() - timedelta(minutes=10)
+        ongoing_call_execution.started_at = earlier_start
+        ongoing_call_execution.save(update_fields=["started_at"])
+        _store_message(
+            ongoing_call_execution,
+            organization,
+            workspace,
+            tokens=30,
+            at=earlier_start + timedelta(seconds=1),
+        )
+        ongoing_call_execution.status = left_as
+        ongoing_call_execution.save(update_fields=["status"])
+        # The earlier attempt's completed charge.
+        TestExecutor._deduct_call_cost(
+            ongoing_call_execution, attempt_messages_only=True
+        )
+
+        result = run_single_prompt_chat(str(ongoing_call_execution.id))
+
+        assert result is False
+        usage_allowed.assert_not_called()
+        mock_initiate.assert_not_called()
+        mock_conversation.assert_not_called()
+        mock_deduct_cost.assert_called_once()
+        ongoing_call_execution.refresh_from_db()
+        assert ongoing_call_execution.status == left_as
+        assert ongoing_call_execution.started_at == earlier_start
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 2
+        completed, catch_up = text_calls
+        assert completed.properties["outcome"] == "completed"
+        assert completed.event_id == text_call_usage_event_id(
+            SimpleNamespace(id=ongoing_call_execution.id, started_at=earlier_start)
+        )
+        assert catch_up.event_id == completed.event_id
+        assert catch_up.amount == completed.amount == 30
 
     @patch("tfc.temporal.drop_in.decorator.close_old_connections")
     @patch("simulate.services.chat_sim.run_prompt_based_conversation")
@@ -3142,3 +3440,263 @@ class TestSendMessageToChatEmptyGate:
 
         wired_call_execution.refresh_from_db()
         assert wired_call_execution.status == CallExecution.CallStatus.ONGOING
+
+
+# ============================================================================
+# ChatSendMessageView: initiate_chat=true only starts a chat once
+# ============================================================================
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestChatSendMessageViewInitiateOnce:
+    """A second initiate_chat=true on a started chat is refused (409) before
+    any write: it would move started_at past the turns already stored, and
+    the chat-ended charge counts only messages stored since started_at."""
+
+    TURN_TOKENS = 10
+    TURNS = 3
+
+    @pytest.fixture
+    def chat_service(self):
+        """The simulator's chat service and the balance check, stood in. Kept
+        active for every POST, so an unguarded re-initiate would succeed."""
+        service = MagicMock()
+        service.provider.value = "langgraph"
+        service.create_assistant.return_value = CreateAssistantResult(
+            success=True, assistant_id="asst-view-123"
+        )
+        service.create_session.return_value = CreateSessionResult(
+            success=True, session_id="session-view-123", messages=[]
+        )
+        with (
+            patch(
+                "simulate.services.chat_sim.ChatServiceManager", return_value=service
+            ),
+            patch(
+                "simulate.services.test_executor.TestExecutor._check_call_balance",
+                return_value=(True, 100.0, 10.0, None),
+            ),
+            patch(
+                "simulate.services.chat_sim.get_chat_initial_message",
+                return_value=("Hi!", "default_hi"),
+            ),
+            patch("simulate.services.chat_sim.notify_simulation_update"),
+        ):
+            yield service
+
+    @staticmethod
+    def _initiate(auth_client, call_execution):
+        return auth_client.post(
+            f"/simulate/call-executions/{call_execution.id}/chat/send-message/",
+            {"initiate_chat": True},
+            format="json",
+        )
+
+    def _start_and_store_turns(
+        self, auth_client, chat_service, call_execution, organization, workspace
+    ):
+        response = self._initiate(auth_client, call_execution)
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        for _ in range(self.TURNS):
+            _store_message(
+                call_execution, organization, workspace, tokens=self.TURN_TOKENS
+            )
+        return call_execution.started_at
+
+    def test_first_initiate_starts_the_chat(
+        self, auth_client, chat_service, call_execution
+    ):
+        assert call_execution.started_at is None
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.started_at is not None
+        assert call_execution.call_metadata["chat_session_id"] == "session-view-123"
+        assert (
+            ChatMessageModel.objects.filter(call_execution=call_execution).count() == 1
+        )
+        chat_service.create_assistant.assert_called_once()
+        chat_service.create_session.assert_called_once()
+
+    def test_reinitiate_of_a_started_chat_is_refused_before_any_write(
+        self, auth_client, chat_service, call_execution, organization, workspace
+    ):
+        from simulate.services.test_executor import text_call_usage_totals
+
+        started_at = self._start_and_store_turns(
+            auth_client, chat_service, call_execution, organization, workspace
+        )
+        stored = ChatMessageModel.objects.filter(call_execution=call_execution).count()
+        assert stored == 1 + self.TURNS
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        assert "This chat has already started." in str(response.content)
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == started_at
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.call_metadata["chat_session_id"] == "session-view-123"
+        assert (
+            ChatMessageModel.objects.filter(call_execution=call_execution).count()
+            == stored
+        )
+        chat_service.create_assistant.assert_called_once()
+        chat_service.create_session.assert_called_once()
+        # The attempt's charge still covers every turn stored before the POST.
+        turns, total_tokens = text_call_usage_totals(call_execution, since_start=True)
+        assert turns == stored
+        assert total_tokens == _token_total(call_execution)
+        assert total_tokens >= self.TURNS * self.TURN_TOKENS
+
+    def test_reinitiate_of_a_completed_chat_is_refused(
+        self, auth_client, chat_service, call_execution
+    ):
+        call_execution.status = CallExecution.CallStatus.COMPLETED
+        call_execution.save(update_fields=["status"])
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.started_at is None
+        chat_service.create_assistant.assert_not_called()
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
+
+    def test_initiate_of_a_prompt_run_call_is_refused_before_any_write(
+        self, auth_client, chat_service, run_test, call_execution
+    ):
+        # A rerun leaves a running prompt call PENDING with no started_at
+        # while its attempt still runs; only that attempt starts the chat.
+        run_test.source_type = RunTest.SourceTypes.PROMPT
+        run_test.save(update_fields=["source_type"])
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert call_execution.started_at is None
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.PENDING
+        assert call_execution.started_at is None
+        assert "chat_session_id" not in call_execution.call_metadata
+        chat_service.create_assistant.assert_not_called()
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
+
+    def test_a_first_initiate_that_lost_the_race_is_refused(
+        self, auth_client, chat_service, call_execution, organization, workspace
+    ):
+        # The row as a second first-initiate read it, before the first
+        # initiate started the chat.
+        stale = CallExecution.objects.get(id=call_execution.id)
+        started_at = self._start_and_store_turns(
+            auth_client, chat_service, call_execution, organization, workspace
+        )
+        stored = ChatMessageModel.objects.filter(call_execution=call_execution).count()
+
+        with patch(
+            "simulate.views.chat_simulation.get_object_or_404", return_value=stale
+        ):
+            response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 409, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.started_at == started_at
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.call_metadata["chat_session_id"] == "session-view-123"
+        assert (
+            ChatMessageModel.objects.filter(call_execution=call_execution).count()
+            == stored
+        )
+        chat_service.create_assistant.assert_called_once()
+        chat_service.create_session.assert_called_once()
+
+    def test_a_failed_first_initiate_releases_its_claim(
+        self, auth_client, chat_service, call_execution
+    ):
+        chat_service.create_assistant.return_value = CreateAssistantResult(
+            success=False, error="Service unavailable"
+        )
+
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 500, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.FAILED
+        assert call_execution.started_at is None
+        assert not ChatMessageModel.objects.filter(
+            call_execution=call_execution
+        ).exists()
+
+        # Nothing was started, so the call can be initiated again.
+        chat_service.create_assistant.return_value = CreateAssistantResult(
+            success=True, assistant_id="asst-view-123"
+        )
+        response = self._initiate(auth_client, call_execution)
+
+        assert response.status_code == 200, response.content
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.ONGOING
+        assert call_execution.started_at is not None
+
+    @requires_ee_usage
+    @patch("tfc.temporal.drop_in.decorator.close_old_connections")
+    @patch("simulate.tasks.chat_sim.notify_simulation_update")
+    @patch("simulate.tasks.chat_sim.monitor_test_execution_for_chat.apply_async")
+    @patch("simulate.tasks.chat_sim._run_simulate_evaluations_task.apply_async")
+    @patch("simulate.tasks.chat_sim._aggregate_chat_metrics")
+    @patch("simulate.services.test_executor.deduct_cost_for_request")
+    def test_refused_reinitiate_leaves_every_turn_charged_once(
+        self,
+        mock_deduct_cost,
+        mock_aggregate,
+        mock_eval_task,
+        mock_monitor_task,
+        mock_notify,
+        mock_close_connections,
+        usage_events,
+        auth_client,
+        chat_service,
+        call_execution,
+        organization,
+        workspace,
+    ):
+        started_at = self._start_and_store_turns(
+            auth_client, chat_service, call_execution, organization, workspace
+        )
+
+        response = self._initiate(auth_client, call_execution)
+        assert response.status_code == 409, response.content
+
+        # The real chat-ended store and its charge.
+        store_chat_messages(
+            call_execution_id=str(call_execution.id),
+            organization_id=str(organization.id),
+            workspace_id=str(workspace.id),
+            input_messages=[ChatMessage(role=ChatRole.USER, content="Goodbye")],
+            output_messages=[ChatMessage(role=ChatRole.ASSISTANT, content="Bye!")],
+            chat_ended=True,
+            chat_session_id="session-view-123",
+            create_timestamp=timezone.now(),
+        )
+
+        call_execution.refresh_from_db()
+        assert call_execution.status == CallExecution.CallStatus.COMPLETED
+        assert call_execution.started_at == started_at
+        mock_deduct_cost.assert_called_once()
+        text_calls = _text_call_events(usage_events)
+        assert len(text_calls) == 1
+        assert text_calls[0].amount == _token_total(call_execution)
+        assert text_calls[0].amount >= self.TURNS * self.TURN_TOKENS
+        assert text_calls[0].properties["outcome"] == "completed"
+        _assert_attempt_event_id(text_calls, call_execution)

@@ -535,6 +535,30 @@ class ChatSendMessageView(APIView):
                 )
 
             if chat_request.initiate_chat:
+                # A started chat is not initiated again: that would move
+                # started_at past the turns already stored, and the charge
+                # counts only messages stored since started_at. Checked before
+                # any write. Prompt chats start only through
+                # run_single_prompt_chat, which calls initiate_chat itself, so
+                # they are refused here in every status: a rerun resets a
+                # running prompt call to PENDING with no started_at while its
+                # attempt still runs. A rerun of an SDK chat resets the call
+                # to PENDING with no started_at, so it can start again.
+                started_statuses = (
+                    CallExecution.CallStatus.ONGOING,
+                    CallExecution.CallStatus.ANALYZING,
+                    CallExecution.CallStatus.COMPLETED,
+                )
+                source_type = call_execution.test_execution.run_test.source_type
+                if (
+                    call_execution.started_at is not None
+                    or call_execution.status in started_statuses
+                    or source_type == RunTest.SourceTypes.PROMPT
+                ):
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+
                 if call_execution.test_execution.status not in [
                     TestExecution.ExecutionStatus.RUNNING,
                     TestExecution.ExecutionStatus.EVALUATING,
@@ -544,12 +568,37 @@ class ChatSendMessageView(APIView):
                         "Test execution is not running, evaluating, or pending so no call to be made"
                     )
 
-                message = initiate_chat(
-                    call_execution=call_execution,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    workspace=request.workspace,
-                )
+                # The check above reads an unlocked row: claim the first start
+                # in one UPDATE, so two first initiates cannot both start the
+                # chat (the later one would move started_at past turns stored
+                # under the earlier one). initiate_chat then writes its own
+                # start before its first message, as on the prompt path.
+                claimed_at = timezone.now()
+                if not CallExecution.objects.filter(
+                    id=call_execution.id,
+                    status=call_execution.status,
+                    started_at__isnull=True,
+                ).update(started_at=claimed_at):
+                    return self.gm.custom_error_response(
+                        409, "This chat has already started."
+                    )
+                call_execution.started_at = claimed_at
+
+                try:
+                    message = initiate_chat(
+                        call_execution=call_execution,
+                        organization=getattr(request, "organization", None)
+                        or request.user.organization,
+                        workspace=request.workspace,
+                    )
+                except Exception:
+                    # Failed before writing its own start (no message stored
+                    # under the claim): release it, so the call can be
+                    # initiated again as before.
+                    CallExecution.objects.filter(
+                        id=call_execution.id, started_at=claimed_at
+                    ).update(started_at=None)
+                    raise
                 if message is None:
                     return self.gm.bad_request("Failed to initiate chat")
 

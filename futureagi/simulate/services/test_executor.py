@@ -111,7 +111,7 @@ def text_call_emission_scope():
 
 
 def text_call_usage_totals(
-    call_execution, *, since_start: bool = False
+    call_execution, *, since_start: bool = False, until: Any = None
 ) -> tuple[int, int]:
     """(simulator turns, total tokens) over the call's stored messages.
 
@@ -121,13 +121,17 @@ def text_call_usage_totals(
     tokens again, under its own event id. Native chats (``initiate_chat``)
     write ``started_at`` before their first message, and ``created_at`` is
     set on insert, so every message of the attempt is counted. When
-    ``started_at`` is not a datetime every stored message is counted."""
+    ``started_at`` is not a datetime every stored message is counted.
+
+    With an ``until`` datetime, only the messages stored at or before it."""
     from datetime import datetime
 
     messages = ChatMessageModel.objects.filter(call_execution=call_execution)
     started_at = getattr(call_execution, "started_at", None)
     if since_start and isinstance(started_at, datetime):
         messages = messages.filter(created_at__gte=started_at)
+    if isinstance(until, datetime):
+        messages = messages.filter(created_at__lte=until)
     turns = messages.filter(role=ChatMessageModel.RoleChoices.USER).count()
     total_tokens = messages.aggregate(total=Sum("tokens"))["total"] or 0
     return turns, total_tokens

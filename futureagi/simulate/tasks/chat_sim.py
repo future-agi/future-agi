@@ -747,6 +747,7 @@ def _charge_unbilled_prompt_chat(
     *,
     started_at: Any,
     outcome: str | None = None,
+    until: Any = None,
 ) -> None:
     """Charge the tokens a prompt-chat attempt used so far, unless its TEXT_CALL
     event was already emitted in this attempt.
@@ -755,7 +756,8 @@ def _charge_unbilled_prompt_chat(
     charge counts the messages stored since then, and its event id is keyed
     on it, as the completed charge's is. The row is not read for it, since a
     rerun may reset or rewrite it while the attempt runs. Without a start
-    datetime nothing is charged.
+    datetime nothing is charged. With an ``until`` datetime, messages stored
+    after it are not counted.
 
     ``emitted`` is the attempt's ``text_call_emission_scope``: the chat-ended
     store and the finalize step both run synchronously in this thread, so a
@@ -776,7 +778,9 @@ def _charge_unbilled_prompt_chat(
             return
         # Not saved: keys the totals and the event id to this attempt.
         call_execution.started_at = started_at
-        turns, total_tokens = text_call_usage_totals(call_execution, since_start=True)
+        turns, total_tokens = text_call_usage_totals(
+            call_execution, since_start=True, until=until
+        )
         emit_text_call_usage(
             call_execution,
             org_id=str(call_execution.test_execution.run_test.organization_id),
@@ -791,25 +795,37 @@ def _charge_unbilled_prompt_chat(
         )
 
 
-def _charge_interrupted_prompt_chat(call_execution: CallExecution) -> None:
+def _charge_interrupted_prompt_chat(
+    call_execution: CallExecution, read_at: datetime
+) -> None:
     """Charge an earlier run of this activity for the call that stopped
     without charging: its worker died, or it outran the time limit, and
     Temporal runs the activity again.
 
-    The call is still ONGOING, and no attempt charges before it leaves
-    ONGOING: the chat-ended store and the finalize step set ANALYZING first,
-    a failed conversation FAILED. So the messages stored since the row's
-    ``started_at`` are that earlier attempt's, unbilled. They are charged
-    under its event id before this attempt moves ``started_at``. On a first
-    run ``started_at`` is the registration time (or unset) and no message
-    is stored after it, so nothing is sent. Its own emission scope: this
-    charge is not the new attempt's."""
+    Runs whatever the call's status: while the earlier run was dead, a stop
+    (CANCELLED), the chat timeout monitor (FAILED) or its own chat-ended
+    store (ANALYZING) may have moved the call out of ONGOING, and this run
+    returns at the ONGOING check without starting. The messages stored since
+    the row's ``started_at`` are that earlier attempt's. They are charged
+    under its event id (keyed on that ``started_at``, as its completed
+    charge was) before this attempt moves ``started_at``: if the earlier
+    attempt did charge, this is the same event id, which the consumer
+    de-duplicates. On a first run ``started_at`` is the registration time
+    (or unset) and no message is stored after it, so nothing is sent. Its
+    own emission scope: this charge is not the new attempt's.
+
+    ``read_at`` is a time taken before ``call_execution`` was read: only
+    messages stored by then are counted. A run still live (the retry
+    replaced it after a time-out) may write a new ``started_at`` after this
+    read and store messages under it; those are its own attempt's, charged
+    under its id, not under the start read here."""
     with text_call_emission_scope() as earlier:
         _charge_unbilled_prompt_chat(
             str(call_execution.id),
             earlier,
             started_at=call_execution.started_at,
             outcome="failed",
+            until=read_at,
         )
 
 
@@ -865,12 +881,20 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
     attempt_started = False
     attempt_start = None
     try:
+        # Before the read: bounds the catch-up charge below to the messages
+        # stored by the time this run saw the row.
+        read_at = timezone.now()
         call_execution = CallExecution.objects.select_related(
             "test_execution",
             "test_execution__run_test",
             "test_execution__run_test__organization",
             "scenario",
         ).get(id=call_execution_id)
+
+        # A run of this activity that stopped before charging (a retry is
+        # running now): charge its tokens before the status check or a
+        # blocked usage check returns, or this attempt moves started_at.
+        _charge_interrupted_prompt_chat(call_execution, read_at)
 
         # Only process calls claimed by the dispatcher (ONGOING)
         if call_execution.status != CallExecution.CallStatus.ONGOING:
@@ -881,11 +905,6 @@ def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
 
         organization = call_execution.test_execution.run_test.organization
         workspace = call_execution.test_execution.run_test.workspace
-
-        # A run of this activity that stopped before charging (a retry is
-        # running now): charge its tokens before a blocked usage check
-        # returns or this attempt moves started_at.
-        _charge_interrupted_prompt_chat(call_execution)
 
         try:
             from ee.usage.schemas.event_types import BillingEventType
