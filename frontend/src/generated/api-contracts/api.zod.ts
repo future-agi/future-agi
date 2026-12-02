@@ -86170,8 +86170,21 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
         code: zod.string().min(1),
         detail: zod.string().min(1),
         reward_definition: zod.string().min(1),
-        provenance: zod.record(zod.string(), zod.string()),
-        observations: zod.record(zod.string(), zod.string()),
+        provenance: zod.object({
+          environment: zod.object({
+            name: zod.string().min(1),
+            digest: zod.string().min(1),
+          }),
+          suite: zod.object({
+            name: zod.string().min(1),
+            digest: zod.string().min(1),
+          }),
+          task: zod.string().min(1),
+          split: zod.string().min(1),
+        }),
+        observations: zod.object({
+          sub_goals: zod.record(zod.string(), zod.boolean()),
+        }),
       }),
       transcript: zod.array(
         zod.object({

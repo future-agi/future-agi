@@ -170609,20 +170609,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
         provenance: {
-          title: "Provenance",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            "x-nullable": true,
-          },
+          $ref: "#/definitions/RlProvenance",
         },
         observations: {
-          title: "Observations",
-          type: "object",
-          additionalProperties: {
-            type: "string",
-            "x-nullable": true,
-          },
+          $ref: "#/definitions/RlObservations",
         },
       },
       "x-nullable": true,
@@ -183026,6 +183016,42 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlObservations: {
+      required: ["sub_goals"],
+      type: "object",
+      properties: {
+        sub_goals: {
+          title: "Sub goals",
+          type: "object",
+          additionalProperties: {
+            type: "boolean",
+            "x-nullable": true,
+          },
+        },
+      },
+    },
+    RlProvenance: {
+      required: ["environment", "suite", "task", "split"],
+      type: "object",
+      properties: {
+        environment: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+        suite: {
+          $ref: "#/definitions/RlReleaseRef",
+        },
+        task: {
+          title: "Task",
+          type: "string",
+          minLength: 1,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     RunDashboardSegment: {
       required: ["label", "count", "share"],
       type: "object",
@@ -185526,6 +185552,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
           maxLength: 600,
+        },
+      },
+    },
+    RlReleaseRef: {
+      required: ["name", "digest"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        digest: {
+          title: "Digest",
+          type: "string",
+          minLength: 1,
         },
       },
     },
