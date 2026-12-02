@@ -56,12 +56,13 @@ from tracer.tests._ch_seed import seed_ch_spans
 from tracer.tests.test_span_physical_identity_latest import (
     OTHER_PROJECT,
     PROJECT,
+    SPANS_DDL,
     START,
     attr_filter,
+    open_engine,
     row,
     time_filter,
 )
-from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.tests.test_span_population_time_discovery import _engine_population_page
 
 
@@ -78,10 +79,10 @@ def _ensure_test_score_tenant_column():
 _DEPLOYED_STATUS = "LowCardinality(String)"
 _FIXTURE_STATUS = "Nullable(String)"
 
-# ``test_span_physical_identity_latest.engine``'s table with ONE change:
-# ``status`` takes its deployed CH25 type, ``LowCardinality(String) DEFAULT ''``
+# ``test_span_physical_identity_latest.SPANS_DDL`` with ONE change: ``status``
+# takes its deployed CH25 type, ``LowCardinality(String) DEFAULT ''``
 # (v2/schema/002_spans_v2.sql). Keep every other column in step with that
-# fixture.
+# constant.
 _DEPLOYED_STATUS_SPANS_DDL = """CREATE TABLE spans (
     project_id UUID, observation_type LowCardinality(String),
     service_name LowCardinality(String), start_time DateTime64(6, 'UTC'),
@@ -106,22 +107,22 @@ _DEPLOYED_STATUS_SPANS_DDL = """CREATE TABLE spans (
 
 
 @pytest.fixture
-def status_engine(request):
-    """The shared chdb ``spans`` fixture, with the DEPLOYED status column.
+def status_engine(request, tmp_path):
+    """The shared chdb ``spans`` session, with the DEPLOYED status column.
 
-    The shared fixture declares ``status Nullable(String)``; production's
+    The shared table declares ``status Nullable(String)``; production's
     column is ``LowCardinality(String) DEFAULT ''``, where an omitted status
-    is ``''`` and NULL cannot occur. The table is rebuilt (still empty) with
-    the deployed type unless a test asks for the fixture's nullable shape via
-    indirect parametrization.
+    is ``''`` and NULL cannot occur. A fresh session is opened with the
+    deployed type unless a test asks for the shared nullable shape via
+    indirect parametrization; the table is never dropped and recreated
+    inside a session.
     """
 
-    execute, insert = request.getfixturevalue("engine")
     if getattr(request, "param", _DEPLOYED_STATUS) == _DEPLOYED_STATUS:
-        execute("DROP TABLE spans SYNC")
-        execute(_DEPLOYED_STATUS_SPANS_DDL)
-        execute("SYSTEM STOP MERGES spans")
-    return execute, insert
+        spans_ddl = _DEPLOYED_STATUS_SPANS_DDL
+    else:
+        spans_ddl = SPANS_DDL
+    yield from open_engine(tmp_path, spans_ddl)
 
 
 def native(key="status", op="equals", value="ERROR", *, kind="text", **config):

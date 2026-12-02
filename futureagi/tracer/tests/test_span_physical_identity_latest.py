@@ -175,45 +175,10 @@ def test_http_identity_payload_preserves_uint64_and_discriminators():
     assert _span_identity_payload({})["_version"] is None
 
 
-@pytest.fixture
-def engine(tmp_path):
-    pytest.importorskip("chdb")
-    from chdb.session import Session
-
-    session = Session(str(tmp_path / "embedded-rmt"))
-    # Only local formatting is used; this client never connects anywhere.
-    formatter = Client("invalid.invalid")
-    formatter.connection.context.server_info = SimpleNamespace(
-        get_timezone=lambda: "UTC"
-    )
-
-    def execute(sql, params=None, *, with_stats=False):
-        if params:
-            sql = formatter.substitute_params(sql, params, formatter.connection.context)
-        if with_stats:
-            envelope = json.loads(str(session.query(sql, "JSON")))
-            rows = envelope["data"]
-        else:
-            result = str(session.query(sql, "JSONEachRow"))
-            rows = [json.loads(line) for line in result.splitlines() if line]
-        for value in rows:
-            if isinstance(value.get("start_time"), str):
-                value["start_time"] = datetime.fromisoformat(value["start_time"])
-        if with_stats:
-            stats = envelope["statistics"]
-            return QueryResult(
-                rows,
-                len(rows),
-                "clickhouse",
-                stats["elapsed"] * 1000,
-                columns=[column["name"] for column in envelope["meta"]],
-                read_rows=stats["rows_read"],
-                read_bytes=stats["bytes_read"],
-            )
-        return rows
-
-    execute("SET output_format_json_quote_64bit_integers = 0")
-    execute("""CREATE TABLE spans (
+# The embedded ``spans`` table every chdb fixture here builds. Callers that
+# need another column shape pass their own DDL to ``open_engine`` so each
+# variant gets a fresh session instead of a DROP/CREATE inside this one.
+SPANS_DDL = """CREATE TABLE spans (
         project_id UUID, observation_type LowCardinality(String),
         service_name LowCardinality(String), start_time DateTime64(6, 'UTC'),
         trace_id String, id String, parent_span_id Nullable(String),
@@ -235,27 +200,83 @@ def engine(tmp_path):
       PARTITION BY toDate(start_time)
       PRIMARY KEY (project_id, observation_type, service_name, toStartOfHour(start_time))
       ORDER BY (project_id, observation_type, service_name,
-                toStartOfHour(start_time), trace_id, id)""")
-    execute("SYSTEM STOP MERGES spans")
+                toStartOfHour(start_time), trace_id, id)"""
 
-    def insert(**kwargs):
-        value = {**row(), "attrs_number": {"tag": 1}, **kwargs}
-        columns = list(value)
-        params = {f"v{index}": val for index, val in enumerate(value.values())}
-        literals = []
-        for index, column in enumerate(columns):
-            if column == "start_time":
-                params[f"v{index}"] = _unix_microseconds(value[column])
-                literals.append(f"fromUnixTimestamp64Micro(%(v{index})s)")
-            else:
-                literals.append(f"%(v{index})s")
-        execute(
-            f"INSERT INTO spans ({', '.join(columns)}) VALUES ({', '.join(literals)})",
-            params,
+
+def open_engine(tmp_path, spans_ddl=SPANS_DDL):
+    """Yield ``(execute, insert)`` over a fresh chdb session holding ``spans``.
+
+    The session lives under ``tmp_path`` and is closed when the generator
+    finishes, whether setup or the consuming test fails.
+    """
+
+    pytest.importorskip("chdb")
+    from chdb.session import Session
+
+    session = Session(str(tmp_path / "embedded-rmt"))
+    try:
+        # Only local formatting is used; this client never connects anywhere.
+        formatter = Client("invalid.invalid")
+        formatter.connection.context.server_info = SimpleNamespace(
+            get_timezone=lambda: "UTC"
         )
 
-    yield execute, insert
-    session.close()
+        def execute(sql, params=None, *, with_stats=False):
+            if params:
+                sql = formatter.substitute_params(
+                    sql, params, formatter.connection.context
+                )
+            if with_stats:
+                envelope = json.loads(str(session.query(sql, "JSON")))
+                rows = envelope["data"]
+            else:
+                result = str(session.query(sql, "JSONEachRow"))
+                rows = [json.loads(line) for line in result.splitlines() if line]
+            for value in rows:
+                if isinstance(value.get("start_time"), str):
+                    value["start_time"] = datetime.fromisoformat(value["start_time"])
+            if with_stats:
+                stats = envelope["statistics"]
+                return QueryResult(
+                    rows,
+                    len(rows),
+                    "clickhouse",
+                    stats["elapsed"] * 1000,
+                    columns=[column["name"] for column in envelope["meta"]],
+                    read_rows=stats["rows_read"],
+                    read_bytes=stats["bytes_read"],
+                )
+            return rows
+
+        execute("SET output_format_json_quote_64bit_integers = 0")
+        execute(spans_ddl)
+        execute("SYSTEM STOP MERGES spans")
+
+        def insert(**kwargs):
+            value = {**row(), "attrs_number": {"tag": 1}, **kwargs}
+            columns = list(value)
+            params = {f"v{index}": val for index, val in enumerate(value.values())}
+            literals = []
+            for index, column in enumerate(columns):
+                if column == "start_time":
+                    params[f"v{index}"] = _unix_microseconds(value[column])
+                    literals.append(f"fromUnixTimestamp64Micro(%(v{index})s)")
+                else:
+                    literals.append(f"%(v{index})s")
+            execute(
+                f"INSERT INTO spans ({', '.join(columns)})"
+                f" VALUES ({', '.join(literals)})",
+                params,
+            )
+
+        yield execute, insert
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def engine(tmp_path):
+    yield from open_engine(tmp_path)
 
 
 @pytest.mark.integration
