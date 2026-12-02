@@ -267,6 +267,10 @@ from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
 )
+from model_hub.utils.api_column_errors import (
+    UNEXPECTED_API_CALL_ERROR,
+    classify_api_call_error,
+)
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
@@ -10562,9 +10566,29 @@ class AddApiColumnView(APIView):
             else:
                 return response.text, {"response_status": response.status_code}
 
-        except Exception as e:
-            logger.exception(f"API call error: {str(e)}")
-            return str(e), {"response_status": 400}
+        except (
+            SecretModel.DoesNotExist,
+            ValidationError,
+            requests.RequestException,
+        ) as exc:
+            # A handled per-cell failure: never log or return str(exc), whose
+            # text can hold the request URL with resolved Secret params.
+            error = classify_api_call_error(exc) or UNEXPECTED_API_CALL_ERROR
+            logger.warning(
+                "api_column_call_failed",
+                reason=error.code,
+                error_type=type(exc).__name__,
+                status_code=error.status_code,
+            )
+            return error.message, error.value_infos()
+        except Exception as exc:
+            logger.exception(
+                "api_column_call_unexpected_error", error_type=type(exc).__name__
+            )
+            return (
+                UNEXPECTED_API_CALL_ERROR.message,
+                UNEXPECTED_API_CALL_ERROR.value_infos(),
+            )
 
     def post(self, request, dataset_id, *args, **kwargs):
         try:
@@ -10672,10 +10696,18 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
             cell = future_to_cell[future]
             try:
                 value, value_infos = future.result()
-                cell.value = value
-                cell.value_infos = json.dumps(value_infos) if value_infos else None
-                new_cells.append(cell)
-                total_processed += 1
+                if value_infos and "reason" in value_infos:
+                    cell.value = None
+                    cell.value_infos = json.dumps(value_infos)
+                    cell.status = CellStatus.ERROR.value
+                    new_cells.append(cell)
+                    failed_cells += 1
+                else:
+                    cell.value = value
+                    cell.value_infos = json.dumps(value_infos) if value_infos else None
+                    cell.status = CellStatus.PASS.value
+                    new_cells.append(cell)
+                    total_processed += 1
             except Exception as e:
                 failed_cells += 1
                 logger.error(f"Error processing cell: {str(e)}")
@@ -10683,7 +10715,12 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     # Bulk create all cells
     if new_cells:
         Cell.objects.bulk_create(new_cells)
-    Column.objects.filter(id=new_column_id).update(status=StatusType.COMPLETED.value)
+    column_status = StatusType.COMPLETED
+    if failed_cells:
+        column_status = (
+            StatusType.PARTIAL_COMPLETED if total_processed else StatusType.FAILED
+        )
+    Column.objects.filter(id=new_column_id).update(status=column_status.value)
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
