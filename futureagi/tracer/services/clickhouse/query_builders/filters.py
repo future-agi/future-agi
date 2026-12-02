@@ -378,14 +378,9 @@ def resolve_skill_load_via_exclusions(project_ids) -> SkillLoadViaExclusions:
     if not identifiers or not set(denylist) - {ALL_WORKSPACES}:
         return SkillLoadViaExclusions(global_vias, ())
     from accounts.models.workspace import Workspace
-    from tracer.models.project import Project
+    from tracer.services.skill_load_via_projects import project_workspace_rows
 
-    # workspace_id is nullable: a project may have no workspace of its own.
-    projects: list[tuple[Any, Any, Any]] = list(
-        Project.with_simulation.filter(id__in=identifiers).values_list(
-            "id", "workspace_id", "organization_id"
-        )
-    )
+    projects = project_workspace_rows(identifiers)
     organizations = {org for _, workspace, org in projects if workspace is None}
     defaults = (
         dict(
