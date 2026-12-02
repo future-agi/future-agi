@@ -543,6 +543,7 @@ export function EvalCell({ column, task: t, onOpen, adornment = null }) {
   const r = t.evalResults?.find((x) => x.id === column.id);
   return (
     <TableCell
+      className="eval-cell"
       sx={{ ...bodyCellSx, p: 0, position: "relative" }}
       onClick={onOpen ? () => onOpen(t) : undefined}
     >

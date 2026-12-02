@@ -21,10 +21,12 @@ import {
   TRACE_COLUMNS,
   bodyCellSx,
   headCellSx,
+  runOutcome,
 } from "../detail/trace/traceTable.constants";
 import { EvalCell, TraceCell } from "../detail/trace/traceRowCells";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { wordDiff } from "./compareDiff";
+import { scenarioFigures } from "./scenarioFigures";
 import { CompareStatusCell, DiffArrow, RunDot } from "./compareCells";
 import ScenarioResult from "../ScenarioResult";
 
@@ -46,6 +48,8 @@ const tableSx = {
   [`&& .${tableCellClasses.root}`]: { borderLeft: 0 },
 };
 const leadSx = { ...bodyCellSx, minWidth: 280, maxWidth: 360 };
+// A trial's line: one short line under its scenario.
+const trialCellSx = { ...bodyCellSx, py: 0.75 };
 const groupSx = { ...bodyCellSx, py: 1.25, cursor: "pointer" };
 const chevronSx = (open) => ({
   color: "text.subtitle",
@@ -94,6 +98,7 @@ function CompareGrid({
   columns,
   evals,
   numbersFor,
+  baselineId = null,
   showDiff = false,
   onOpenRow,
 }) {
@@ -112,8 +117,9 @@ function CompareGrid({
     });
 
   // The picked run's figures, each with its change against the baseline.
-  const figures = (task) => {
+  const figures = (task, trialLine = false) => {
     const diff = task ? wordDiff(task.diff) : null;
+    const emptySx = trialLine ? trialCellSx : bodyCellSx;
     return [
       ...measures.map(([key, measure]) =>
         task ? (
@@ -128,7 +134,7 @@ function CompareGrid({
             }
           />
         ) : (
-          <TableCell key={key} sx={bodyCellSx} />
+          <TableCell key={key} sx={emptySx} />
         ),
       ),
       ...evals.map((e) =>
@@ -142,7 +148,7 @@ function CompareGrid({
             }
           />
         ) : (
-          <TableCell key={e.id} sx={bodyCellSx} />
+          <TableCell key={e.id} sx={emptySx} />
         ),
       ),
     ];
@@ -184,22 +190,39 @@ function CompareGrid({
     );
   };
 
+  // A trial line is one compact line: each run's outcome as a coloured word
+  // (or why a failed call failed), as the design reads it.
   const trialCell = (row, trial, run) => {
     const task = trial.calls[run.id]?.[0];
     const ran = row.results?.[run.id];
-    if (task)
-      return (
-        <CompareStatusCell
-          key={run.id}
-          task={task}
-          diff={showDiff ? wordDiff(task.diff) : null}
-        />
+    let content;
+    if (task) {
+      const outcome = runOutcome(task.status);
+      const text =
+        outcome.role === "danger" && task.outcomeReason
+          ? task.outcomeReason
+          : outcome.label;
+      content = (
+        <Typography
+          noWrap
+          title={text}
+          sx={{
+            typography: "s2",
+            fontWeight: "fontWeightSemiBold",
+            color: outcome.color,
+          }}
+        >
+          {text}
+        </Typography>
       );
-    return (
-      <TableCell key={run.id} sx={{ ...bodyCellSx, width: RUN_COL_WIDTH }}>
-        {ran?.trialsRun && ran.result !== "not_run"
+    } else
+      content =
+        ran?.trialsRun && ran.result !== "not_run"
           ? muted(COMPARE_COPY.ranTrials(ran.trialsRun))
-          : muted(COMPARE_COPY.notRun)}
+          : muted(COMPARE_COPY.notRun);
+    return (
+      <TableCell key={run.id} sx={{ ...trialCellSx, width: RUN_COL_WIDTH }}>
+        {content}
       </TableCell>
     );
   };
@@ -223,7 +246,14 @@ function CompareGrid({
         key={row.rowId}
         hover
         onClick={() => onOpenRow?.(row)}
-        sx={{ cursor: "pointer" }}
+        sx={{
+          cursor: "pointer",
+          // An open scenario and its trials read as one grey block.
+          ...(open && {
+            bgcolor: "action.hover",
+            [`& > .${tableCellClasses.root}`]: { borderBottom: 0 },
+          }),
+        }}
       >
         <TableCell className="compare-lead" sx={leadSx}>
           <Stack direction="row" alignItems="flex-start" spacing={1}>
@@ -337,13 +367,17 @@ function CompareGrid({
           </Stack>
         </TableCell>
         {runs.map((run) => scenarioCell(row, run))}
-        {figures(row.calls[numbersFor]?.[0])}
+        {figures(
+          hasTrials
+            ? scenarioFigures(row, numbersFor, baselineId)
+            : row.calls[numbersFor]?.[0],
+        )}
       </TableRow>,
     ];
     if (!hasTrials) return lines;
     return [
       ...lines,
-      ...row.trials.map((trial) => (
+      ...row.trials.map((trial, trialPos) => (
         <Fade
           key={`${row.rowId}:t${trial.trialIndex}`}
           in={open}
@@ -353,9 +387,17 @@ function CompareGrid({
           <TableRow
             hover
             onClick={() => onOpenRow?.(row, trial.trialIndex)}
-            sx={{ cursor: "pointer" }}
+            sx={{
+              cursor: "pointer",
+              bgcolor: "action.hover",
+              [`& > .${tableCellClasses.root}`]: {
+                ...(trialPos < row.trials.length - 1 && { borderBottom: 0 }),
+              },
+              // An eval cell pads its own score.
+              [`& > .${tableCellClasses.root}:not(.eval-cell)`]: { py: 0.75 },
+            }}
           >
-            <TableCell sx={{ ...leadSx, pl: 6 }}>
+            <TableCell sx={{ ...trialCellSx, pl: 6 }}>
               <ButtonBase
                 disableRipple
                 aria-label={COMPARE_COPY.openRow(
@@ -370,7 +412,7 @@ function CompareGrid({
               </ButtonBase>
             </TableCell>
             {runs.map((run) => trialCell(row, trial, run))}
-            {figures(trial.calls[numbersFor]?.[0])}
+            {figures(trial.calls[numbersFor]?.[0], true)}
           </TableRow>
         </Fade>
       )),
@@ -493,6 +535,8 @@ CompareGrid.propTypes = {
   evals: PropTypes.array.isRequired,
   // The run whose figures fill the metric columns.
   numbersFor: PropTypes.string,
+  // The run each figure's change is measured against.
+  baselineId: PropTypes.string,
   showDiff: PropTypes.bool,
   onOpenRow: PropTypes.func,
 };

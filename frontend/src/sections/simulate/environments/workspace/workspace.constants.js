@@ -767,6 +767,12 @@ export const COMPARE_COPY = {
   changedVs: (n, ordinal) => `${n} changed vs Run ${ordinal}`,
   numbersFor: "Numbers for",
   baselineTag: "Baseline",
+  mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
+  mustPassRegressedTail: " passed on the baseline and fail now",
+  mustPassFailsIn: (ordinals) =>
+    `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
+  show: "Show",
+  hide: "Hide",
   comparingRuns: (n) => `Comparing ${n} runs`,
   vsRun: (ordinal) => `vs Run ${ordinal}`,
   was: (label) => `was ${label}`,

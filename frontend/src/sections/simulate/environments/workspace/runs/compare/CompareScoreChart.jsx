@@ -51,15 +51,9 @@ export default function CompareScoreChart({
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // Closed by default, as the design has it: the table is what people came for.
   return (
+    // The top of the comparison card, above the table's bar.
     <Box
-      sx={{
-        flexShrink: 0,
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: "8px",
-        bgcolor: "background.paper",
-        overflow: "hidden",
-      }}
+      sx={{ flexShrink: 0, borderBottom: "1px solid", borderColor: "divider" }}
     >
       <Stack
         direction="row"

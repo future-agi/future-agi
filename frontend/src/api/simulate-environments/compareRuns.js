@@ -103,6 +103,10 @@ export function mapCompareRun(raw) {
         ? null
         : Math.round(raw.scenario_pass_rate),
     scenarioCounts: raw?.scenario_result_counts ?? null,
+    // Must-pass cases this run failed; a failure blocks a release.
+    mustPassFailed: Array.isArray(ex.must_pass_failed)
+      ? ex.must_pass_failed
+      : [],
     // Trials per scenario this run asked for.
     trials: ex.trials ?? null,
     statusCounts: raw?.status_counts ?? {},

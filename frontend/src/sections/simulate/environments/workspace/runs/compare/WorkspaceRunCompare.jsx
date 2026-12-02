@@ -55,6 +55,7 @@ import CallDrawer from "../detail/CallDrawer";
 import CompareRunPills from "./CompareRunPills";
 import CompareScoreChart from "./CompareScoreChart";
 import CompareGrid from "./CompareGrid";
+import MustPassBanner from "./MustPassBanner";
 import CompareRowDrawer from "./CompareRowDrawer";
 import {
   FIGURE_COLUMNS,
@@ -473,6 +474,7 @@ export function RunCompare({ env, envState }) {
           runs={runs}
           rows={rows}
           numbersFor={numbersForId}
+          baselineId={baselineRun?.id ?? null}
           // A response still loading for a new grouping has no groups yet.
           groups={groupBy && data.groups.length ? data.groups : null}
           columns={shownColumns}
@@ -551,77 +553,92 @@ export function RunCompare({ env, envState }) {
 
       <Box ref={setScroller} sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         <Stack spacing={2} sx={{ p: 2 }}>
-          {data && runs.length > 0 && (
-            <CompareScoreChart
-              runs={runs}
-              evals={chartEvals}
-              evalId={chartEval}
-              onEvalChange={setChartEvalId}
-            />
-          )}
+          {data && <MustPassBanner runs={runs} />}
           <SectionCard
             sx={{
               display: "flex",
               flexDirection: "column",
               ...(cardMaxHeight && { maxHeight: cardMaxHeight }),
             }}
-            title={
-              data && baselineRun ? (
-                <Stack
-                  direction="row"
-                  alignItems="center"
-                  spacing={0.75}
-                  sx={{ typography: "s2", color: "text.secondary" }}
-                >
-                  <span>
-                    {`${COMPARE_COPY.changedVs(data.changedCount, baselineRun.ordinal)} · ${COMPARE_COPY.numbersFor}`}
-                  </span>
-                  <ButtonBase
-                    aria-haspopup="menu"
-                    aria-label={COMPARE_COPY.numbersFor}
-                    onClick={(e) => setNumbersAnchor(e.currentTarget)}
-                    sx={{
-                      gap: 0.25,
-                      typography: "s2",
-                      fontWeight: "fontWeightSemiBold",
-                      color: "text.primary",
-                      borderRadius: 0.5,
-                      "&:focus-visible": {
-                        outline: "2px solid",
-                        outlineColor: "primary.main",
-                      },
-                    }}
+          >
+            {data && runs.length > 0 && (
+              <CompareScoreChart
+                runs={runs}
+                evals={chartEvals}
+                evalId={chartEval}
+                onEvalChange={setChartEvalId}
+              />
+            )}
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              spacing={2}
+              sx={{
+                px: 1.5,
+                py: 0.75,
+                minHeight: 44,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+                flexShrink: 0,
+              }}
+            >
+              <Box sx={{ minWidth: 0 }}>
+                {data && baselineRun ? (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    spacing={0.75}
+                    sx={{ typography: "s2", color: "text.secondary" }}
                   >
-                    {COMPARE_COPY.run(
-                      runs.find((run) => run.id === numbersForId)?.ordinal,
-                    )}
-                    <Iconify icon="solar:alt-arrow-down-linear" width={12} />
-                  </ButtonBase>
-                  <Menu
-                    anchorEl={numbersAnchor}
-                    open={!!numbersAnchor}
-                    onClose={() => setNumbersAnchor(null)}
-                  >
-                    {runs.map((run) => (
-                      <MenuItem
-                        key={run.id}
-                        selected={run.id === numbersForId}
-                        onClick={() => {
-                          setNumbersFor(run.id);
-                          setNumbersAnchor(null);
-                        }}
-                      >
-                        {COMPARE_COPY.run(run.ordinal)}
-                      </MenuItem>
-                    ))}
-                  </Menu>
-                  <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
-                </Stack>
-              ) : (
-                COMPARE_COPY.tableTitle
-              )
-            }
-            action={
+                    <span>
+                      {`${COMPARE_COPY.changedVs(data.changedCount, baselineRun.ordinal)} · ${COMPARE_COPY.numbersFor}`}
+                    </span>
+                    <ButtonBase
+                      aria-haspopup="menu"
+                      aria-label={COMPARE_COPY.numbersFor}
+                      onClick={(e) => setNumbersAnchor(e.currentTarget)}
+                      sx={{
+                        gap: 0.25,
+                        typography: "s2",
+                        fontWeight: "fontWeightSemiBold",
+                        color: "text.primary",
+                        borderRadius: 0.5,
+                        "&:focus-visible": {
+                          outline: "2px solid",
+                          outlineColor: "primary.main",
+                        },
+                      }}
+                    >
+                      {COMPARE_COPY.run(
+                        runs.find((run) => run.id === numbersForId)?.ordinal,
+                      )}
+                      <Iconify icon="solar:alt-arrow-down-linear" width={12} />
+                    </ButtonBase>
+                    <Menu
+                      anchorEl={numbersAnchor}
+                      open={!!numbersAnchor}
+                      onClose={() => setNumbersAnchor(null)}
+                    >
+                      {runs.map((run) => (
+                        <MenuItem
+                          key={run.id}
+                          selected={run.id === numbersForId}
+                          onClick={() => {
+                            setNumbersFor(run.id);
+                            setNumbersAnchor(null);
+                          }}
+                        >
+                          {COMPARE_COPY.run(run.ordinal)}
+                        </MenuItem>
+                      ))}
+                    </Menu>
+                    <span>{COMPARE_COPY.vsRun(baselineRun.ordinal)}</span>
+                  </Stack>
+                ) : (
+                  COMPARE_COPY.tableTitle
+                )}
+              </Box>
               <Stack direction="row" alignItems="center" spacing={1.5}>
                 <StatusFilterChips
                   value={statusChipOf(filters, chipKey)}
@@ -661,8 +678,7 @@ export function RunCompare({ env, envState }) {
                   </CustomTooltip>
                 </Stack>
               </Stack>
-            }
-          >
+            </Stack>
             {body}
             {!isPending && !failed && totalPages > 1 && (
               <Stack
