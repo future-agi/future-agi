@@ -29858,7 +29858,13 @@ export const ModelHubPromptFoldersListResponse = zod.object({
       updated_at: zod.string().datetime({ offset: true }).optional(),
       is_sample: zod.boolean().optional(),
       parent_folder: zod.string().uuid().optional(),
-      created_by: zod.string().optional(),
+      created_by: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
     }),
   ),
 });
@@ -29891,7 +29897,13 @@ export const ModelHubPromptFoldersReadResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29919,7 +29931,13 @@ export const ModelHubPromptFoldersUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29950,7 +29968,13 @@ export const ModelHubPromptFoldersPartialUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**

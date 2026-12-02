@@ -99189,8 +99189,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         created_by: {
           title: "Created by",
+          description:
+            "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
           type: "string",
           readOnly: true,
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
