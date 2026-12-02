@@ -13,6 +13,7 @@ from .processors import (
     add_otel_context_from_record,
     add_pid_and_tid,
     add_region_context,
+    drop_personal_fields,
     scrub_saml_event,
 )
 
@@ -59,6 +60,8 @@ def get_processors():
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
+        # Last: the event dict also reaches handlers that skip the formatter.
+        drop_personal_fields,
     ]
     embedded_worker = os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower()
     if embedded_worker in ("1", "true", "yes", "on"):
@@ -132,6 +135,7 @@ def get_logging_config(base_dir: str) -> dict:
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context_from_record,  # Reads from LogRecord AND current span
+        drop_personal_fields,  # Last, after the context merge above
     ]
 
     config = {
@@ -219,6 +223,8 @@ def get_logging_config(base_dir: str) -> dict:
             "openai": {"level": "WARNING", "propagate": False},
             "anthropic": {"level": "WARNING", "propagate": False},
             "LiteLLM": {"level": "WARNING", "propagate": False},
+            # The driver's DEBUG lines carry the substituted statement.
+            "clickhouse_driver": {"level": "WARNING"},
             # SAML/XML libraries (pysaml2 dependencies)
             "xmlschema": {
                 "handlers": ["saml_console"],

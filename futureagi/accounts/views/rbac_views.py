@@ -252,9 +252,13 @@ class InviteCreateAPIView(APIView):
                     created_invites.append(email)
 
             except IntegrityError:
-                logger.error("invite_integrity_error", email=email)
+                # The target address is a personal field and is not logged.
+                logger.error(
+                    "invite_integrity_error",
+                    organization_id=str(organization.id),
+                )
             except Exception:
-                logger.exception("invite_unexpected_error", email=email)
+                logger.exception("invite_unexpected_error")
 
         result = {"invited": created_invites}
         if already_members:

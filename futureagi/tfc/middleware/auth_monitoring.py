@@ -22,10 +22,12 @@ class AuthMonitoringMiddleware:
         response = self.get_response(request)
 
         if response.status_code in [401, 403]:
+            # The request context already carries user_id when there is one;
+            # the user name and the client address stay out of logs.
             logger.warning(
-                f"Auth failure: {request.path} - "
-                f"User: {getattr(request.user, 'username', 'anonymous')} - "
-                f"IP: {self.get_client_ip(request)}"
+                "auth_failure",
+                path=request.path,
+                status_code=response.status_code,
             )
 
         return response

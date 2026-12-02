@@ -103,6 +103,21 @@ _THROTTLED_ERROR_RESPONSES = {
     503: AccountsErrorResponseSerializer,
 }
 
+# Field names the signup_request log line may list. Only names are logged,
+# never values; any other name the client sends is counted, not listed.
+_SIGNUP_LOG_FIELD_NAMES = frozenset(
+    {
+        "email",
+        "full_name",
+        "company_name",
+        "password",
+        "allow_email",
+        "recaptcha_response",
+        "update_true",
+        "old_email",
+    }
+)
+
 
 def oss_reset_unavailable_message() -> str:
     """What a self-hosted install without email delivery answers a reset
@@ -301,8 +316,16 @@ def _signup_ip_bucket(client_ip):
 
 
 def _signup_email_domain(email):
-    """The lowercased domain of ``email``; internationalised names as punycode."""
+    """The lowercased domain of ``email``; internationalised names as punycode.
+
+    None when ``email`` has no "@" or nothing after it, so a malformed value
+    is never mistaken for a domain and logged whole.
+    """
+    if "@" not in email:
+        return None
     domain = email.rsplit("@", 1)[-1].lower()
+    if not domain:
+        return None
     try:
         return domain.encode("idna").decode("ascii")
     except UnicodeError:
@@ -363,9 +386,8 @@ def _reserve_signup_slots(request, email):
                 # them back a second time.
                 taken, reserved = reserved, []
                 _refund_signup_slots(taken)
-                logger.warning(
-                    "signup_rate_limited", reason=reason, domain=domain, ip=client_ip
-                )
+                # The client address is not logged; the domain is enough.
+                logger.warning("signup_rate_limited", reason=reason, domain=domain)
                 message = SIGNUP_CAP_MESSAGES[error_code]
                 return (
                     _gm.custom_error_response(
@@ -438,32 +460,25 @@ def user_signup(request):
     try:
         data = request.validated_data
         recaptcha_token = data.get("recaptcha_response", "")
+        sent = list(request.data) if isinstance(request.data, dict) else []
         logger.info(
             "signup_request",
             host=request.get_host(),
-            payload={
-                k: v
-                for k, v in request.data.items()
-                if k not in ("password", "recaptcha_response")
-            },
+            fields=sorted(name for name in sent if name in _SIGNUP_LOG_FIELD_NAMES),
+            other_field_count=sum(
+                1 for name in sent if name not in _SIGNUP_LOG_FIELD_NAMES
+            ),
         )
 
         email = data.get("email", "")
         email = email.lower()
 
-        # Log and reject deprecated account-update parameters (security hardening)
+        # Log and reject deprecated account-update parameters
         if request.data.get("update_true") or request.data.get("old_email"):
             logger.warning(
                 "signup_blocked_update_attempt",
-                ip=(
-                    get_client_ip(request)[0]
-                    if trusted_proxies_configured()
-                    else request.META.get(
-                        "HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR")
-                    )
-                ),
-                email=email,
-                old_email=bool(request.data.get("old_email")),
+                domain=_signup_email_domain(email),
+                old_email_sent=bool(request.data.get("old_email")),
             )
 
         is_local = os.getenv("ENV_TYPE") == "local"
@@ -517,7 +532,7 @@ def user_signup(request):
             raise
 
         if is_oss():
-            logger.info("signup_auto_login", email=email, user_id=str(user.id))
+            logger.info("signup_auto_login", user_id=str(user.id))
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -541,7 +556,7 @@ def user_signup(request):
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
-            email=request.data.get("email", "").lower(),
+            domain=_signup_email_domain(str(request.data.get("email") or "")),
         )
         return _gm.bad_request(
             {
@@ -554,7 +569,7 @@ def user_signup(request):
     except DRFValidationError as exc:
         logger.info(
             "signup_validation_failed",
-            email=request.data.get("email", "").lower(),
+            domain=_signup_email_domain(str(request.data.get("email") or "")),
             errors=exc.detail,
         )
         return _gm.bad_request(
@@ -1255,7 +1270,7 @@ def resend_invitation_emails(request):
             )
 
             if user:
-                logger.info(f"Resending invitation email to {user.email}")
+                logger.info("invitation_email_resending", user_id=str(user.id))
 
                 # Refresh the matching OrganizationInvite's expiry too, so
                 # this bulk path behaves the same as the other resend
@@ -1282,7 +1297,7 @@ def resend_invitation_emails(request):
                 )
 
                 if settings.DEBUG:
-                    logger.info(f"Invitation email resent to {user.email}")
+                    logger.info("invitation_email_resent", user_id=str(user.id))
 
                 responses.append(
                     {"user_id": user_id, "message": "Invitation email has been resent."}

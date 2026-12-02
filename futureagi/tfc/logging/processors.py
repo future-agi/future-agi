@@ -145,6 +145,31 @@ class SamlDependencyRedactFilter(logging.Filter):
         return True
 
 
+# Personal fields that never belong in a log line. user_id stays: it links a
+# line to an account without carrying the person's details.
+PERSONAL_LOG_KEYS = frozenset({"user_email", "email", "ip", "client_ip", "remote_addr"})
+# Any key with this suffix (operator_email, target_email, ...) is dropped too.
+PERSONAL_LOG_KEY_SUFFIX = "_email"
+
+
+def _is_personal_key(key) -> bool:
+    if key in PERSONAL_LOG_KEYS:
+        return True
+    return isinstance(key, str) and key.endswith(PERSONAL_LOG_KEY_SUFFIX)
+
+
+def drop_personal_fields(logger, method_name: str, event_dict: dict) -> dict:
+    """Remove personal fields, wherever they were bound or passed.
+
+    The last step before rendering, so context bound by any library or call
+    site is covered. Values in the message text itself are not visible here
+    and must be kept out at the call site.
+    """
+    for key in [key for key in event_dict if _is_personal_key(key)]:
+        del event_dict[key]
+    return event_dict
+
+
 def add_region_context(logger, method_name: str, event_dict: dict) -> dict:
     """Add deployment region to log entries for multi-region filtering."""
     global _cached_region

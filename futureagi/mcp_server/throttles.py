@@ -66,15 +66,14 @@ def client_ident(request: Request) -> str:
 
 
 def oauth_token_context(request: Request) -> dict[str, str | None]:
-    """Return non-secret structured log context for an OAuth token request."""
+    """Return non-secret structured log context for an OAuth token request.
+
+    The client address is left out, hashed or not: it is a personal field.
+    """
     client_id = request_data_value(request, "client_id")
-    ident = client_ident(request)
     return {
         "grant_type": request_data_value(request, "grant_type") or "unknown",
         "client_id_hash": stable_hash(client_id, length=16) if client_id else None,
-        "remote_addr_hash": (
-            stable_hash(ident, length=16) if ident != "unknown" else None
-        ),
     }
 
 

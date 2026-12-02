@@ -115,8 +115,13 @@ def _request(peer, forwarded):
     )
 
 
-def test_request_logs_bind_the_resolved_client_when_configured(settings):
-    settings.AUTH_TRUSTED_PROXY_CIDRS = "10.0.0.0/24"
+# Intended change: request logs used to bind the client address (the resolved
+# one with trusted proxies, django-structlog's default without). The address
+# is a personal field, so nothing is bound in either case and the base
+# binding is never reached. Rate limits still resolve it from the request.
+@pytest.mark.parametrize("proxies", ["10.0.0.0/24", ""], ids=["proxies", "unset"])
+def test_request_logs_never_bind_the_client_address(settings, proxies):
+    settings.AUTH_TRUSTED_PROXY_CIDRS = proxies
     structlog.contextvars.clear_contextvars()
     try:
         with patch.object(RequestMiddleware, "bind_ip") as base:
@@ -124,14 +129,8 @@ def test_request_logs_bind_the_resolved_client_when_configured(settings):
                 _request("10.0.0.1", "198.51.100.4, 10.0.0.2")
             )
         base.assert_not_called()
-        assert structlog.contextvars.get_contextvars()["ip"] == "198.51.100.4"
+        bound = structlog.contextvars.get_contextvars()
+        assert "ip" not in bound
+        assert "198.51.100.4" not in repr(bound)
     finally:
         structlog.contextvars.clear_contextvars()
-
-
-def test_request_logs_keep_the_default_binding_when_unset(settings):
-    settings.AUTH_TRUSTED_PROXY_CIDRS = ""
-    request = _request("10.0.0.1", "198.51.100.4")
-    with patch.object(RequestMiddleware, "bind_ip") as base:
-        CallbackRequestMiddleware.bind_ip(request)
-    base.assert_called_once_with(request)

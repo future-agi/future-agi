@@ -214,11 +214,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # password has been verified, so every account answers a wrong
             # password the same way.
             if not user.is_active:
-                logger.warning(
-                    "login_deactivated_user",
-                    email=email,
-                    user_id=str(user.id),
-                )
+                logger.warning("login_deactivated_user", user_id=str(user.id))
                 return self._gm.bad_request(
                     {
                         "error": "Account deactivated",
@@ -230,7 +226,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 user.update_config(remember_me=remember_me)
             except Exception:
-                logger.exception("login_config_save_failed", email=email)
+                logger.exception("login_config_save_failed", user_id=str(user.id))
 
             # --- 2FA check ---
             if user.has_2fa_enabled:
@@ -397,7 +393,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # The cache may be what is down, so don't touch the attempt counter.
             logger.exception(
                 "login_infrastructure_unavailable",
-                email=request.data.get("email", "").lower(),
                 error_type=type(exc).__name__,
             )
             return self._gm.custom_error_response(
@@ -410,12 +405,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # Previously this returned "Invalid credentials" for every
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
-            client_ip, _ = get_client_ip(request)
-            logger.exception(
-                "login_unexpected_error",
-                email=email,
-                client_ip=client_ip,
-            )
+            # Personal fields (email, client address) stay out of the log line.
+            logger.exception("login_unexpected_error")
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"

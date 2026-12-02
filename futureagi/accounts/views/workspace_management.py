@@ -654,9 +654,13 @@ class WorkspaceInviteAPIView(APIView):
                             )
 
                         except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                            # Log error but continue with other users. The
+                            # address, the error text and the traceback can
+                            # all carry personal data, so none is logged.
+                            logger.error(
+                                "workspace_user_create_failed",
+                                organization_id=str(organization.id),
+                                error_type=type(e).__name__,
                             )
                             continue
 
@@ -2389,7 +2393,10 @@ class ManageTeamView(APIView):
                     )
         except Exception as e:
             logger.error(
-                f"Failed to add user {user.email} to workspace {workspace.name}: {str(e)}"
+                "workspace_member_add_failed",
+                user_id=str(user.id),
+                workspace_id=str(workspace.id),
+                error_type=type(e).__name__,
             )
             raise
 

@@ -20,6 +20,7 @@ from clickhouse_driver.errors import ServerException as DriverServerException
 from clickhouse_driver.errors import SocketTimeoutError as DriverSocketTimeoutError
 from structlog.testing import capture_logs
 
+from tfc.utils.sql_fingerprint import sql_fingerprint
 from tracer.services.annotation_label_source import (
     AnnotationLabelScoresProjectPG,
 )
@@ -1529,7 +1530,13 @@ def test_workspace_page_keeps_read_budget_and_scope(monkeypatch, fallback):
     assert "system.parts" not in repr(logs) and "secret-value-42" not in repr(logs)
     with capture_logs() as ordinary:
         client.execute_read("SELECT 1")
-    assert any(entry.get("query") == "SELECT 1" for entry in ordinary)
+    # Intended change: ordinary reads still log, but describe the statement by
+    # its fingerprint rather than its text.
+    assert any(
+        entry.get("query_fingerprint") == sql_fingerprint("SELECT 1").digest
+        for entry in ordinary
+    )
+    assert all("query" not in entry for entry in ordinary)
 
 
 @pytest.mark.unit

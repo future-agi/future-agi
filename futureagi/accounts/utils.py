@@ -573,7 +573,10 @@ def send_invite_email(email, organization, inviter):
             extra_context = {"invite_link": build_invite_accept_link(existing)}
         else:
             # No user record yet; email will be sent once the user signs up.
-            logger.info("invite_email_skipped_no_user", email=email)
+            logger.info(
+                "invite_email_skipped_no_user",
+                organization_id=str(getattr(organization, "id", None)),
+            )
             return
 
         email_helper(
@@ -589,7 +592,11 @@ def send_invite_email(email, organization, inviter):
             [email],
         )
     except Exception:
-        logger.exception("invite_email_failed", email=email)
+        # The target address is a personal field and is not logged.
+        logger.exception(
+            "invite_email_failed",
+            organization_id=str(getattr(organization, "id", None)),
+        )
 
 
 def send_signup_email(generated_password, user_email, user_name):

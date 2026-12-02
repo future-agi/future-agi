@@ -501,6 +501,10 @@ class TestSOSAuditLog:
 
         entry = self._started(logs)
         assert entry["operator_id"] == str(sos_operator.id)
-        assert entry["operator_email"] == sos_operator.email
         assert entry["target_user_id"] == str(user.id)
+        # Ids only: neither account's email address is logged.
+        assert "operator_email" not in entry
+        assert "target_email" not in entry
+        assert sos_operator.email not in repr(entry)
+        assert user.email not in repr(entry)
         assert entry["source"] == "django_admin"

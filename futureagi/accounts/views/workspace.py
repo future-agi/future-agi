@@ -418,9 +418,13 @@ class WorkspaceManagementView(APIView):
                             added_users.append(email)
 
                         except Exception as e:
-                            # Log error but continue with other users
-                            logger.exception(
-                                f"Failed to create new user {email}: {str(e)}"
+                            # Log error but continue with other users. The
+                            # address, the error text and the traceback can
+                            # all carry personal data, so none is logged.
+                            logger.error(
+                                "workspace_user_create_failed",
+                                organization_id=str(organization.id),
+                                error_type=type(e).__name__,
                             )
                             failed_users.append({"email": email, "error": str(e)})
                             continue

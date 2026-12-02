@@ -315,8 +315,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 organization_id=str(auth_scope.org_id)
             )
             return
-        if hasattr(user, "email") and user.email:
-            structlog.contextvars.bind_contextvars(user_email=user.email)
+        # user_id is enough to find the account; the email is never bound.
         if hasattr(user, "organization") and user.organization:
             structlog.contextvars.bind_contextvars(
                 organization_id=str(user.organization.id)

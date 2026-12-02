@@ -1,9 +1,6 @@
 """Request-event formatting for OAuth callbacks and emailed links."""
 
-import structlog
 from django_structlog.middlewares import RequestMiddleware
-
-from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 # Paths whose query carries a credential: SSO callbacks, and the signed
 # tokens in notification unsubscribe and snooze links.
@@ -29,9 +26,6 @@ class CallbackRequestMiddleware(RequestMiddleware):
 
     @classmethod
     def bind_ip(cls, request):
-        # With AUTH_TRUSTED_PROXY_CIDRS set, request logs carry the same
-        # client address the rate limits use.
-        if trusted_proxies_configured():
-            structlog.contextvars.bind_contextvars(ip=get_client_ip(request)[0])
-            return
-        super().bind_ip(request)
+        # Request logs never carry the client address, with or without
+        # trusted proxies. Rate limits read it from the request directly.
+        return
