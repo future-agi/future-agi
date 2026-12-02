@@ -584,7 +584,8 @@ type usageReporter interface {
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
 // (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the usage event counters in Prometheus text format (metrics.go).
+// /metrics, the span writer's dead-letter loss counters and the usage event
+// counters in Prometheus text format (metrics.go).
 func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
@@ -608,7 +609,7 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 		rw.WriteHeader(code)
 		_ = json.NewEncoder(rw).Encode(body)
 	})
-	mux.HandleFunc("/metrics", metricsHandler(usage))
+	mux.HandleFunc("/metrics", metricsHandler(w, usage))
 	return mux
 }
 

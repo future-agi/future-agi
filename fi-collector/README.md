@@ -408,6 +408,8 @@ Prometheus text format, always with HTTP 200, even while `/healthz` answers
 |---|---|---|
 | `fi_collector_usage_events_enabled` | gauge | always: 1 when usage events are written, 0 when they are disabled |
 | `fi_collector_start_time_seconds` | gauge | always: process start, Unix seconds |
+| `fi_collector_writer_dead_letter_write_failures_total` | counter | always: span dead-letter file writes that failed (one write can hold many rows) |
+| `fi_collector_writer_rows_lost_total` | counter | always: span rows neither confirmed inserted nor durably dead-lettered (every row of a failed dead-letter write; may overcount rows of an unconfirmed insert that ClickHouse did store, or rows already written before a dead-letter write failed part-way) |
 | `fi_collector_usage_events_dropped_total` | counter | usage events enabled: dropped before Redis (queue full, wait deadline passed, or shutting down) |
 | `fi_collector_usage_events_failed_total` | counter | usage events enabled: Redis write failed |
 | `fi_collector_usage_events_written_total` | counter | usage events enabled: written to Redis |
@@ -417,6 +419,38 @@ While usage events are enabled, the collector also checks those counters every
 60 seconds and, only when the dropped or failed totals grew, logs one warning
 with the message `usage loss` and the fields `dropped_total`, `failed_total`,
 `dropped_delta`, `failed_delta` and `interval_seconds`.
+
+`/healthz` reports the two writer counters under `stats` too, as
+`DeadLetterWriteFailures` and `RowsLost`, next to `RowsDeadLettered`.
+
+### Replaying the dead-letter file
+
+Span rows ClickHouse did not take are appended to the dead-letter file
+(`FI_DEAD_LETTER_FILE`), one JSONEachRow line per row. The collector has no
+replay command; replay with `clickhouse-client`, setting both input settings
+explicitly rather than relying on the server's or the user profile's
+defaults:
+
+```bash
+clickhouse-client --database "$FI_CH_DATABASE" \
+  --input_format_skip_unknown_fields=1 \
+  --input_format_null_as_default=1 \
+  -q "INSERT INTO spans FORMAT JSONEachRow" < dead_letter.jsonl
+```
+
+A row that could not be JSON-encoded (a NaN or infinite number, an
+unsupported value) is written with those values as null and an extra
+`_dead_letter_reason` field naming the columns. `input_format_skip_unknown_fields=1`
+makes ClickHouse skip that field instead of refusing the line, and
+`input_format_null_as_default=1` stores each null as the column's default.
+With `input_format_skip_unknown_fields=1`, ClickHouse also drops, without an
+error, any column the target table does not have. Before replaying, check that
+the table has every column the dead-letter lines carry, apart from
+`_dead_letter_reason`.
+
+Rows of an insert whose response was HTTP 200 but unconfirmed may already be
+stored. Dead-letter lines carry no marker for that case, so reconcile the
+whole file against the table before replaying it.
 
 ## End-to-end benchmark and current evidence
 
