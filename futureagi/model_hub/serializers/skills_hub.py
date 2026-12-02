@@ -32,10 +32,6 @@ class HubSerializer(s.Serializer):
             cls.Meta = type("Meta", (), {"ref_name": f"SkillsHub{cls.__name__}"})
 
 
-class EmptyRequest(HubSerializer):
-    pass
-
-
 class FileText(s.CharField):
     """Keep file bytes intact; the domain checker reports invalid text and paths."""
 
@@ -123,6 +119,11 @@ class DraftRequest(HubSerializer):
     files = FileInput(many=True)
     note = s.CharField(max_length=limits.MAX_NOTE, allow_blank=True, default="")
     base_version = s.IntegerField(min_value=1, allow_null=True)
+    revision = s.IntegerField(min_value=0)
+
+
+class DiscardDraftRequest(HubSerializer):
+    # Same compare-and-swap as a save: zero means "I hold no live draft".
     revision = s.IntegerField(min_value=0)
 
 

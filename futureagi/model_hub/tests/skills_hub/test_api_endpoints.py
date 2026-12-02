@@ -187,7 +187,10 @@ def test_full_authoring_lifecycle(client, make_skill_files):
         ).status_code
         == 204
     )
-    assert client.delete(path + "draft/", {}, format="json").status_code == 204
+    assert (
+        client.delete(path + "draft/", {"revision": 0}, format="json").status_code
+        == 204
+    )
     assert client.delete(path, {}, format="json").status_code == 204
     assert client.get(path).data["code"] == "skill_not_found"
 
@@ -416,7 +419,7 @@ SCOPED = [
     ("delete", "labels/history/", {}),
     ("get", "draft/", {}),
     ("put", "draft/", {"files": [], "revision": 0, "base_version": None}),
-    ("delete", "draft/", {}),
+    ("delete", "draft/", {"revision": 0}),
     ("post", "draft/publish/", {}),
     ("get", "usage/", {}),
 ]
@@ -708,6 +711,32 @@ def test_library_frontmatter_filter_params(
         "frontmatter_op",
         "frontmatter_value",
     }
+
+
+def test_stale_discard_keeps_newer_draft(client, hub_skill, make_skill_files):
+    path = BASE + str(hub_skill.pk) + "/draft/"
+    seen = result(client.get(path))["revision"]
+    newer = result(
+        client.put(
+            path,
+            {"files": make_skill_files(), "base_version": None, "revision": seen},
+            format="json",
+        )
+    )
+    missing = client.delete(path, {}, format="json")
+    assert missing.status_code == 400 and missing.data["code"] == "invalid_selector"
+    stale = client.delete(path, {"revision": seen}, format="json")
+    assert stale.status_code == 409 and stale.data["code"] == "draft_conflict"
+    assert stale.data["detail"]["revision"] == newer["revision"]
+    kept = result(client.get(path))
+    assert kept["revision"] == newer["revision"]
+    assert kept["files"] == make_skill_files()
+    current = client.delete(path, {"revision": newer["revision"]}, format="json")
+    assert current.status_code == 204
+    assert client.get(path).data["code"] == "draft_not_found"
+    # Retrying after a lost 204 finds no live draft to erase, so it stays harmless.
+    retry = client.delete(path, {"revision": newer["revision"]}, format="json")
+    assert retry.status_code == 204
 
 
 @pytest.mark.parametrize("view,method", ALL_VIEWS)

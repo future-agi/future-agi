@@ -222,12 +222,20 @@ def _tombstone(draft: HubSkillDraft) -> None:
 
 
 @transaction.atomic
-def discard_draft(*, skill: HubSkill, user: User) -> None:
-    """Discard only this author's draft; repeating discard is harmless."""
+def discard_draft(*, skill: HubSkill, user: User, revision: int | None = None) -> None:
+    """Discard only this author's draft; repeating discard is harmless.
+
+    HTTP callers always supply the revision they last saw, so a stale tab gets
+    draft_conflict instead of erasing newer content. With no live draft there is
+    nothing to erase, so any revision is a no-op (a retried discard stays 204).
+    """
     skill = scoped_skill(skill, lock=True)
     draft = skill.drafts.filter(user=user).first()
-    if draft is not None:
-        _tombstone(draft)
+    if draft is None:
+        return
+    if revision is not None:
+        _check_revision(draft, revision)
+    _tombstone(draft)
 
 
 @transaction.atomic
