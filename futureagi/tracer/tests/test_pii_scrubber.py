@@ -592,6 +592,46 @@ class TestScrubPiiInSpanBatch:
 
 
 # ---------------------------------------------------------------------------
+# bulk_create_observation_span_task — a project name that is not a string
+# ---------------------------------------------------------------------------
+def test_a_non_string_project_name_is_scrubbed_and_stored_as_a_string():
+    from tracer.utils import trace_ingestion
+
+    spans = [{"project_name": 123, "project_type": "observe", "attributes": {}}]
+    with (
+        mock.patch("ee.usage.deployment.DeploymentMode.is_oss", return_value=True),
+        mock.patch.object(
+            trace_ingestion.transaction, "atomic", contextlib.nullcontext
+        ),
+        mock.patch.object(
+            trace_ingestion.payload_storage, "retrieve", return_value=b"x"
+        ),
+        mock.patch.object(trace_ingestion, "deserialize_trace_payload"),
+        mock.patch.object(trace_ingestion, "_parse_otel_request", return_value=spans),
+        mock.patch.object(trace_ingestion, "normalize_span_attributes"),
+        mock.patch.object(
+            trace_ingestion,
+            "get_pii_settings_for_projects",
+            return_value={"123": True},
+        ) as settings,
+        mock.patch.object(trace_ingestion, "scrub_pii_in_span_batch") as scrub,
+        mock.patch.object(
+            trace_ingestion,
+            "bulk_convert_otel_spans_to_observation_spans",
+            return_value=[],
+        ) as converted,
+    ):
+        trace_ingestion.bulk_create_observation_span_task._original_func(
+            "payload:in", "org", "user", "ws", "protobuf"
+        )
+
+    settings.assert_called_once_with({("123", "observe")}, "org", "ws")
+    scrub.assert_called_once_with(spans, {"123": True})
+    assert spans[0]["project_name"] == "123"
+    converted.assert_called_once_with(spans, "org", "user", "ws")
+
+
+# ---------------------------------------------------------------------------
 # bulk_create_observation_span_task — a batch whose scrub failed
 # ---------------------------------------------------------------------------
 class TestUnscrubbedBatchRetry:

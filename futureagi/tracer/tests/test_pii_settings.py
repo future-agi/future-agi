@@ -1,9 +1,13 @@
 """Tests for tracer.utils.pii_settings."""
 
+from datetime import timedelta
 from unittest import mock
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
+
+MANAGER = "tracer.models.project.Project.no_workspace_objects"
 
 
 @pytest.fixture(autouse=True)
@@ -14,51 +18,118 @@ def _clear_cache():
     cache.clear()
 
 
+def _key(name, trace_type="observe", workspace="default", org="org1"):
+    return f"pii_redaction:v2:{org}:{workspace}:{trace_type}:{name}"
+
+
+def _rows(projects, rows):
+    """Make the mocked manager's workspace-scoped queryset return *rows*."""
+    projects.filter.return_value.filter.return_value.values.return_value = rows
+
+
+def _row(name, enabled, trace_type="observe"):
+    return {
+        "name": name,
+        "trace_type": trace_type,
+        "metadata": {"pii_redaction_enabled": enabled},
+    }
+
+
 class TestGetPiiSettingsForProjects:
     def test_cache_hit(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        cache.set("pii_redaction:org1:proj-a", True, 300)
-        result = get_pii_settings_for_projects({"proj-a"}, "org1")
-        assert result == {"proj-a": True}
+        cache.set(_key("proj-a"), False, 300)
+        with mock.patch(MANAGER) as projects:
+            result = get_pii_settings_for_projects({("proj-a", "observe")}, "org1")
+
+        assert result == {"proj-a": False}
+        projects.filter.assert_not_called()
 
     def test_cache_miss_queries_db(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        # Mock the Project model query
-        fake_rows = [
-            {"name": "proj-a", "metadata": {"pii_redaction_enabled": True}},
-            {"name": "proj-b", "metadata": {"pii_redaction_enabled": False}},
-        ]
-        with mock.patch("tracer.models.project.Project.objects") as mock_objects:
-            mock_qs = mock.MagicMock()
-            mock_objects.filter.return_value = mock_qs
-            mock_qs.values.return_value = fake_rows
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", True), _row("proj-b", False)])
+            result = get_pii_settings_for_projects(
+                {("proj-a", "observe"), ("proj-b", "observe")}, "org1"
+            )
 
-            result = get_pii_settings_for_projects({"proj-a", "proj-b"}, "org1")
-            assert result["proj-a"] is True
-            assert result["proj-b"] is False
+        assert result == {"proj-a": True, "proj-b": False}
+
+    @pytest.mark.parametrize(
+        ("workspace_id", "scope"),
+        [
+            ("ws1", {"workspace_id": "ws1"}),
+            (None, {"workspace__is_default": True, "workspace__is_active": True}),
+        ],
+    )
+    def test_lookup_is_scoped_to_the_batch_workspace(self, workspace_id, scope):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        batch = {("proj-a", "observe")}
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [])
+            get_pii_settings_for_projects(batch, "org1", workspace_id)
+
+        projects.filter.assert_called_once_with(
+            name__in={"proj-a"}, trace_type__in={"observe"}, organization_id="org1"
+        )
+        projects.filter.return_value.filter.assert_called_once_with(**scope)
+
+    @pytest.mark.parametrize("project_type", [None, "", "unknown"])
+    def test_unknown_project_type_is_read_as_experiment(self, project_type):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", True, trace_type="experiment")])
+            result = get_pii_settings_for_projects({("proj-a", project_type)}, "org1")
+
+        assert result == {"proj-a": True}
+        assert cache.get(_key("proj-a", "experiment")) is True
+
+    def test_rows_of_another_trace_type_are_ignored(self):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        batch = {("proj-a", "observe"), ("proj-b", "experiment")}
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", True, trace_type="experiment")])
+            result = get_pii_settings_for_projects(batch, "org1")
+
+        assert result == {"proj-a": False, "proj-b": False}
+
+    def test_name_sent_with_both_types_is_redacted_if_either_is_on(self):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        batch = {("proj-a", "observe"), ("proj-a", "experiment")}
+        rows = [_row("proj-a", False), _row("proj-a", True, trace_type="experiment")]
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, rows)
+            result = get_pii_settings_for_projects(batch, "org1")
+
+        assert result == {"proj-a": True}
+        assert cache.get(_key("proj-a")) is False
+        assert cache.get(_key("proj-a", "experiment")) is True
 
     def test_cache_write_failure_preserves_db_settings(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
         with (
-            mock.patch("tracer.models.project.Project.objects") as projects,
+            mock.patch(MANAGER) as projects,
             mock.patch.object(
                 cache, "set", side_effect=[RuntimeError("cache down"), True]
             ) as cache_set,
         ):
-            projects.filter.return_value.values.return_value = [
-                {"name": "enabled", "metadata": {"pii_redaction_enabled": True}},
-                {"name": "disabled", "metadata": {"pii_redaction_enabled": False}},
-            ]
-            result = get_pii_settings_for_projects({"enabled", "disabled"}, "org1")
+            _rows(projects, [_row("enabled", True), _row("disabled", False)])
+            result = get_pii_settings_for_projects(
+                {("enabled", "observe"), ("disabled", "observe")}, "org1"
+            )
 
         assert result == {"enabled": True, "disabled": False}
         cache_set.assert_has_calls(
             [
-                mock.call("pii_redaction:org1:enabled", True, 300),
-                mock.call("pii_redaction:org1:disabled", False, 300),
+                mock.call(_key("enabled"), True, 300),
+                mock.call(_key("disabled"), False, 300),
             ],
             any_order=True,
         )
@@ -66,62 +137,175 @@ class TestGetPiiSettingsForProjects:
     def test_cache_miss_project_not_in_db(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        with mock.patch("tracer.models.project.Project.objects") as mock_objects:
-            mock_qs = mock.MagicMock()
-            mock_objects.filter.return_value = mock_qs
-            mock_qs.values.return_value = []  # no rows
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [])
+            result = get_pii_settings_for_projects({("missing", "observe")}, "org1")
 
-            result = get_pii_settings_for_projects({"proj-missing"}, "org1")
-            assert result["proj-missing"] is False
+        assert result == {"missing": False}
 
     def test_db_values_are_cached(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        fake_rows = [
-            {"name": "proj-a", "metadata": {"pii_redaction_enabled": True}},
-        ]
-        with mock.patch("tracer.models.project.Project.objects") as mock_objects:
-            mock_qs = mock.MagicMock()
-            mock_objects.filter.return_value = mock_qs
-            mock_qs.values.return_value = fake_rows
+        batch = {("proj-a", "observe")}
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("proj-a", False)])
+            get_pii_settings_for_projects(batch, "org1")
+            # Second call should hit cache, not DB
+            result = get_pii_settings_for_projects(batch, "org1")
 
-            get_pii_settings_for_projects({"proj-a"}, "org1")
-
-        # Second call should hit cache, not DB
-        result = get_pii_settings_for_projects({"proj-a"}, "org1")
-        assert result["proj-a"] is True
+        assert result == {"proj-a": False}
+        projects.filter.assert_called_once()
 
     def test_db_error_redacts_only_unresolved_projects_without_caching(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        cache.set("pii_redaction:org1:disabled", False, 300)
-        with mock.patch("tracer.models.project.Project.objects") as mock_objects:
-            mock_objects.filter.side_effect = RuntimeError("DB down")
-            result = get_pii_settings_for_projects({"unknown", "disabled"}, "org1")
+        cache.set(_key("disabled"), False, 300)
+        with mock.patch(MANAGER) as projects:
+            projects.filter.side_effect = RuntimeError("DB down")
+            result = get_pii_settings_for_projects(
+                {("unknown", "observe"), ("disabled", "observe")}, "org1"
+            )
 
         assert result == {"unknown": True, "disabled": False}
-        assert cache.get("pii_redaction:org1:unknown") is None
+        assert cache.get(_key("unknown")) is None
+
+    def test_a_non_string_name_matches_its_project_as_a_string(self):
+        from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [_row("123", True)])
+            result = get_pii_settings_for_projects({(123, "observe")}, "org1")
+
+        assert result == {"123": True}
+        assert cache.get(_key("123")) is True
 
     def test_null_metadata_defaults_false(self):
         from tracer.utils.pii_settings import get_pii_settings_for_projects
 
-        fake_rows = [{"name": "proj-a", "metadata": None}]
-        with mock.patch("tracer.models.project.Project.objects") as mock_objects:
-            mock_qs = mock.MagicMock()
-            mock_objects.filter.return_value = mock_qs
-            mock_qs.values.return_value = fake_rows
+        row = {"name": "proj-a", "trace_type": "observe", "metadata": None}
+        with mock.patch(MANAGER) as projects:
+            _rows(projects, [row])
+            result = get_pii_settings_for_projects({("proj-a", "observe")}, "org1")
 
-            result = get_pii_settings_for_projects({"proj-a"}, "org1")
-            assert result["proj-a"] is False
+        assert result == {"proj-a": False}
+
+
+def _project(organization, workspace, trace_type, enabled, *, newer):
+    """Create a project named "support"; *newer* sets which was updated last."""
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    project = Project.no_workspace_objects.create(
+        name="support",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type=trace_type,
+        metadata={"pii_redaction_enabled": enabled},
+    )
+    updated_at = timezone.now() - timedelta(hours=0 if newer else 1)
+    Project.no_workspace_objects.filter(pk=project.pk).update(updated_at=updated_at)
+    return project
+
+
+def _redacts(batch, org_id, workspace_id=None):
+    from tracer.utils.pii_settings import get_pii_settings_for_projects
+
+    return get_pii_settings_for_projects(batch, org_id, workspace_id)["support"]
+
+
+@pytest.fixture
+def other_workspace(organization, user):
+    from accounts.models.workspace import Workspace
+
+    return Workspace.objects.create(
+        name="Other Workspace", organization=organization, created_by=user
+    )
+
+
+@pytest.mark.django_db
+class TestSameNamedProjects:
+    """Projects are unique on name, trace type, organization and workspace."""
+
+    @pytest.mark.parametrize("by_id", [False, True])
+    @pytest.mark.parametrize("enabled_newer", [True, False])
+    def test_other_trace_type_never_decides(
+        self, organization, workspace, enabled_newer, by_id
+    ):
+        _project(organization, workspace, "observe", True, newer=enabled_newer)
+        _project(organization, workspace, "experiment", False, newer=not enabled_newer)
+        org_id = str(organization.id)
+        workspace_id = str(workspace.id) if by_id else None
+        for _ in range(2):  # the second pass is served from the cache
+            assert _redacts({("support", "observe")}, org_id, workspace_id) is True
+            assert _redacts({("support", "experiment")}, org_id, workspace_id) is False
+
+    @pytest.mark.parametrize("enabled_newer", [True, False])
+    def test_other_workspace_never_decides(
+        self, organization, workspace, other_workspace, enabled_newer
+    ):
+        _project(organization, other_workspace, "observe", True, newer=enabled_newer)
+        _project(organization, workspace, "observe", False, newer=not enabled_newer)
+        org_id = str(organization.id)
+        batch = {("support", "observe")}
+        for _ in range(2):  # the second pass is served from the cache
+            assert _redacts(batch, org_id, str(other_workspace.id)) is True
+            assert _redacts(batch, org_id, str(workspace.id)) is False
+            assert _redacts(batch, org_id) is False
+
+    def test_disabled_only_name_stays_disabled(
+        self, organization, workspace, other_workspace
+    ):
+        _project(organization, workspace, "observe", False, newer=True)
+        _project(organization, workspace, "experiment", False, newer=False)
+        _project(organization, other_workspace, "observe", False, newer=False)
+        org_id = str(organization.id)
+        batch = {("support", "observe"), ("support", "experiment")}
+        assert _redacts(batch, org_id) is False
+        assert _redacts(batch, org_id, str(other_workspace.id)) is False
+
+    @pytest.mark.parametrize("by_id", [False, True])
+    def test_an_update_clears_the_cached_setting(self, organization, workspace, by_id):
+        from tracer.views.project import ProjectView
+
+        project = _project(organization, workspace, "observe", False, newer=True)
+        org_id = str(organization.id)
+        workspace_id = str(workspace.id) if by_id else None
+        batch = {("support", "observe")}
+        assert _redacts(batch, org_id, workspace_id) is False  # now cached
+
+        project.metadata = {"pii_redaction_enabled": True}
+        project.save()
+        serializer = mock.Mock(validated_data={})
+        serializer.save.return_value = project
+        ProjectView().perform_update(serializer)
+
+        assert _redacts(batch, org_id, workspace_id) is True
 
 
 class TestInvalidatePiiCache:
-    def test_invalidate(self):
+    def test_invalidate_clears_every_entry_for_the_name(self):
         from tracer.utils.pii_settings import invalidate_pii_cache
 
-        cache.set("pii_redaction:org1:proj-a", True, 300)
-        invalidate_pii_cache("org1", "proj-a")
-        assert cache.get("pii_redaction:org1:proj-a") is None
+        cleared = [
+            "pii_redaction:org1:proj-a",
+            _key("proj-a"),
+            _key("proj-a", "experiment"),
+            _key("proj-a", workspace="ws1"),
+            _key("proj-a", "experiment", workspace="ws1"),
+        ]
+        kept = [
+            _key("proj-b"),
+            _key("proj-a", workspace="ws2"),
+            _key("proj-a", org="org2"),
+        ]
+        for key in cleared + kept:
+            cache.set(key, True, 300)
+
+        invalidate_pii_cache("org1", "proj-a", "ws1")
+
+        assert [cache.get(key) for key in cleared] == [None] * len(cleared)
+        assert [cache.get(key) for key in kept] == [True] * len(kept)
 
     def test_invalidate_nonexistent_key(self):
         from tracer.utils.pii_settings import invalidate_pii_cache

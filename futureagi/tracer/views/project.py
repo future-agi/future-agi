@@ -356,7 +356,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
-            invalidate_pii_cache(str(instance.organization_id), instance.name)
+            invalidate_pii_cache(
+                str(instance.organization_id), instance.name, instance.workspace_id
+            )
         except Exception:
             logger.warning("pii_cache_invalidation_failed", exc_info=True)
 
