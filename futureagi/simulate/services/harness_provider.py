@@ -1805,6 +1805,10 @@ class HostedHarnessProvider:
     def create_adaptation(self, request) -> Response:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
+        from simulate.services.harness_code_agents import (
+            code_agent_connection,
+            is_code_agent,
+        )
         from simulate.services.harness_fit import agent_of, resolved_pairing
         from simulate.services.harness_releases import (
             adaptation_payload,
@@ -1849,7 +1853,20 @@ class HostedHarnessProvider:
             )
             suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
-            if agent:
+            source: dict[str, Any] | None = None
+            code_agent: dict[str, Any] | None = None
+            if is_code_agent(agent_version):
+                # A code agent is reached through its own code, never a given connection.
+                if agent:
+                    raise HostedHarnessError(
+                        "agent_connection_mismatch",
+                        "a code agent runs from its own code; leave the connection out",
+                        status_code=409,
+                    )
+                agent, secret_values, source, code_agent = code_agent_connection(
+                    organization, agent_version
+                )
+            elif agent:
                 # A given connection must reach the selected version's own provider agent:
                 # the adaptation inspects what it reaches, and results are the version's.
                 check_agent_connection(agent_version, agent)
@@ -1881,6 +1898,8 @@ class HostedHarnessProvider:
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
+                source=source,
+                code_agent=code_agent,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -2362,6 +2381,11 @@ class HostedHarnessProvider:
                 workspace=workspace,
                 request_digest=client_digest,
             )
+            if replayed is None and connected_build:
+                from simulate.services.harness_agent_versions import values_gate
+
+                # Before anything is spent; a replay answers with its job.
+                values_gate(connected_runtime)
             if replayed is None and versioning_enabled() and not connected_build:
                 from simulate.services.harness_agent_changes import (
                     validate_github_source,
@@ -3420,6 +3444,7 @@ class HostedHarnessProvider:
             group_counts,
             grouped,
             index_scenarios,
+            scenario_labels,
             scenario_row,
         )
         from simulate.services.harness_versioning.drafts import draft_rows
@@ -3492,6 +3517,7 @@ class HostedHarnessProvider:
         contract = working_contract(job)[0]
         targets = fault_targets(contract, rules, actor_cast)
         door = targets if door_reach(contract) else None
+        labels = scenario_labels(job)
 
         from simulate.services.harness_source_citations import visible_citations
 
@@ -3499,7 +3525,11 @@ class HostedHarnessProvider:
 
         def row_of(one: HostedHarnessScenario) -> dict[str, Any]:
             row = scenario_row(
-                one, targets=door, fault_targets=targets, actor_cast=actor_cast
+                one,
+                targets=door,
+                fault_targets=targets,
+                actor_cast=actor_cast,
+                label=labels.get(one.scenario_key),
             )
             row["source_citations"] = citations.get(one.scenario_key, [])
             return _with_lifecycle(
@@ -3512,7 +3542,7 @@ class HostedHarnessProvider:
         response = paginator.get_paginated_response(rows)
         if drafted is not None:
             response.data["draft"] = drafted.draft
-        response.data["groups"] = group_counts(rows, queryset, group_by)
+        response.data["groups"] = group_counts(rows, queryset, group_by, labels)
         response.data["group_by"] = group_by
         from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
 

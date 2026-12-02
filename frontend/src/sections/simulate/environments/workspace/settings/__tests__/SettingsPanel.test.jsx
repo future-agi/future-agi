@@ -30,9 +30,14 @@ const DETAIL = {
 
 const env = { id: "env-1", name: "job-derived-name" };
 
-function renderPanel({ backed = true, locked = false, seedDetail = true } = {}) {
+function renderPanel({
+  backed = true,
+  locked = false,
+  seedDetail = true,
+  detail = DETAIL,
+} = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  if (seedDetail) client.setQueryData(harnessEnvironmentKey("env-1"), DETAIL);
+  if (seedDetail) client.setQueryData(harnessEnvironmentKey("env-1"), detail);
   render(
     <QueryClientProvider client={client}>
       <SettingsPanel env={env} backed={backed} locked={locked} />
@@ -60,6 +65,30 @@ describe("SettingsPanel — environment variables (§11, read-only)", () => {
     // Env-vars chips: two secrets, two config. Credential files are NOT here.
     expect(screen.getAllByText("Secret")).toHaveLength(2);
     expect(screen.getAllByText("Config")).toHaveLength(2);
+  });
+
+  it("lists a code agent's declared tools by name, never as [object Object]", () => {
+    renderPanel({
+      detail: {
+        ...DETAIL,
+        settings: {
+        agent: {
+          connector: "mcp_client",
+          config: {
+            name: "northwind-support-agent",
+            tools: [
+              { name: "lookup_order", description: "", parameters: {} },
+              { name: "start_return", description: "", parameters: {} },
+            ],
+          },
+            secret_refs: [],
+            secrets: [],
+          },
+        },
+      },
+    });
+    expect(screen.getByText("lookup_order, start_return")).toBeInTheDocument();
+    expect(screen.queryByText(/\[object Object\]/)).toBeNull();
   });
 
   it("puts credential files in their own section, not the env-vars list", () => {

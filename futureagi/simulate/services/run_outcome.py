@@ -19,6 +19,7 @@ from simulate.models import (
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
+    HARNESS_ERROR,
     SKIPPED_HARNESS_STATUSES,
 )
 
@@ -53,8 +54,7 @@ class ReceiptTally(TypedDict):
 class RunOutcome(TypedDict):
     # None for a run with no counts: no verdict was computed.
     outcome_status: OutcomeStatus | None
-    # Passed over every call that ran to a verdict (passed, failed, errored, skipped), as a whole percent; None when
-    # there is none or the run has no counts.
+    # Passed over scored calls (passed, failed, skipped); infrastructure errors are reported separately and excluded.
     pass_rate: int | None
     # The pass rate's base; None for a run with no counts.
     scored: int | None
@@ -101,19 +101,24 @@ def pass_rate(*, passed: int, base: int) -> int | None:
 def run_outcome(*, status: str, counts: OutcomeCounts | None) -> RunOutcome:
     """A run's verdict and pass rate from its lifecycle status and its calls' outcomes.
 
-    The rate is passed over passed, failed, errored and skipped; ``counts`` None gives no verdict and no rate."""
+    Infrastructure errors are outside the pass-rate denominator; ``counts`` None gives no verdict and no rate."""
     if counts is None:
         return {"outcome_status": None, "pass_rate": None, "scored": None}
     lifecycle = status.lower()
     passed = counts["passed"]
-    not_passed = counts["failed"] + counts["errored"] + counts["skipped"]
+    not_passed = counts["failed"] + counts["skipped"]
     completed = lifecycle == TestExecution.ExecutionStatus.COMPLETED
     verdict: OutcomeStatus
     if lifecycle not in _TERMINAL:
         verdict = "running"
     elif lifecycle == TestExecution.ExecutionStatus.CANCELLED:
         verdict = "cancelled"
-    elif completed and not_passed == 0 and not passed and counts["no_score"]:
+    elif (
+        completed
+        and not_passed == 0
+        and not passed
+        and (counts["no_score"] or counts["errored"])
+    ):
         verdict = "no_score"
     elif completed and not_passed == 0:
         verdict = "passed"
@@ -133,13 +138,16 @@ def call_counts(calls: CallStatusCounts) -> OutcomeCounts:
     return {**_ZERO, "passed": calls["completed"], "failed": calls["failed"]}
 
 
-def call_outcome_counts(outcomes: dict[str, int]) -> OutcomeCounts:
-    """The counts of a run from its calls' result outcomes: an errored call reads as errored, an inconclusive one as
-    skipped (neither passed nor scored), and calls still to run are left to the run's lifecycle."""
+def call_outcome_counts(
+    outcomes: dict[str, int], *, environment_errors: int = 0
+) -> OutcomeCounts:
+    """Count ordinary call errors against the run; only hosted environment errors stay unscored."""
     return {
         "passed": outcomes.get("passed", 0),
-        "failed": outcomes.get("failed", 0),
-        "errored": outcomes.get("error", 0),
+        "failed": outcomes.get("failed", 0)
+        + outcomes.get("error", 0)
+        - environment_errors,
+        "errored": environment_errors,
         "skipped": outcomes.get("inconclusive", 0),
         "no_score": outcomes.get(NO_SCORE, 0),
     }
@@ -167,7 +175,7 @@ def outcome_fields(
 ) -> OutcomeFields:
     """A run payload's outcome counts and verdict.
 
-    Hosted runs count ``receipts`` (``outcome_failed`` includes errored); others are judged by ``calls``, if given."""
+    Infrastructure errored receipts are reported separately and excluded from failure counts and scoring."""
     if receipts is not None:
         counts: OutcomeCounts | None = receipt_counts(receipts)
     elif calls is not None:
@@ -184,9 +192,7 @@ def outcome_fields(
             else None
         ),
         "outcome_failed": (
-            by_status.get("failed", 0) + by_status.get("errored", 0)
-            if by_status is not None
-            else None
+            by_status.get("failed", 0) if by_status is not None else None
         ),
         "outcome_errored": (
             by_status.get("errored", 0) if by_status is not None else None
@@ -217,11 +223,18 @@ def receipt_outcome_counts(
     tallies: dict[uuid.UUID, ReceiptTally] = {}
     if not job_ids:
         return tallies
+    from simulate.services.hosted_harness import current_receipt_filter
+
+    current = Q(pk__in=[])
+    for job in HostedHarnessJob.no_workspace_objects.filter(pk__in=job_ids).only(
+        "id", "current_attempt_number", "payload"
+    ):
+        current |= Q(job_id=job.pk) & current_receipt_filter(job)
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )
     for row in (
-        HostedHarnessReceipt.no_workspace_objects.filter(job_id__in=job_ids)
+        HostedHarnessReceipt.no_workspace_objects.filter(current)
         .exclude(receipt_of_deleted_call)
         .annotate(
             # A receipt with no execution (a registration's own call) reads its registration's call.
@@ -247,6 +260,22 @@ def receipt_outcome_counts(
                     )
                     & ~Q(status__in=SKIPPED_HARNESS_STATUSES),
                     then=Value("cancelled"),
+                ),
+                # An errored receipt explicitly attributed to the agent is a failed verdict. Other errors are
+                # infrastructure health data and remain errored, outside the pass-rate base.
+                When(
+                    status="errored",
+                    body__failure__domain="agent",
+                    then=Value("failed"),
+                ),
+                # Ingestion keeps the sealed status even when grading the call finds an environment fault.
+                When(
+                    Q(status__in=("passed", "failed"), call_outcome__in=HARNESS_ERROR)
+                    & (
+                        Q(body__failure__domain__isnull=True)
+                        | ~Q(body__failure__domain="agent")
+                    ),
+                    then=Value("errored"),
                 ),
                 # A failed receipt its call has no score for (only checks its proof never verified failed) is not the
                 # agent's failure: counted with the no-score calls, outside the pass rate.
