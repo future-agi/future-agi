@@ -17,9 +17,18 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 }));
 // The agent's production version is v1; its paged select has its own tests.
 vi.mock("src/api/agents/agentDetail", () => ({
-  useAgentDetail: (id) => ({ data: id ? { activeVersionId: "ver-1" } : null }),
   useAgentVersion: (id, versionId) => ({
     data: id && versionId ? { label: versionId.replace("ver-", "v") } : null,
+  }),
+}));
+// "Use with my agent"'s version pick and fit check; their own tests cover them.
+const fitOf = vi.hoisted(() => ({ fit: null }));
+vi.mock("../../../buildDrawer/starts/useAgentFit", () => ({
+  useAdaptedVersion: (id) => ({ version: id ? { id: "ver-1" } : null }),
+  useFit: ({ agentVersionId }) => ({
+    fit: agentVersionId ? fitOf.fit : null,
+    counted: true,
+    retry: () => {},
   }),
 }));
 // Agent reading is off, as locally.
@@ -100,5 +109,38 @@ describe("ConnectAgentDrawer", () => {
     expect(screen.queryByText("GitHub")).toBeNull();
     expect(screen.getByText("Retell AI")).toBeInTheDocument();
     expect(screen.queryByText("Vapi")).toBeNull();
+  });
+
+  it("checks the picked agent against the suite, and won't use one with no tools", async () => {
+    agents.list = [
+      agent(1),
+      { ...agent(2), name: "Phone line", source: "phone" },
+    ];
+    fitOf.fit = {
+      total: 4,
+      unmeasured: [],
+      agent: { name: "Agent 1", version: "v1" },
+      rows: [{ world: "lookup_booking", agent: null, kind: "missing" }],
+      platform_actions: [],
+      agent_tools: [],
+    };
+    render(
+      <ConnectAgentDrawer
+        open
+        env={{ suiteId: "suite-1" }}
+        onClose={vi.fn()}
+        onPick={vi.fn()}
+      />,
+    );
+    // A phone agent has no tools to pair, so it can't be picked.
+    expect(screen.getByRole("radio", { name: "Phone line" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("radio", { name: "Agent 1" }));
+    expect(
+      await screen.findByText(/no tools of its own to pair with this world/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Use Agent 1 here" }),
+    ).toBeDisabled();
+    fitOf.fit = null;
   });
 });
