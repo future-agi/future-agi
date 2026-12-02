@@ -88,7 +88,7 @@ logger = structlog.get_logger(__name__)
 from agentic_eval.core.utils.jinja_utils import nest_dotted_value
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
-from agentic_eval.core_evals.fi_utils.exceptions import (
+from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
     EvalConfigError,
     MediaNotAccessibleError,
 )
