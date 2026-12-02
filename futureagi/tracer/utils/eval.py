@@ -2042,6 +2042,7 @@ def _execute_composite_on_span(
             workspace=workspace,
             model=custom_eval_config.model,
             source="tracer_composite",
+            agent_context_evidence=task_context_digest_enabled(),
         )
 
         value = (
@@ -2172,6 +2173,7 @@ def _execute_composite_on_trace(
                 "anchor_span_id": str(anchor_span.id),
             },
             source="tracer_composite",
+            agent_context_evidence=task_context_digest_enabled(),
         )
 
         value = (
@@ -2303,6 +2305,7 @@ def _execute_composite_on_session(
             model=custom_eval_config.model,
             session_context={"session_id": str(trace_session.id)},
             source="tracer_composite",
+            agent_context_evidence=task_context_digest_enabled(),
         )
 
         value = (

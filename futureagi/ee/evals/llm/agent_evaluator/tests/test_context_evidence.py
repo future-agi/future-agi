@@ -249,7 +249,7 @@ def test_without_context_evidence_a_missing_context_is_not_noted():
 @pytest.mark.parametrize("path", ["explicit", "auto"])
 def test_digest_claims_only_when_span_io_is_present(path, root, with_span_io):
     """No guidance tells the judge a digest is shown when the context has
-    none (eval tasks with the task digest setting off)."""
+    none (for example the playground with its digest setting off)."""
     context = {"trace": _trace_context, "session": _session_context}[root]()
     if not with_span_io:
         context = _without_span_io(context)

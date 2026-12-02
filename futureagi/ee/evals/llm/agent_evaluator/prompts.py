@@ -15,6 +15,12 @@ Three groups:
 
 Plus one pure formatter, ``render_span_io_section``, for the span
 input/output digest that trace and session contexts carry.
+
+The ``*_LEGACY`` constants are the scaffolding text from before the digest
+existed, kept verbatim. AgentEvaluator uses them instead of the current text
+when ``context_evidence`` is False (eval tasks while
+AGENT_EVAL_CONTEXT_DIGEST_TASKS is off), so those judge prompts stay
+byte-identical to the earlier ones.
 """
 
 from __future__ import annotations
@@ -118,11 +124,8 @@ TRAVERSAL_BY_ROOT: dict[str, str] = {
 }
 
 
-# The trace / session recipes above say the user message shows the span
-# input/output digest. A context without ``span_io`` (eval tasks with
-# AGENT_EVAL_CONTEXT_DIGEST_TASKS off) gets the recipes from before the digest
-# existed instead, unchanged, which make no such claim.
-TRAVERSAL_WITHOUT_DIGEST_BY_ROOT: dict[str, str] = {
+# Per-root traversal recipe from before the digest existed (verbatim).
+TRAVERSAL_BY_ROOT_LEGACY: dict[str, str] = {
     "trace": (
         "- Trace: your loaded context already includes a "
         "`spans` list with each span's `id`, `name`, "
@@ -141,6 +144,26 @@ TRAVERSAL_WITHOUT_DIGEST_BY_ROOT: dict[str, str] = {
         "NEVER conclude content is missing without calling "
         "`span_detail` on the span IDs already provided.\n"
     ),
+    "span": (
+        '- Span: `keys` → `get` query="input" or "output" → '
+        "`search` for specific text patterns.\n"
+    ),
+    "call": (
+        '- Call: `keys` → `get` query="transcript" / '
+        '"call_summary" / "ended_reason" → `search` for '
+        "specific phrases.\n"
+    ),
+    "row": ('- Row: `keys` → `get` query="<column_name>" → `search`\n'),
+}
+
+
+# The trace / session recipes in TRAVERSAL_BY_ROOT say the user message shows
+# the span input/output digest. A context without ``span_io`` (for example the
+# playground with AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND off) gets the recipes
+# from before the digest existed instead, which make no such claim.
+TRAVERSAL_WITHOUT_DIGEST_BY_ROOT: dict[str, str] = {
+    "trace": TRAVERSAL_BY_ROOT_LEGACY["trace"],
+    "session": TRAVERSAL_BY_ROOT_LEGACY["session"],
 }
 
 
@@ -175,6 +198,55 @@ EXPLICIT_PATH_BY_ROOT: dict[str, str] = {
         "are at the top level of the loaded context.\n"
     ),
 }
+
+
+# Explicit-flag branch text from before the digest existed (verbatim), used
+# when AgentEvaluator.context_evidence is False. Callers format the templates
+# with the values named in braces.
+EXPLICIT_PATH_BY_ROOT_LEGACY: dict[str, str] = {
+    "span": (
+        '  Path: `keys` → `get` query="input" / '
+        '"output" / "span_attributes" → `search` for '
+        "specific phrases. Span input/output is right here, "
+        "no further drill needed.\n"
+    ),
+    "call": (
+        '  Path: `keys` → `get` query="transcript" / '
+        '"call_summary" / "ended_reason" → `search` for '
+        "specific phrases. The voice/chat transcript is in "
+        "the loaded context.\n"
+    ),
+    "row": (
+        '  Path: `keys` → `get` query="<column_name>" → '
+        "`search` for specific text. Dataset row columns "
+        "are at the top level of the loaded context.\n"
+    ),
+}
+EXPLICIT_TOOL_INTRO_LEGACY: str = (
+    "\n## How to Use the `explore_trace` Tool\n"
+    'eval_id="{eval_id}". The tool reads the '
+    "context loaded above AND fetches full span content from the "
+    "database on demand. The summaries below carry only counts "
+    "and metadata — for actual conversation content (user "
+    "messages, agent replies, tool I/O) you MUST call "
+    "`span_detail` on the relevant span_id. Metadata alone is "
+    "rarely sufficient to judge quality.\n\n"
+)
+EXPLICIT_TRACE_PATH_LEGACY: str = (
+    "  Spans: {span_count}, "
+    "Errors: {error_count}\n"
+    "  Path: iterate `trace_context.spans[N]` (each has "
+    "`id`, `name`, `observation_type`, `status`) → "
+    '`span_detail` query="<id>" for input/output.\n'
+)
+EXPLICIT_SESSION_PATH_LEGACY: str = (
+    "  Traces: {trace_count}, "
+    "Spans: {total_spans}\n"
+    "  Path: iterate `session_context.traces[N].spans[M]` "
+    '(IDs already inlined) → `span_detail` query="<id>" '
+    "for actual user/agent messages. Drill into multiple "
+    "traces when judging multi-turn behavior.\n"
+)
 
 
 # Large-data fallback message (when a full_row blob is loaded into the

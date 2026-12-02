@@ -711,11 +711,15 @@ def test_session_level_flag_off_keeps_the_original_contexts(reader, digest_off):
         "_execute_evaluation",
         "_execute_evaluation_for_trace",
         "_execute_evaluation_for_session",
+        "_execute_composite_on_span",
+        "_execute_composite_on_trace",
+        "_execute_composite_on_session",
     ],
 )
 def test_task_eval_requests_carry_the_task_setting(name):
-    # Each eval-task EvalRequest passes the task setting to the evaluator, so
-    # with it off the evaluator keeps its earlier Data Injection handling.
+    # Each eval-task EvalRequest (and each composite task's children) passes
+    # the task setting to the evaluator, so with it off the evaluator keeps
+    # its earlier Data Injection handling.
     source = inspect.getsource(getattr(eval_module, name))
     assert "agent_context_evidence=task_context_digest_enabled()" in source
 
@@ -758,3 +762,42 @@ def test_run_eval_hands_the_setting_to_the_evaluator(monkeypatch, evidence):
     assert evaluator.seen is evidence
     # The class default is untouched: the setting lives on this instance only.
     assert _Evaluator.context_evidence is True
+
+
+@pytest.mark.parametrize("evidence", [True, False])
+def test_composite_child_hands_the_setting_to_run_eval_func(monkeypatch, evidence):
+    from model_hub.utils import composite_execution
+
+    seen = {}
+
+    def run_eval_func(*_args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop after the call")
+
+    monkeypatch.setattr(
+        composite_execution, "resolve_child_binding", lambda *_args: ({}, None)
+    )
+    monkeypatch.setattr("model_hub.views.utils.evals.run_eval_func", run_eval_func)
+
+    result = composite_execution._execute_child(
+        child_template=SimpleNamespace(id="child", name="synthetic child"),
+        link=SimpleNamespace(order=0, pinned_version=None),
+        weight=1,
+        mapping={},
+        config={},
+        model=None,
+        org=None,
+        workspace=None,
+        input_data_types={},
+        row_context=None,
+        span_context=None,
+        trace_context=None,
+        session_context=None,
+        call_context=None,
+        error_localizer=False,
+        source="tracer_composite",
+        agent_context_evidence=evidence,
+    )
+
+    assert result.status == "failed"
+    assert seen["agent_context_evidence"] is evidence

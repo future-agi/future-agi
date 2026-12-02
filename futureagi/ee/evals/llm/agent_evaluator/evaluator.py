@@ -233,9 +233,14 @@ from ee.evals.llm.agent_evaluator.prompts import (
     EXPLICIT_FLAG_TO_KWARG,
     EXPLICIT_FLAG_TO_ROOT,
     EXPLICIT_PATH_BY_ROOT,
+    EXPLICIT_PATH_BY_ROOT_LEGACY,
+    EXPLICIT_SESSION_PATH_LEGACY,
+    EXPLICIT_TOOL_INTRO_LEGACY,
+    EXPLICIT_TRACE_PATH_LEGACY,
     EXPLORE_TRACE_ACTIONS_MENU,
     LARGE_DATA_EXPLORATION_TEMPLATE,
     MISSING_CONTEXT_NOTE,
+    TRAVERSAL_BY_ROOT_LEGACY,
     render_span_io_section,
     traversal_for_root,
 )
@@ -508,12 +513,14 @@ class AgentEvaluator:
     """
 
     # Data Injection handling. True: toggled contexts load next to the ones
-    # the prompt references, and a requested context that never arrived is
-    # logged, noted in the judge prompt and listed as ``context_warnings``.
-    # False (set by run_eval for eval tasks while
-    # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
-    # EvalRequest.agent_context_evidence): toggled contexts load only when the
-    # prompt references none, and absent ones are skipped silently.
+    # the prompt references, a requested context that never arrived is
+    # logged, noted in the judge prompt and listed as ``context_warnings``,
+    # and the span input/output digest and current scaffolding are used.
+    # False (set for eval tasks while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off;
+    # see EvalRequest.agent_context_evidence): the earlier handling, with the
+    # earlier prompt text (prompts.*_LEGACY) — toggled contexts load only
+    # when the prompt references none, absent ones are skipped silently, and
+    # the judge prompt is byte-identical to the one from before the digest.
     context_evidence = True
 
     @staticmethod
@@ -1204,14 +1211,18 @@ class AgentEvaluator:
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT
                 # (traversal_for_root drops the digest claim for a trace /
-                # session context without ``span_io``).
+                # session context without ``span_io``; without
+                # ``context_evidence`` the earlier recipes, verbatim).
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
                 tool_scaffolding += "\n" + EXPLORE_TRACE_ACTIONS_MENU
                 for _root in _AUTO_CONTEXT_ROOTS:
                     if _root in _loaded_root_names:
-                        tool_scaffolding += traversal_for_root(
-                            _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
-                        )
+                        if self.context_evidence:
+                            tool_scaffolding += traversal_for_root(
+                                _root, kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
+                            )
+                        else:
+                            tool_scaffolding += TRAVERSAL_BY_ROOT_LEGACY[_root]
 
         # Explicit data_injection flags: if the user enabled toggles
         # (e.g., trace_context, session_context) but didn't write {{trace}}
@@ -1221,9 +1232,13 @@ class AgentEvaluator:
         # With ``context_evidence`` it runs alongside auto-context too: a
         # prompt that references only `{{span.output}}` must still load a
         # toggled-on session context. Roots the prompt references were handled
-        # by the auto-context branch. Without it, only when the prompt
-        # references no context root (the earlier behaviour).
-        if self.data_injection and (self.context_evidence or not auto_roots):
+        # by the auto-context branch. Without it, the earlier branch runs
+        # unchanged (only when the prompt references no context root, with
+        # the earlier text); see _explicit_context_scaffolding_legacy.
+        if not self.context_evidence:
+            if not auto_roots:
+                tool_scaffolding += self._explicit_context_scaffolding_legacy(kwargs)
+        elif self.data_injection:
             import json as _json_explicit
 
             from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
@@ -1246,7 +1261,7 @@ class AgentEvaluator:
                     if _data is None:
                         # Requested but never supplied: record it so the
                         # absence is logged and shown, never passed silently.
-                        if self.context_evidence and _root in _WARN_IF_MISSING_ROOTS:
+                        if _root in _WARN_IF_MISSING_ROOTS:
                             _missing_context_roots.append(_root)
                         continue
                     _load_ctx(self._current_eval_id, _root, _data)
@@ -1292,15 +1307,8 @@ class AgentEvaluator:
                         f"`spans[0]` or `traces[0].spans[0]`.\n\n"
                     )
                 else:
-                    tool_scaffolding += (
-                        f"\n## How to Use the `explore_trace` Tool\n"
-                        f'eval_id="{self._current_eval_id}". The tool reads the '
-                        f"context loaded above AND fetches full span content from "
-                        f"the database on demand. The summaries below carry only "
-                        f"counts and metadata — for actual conversation content "
-                        f"(user messages, agent replies, tool I/O) you MUST call "
-                        f"`span_detail` on the relevant span_id. Metadata alone is "
-                        f"rarely sufficient to judge quality.\n\n"
+                    tool_scaffolding += EXPLICIT_TOOL_INTRO_LEGACY.format(
+                        eval_id=self._current_eval_id
                     )
                 for _root, _size in _explicit_loaded:
                     _kwarg = f"{_root}_context"
@@ -1337,8 +1345,9 @@ class AgentEvaluator:
         # never depends on the agent choosing to drill into the right span.
         # The trace section comes first; the session section then skips the
         # spans the trace section already showed, so no entry is sent twice.
+        # Without ``context_evidence`` no section is added (earlier prompt).
         _shown_span_ids: set[str] = set()
-        for _root in ("trace", "session"):
+        for _root in ("trace", "session") if self.context_evidence else ():
             if _root not in _loaded_context_roots:
                 continue
             _rd = kwargs.get(_AUTO_CONTEXT_KWARGS[_root])
@@ -1549,6 +1558,65 @@ class AgentEvaluator:
                 from ai_tools.tools.web.trace_explorer import clear_trace_data
 
                 clear_trace_data(self._current_eval_id)
+
+    def _explicit_context_scaffolding_legacy(self, kwargs: dict) -> str:
+        """The explicit data_injection branch from before the span
+        input/output digest existed, unchanged, for ``context_evidence``
+        False (the caller runs it only when the prompt references no context
+        root). Loads each toggled context into the explore_trace store and
+        returns the scaffolding it adds, built from the prompts.*_LEGACY
+        text. As before, each flag is handled on its own (a root toggled by
+        both its snake_case and camelCase flag loads and prints twice) and a
+        missing context is skipped silently.
+        """
+        import json as _json_explicit
+
+        from ai_tools.tools.web.trace_explorer import load_context_data as _load_ctx
+
+        tool_scaffolding = ""
+        _explicit_loaded: list[tuple[str, int]] = []
+        for _flag, _kwarg_key in EXPLICIT_FLAG_TO_KWARG.items():
+            if self.data_injection.get(_flag):
+                _data = kwargs.get(_kwarg_key)
+                if _data is None:
+                    continue
+                _root = EXPLICIT_FLAG_TO_ROOT[_flag]
+                _load_ctx(self._current_eval_id, _root, _data)
+                self._has_context_data = True
+                try:
+                    _size = len(_json_explicit.dumps(_data, default=str))
+                except Exception:
+                    _size = len(str(_data))
+                _explicit_loaded.append((_root, _size))
+
+        if _explicit_loaded:
+            # Context definitions: same CONTEXT_REF strings as auto-context.
+            _explicit_root_names = {r for r, _ in _explicit_loaded}
+            tool_scaffolding += "## Context Reference\n"
+            for _root in _AUTO_CONTEXT_ROOTS:
+                if _root in _explicit_root_names:
+                    tool_scaffolding += CONTEXT_REF_BY_ROOT[_root]
+
+            tool_scaffolding += EXPLICIT_TOOL_INTRO_LEGACY.format(
+                eval_id=self._current_eval_id
+            )
+            for _root, _size in _explicit_loaded:
+                _rd = kwargs.get(f"{_root}_context", {})
+                tool_scaffolding += f"**{_root}**:\n"
+                if isinstance(_rd, dict):
+                    if _root == "trace" and _rd.get("span_count"):
+                        tool_scaffolding += EXPLICIT_TRACE_PATH_LEGACY.format(
+                            span_count=_rd["span_count"],
+                            error_count=_rd.get("error_count", 0),
+                        )
+                    elif _root == "session" and _rd.get("trace_count"):
+                        tool_scaffolding += EXPLICIT_SESSION_PATH_LEGACY.format(
+                            trace_count=_rd["trace_count"],
+                            total_spans=_rd.get("total_spans", 0),
+                        )
+                    elif _root in EXPLICIT_PATH_BY_ROOT_LEGACY:
+                        tool_scaffolding += EXPLICIT_PATH_BY_ROOT_LEGACY[_root]
+        return tool_scaffolding
 
     def _run_protect(
         self,
@@ -2120,9 +2188,10 @@ class AgentEvaluator:
                 # The span input/output digest is shown in its own section of
                 # the user message; leave it out here so it neither repeats
                 # nor pushes the bare value past the inline threshold.
+                # Without ``context_evidence`` the value is inlined as is.
                 inline_data = (
                     {k: v for k, v in data.items() if k != "span_io"}
-                    if isinstance(data, dict)
+                    if isinstance(data, dict) and self.context_evidence
                     else data
                 )
                 try:
