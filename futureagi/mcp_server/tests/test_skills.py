@@ -45,7 +45,9 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    assert registry.count() == 147
+    # dev's 136 generated tools, the 13 Skills tools, the 33 simulation tools
+    # submit_epoch_attempt, and create_environment_build.
+    assert registry.count() == 184
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS

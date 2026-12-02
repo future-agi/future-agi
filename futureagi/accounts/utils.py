@@ -205,6 +205,26 @@ EXTRA_DISPOSABLE_EMAIL_DOMAINS = frozenset(
     {
         "insight-travel.my.id",
         "uberip.com",
+        # Used only for bulk throwaway sign-ups, never by a customer.
+        "acme-corp.io",
+        "euploading.com",
+        "futureagi-probe.com",
+        "securitytest.net",
+        # Inboxes of email-testing services: receive-only test addresses.
+        "ethereal.email",
+        "inbox.mailtrap.io",
+        "mailosaur.net",
+        "testmail.app",
+    }
+)
+
+
+# Real mail providers the upstream list has wrongly marked as throwaway. These
+# win over both lists above, for the domain and its subdomains, so a weekly
+# refresh cannot start rejecting their users.
+NEVER_DISPOSABLE_EMAIL_DOMAINS = frozenset(
+    {
+        "agent.qq.com",  # Tencent Agent Mail
     }
 )
 
@@ -220,6 +240,8 @@ def is_disposable_email_domain(domain):
     domain_parts = domain.split(".")
     for i in range(len(domain_parts) - 1):
         suffix = ".".join(domain_parts[i:])
+        if suffix in NEVER_DISPOSABLE_EMAIL_DOMAINS:
+            return False
         if (
             suffix in DISPOSABLE_EMAIL_DOMAINS
             or suffix in EXTRA_DISPOSABLE_EMAIL_DOMAINS

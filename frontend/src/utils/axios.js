@@ -15,11 +15,11 @@ import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 import { HOST_API } from "src/config-global";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
-  assertContractedRequestConfig,
-  assertContractedResponse,
-  findOpenApiEndpoint,
-} from "src/api/contracts/openapi-contract";
-import { resetUser } from "./Mixpanel";
+  checkRequestContract,
+  checkResponseContract,
+} from "src/api/contracts/openapi-contract-lazy";
+import { findReadQueryPostTemplate } from "src/api/contracts/read-query-routes";
+import { resetPostHogUser } from "./PostHog/posthog";
 import logger from "./logger";
 import { RESPONSE_CODES } from "./constants";
 import { retryAfterSeconds } from "./retryAfter";
@@ -32,8 +32,8 @@ const MAX_PICKER_GET_URL_LENGTH = 8192;
 
 // Only source-declared read aliases use POST; unrelated reads remain GET.
 export const readQuery = (url, { params = {}, ...config } = {}) => {
-  const endpoint = findOpenApiEndpoint(url, "post");
-  if (!endpoint?.contract.readQueryPost) {
+  const template = findReadQueryPostTemplate(url);
+  if (!template) {
     return axiosInstance.get(url, { params, ...config });
   }
   if (config.data !== undefined)
@@ -54,11 +54,26 @@ export const readQuery = (url, { params = {}, ...config } = {}) => {
       ![
         "/tracer/dashboard/metrics/",
         "/tracer/dashboard/filter_values/",
-      ].includes(endpoint.template)
+      ].includes(template)
     ) {
       throw error;
     }
-    const getConfig = { ...config, params: data };
+    // Keep the legacy picker's wire URL and its length check in sync. Axios
+    // 1.5 left brackets literal (including the [] on repeated parameters).
+    const getConfig = {
+      paramsSerializer: {
+        encode: (value) =>
+          encodeURIComponent(value)
+            .replace(/%3A/gi, ":")
+            .replace(/%24/gi, "$")
+            .replace(/%2C/gi, ",")
+            .replace(/%20/g, "+")
+            .replace(/%5B/gi, "[")
+            .replace(/%5D/gi, "]"),
+      },
+      ...config,
+      params: data,
+    };
     if (
       axiosInstance.getUri({ ...getConfig, url: path }).length >
       MAX_PICKER_GET_URL_LENGTH
@@ -94,17 +109,17 @@ axiosInstance.interceptors.request.use((config) => {
       throw new Error("Context credentials cannot be combined with API/secret headers.");
     }
   }
-  return assertContractedRequestConfig(config);
+  return checkRequestContract(config);
 });
 
 axiosInstance.interceptors.response.use(
   (res) => {
-    return assertContractedResponse(res);
+    return checkResponseContract(res);
   },
   async (error) => {
     if (error?.response) {
       try {
-        error.response = assertContractedResponse(error.response);
+        error.response = await checkResponseContract(error.response);
       } catch (contractError) {
         return Promise.reject(contractError);
       }
@@ -189,7 +204,7 @@ axiosInstance.interceptors.response.use(
       // 🚫 No refresh token or remember me: force logout
       if (!rememberMe || !refreshToken) {
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
         window.location.href = "/auth/jwt/login";
       }
@@ -254,7 +269,7 @@ axiosInstance.interceptors.response.use(
         // A failed refresh request is not necessarily a refused credential.
         if (isTransientRefreshError(err)) return Promise.reject(err);
         setSession(null);
-        resetUser();
+        resetPostHogUser();
         clearTokens();
 
         // Check if the user was deactivated and pass message to login page
@@ -301,7 +316,7 @@ axiosInstance.interceptors.response.use(
     if (isAuthError && !avoid) {
       logger.warn("Authentication error detected, logging out user");
       setSession(null);
-      resetUser();
+      resetPostHogUser();
       clearTokens();
       window.location.href = "/auth/jwt/login";
     }

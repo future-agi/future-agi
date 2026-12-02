@@ -377,8 +377,56 @@ def resolve_server_url_for_version(version) -> str:
     return ""
 
 
+def _verification_provider_matches(version, provider, current_provider):
+    authored = (version.configuration_snapshot or {}).get("provider")
+    if authored:
+        return authored == provider
+    # Only Retell also has an unambiguous credential storage type.
+    return provider == "retell" and current_provider == provider
+
+
+def _key_for_verification(agent, provider):
+    if provider not in ("vapi", "retell", "bland"):
+        return None
+    # Read the key and its ownership evidence together, even during an edit.
+    versions = agent.versions.select_related(
+        "credentials", "agent_definition__credentials_legacy__agent_version"
+    ).order_by("-version_number")
+    version = versions.filter(status="active").first() or versions.first()
+    if version is None:
+        return None
+    definition = version.agent_definition
+    if not _verification_provider_matches(version, provider, definition.provider):
+        return None
+
+    row = getattr(version, "credentials", None)
+    if row is None or not row.api_key:
+        row = getattr(definition, "credentials_legacy", None)
+    storage_type = "vapi" if provider == "bland" else provider
+    if (
+        row is None
+        or row.provider_type != storage_type
+        or row.agent_definition_id not in (None, agent.pk)
+    ):
+        return None
+
+    owner = row.agent_version
+    if owner is not None:
+        if owner.agent_definition_id != agent.pk:
+            return None
+        if not _verification_provider_matches(owner, provider, definition.provider):
+            return None
+    elif storage_type == "vapi":
+        # Migration 0071 used this encoding for multiple providers. Without a
+        # version link, match the assistant saved alongside the key to the pin.
+        assistant = (version.configuration_snapshot or {}).get("assistant_id")
+        if not row.assistant_id.strip() or row.assistant_id != assistant:
+            return None
+    return row.get_api_key() or None
+
+
 def resolve_stored_api_key(
-    *, organization, workspace=None, agent_id=None, assistant_id=None, masked_value=None
+    *, organization, provider, workspace=None, agent_id=None, masked_value=None
 ):
     """Resolve the decrypted API key for a masked request, scoped to the caller's tenant.
 
@@ -403,8 +451,7 @@ def resolve_stored_api_key(
     else:
         return None
 
-    version = agent.active_version or agent.latest_version
-    key = resolve_api_key_for_version(version) or None
+    key = _key_for_verification(agent, provider)
 
     if key and masked_value:
         from agentcc.services.credential_manager import mask_key
@@ -430,7 +477,7 @@ def delete_agent(organization, agent_id) -> tuple[int, int]:
     """Soft-delete one of the organization's agents and its versions. Refuses,
     deleting nothing, while an environment still tests it; the agent is locked so
     an environment can't bind to it in between."""
-    from simulate.services.agent_overview import environment_counts
+    from simulate.services.agent_overview import testing_environment_counts
     from simulate.services.hosted_harness import HostedHarnessError
 
     with transaction.atomic():
@@ -442,12 +489,13 @@ def delete_agent(organization, agent_id) -> tuple[int, int]:
         )
         if agent is None:
             return 0, 0
-        total = environment_counts([agent.id]).get(agent.id, 0)
-        if total:
+        if testing_environment_counts([agent.id]).get(agent.id):
+            # The agent's tab may list none of what tests it, so the refusal names no
+            # count and asks for nothing the page doesn't show.
             raise HostedHarnessError(
                 "agent_in_use",
-                f"{agent.agent_name} is tested by {total} environment"
-                f"{'s' if total != 1 else ''}. Delete those environments first.",
+                f"{agent.agent_name} is still tested by an environment, so it can't"
+                " be deleted.",
                 status_code=409,
             )
         return _soft_delete([agent.id])
@@ -457,7 +505,7 @@ def delete_agents(organization, agent_ids) -> tuple[int, int, list[UUID]]:
     """Soft-delete the organization's agents that no environment tests, with their
     versions, and skip the rest; returns the skipped ids in the order asked. The
     agents are locked so an environment can't bind to one in between."""
-    from simulate.services.agent_overview import environment_counts
+    from simulate.services.agent_overview import testing_environment_counts
 
     with transaction.atomic():
         agents = list(
@@ -466,7 +514,7 @@ def delete_agents(organization, agent_ids) -> tuple[int, int, list[UUID]]:
             .only("id")
             .order_by("id")
         )
-        counts = environment_counts([agent.id for agent in agents])
+        counts = testing_environment_counts([agent.id for agent in agents])
         found = {agent.id for agent in agents}
         skipped = [
             agent_id

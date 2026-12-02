@@ -30,13 +30,19 @@ class CapturedRequest(Exception):
     "name,arguments,method,path,body",
     [
         (
-            "list_environments",
+            "list_harness_environments",
             {"search": "demo"},
             "GET",
             ENVIRONMENTS + "?search=demo",
             None,
         ),
-        ("get_environment", {"id": ENV_ID}, "GET", ENVIRONMENTS + ENV_ID + "/", None),
+        (
+            "get_harness_environment",
+            {"id": ENV_ID},
+            "GET",
+            ENVIRONMENTS + ENV_ID + "/",
+            None,
+        ),
         (
             "create_environment_build",
             {**BUILD, "Idempotency-Key": KEY},
@@ -46,7 +52,7 @@ class CapturedRequest(Exception):
         ),
         (
             "run_environment",
-            {"id": ENV_ID, **RUN, "Idempotency-Key": KEY},
+            {"id": ENV_ID, **RUN, "idempotency_key": KEY},
             "POST",
             ENVIRONMENTS + ENV_ID + "/run/",
             RUN,
@@ -60,7 +66,8 @@ def test_environment_tool_request(monkeypatch, name, arguments, method, path, bo
     assert tool.annotations["readOnlyHint"] is (method == "GET")
     assert tool.annotations["openWorldHint"] is (method == "POST")
     if method == "POST":
-        assert "Idempotency-Key" in tool.input_schema["required"]
+        key_name = "idempotency_key" if name == "run_environment" else "Idempotency-Key"
+        assert key_name in tool.input_schema["required"]
     saved_test = registry.get("run_simulation")
     assert saved_test is not None
     assert saved_test.request["path"] == "/simulate/run-tests/{run_test_id}/execute/"

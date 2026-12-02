@@ -59,6 +59,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "register_harness_release",
         "register_temporal_schedules",
         "seed_system_evals",
+        "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
     }
@@ -76,6 +77,8 @@ OPERATOR_STARTUP_SERVICE_TYPE = "bootstrap"
 # schedule this release does not define is never touched.
 SCHEDULE_REGISTRAR_SERVICE_TYPE = "temporal-schedules"
 SCHEDULE_REGISTRATION_COMMAND = "register_temporal_schedules"
+SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE = "temporal-search-attributes"
+SEARCH_ATTRIBUTE_REGISTRATION_COMMAND = "register_eval_task_search_attributes"
 
 
 def startup_db_mutations_disabled() -> bool:
@@ -164,15 +167,28 @@ def schedule_registration_authorized(argv: list[str]) -> bool:
     )
 
 
+def search_attribute_registration_authorized(argv: list[str]) -> bool:
+    """Authorize only the dedicated registrar's bare registration command."""
+
+    return (
+        os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE
+        and _management_command(argv) == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND
+        and not argv[argv.index(SEARCH_ATTRIBUTE_REGISTRATION_COMMAND) + 1 :]
+    )
+
+
 def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     """Authorize one allowlisted explicit command, never an AppConfig hook.
 
     Hosted deployments require the dedicated operator/bootstrap pair, except
-    the schedule registrar's bare registration. Local and self-hosted
+    each Temporal registrar's bare registration. Local and self-hosted
     entrypoints preserve their documented migration workflow only when they
     explicitly export ``NO_STARTUP_DB_MUTATIONS=false``; that explicit local
     mode also runs the ``LOCAL_DEVELOPER_COMMANDS``.
     """
+
+    if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
+        return search_attribute_registration_authorized(argv)
 
     command = _management_command(argv)
     explicit_local_mode = (
@@ -226,6 +242,9 @@ def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
     command = _management_command(argv)
+    # This one-shot has no other duties, including normally safe commands.
+    if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
+        return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
@@ -289,6 +308,12 @@ class ModelHubConfig(AppConfig):
         startup_db_mutations_disabled()
         if command := guarded_management_command(sys.argv):
             if not explicit_management_mutation_authorized(sys.argv):
+                if command == SEARCH_ATTRIBUTE_REGISTRATION_COMMAND:
+                    raise RuntimeError(
+                        f"{command} is disabled during mutation-free startup. "
+                        f"Run the one-shot SERVICE_TYPE={SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE} "
+                        "service without command-line options."
+                    )
                 raise RuntimeError(
                     f"{command} is disabled during mutation-free startup. "
                     f"Only {sorted(OPERATOR_STARTUP_MUTATION_COMMANDS)} may run "

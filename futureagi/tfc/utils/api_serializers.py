@@ -232,6 +232,7 @@ class HealthCheckResponseSerializer(serializers.Serializer):
 
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
+    host_update_status = serializers.BooleanField()
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):

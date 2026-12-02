@@ -25,8 +25,13 @@ def test_list_selects_the_page_without_joining_child_counts():
     page = annotate_for_list(HostedHarnessJob.no_workspace_objects.all())[:2]
     sql, _ = page.query.sql_with_params()
 
-    assert HostedHarnessScenario._meta.db_table not in sql
-    assert "COUNT(" not in sql
+    # Correlate each child relation separately; never multiply them on the page.
+    assert {
+        "registered_scenarios",
+        "simulation_run_count",
+    } <= page.query.annotations.keys()
+    assert f'JOIN "{HostedHarnessScenario._meta.db_table}"' not in sql
+    assert not page.query.group_by
 
 
 def test_identity_lookup_does_not_build_a_list_projection():

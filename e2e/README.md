@@ -1061,6 +1061,7 @@ one that builds:
 | Product event | Branches in priority order |
 | --- | --- |
 | Pull request | PR head name, PR base name, `dev`, `main` |
+| release-please pull request into `main` | `release/dev-<sha9>` only |
 | Merge queue | Target branch, `dev`, `main` |
 | Push, dispatch or schedule | Checked-out branch name, `dev`, `main` |
 
@@ -1069,6 +1070,13 @@ unpaired product PR targeting `dev` tests against SDK `dev`, the version that
 ships with it: Skills cases on `dev` require Skills support merged into SDK
 `dev`. For a PR targeting `main`, SDK `main` takes precedence over `dev`.
 A missing branch in one package repo does not change the choice in the other.
+
+A `release-please--*` name is never a candidate: every package repo has its own
+pending release branch of that name. A release-please pull request into `main`
+pairs both package repos, and the SDK live suites, only with the release train's
+pointer `release/dev-<sha9>` for the release on main's tip
+(`.github/scripts/release-pointer.py`). It fails if main's tip is not a train
+merge (a hotfix or an earlier release-please merge) or if a repo lacks the pointer.
 A resolution or build failure fails the producer; it does not try an older SDK
 or skip cases. The dispatch input `sdk-ref` selects a separate live suite and
 does not override the Skills pair.
@@ -1155,7 +1163,9 @@ checks job outcomes, downloads the same-run package pair and verifies it against
 the independent receipt digest and all three expected commits before reconciling
 passes against the verified SDK wheel. A skipped or cancelled applicable worker
 cannot pass.
-Private browser output, raw attachments and actor inputs are not uploaded.
+Private browser output, raw attachments and actor inputs are not uploaded. A failed
+cohort case with a captured page has a masked PNG in `skills-failure-screenshots-*`
+for three days. A passing case contributes no screenshot to that artifact.
 On the host, R7 executes and inspects each client's copied plan with the plain
 interpreter, then verifies the installed lock. Case 021 checks the disabled
 runtime UI on distributed and the enabled UI on native; an attached backend
