@@ -22,6 +22,14 @@ vi.mock("src/api/agents/agentDetail", () => ({
     data: id && versionId ? { label: versionId.replace("ver-", "v") } : null,
   }),
 }));
+// Agent reading is off, as locally.
+vi.mock("src/api/agents/agentConnect", () => ({
+  useConnectAvailability: () => ({
+    data: { readingEnabled: false },
+    isPending: false,
+    isError: false,
+  }),
+}));
 vi.mock(
   "src/sections/agent-playground/connected/detail/AgentVersionSelect",
   () => ({ default: ({ value }) => <div>{`version ${value}`}</div> }),
@@ -77,5 +85,23 @@ describe("ConnectAgentDrawer", () => {
         expect.objectContaining({ search: "Agent 7" }),
       ),
     );
+  });
+
+  it("offers a chat environment only the ways that bring a chat agent", async () => {
+    agents.list = [];
+    render(
+      <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={vi.fn()} />,
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Connect a chat agent" }),
+    );
+    expect(
+      screen.getByText(
+        "Code connections are unavailable because agent reading is turned off.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("GitHub")).toBeNull();
+    expect(screen.getByText("Retell AI")).toBeInTheDocument();
+    expect(screen.queryByText("Vapi")).toBeNull();
   });
 });
