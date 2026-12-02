@@ -8119,7 +8119,13 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
 
     out = io.BytesIO()
     written: set[tuple[str, ...]] = set()
-    with tarfile.open(fileobj=out, mode="w:gz") as target:
+    # A fixed gzip time, and an index with sorted keys (the suite's key order is the
+    # database's): the same suite gives the same bytes, so the same content-keyed
+    # object, whenever it is written. A case's file keeps its own key order.
+    with (
+        gzip.GzipFile(fileobj=out, mode="wb", mtime=0) as zipped,
+        tarfile.open(fileobj=zipped, mode="w") as target,
+    ):
         for member, data in members:
             parts = _archive_parts(member.name)
             if len(parts) >= 2 and parts[0] == "scenarios" and parts[1] not in kept:
@@ -8147,7 +8153,7 @@ def _rewritten_authoring_archive(body: bytes, suite: list[dict]) -> bytes | None
                     }
                     data = json.dumps(document, indent=2).encode("utf-8")
             elif parts == ("scenarios.json",):
-                data = json.dumps(suite, indent=2).encode("utf-8")
+                data = json.dumps(suite, indent=2, sort_keys=True).encode("utf-8")
             member.size = len(data)
             target.addfile(member, io.BytesIO(data))
             written.add(parts)

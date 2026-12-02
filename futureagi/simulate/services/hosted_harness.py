@@ -372,6 +372,47 @@ def run_idempotency_key(environment: HostedHarnessJob, idempotency_key: str) -> 
     return f"run:{environment.id}:{idempotency_digest}"
 
 
+def _run_request_digest(
+    *,
+    scenario_keys: list[str],
+    trials: int,
+    seed: int | None,
+    parallelism: int | None,
+    split: str | None,
+    picks: VersionPicks | None,
+    rerun_of: HostedHarnessJob | None,
+    fix_run: Any,
+    verify: bool,
+    coding_agent_key_id: str | None,
+) -> str:
+    """The digest of what a Run's client asked for, not of the payload built for it.
+
+    The payload carries the environment's current archive key and revision, which an
+    edit (even one that changes nothing) can move; a repeat of the same request must
+    still be answered with its Run.
+    """
+    return canonical_digest(
+        {
+            "scenario_keys": list(scenario_keys),
+            "trials": trials,
+            "seed": seed,
+            "parallelism": parallelism,
+            "split": split,
+            "picks": (
+                [None if one is None else str(one) for one in picks.ids()]
+                if picks is not None
+                else None
+            ),
+            "rerun_of": str(rerun_of.id) if rerun_of is not None else None,
+            "fix_run": (
+                str(fix_run.id) if getattr(fix_run, "id", None) is not None else None
+            ),
+            "verify": bool(verify),
+            "coding_agent_key_id": coding_agent_key_id,
+        }
+    )
+
+
 # The environment's own bookkeeping, which a job made from its payload must not carry:
 # its build spend would be billed again and its markers would act on the new job.
 RUN_DROPPED_METADATA = (
@@ -805,11 +846,30 @@ def create_selected_harness_run(
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
 
+        request_digest = _run_request_digest(
+            scenario_keys=requested_keys,
+            trials=trials,
+            seed=seed,
+            parallelism=parallelism,
+            split=split,
+            picks=picks,
+            rerun_of=rerun_of,
+            fix_run=fix_run,
+            verify=verify,
+            coding_agent_key_id=coding_agent_key_id,
+        )
+        if repeat is not None:
+            payload_digest = canonical_digest(child_payload)
+            if repeat.request_digest == payload_digest:
+                # A Run stored before its digest was of the client request was keyed
+                # by its payload; a repeat that builds the same payload replays it.
+                request_digest = payload_digest
         child, created = create_hosted_job(
             environment.organization,
             child_payload,
             idempotency_key=child_idempotency_key,
             workspace=environment.workspace,
+            request_digest=request_digest,
         )
         if not created:
             return child, False
