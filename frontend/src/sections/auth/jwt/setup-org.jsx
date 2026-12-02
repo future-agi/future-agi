@@ -18,7 +18,7 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
 import { paths } from "src/routes/paths";
 import { FormSearchSelectFieldState } from "src/components/FromSearchSelectField";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthTwoColumnLayout from "./auth-two-column-layout";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { Controller, useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -858,70 +858,37 @@ const SetupOrganization = ({ getStarted = false }) => {
   }
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          bgcolor: "background.paper",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: 10,
-            paddingY: "100px",
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            height: "fit-content",
-          }}
-        >
-          <DotsStepper
-            variant="dots"
-            steps={isOwner ? 3 : 2}
-            position="static"
-            activeStep={activeStep}
+    <AuthTwoColumnLayout
+      contentSx={{ display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      <DotsStepper
+        variant="dots"
+        steps={isOwner ? 3 : 2}
+        position="static"
+        activeStep={activeStep}
+      />
+      {userOnboardingData ? (
+        <OnboardingProfileForm
+          initialData={userOnboardingData}
+          activeStep={activeStep}
+          setActiveStep={setActiveStep}
+          saveUserData={saveUserData}
+          isSavingUserData={isSavingUserData}
+        />
+      ) : (
+        (activeStep === 0 || activeStep === 1) &&
+        (isOnboardingError ? (
+          <ErrorState
+            title="Couldn't load your profile"
+            detail="Retry to choose your role and goals."
+            onRetry={() => refetchOnboarding()}
           />
-          {userOnboardingData ? (
-            <OnboardingProfileForm
-              initialData={userOnboardingData}
-              activeStep={activeStep}
-              setActiveStep={setActiveStep}
-              saveUserData={saveUserData}
-              isSavingUserData={isSavingUserData}
-            />
-          ) : (
-            (activeStep === 0 || activeStep === 1) &&
-            (isOnboardingError ? (
-              <ErrorState
-                title="Couldn't load your profile"
-                detail="Retry to choose your role and goals."
-                onRetry={() => refetchOnboarding()}
-              />
-            ) : (
-              <ContentSkeleton variant="panel" label="Loading your profile" />
-            ))
-          )}
-          {renderContent()}
-        </Box>
-      </Box>
-
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+        ) : (
+          <ContentSkeleton variant="panel" label="Loading your profile" />
+        ))
+      )}
+      {renderContent()}
+    </AuthTwoColumnLayout>
   );
 };
 

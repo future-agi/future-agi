@@ -14,9 +14,9 @@ import { ForgotPasswordSchema } from "./validation";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
 import { useSnackbar } from "src/components/snackbar";
-import { Alert, Box, Divider } from "@mui/material";
+import { Alert, Divider } from "@mui/material";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthTwoColumnLayout from "./auth-two-column-layout";
 
 // ----------------------------------------------------------------------
 
@@ -116,12 +116,7 @@ export default function ForgotPasswordView() {
   );
 
   const renderForm = (
-    <Stack
-      spacing={2}
-      display={"flex"}
-      alignItems="center"
-      maxWidth={"440px"}
-    >
+    <Stack spacing={2} display={"flex"} alignItems="center" maxWidth={"440px"}>
       <Typography
         variant="m3"
         fontWeight={"fontWeightMedium"}
@@ -180,43 +175,11 @@ export default function ForgotPasswordView() {
   );
 
   return (
-    <Box sx={{ width: "100%", height: "100vh", display: "flex" }}>
-      {/* Left Side - Form */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100vh",
-          display: "flex",
-          justifyContent: "center",
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            width: "640px",
-            px: 10,
-            paddingY: "100px",
-            height: "fit-content",
-          }}
-        >
-          <form onSubmit={onSubmit}>
-            {renderHead}
-            {renderForm}
-          </form>
-        </Box>
-      </Box>
-
-      {/* Right Side - Image with Text Overlay */}
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthTwoColumnLayout>
+      <form onSubmit={onSubmit}>
+        {renderHead}
+        {renderForm}
+      </form>
+    </AuthTwoColumnLayout>
   );
 }
