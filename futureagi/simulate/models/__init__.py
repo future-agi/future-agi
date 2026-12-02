@@ -31,6 +31,7 @@ from .harness_release import (
     HarnessSuiteRelease,
     HostedAgentSpec,
 )
+from .harness_scenario_tags import HarnessScenarioTags
 from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
@@ -118,6 +119,7 @@ __all__ = [
     "HarnessLockedVersion",
     "HarnessLockedVersionMember",
     "HarnessNudge",
+    "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
