@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 // FutureAGIGuardrail calls Future AGI's evaluation API for ML-based guardrail checks.
@@ -64,15 +65,43 @@ type evaluation struct {
 	EvalID     string      `json:"evalId"`
 }
 
-// New creates a FutureAGIGuardrail from rule config.
+// defaultBaseURL is the evaluation API a config without base_url uses.
+const defaultBaseURL = "https://api.futureagi.com"
+
+// New creates a FutureAGIGuardrail from the operator's rule config
+// (config.yaml). api_key, secret_key and base_url written as "${NAME}" are
+// replaced with the environment value NAME, and the keys and base_url the
+// config leaves out come from FI_API_KEY, FI_SECRET_KEY and FI_BASE_URL.
 func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
+	return newGuardrail(name, cfg, true, nil)
+}
+
+// NewForOrg creates a FutureAGIGuardrail from an organization's own rule
+// config. Values are used as written: nothing is read from the gateway's
+// environment, so a config without both keys makes the check unavailable
+// (the organization's fail_open setting decides) and never sends the
+// gateway's own keys. Requests go through netguard: a base_url that is or
+// resolves to a loopback, link-local or metadata address (or a private one,
+// unless allowPrivate) is refused before anything is sent, redirects included.
+func NewForOrg(name string, cfg map[string]interface{}, allowPrivate bool) *FutureAGIGuardrail {
+	return newGuardrail(name, cfg, false, netguard.SharedTransport(allowPrivate))
+}
+
+// newGuardrail builds the guardrail from cfg. operator says cfg is the
+// operator's own config, which may read the environment. transport, when not
+// nil, carries every request the guardrail makes.
+func newGuardrail(name string, cfg map[string]interface{}, operator bool, transport http.RoundTripper) *FutureAGIGuardrail {
 	g := &FutureAGIGuardrail{
 		name:      name,
-		baseURL:   "https://api.futureagi.com",
+		baseURL:   defaultBaseURL,
 		callType:  "protect",
 		maxTokens: 10,
 		retry:     0,
-		client:    &http.Client{Timeout: 15 * time.Second},
+		client:    &http.Client{Timeout: 15 * time.Second, Transport: transport},
+	}
+	value := func(s string) string { return s }
+	if operator {
+		value = expandEnv
 	}
 
 	if cfg == nil {
@@ -101,13 +130,13 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 		}
 	}
 	if v, ok := cfg["api_key"].(string); ok {
-		g.apiKey = expandEnv(v)
+		g.apiKey = value(v)
 	}
 	if v, ok := cfg["secret_key"].(string); ok {
-		g.secretKey = expandEnv(v)
+		g.secretKey = value(v)
 	}
 	if v, ok := cfg["base_url"].(string); ok && v != "" {
-		g.baseURL = expandEnv(v)
+		g.baseURL = value(v)
 	}
 	if v, ok := cfg["call_type"].(string); ok && v != "" {
 		g.callType = v
@@ -134,14 +163,18 @@ func New(name string, cfg map[string]interface{}) *FutureAGIGuardrail {
 		}
 	}
 
-	// Fallback to env vars for keys.
+	if !operator {
+		return g
+	}
+
+	// The operator's config falls back to the environment for keys and URL.
 	if g.apiKey == "" {
 		g.apiKey = os.Getenv("FI_API_KEY")
 	}
 	if g.secretKey == "" {
 		g.secretKey = os.Getenv("FI_SECRET_KEY")
 	}
-	if g.baseURL == "https://api.futureagi.com" {
+	if g.baseURL == defaultBaseURL {
 		if envURL := os.Getenv("FI_BASE_URL"); envURL != "" {
 			g.baseURL = envURL
 		}

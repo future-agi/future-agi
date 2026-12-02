@@ -1080,6 +1080,14 @@ type OrgProvidersConfig struct {
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
 	// unspecified addresses stay refused regardless.
+	//
+	// The same setting governs every other outbound address an org or API
+	// caller chooses: org guardrail endpoints (futureagi base_url, webhook
+	// url, external provider endpoints), org alert channel URLs, and the
+	// webhook_url of a scheduled completion. With it off, an org config
+	// pointing at an in-cluster service is refused; an org presidio config
+	// without an endpoint (default http://localhost:5001) is refused either
+	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
 }
 
