@@ -121,10 +121,16 @@ def _locked_waiting(job: HostedHarnessJob) -> HostedHarnessJob:
     from simulate.services.harness_source_reviews import design_review_waiting
 
     locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job.id)
-    if not has_review_sources(locked) or not design_review_waiting(locked):
+    if not design_review_waiting(locked):
         raise HostedHarnessError(
             "design_sources_closed",
             "These sources can only change while the design waits for approval",
+            status_code=409,
+        )
+    if not has_review_sources(locked):
+        raise HostedHarnessError(
+            "design_sources_none",
+            "This build has no sources left to read; it is built from the agent alone",
             status_code=409,
         )
     return locked

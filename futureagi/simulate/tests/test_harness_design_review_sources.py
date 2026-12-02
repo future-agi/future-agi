@@ -553,6 +553,119 @@ class TestRemove:
         )
         start.assert_called_once()
 
+    def test_try_again_after_the_only_file_was_removed_says_none_are_left(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents[:1])
+        first = _row(job)
+        HarnessSourceReview.objects.filter(pk=first.pk).update(
+            state=HarnessSourceReview.State.NEEDS_REPAIR
+        )
+
+        removed = _post(
+            client,
+            workspace,
+            URL.format(job.id) + "sources/remove/",
+            {"key": f"document:{documents[0].id}"},
+        )
+        assert removed.status_code == 200, removed.content
+        assert removed.json()["source_review_id"] is None
+        first.refresh_from_db()
+        assert first.state == HarnessSourceReview.State.CANCELLED
+
+        retried = _post(client, workspace, URL.format(job.id) + "sources/retry/")
+
+        assert retried.status_code == 409, retried.content
+        assert retried.json()["error"] == "design_sources_none"
+        job.refresh_from_db()
+        assert (job.state, job.current_stage, stored_review(job)["status"]) == (
+            HostedHarnessJob.State.RECEIVED,
+            AWAITING_STAGE,
+            AWAITING_APPROVAL,
+        )
+        with patch(START) as start:
+            approved = _approve(client, workspace, job)
+        assert approved.status_code == 200, approved.content
+        start.assert_called_once()
+
+    def test_try_again_reads_the_files_left_after_a_remove(
+        self,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        job = _sourced_build(user, workspace, documents)
+        first = _row(job)
+
+        with patch.object(
+            reviews.sources,
+            "prepare_draft",
+            side_effect=OSError("source processor down"),
+        ):
+            removed = _post(
+                client,
+                workspace,
+                URL.format(job.id) + "sources/remove/",
+                {"key": f"document:{documents[0].id}"},
+            )
+        assert removed.status_code == 200, removed.content
+        job.refresh_from_db()
+        second = _row(job)
+        assert str(second.id) == removed.json()["source_review_id"] != str(first.id)
+        assert second.state == HarnessSourceReview.State.NEEDS_REPAIR
+
+        retried = _post(client, workspace, URL.format(job.id) + "sources/retry/")
+
+        assert retried.status_code == 200, retried.content
+        assert retried.json()["source_review_id"] == str(second.id)
+        job.refresh_from_db()
+        assert _row(job).state == HarnessSourceReview.State.READY
+        first.refresh_from_db()
+        assert first.state == HarnessSourceReview.State.CANCELLED
+
+        with patch(START):
+            approved = _approve(client, workspace, job, _sources_body(_row(job)))
+        assert approved.status_code == 200, approved.content
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.QUEUED
+        pin = job.payload["metadata"]["build_source_pin"]
+        assert pin["review_id"] == str(second.id)
+
+    @pytest.mark.parametrize("ended", ["approved", "cancelled"])
+    def test_sources_cannot_change_once_the_design_is_closed(
+        self,
+        ended,
+        client,
+        user,
+        workspace,
+        documents,
+        mock_processor,  # noqa: F811
+    ):
+        from simulate.services.hosted_harness import request_cancellation
+
+        job = _sourced_build(user, workspace, documents)
+        if ended == "approved":
+            with patch(START):
+                approved = _approve(client, workspace, job, _sources_body(_row(job)))
+            assert approved.status_code == 200, approved.content
+        else:
+            request_cancellation(job, "user_canceled")
+
+        for path, body in (
+            ("sources/retry/", None),
+            ("sources/remove/", {"key": f"document:{documents[0].id}"}),
+        ):
+            response = _post(client, workspace, URL.format(job.id) + path, body)
+            assert response.status_code == 409, response.content
+            assert response.json()["error"] == "design_sources_closed"
+
     def test_a_source_not_in_the_build_is_not_found(
         self,
         client,
