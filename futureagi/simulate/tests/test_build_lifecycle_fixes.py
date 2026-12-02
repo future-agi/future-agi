@@ -315,6 +315,8 @@ class TestApprovedSeed:
 def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
     from simulate.services.hosted_harness import record_cleanup
 
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "harness-virtual-key")
     payload = hosted_job_payload()
     payload["source"] = {
         "kind": "remote",
