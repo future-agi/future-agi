@@ -740,8 +740,12 @@ const readObserveLinkSeed = (isUserMode) => {
     if (tab?.startsWith("view-") && tab.replace("view-", "")) return null;
     const raw = params.get(OBSERVE_LINK_FILTER_PARAM);
     if (!raw) return null;
+    // Ids come from the link's position, not getRandomId: React can run this
+    // initializer again (a render that suspends before mounting is discarded),
+    // and fresh random ids would change the trace list's request key.
+    let nextLinkRow = 0;
     return hydrateFiltersWithSkills(JSON.parse(raw), {
-      createId: getRandomId,
+      createId: () => `observe-link-${nextLinkRow++}`,
       hydrateOthers: hydrateStoredFilterList,
       grain: "trace",
       strict: true,
