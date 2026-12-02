@@ -245,7 +245,7 @@ describe("Users view content visibility", () => {
     },
   );
 
-  it("manual refresh cancels an older read without publishing its users", async () => {
+  it("Reload waits for the pending block to fail before the grid can load its replacement", async () => {
     let resolvePrevious;
     getMock
       .mockReturnValueOnce(
@@ -257,6 +257,14 @@ describe("Users view content visibility", () => {
     await renderUsersView();
     const previousParams = makeGridParams();
     gridState.api = previousParams.api;
+    const freshParams = { ...makeGridParams(), api: previousParams.api };
+    // A same-cache refresh cannot queue a block that still owns the loader
+    // slot. There is no fallback getRows call from the test.
+    previousParams.api.refreshServerSide.mockImplementation(() => {
+      if (previousParams.fail.mock.calls.length) {
+        return gridState.props.serverSideDatasource.getRows(freshParams);
+      }
+    });
     act(() => gridState.props.onGridReady({ api: previousParams.api }));
     let previousRead;
     act(() => {
@@ -264,12 +272,17 @@ describe("Users view content visibility", () => {
         gridState.props.serverSideDatasource.getRows(previousParams);
     });
     await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
-    act(() => header.setHeaderConfig.mock.calls.at(-1)[0]({}).refreshData());
-    expect(getMock.mock.calls[0][1].signal.aborted).toBe(true);
-    const freshParams = makeGridParams();
-    gridState.api = freshParams.api;
     await act(async () => {
-      await gridState.props.serverSideDatasource.getRows(freshParams);
+      const { refreshData } = header.setHeaderConfig.mock.calls.at(-1)[0]({});
+      refreshData();
+      refreshData();
+      await previousRead;
+    });
+    expect(getMock.mock.calls[0][1].signal.aborted).toBe(true);
+    // The fresh server-confirmed empty page is visible only once loading clears.
+    expect(await screen.findByText("Confirmed empty users")).toBeVisible();
+    expect(previousParams.api.refreshServerSide).toHaveBeenCalledTimes(1);
+    await act(async () => {
       resolvePrevious({
         data: {
           result: {

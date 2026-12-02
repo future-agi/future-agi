@@ -48,7 +48,7 @@ import {
   sanitizeUserSortModel,
 } from "./userSortContract";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
-import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
+import { isGridApiLive } from "src/utils/gridApi";
 import {
   OBSERVE_GRID_MAX_BLOCKS_IN_CACHE,
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
@@ -89,6 +89,7 @@ const UsersGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const gridApiRef = useRef(null);
     const activeListReadsRef = useRef(new Set());
+    const refreshPagesRef = useRef(null);
     const cursorPagination = useRef(
       createListCursorPagination({
         pageParam: "current_page_index",
@@ -160,12 +161,37 @@ const UsersGrid = React.forwardRef(
     const navigate = useNavigate();
 
     const refreshRows = useCallback(() => {
-      withLiveGridApi(gridApiRef.current?.api, (api) => {
-        cursorPagination.current.reset();
-        setContinuationNotice(null);
+      const api = gridApiRef.current?.api;
+      if (!isGridApiLive(api)) return;
+      const pendingReads = Array.from(
+        activeListReadsRef.current,
+        (read) => read.settled,
+      );
+      cursorPagination.current.reset();
+      const generation = cursorPagination.current.generation();
+      refreshPagesRef.current = {
+        generation,
+        lastReachablePage: 0,
+        deferredPages: new Set(),
+      };
+      setContinuationNotice(null);
+      const refresh = () => {
+        if (
+          !cursorPagination.current.isCurrent(generation) ||
+          !isGridApiLive(api)
+        ) {
+          return;
+        }
         api.paginationGoToFirstPage?.();
         api.refreshServerSide?.({ purge: false });
-      });
+      };
+      // AG Grid ignores refreshes of a block still loading. Let the obsolete
+      // read call fail first so the cache can re-queue that block.
+      if (pendingReads.length) {
+        Promise.allSettled(pendingReads).then(refresh);
+      } else {
+        refresh();
+      }
     }, [setContinuationNotice]);
     useImperativeHandle(ref, () => ({ refresh: refreshRows }), [refreshRows]);
 
@@ -303,24 +329,33 @@ const UsersGrid = React.forwardRef(
       return {
         getRows: async (params) => {
           let requestCompleted = false;
+          let loadingOwner = null;
           const finishRequest = (result) => {
             if (requestCompleted) return;
             requestCompleted = true;
-            if (result) params.success(result);
-            else params.fail();
+            try {
+              if (result) params.success(result);
+              else params.fail();
+            } finally {
+              if (loadingOwner) {
+                activeListReadsRef.current.delete(loadingOwner);
+                loadingOwner.release();
+              }
+            }
           };
           let pageNumber = 0;
           let requestGeneration = null;
-          let loadingOwner = null;
           let continuationPending = false;
           try {
             if (!isGridApiLive(params.api)) return;
             loadingOwner = {
               generation: cursorPagination.current.generation(),
             };
+            loadingOwner.settled = new Promise((resolve) => {
+              loadingOwner.release = resolve;
+            });
             activeListReadsRef.current.add(loadingOwner);
             setIsLoading(true);
-            params.api.hideOverlay();
             const { request } = params;
             const pageSize = request.endRow - request.startRow;
             pageNumber = Math.floor(request.startRow / pageSize);
@@ -406,6 +441,17 @@ const UsersGrid = React.forwardRef(
             }
             requestGeneration = cursorPagination.current.generation();
             loadingOwner.generation = requestGeneration;
+            const refreshPages = refreshPagesRef.current;
+            const rebuildingPages =
+              refreshPages?.generation === requestGeneration;
+            if (rebuildingPages && pageNumber > refreshPages.lastReachablePage) {
+              // The old cache can ask for a later block while its predecessor
+              // is paused. Release the loader slot without sending a numbered
+              // request or replacing the predecessor's error/Continue notice.
+              refreshPages.deferredPages.add(pageNumber);
+              return;
+            }
+            params.api.hideOverlay();
 
             const buildBaseParams = () => ({
               // Omit project_id when there's no project context — the
@@ -460,6 +506,7 @@ const UsersGrid = React.forwardRef(
             } else {
               results = await readQuery(endpoints.project.getUsersList(), {
                 params: buildParams(pageNumber),
+                signal: cursorPagination.current.cancellationSignal(),
               });
             }
             if (!isGridApiLive(params.api)) return;
@@ -570,6 +617,27 @@ const UsersGrid = React.forwardRef(
               rowData: userData,
               rowCount: gridRowCount,
             });
+            if (
+              rebuildingPages &&
+              cursorPagination.current.isCurrent(requestGeneration) &&
+              pageNumber === refreshPages.lastReachablePage &&
+              !isLastPage
+            ) {
+              const numbered =
+                cursorPagination.current.mode() === LIST_CURSOR_MODES.NUMBERED;
+              refreshPages.lastReachablePage = numbered
+                ? Infinity
+                : pageNumber + 1;
+              if (
+                refreshPages.deferredPages.has(pageNumber + 1) ||
+                (numbered && refreshPages.deferredPages.size > 0)
+              ) {
+                // The grid retries all failed stubs; any block still beyond
+                // this boundary will register again when the grid asks.
+                refreshPages.deferredPages.clear();
+                retryServerSideCursorLoad(params.api);
+              }
+            }
           } catch (error) {
             if (isExpectedRequestCancellation(error)) {
               return;
@@ -617,7 +685,6 @@ const UsersGrid = React.forwardRef(
             // continuation owns completion until its resume callback runs.
             if (!continuationPending) finishRequest();
             if (loadingOwner) {
-              activeListReadsRef.current.delete(loadingOwner);
               // Obsolete reads cannot release loading during a filter handoff,
               // and callbacks that never acquired ownership cannot release it.
               if (
