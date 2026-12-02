@@ -3,6 +3,7 @@ card, now or at a later reconcile; an open card never outlives the values it nam
 and production, once moved by hand, stays where it was put."""
 
 import copy
+import uuid
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -1960,14 +1961,12 @@ def test_a_newer_move_dropped_by_the_landings_check_is_offered(
 @pytest.mark.parametrize("settled", [False, True])
 def test_kept_by_hand_on_a_busy_environment_it_is_offered_at_once(world, settled):
     kept, newer = _waits(world, settled=settled)
-    with world.committed() as later:
-        _by_hand(world, kept)
+    # Busy before the move ends, so the card cannot wait for it to be free.
     HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
         state=HostedHarnessJob.State.RUNNING
     )
     with world.committed(execute=True):
-        for call in later:
-            call()
+        _by_hand(world, kept, "make")
     assert _cards_of(world, newer) == [State.PENDING]
 
     with world.committed(execute=True):
@@ -2013,16 +2012,156 @@ def test_kept_by_hand_on_an_environment_that_ended_badly_it_is_offered_at_once(
 ):
     # Nothing completes such an environment by itself, so a reconcile would never come.
     kept, newer = _waits(world)
-    with world.committed() as later:
-        _by_hand(world, kept)
     HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(state=state)
     with world.committed(execute=True):
-        for call in later:
-            call()
+        _by_hand(world, kept, "make")
     world.reconcile()
 
     assert world.default == kept
     assert _cards_of(world, newer) == [State.PENDING]
+
+
+def _check_fails(world):
+    """The move's running check fails, by no one's hand."""
+    [job] = running_validations(world.env)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED,
+        failure={"code": "authoring_runtime_validation_failed", "message": "no"},
+    )
+    return job
+
+
+@pytest.mark.parametrize(
+    "state", [HostedHarnessJob.State.RUNNING, HostedHarnessJob.State.FAILED]
+)
+def test_a_check_that_fails_on_a_busy_environment_offers_production_at_once(
+    world, state
+):
+    kept, newer = _waits(world)
+    job = _check_fails(world)
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(state=state)
+    with world.committed(execute=True):
+        validation.finish_validation(job.id)
+
+    assert world.default == kept
+    assert _cards_of(world, newer) == [State.PENDING]
+
+
+def test_turned_down_on_a_busy_environment_production_is_offered_at_once(world):
+    kept = world.code()
+    world.built_with(kept)
+    HarnessNudge.no_workspace_objects.filter(job=world.env).delete()
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.RUNNING
+    )
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, **CHANGES["add"])
+    newer = saved["version"]["id"]
+    _store_reading(world.version(newer))
+    with world.committed(execute=True):
+        _preflight(world.version(newer))
+    # Kept by hand after the move was asked for; still busy when it is tried again.
+    with world.committed(execute=True):
+        _by_hand(world, kept, "make")
+    with world.committed():
+        versions._activate(
+            world.version(newer),
+            [world.env.id],
+            by_production=[world.env.id],
+            quiet=[world.env.id],
+        )
+
+    assert world.default == kept
+    assert _cards_of(world, newer) == [State.PENDING]
+
+
+def test_a_failed_check_locks_the_environment_before_the_versions_row(world):
+    # In the order a hand pick takes them, so the two cannot wait on each other.
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    _, newer = _waits(world)
+    job = _check_fails(world)
+    with CaptureQueriesContext(connection) as seen, world.committed():
+        validation.finish_validation(job.id)
+
+    def first_lock(model, column, row_id):
+        where = (
+            f'"{model._meta.db_table}"."{column}" = \'{uuid.UUID(str(row_id)).hex}\''
+        )
+        return next(
+            index
+            for index, query in enumerate(seen.captured_queries)
+            if "FOR UPDATE" in query["sql"] and where in query["sql"]
+        )
+
+    environment = first_lock(HostedHarnessJob, "id", world.env.id)
+    assert environment < first_lock(
+        HarnessAgentVersionRuntime, "agent_version_id", newer
+    )
+
+
+def test_a_failed_check_offers_production_only_where_its_move_waits_or_was_left(world):
+    kept, newer = _waits(world)
+    # As on an environment production's move never reached: nothing recorded there.
+    with (
+        patch(
+            "simulate.services.harness_versioning.read._activation_outcome",
+            return_value=None,
+        ),
+        world.committed(),
+    ):
+        validation._offer_production(world.env, world.version(kept))
+
+    assert _cards_of(world, newer) == []
+
+
+def test_an_environment_being_deleted_is_offered_nothing(world):
+    _, newer = _waits(world)
+    job = _check_fails(world)
+    HostedHarnessJob.no_workspace_objects.filter(id=world.env.id).update(
+        state=HostedHarnessJob.State.RUNNING,
+        cancel_reason="environment_deleted",
+        cancel_requested_at=timezone.now(),
+    )
+    with world.committed():
+        validation.finish_validation(job.id)
+
+    assert _cards_of(world, newer) == []
+
+
+def test_a_legacy_base_whose_source_differs_here_is_left_to_the_reconcile(world):
+    kept, newer = _waits(world)
+    HarnessAgentVersionRuntime.objects.filter(agent_version_id=kept).update(
+        preflight_status="legacy"
+    )
+    world.env.refresh_from_db()
+    effective = [nudges._effective(world.env, world.version(v)) for v in (kept, newer)]
+    assert nudges._source(*effective)["changed"]
+
+    with (
+        patch.object(nudges, "_github_files") as github,
+        patch.object(nudges, "_archive_files") as archive,
+        world.committed(),
+    ):
+        _by_hand(world, kept)
+
+    # No file is read while the environment is locked; the reconcile reads them.
+    assert not github.called and not archive.called
+    assert _cards_of(world, newer) == []
+
+
+def test_a_card_that_cannot_be_written_leaves_the_move_made(world, caplog):
+    kept, newer = _waits(world)
+    with (
+        patch.object(nudges, "diff_facts", side_effect=RuntimeError("no")),
+        world.committed(),
+    ):
+        _by_hand(world, kept)
+
+    assert world.default == kept
+    assert _cards_of(world, newer) == []
+    assert "harness_quiet_offer_failed" in caplog.text
 
 
 @pytest.mark.parametrize("settled", [False, True])

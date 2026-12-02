@@ -1195,6 +1195,12 @@ def _after_move_validated(
         result = _restart(environment, job, move)
     else:
         result = "pair_failed" if outcome == "failed" else "validation_retry"
+        if not (move["caller"] == "hand" or move["explicit"]):
+            # Production may be offered below, under the environment's lock: taken
+            # before any version's row, in the order a hand pick takes them.
+            HostedHarnessJob.no_workspace_objects.select_for_update().filter(
+                id=environment.id
+            ).first()
         if move["caller"] == "land":
             _put_back_landing(environment, job, move)
     if result != "activated" and (tries == 1 or result == "failed"):
@@ -1219,6 +1225,8 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     """A check ended without its move, and nobody picked that version: production's,
     whose own move it was or was dropped for it, is offered."""
     from simulate.services.harness_agent_versions import (
+        _LEFT_BEHIND,
+        _OFFERED,
         _record_activation,
         _side_row,
         production_of,
@@ -1236,7 +1244,10 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     outcome = reads._activation_outcome(report, environment.id)
     if outcome == "superseded" and production.id != version.id:
         _record_activation(production.id, {str(environment.id): "not_requested"})
-    offer_quietly(environment.id, production.id)
+        outcome = "not_requested"
+    # Only where production's own move waits or left it behind, as the reconcile asks.
+    if outcome == "not_requested" or outcome in _OFFERED or outcome in _LEFT_BEHIND:
+        offer_quietly(environment.id, production.id)
     schedule_reconcile(environment.id)
 
 

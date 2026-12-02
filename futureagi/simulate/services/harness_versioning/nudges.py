@@ -275,12 +275,26 @@ def offer_quietly(environment_id: Any, version_id: Any) -> None:
     """Where a quiet move to ``version_id`` ends without landing and nobody chose that,
     its card is written at once, busy or not: a reconcile waits for the environment to
     complete, and one that failed never does. A No given before the move was asked for
-    does not stop it. Other code than the base is left to the reconcile."""
+    does not stop it. Other code than the base, here or in the base's own row, is left
+    to the reconcile. Never raises: the reconcile scheduled with it writes the card."""
+    try:
+        _offer_quietly(environment_id, version_id)
+    except Exception as exc:  # noqa: BLE001 - the reconcile scheduled with it recovers
+        logger.warning(
+            "harness_quiet_offer_failed environment=%s version=%s error=%s",
+            environment_id,
+            version_id,
+            type(exc).__name__,
+        )
+
+
+def _offer_quietly(environment_id: Any, version_id: Any) -> None:
     from simulate.services.harness_agent_versions import (
         _requested_at,
         _side_row,
         values_only,
     )
+    from simulate.services.hosted_harness import DELETE_CANCEL_REASON
 
     with transaction.atomic():
         locked = _head(environment_id, lock=True)
@@ -289,6 +303,7 @@ def offer_quietly(environment_id: Any, version_id: Any) -> None:
             locked is None
             or version is None
             or not nudges_enabled()
+            or locked.cancel_reason == DELETE_CANCEL_REASON
             or locked.environment_version_id is None
             or locked.agent_version_id == version.id
             or _superseded(locked, version.id, False)
@@ -305,7 +320,13 @@ def offer_quietly(environment_id: Any, version_id: Any) -> None:
         base = _base_agent(locked, version, default_moved=False)
         if cards.exists() or (
             base is not None
-            and not values_only(_side_row(version.id), _side_row(base.id))
+            and (
+                not values_only(_side_row(version.id), _side_row(base.id))
+                # A legacy base stands for this environment's own source.
+                or _source(_effective(locked, base), _effective(locked, version))[
+                    "changed"
+                ]
+            )
         ):
             return
         facts = diff_facts(locked, base, version)
