@@ -99,6 +99,16 @@ VIEWER_REFUSALS = [
         f"{ENVIRONMENT}design-review/discard/",
         "discard the environment's design",
     ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/retry/",
+        "change the environment's sources",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}design-review/sources/remove/",
+        "change the environment's sources",
+    ),
     ("post", f"{ENVIRONMENT}design-edits/edits/", "change the environment's design"),
     (
         "delete",
