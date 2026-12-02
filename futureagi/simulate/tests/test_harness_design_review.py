@@ -598,3 +598,64 @@ def test_a_build_from_an_agent_waits_for_approval(
     )
     assert stored_review(job)["status"] == AWAITING_APPROVAL
     gates.start.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_build_with_chosen_sources_reviews_its_sources_not_its_design(
+    client,
+    user,
+    workspace,
+    gates,  # noqa: F811
+    settings,
+):
+    settings.HARNESS_DESIGN_REVIEW_ENABLED = True
+    settings.HARNESS_VERSIONING_ENABLED = False
+    runtime = SimpleNamespace(
+        agent_version_id=None,
+        source_kind="github",
+        credential_names=[],
+        credential_fingerprints={},
+    )
+    document_id = str(uuid.uuid4())
+    body = {**_body(), "source_selection": {"document_ids": [document_id]}}
+    with (
+        patch(
+            "simulate.services.harness_provider._connected_build_runtime",
+            return_value=runtime,
+        ),
+        patch(
+            "simulate.services.harness_provider._connected_build_source",
+            side_effect=lambda _runtime, payload: payload["source"],
+        ),
+        patch(
+            "simulate.services.harness_design_review.review_contract_for",
+            return_value=CONTRACT,
+        ) as review_contract,
+        patch(
+            "simulate.services.harness_design_review.begin_design_review"
+        ) as begin_review,
+        patch("simulate.services.harness_source_reviews.create_review") as create,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/",
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=uuid.uuid4().hex,
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+        )
+
+    assert response.status_code == 202, response.content
+    job = HostedHarnessJob.no_workspace_objects.get(id=response.json()["job"]["job_id"])
+    assert (job.state, job.current_stage) == (
+        HostedHarnessJob.State.QUEUED,
+        "awaiting_source_review",
+    )
+    assert stored_review(job) is None
+    review_contract.assert_not_called()
+    begin_review.assert_not_called()
+    create.assert_called_once()
+    assert create.call_args.kwargs["scope"] == {"kind": "build_job", "id": str(job.id)}
+    assert [str(one) for one in create.call_args.kwargs["document_ids"]] == [
+        document_id
+    ]
+    gates.start.assert_not_called()

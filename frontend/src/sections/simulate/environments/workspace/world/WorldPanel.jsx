@@ -12,6 +12,7 @@ import ToolDrawer from "./ToolDrawer";
 import { isCodeSource } from "../overview/agentLine";
 import WorldCard from "./WorldCard";
 import WorldFactsCard from "./WorldFactsCard";
+import SourcesSection from "../sources/SourcesSection";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace.constants";
 import { toolRemovalInstruction } from "../contract/contractInstructions";
@@ -37,7 +38,14 @@ const agentLabel = (subject) =>
     ? [subject.name, subject.active_version].filter(Boolean).join(" ")
     : null;
 
-export default function WorldPanel({ env, envState, graphData, chat = null }) {
+export default function WorldPanel({
+  env,
+  envState,
+  graphData,
+  chat = null,
+  locked = false,
+  backed = false,
+}) {
   const { canEdit } = useSimulationAccess();
   const [openTool, setOpenTool] = useState(null);
   const [removing, setRemoving] = useState(null);
@@ -70,6 +78,10 @@ export default function WorldPanel({ env, envState, graphData, chat = null }) {
     canRemove && !isCodeSource(env?.source)
       ? { onRemove: (tool) => setRemoving(tool.tool), blockedReason }
       : null;
+  const sources =
+    backed && env?.versioning?.enabled ? (
+      <SourcesSection key={env.id} env={env} locked={locked} />
+    ) : null;
   const onOpenTool = isCodeSource(env?.source)
     ? (tool) =>
         setOpenTool((current) => (current === tool.tool ? null : tool.tool))
@@ -83,6 +95,7 @@ export default function WorldPanel({ env, envState, graphData, chat = null }) {
           title={WORLD_COPY.empty.title}
           description={WORLD_COPY.empty.description}
         />
+        {sources}
       </Box>
     );
   }
@@ -177,6 +190,8 @@ export default function WorldPanel({ env, envState, graphData, chat = null }) {
         </Box>
       )}
 
+      {sources}
+
       {tables.length > 0 ? (
         <WorldCard
           tables={tables}
@@ -234,6 +249,8 @@ export default function WorldPanel({ env, envState, graphData, chat = null }) {
 
 WorldPanel.propTypes = {
   env: PropTypes.shape({
+    id: PropTypes.string,
+    versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     tools: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
     toolStatus: PropTypes.arrayOf(PropTypes.object),
     worldTables: PropTypes.arrayOf(PropTypes.object),
@@ -265,6 +282,8 @@ WorldPanel.propTypes = {
     agent: PropTypes.object,
   }),
   graphData: PropTypes.object,
+  locked: PropTypes.bool,
+  backed: PropTypes.bool,
   chat: PropTypes.shape({
     send: PropTypes.func,
     busy: PropTypes.bool,

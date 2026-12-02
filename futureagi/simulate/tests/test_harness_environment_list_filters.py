@@ -375,3 +375,29 @@ def test_an_upload_agent_without_a_stored_setup_reports_its_source(
     assert rows["Folder Test"]["agent_kind"] is None
     assert rows["Folder Test"]["source"] == "archive"
     assert rows[hosted.agent_name]["source"] == "vapi"
+
+
+@pytest.mark.django_db
+def test_a_design_is_listed_where_every_environment_list_reads(
+    auth_client, organization, workspace, user
+):
+    from types import SimpleNamespace
+
+    from simulate.services.harness_provider import listed_environments
+
+    agent = _agent(organization, workspace, "Northwind")
+    environment = _environment(agent, 1)
+    design = _payload(
+        _environment(agent, 2), metadata={"design": {"name": "returns desk"}}
+    )
+
+    # A design is listed like an environment, on the Environments list and in the one
+    # definition the Epochs list reads; only environment actions leave it out.
+    assert _ids(_get(auth_client, workspace)) >= {str(environment.id), str(design.id)}
+    request = SimpleNamespace(
+        user=user, organization=organization, workspace=workspace, headers={}
+    )
+    assert set(listed_environments(request).values_list("id", flat=True)) >= {
+        environment.id,
+        design.id,
+    }

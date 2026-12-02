@@ -10,7 +10,8 @@ import { agentIconOf, agentMetaOf, uiOnlyToast } from "./startUtils";
 
 const AGENTS_LIMIT = 100;
 
-function AgentRow({ agent, divider, selected, disabled, onClick }) {
+// `meta` replaces the line under the name.
+export function AgentRow({ agent, divider, selected, disabled, onClick, meta }) {
   return (
     <ButtonBase
       role="radio"
@@ -53,7 +54,7 @@ function AgentRow({ agent, divider, selected, disabled, onClick }) {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {agentMetaOf(agent)}
+          {meta ?? agentMetaOf(agent)}
         </Typography>
       </Box>
       <Iconify
@@ -69,6 +70,7 @@ function AgentRow({ agent, divider, selected, disabled, onClick }) {
 }
 AgentRow.propTypes = {
   agent: PropTypes.object.isRequired,
+  meta: PropTypes.string,
   divider: PropTypes.bool,
   selected: PropTypes.bool,
   disabled: PropTypes.bool,

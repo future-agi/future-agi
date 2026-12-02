@@ -16,6 +16,13 @@ export const ENV_STATUS = {
   READY: "ready",
 };
 
+// A design job's states before it builds, from the backend once it supports
+// them: the list's `status` and the job's `status.stage`.
+export const DESIGN_STATE = {
+  DESIGNING: "designing",
+  AWAITING_APPROVAL: "awaiting_approval",
+};
+
 // The unfinished values of the list endpoint's own status (building | running |
 // completed | failed, from harness_environment.status_for). A cancel in flight
 // stays building/running until it lands as failed, so these two cover it.
@@ -24,6 +31,7 @@ export const PARKED_REFETCH_MS = 30000;
 export const LIVE_ENV_STATUSES = new Set([
   ENV_STATUS.AWAITING_APPROVAL,
   ENV_STATUS.READING,
+  ...Object.values(DESIGN_STATE),
   ENV_STATUS.BUILDING,
   ENV_STATUS.RUNNING,
 ]);
@@ -45,6 +53,8 @@ export const STATUS_META = {
   awaiting_approval: { label: "Awaiting approval", role: "warning" },
   reading: { label: "Reading the agent", role: "info" },
   building: { label: "Building", role: "info" },
+  // A design job drafting its proposal; the list still treats it as building.
+  designing: { label: "Designing", role: "info" },
   not_run: { label: "Not run yet", role: "neutral" },
   running: { label: "Running", role: "info" },
   finalizing: { label: "Finalizing", role: "info" },

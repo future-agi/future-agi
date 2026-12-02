@@ -102,6 +102,7 @@ VERIFY_FIELDS = {
     "limited_validation",
     "held_back_by",
     "locked_version",
+    "read_cases_left_out",
 }
 
 
@@ -780,6 +781,7 @@ class TestVerifyApi:
             "limited_validation": True,
             "held_back_by": "sample",
             "locked_version": None,
+            "read_cases_left_out": 0,
         }
         text = json.dumps(body)
         names = executions[0].source_scenario.scenario.name
@@ -1173,7 +1175,7 @@ class TestWithoutASuiteVersion:
         coder = SimpleNamespace(org_api_key=keys.coder)
         person = SimpleNamespace(org_api_key=keys.user)
         with patch(
-            "simulate.services.harness_verify.ensure_held_back", return_value=None
+            "simulate.services.harness_verify.read_held_back", return_value=None
         ):
             with pytest.raises(HostedHarnessError) as refused:
                 _held_back_from(coder, environment)

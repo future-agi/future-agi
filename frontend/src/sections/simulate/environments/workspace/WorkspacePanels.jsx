@@ -160,6 +160,8 @@ export default function WorkspacePanels({
             envState={envState}
             graphData={graphData}
             chat={locked ? null : contractChat}
+            locked={locked}
+            backed={backed}
           />
         );
       case "contract":

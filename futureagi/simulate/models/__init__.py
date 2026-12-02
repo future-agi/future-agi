@@ -25,12 +25,14 @@ from .harness_environment_credentials import (
 )
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessDesignDocument,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
 )
 from .harness_scenario_tags import HarnessScenarioTags
+from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -102,6 +104,14 @@ __all__ = [
     "ComponentEvaluation",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessAgentBinding",
+    "HarnessDesignDocument",
+    "HarnessEnvironmentRelease",
+    "HarnessRunManifest",
+    "HarnessSourceReview",
+    "HarnessSourceScenarioGeneration",
+    "HarnessSuiteRelease",
+    "HostedAgentSpec",
     "HarnessAgentVersionRuntime",
     "HarnessAssembledBundle",
     "HarnessEnvironmentVersion",
@@ -114,11 +124,6 @@ __all__ = [
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "TaskSplit",
-    "HarnessAgentBinding",
-    "HarnessEnvironmentRelease",
-    "HarnessRunManifest",
-    "HarnessSuiteRelease",
-    "HostedAgentSpec",
     "PromptTrial",
     "SimulatorAgent",
     "RunTest",

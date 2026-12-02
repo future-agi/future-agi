@@ -13,6 +13,9 @@ from simulate.models.hosted_harness import (
     MAX_SEED,
     HostedHarnessJob,
 )
+from simulate.serializers.harness_source_selection import (
+    HarnessDesignSourceSelectionSerializer,
+)
 from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationReadSerializer,
 )
@@ -614,6 +617,8 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 
 
 class HarnessJobCreateSerializer(serializers.Serializer):
+    test_focus = serializers.CharField(required=False, max_length=4000)
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -692,8 +697,22 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             # Written only by the release services; they name the archives a sandbox unpacks.
             "adaptation",
             "adaptation_result",
+            "design",
+            "design_result",
             "release_composition",
             "run_manifest",
+            "source_review_basis",
+            "accepted_source_review",
+            "source_review_receipt",
+            "assigned_source_cases",
+            "design_source_selection",
+            "design_source_pin",
+            "build_source_selection",
+            "build_source_pin",
+            "test_focus",
+            "source_review_documents",
+            "source_review",
+            "source_review_id",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
@@ -933,6 +952,26 @@ def missing_provider_credentials(agent, detected_connectors=()):
         for alias in CONNECTOR_ALIASES[name]
         if alias not in present
     ]
+
+
+class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
+    """A design job's payload (contract §7.9): no agent and no source, because the harness designs
+    the environment rather than testing an agent. `metadata.design` is written by the design
+    service only. It runs one world at a time."""
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["agent"], fields["source_selection"]
+        return fields
+
+    def validate(self, attrs):
+        for name in ("runtime", "security", "retry"):
+            if not attrs.get(name):
+                attrs[name] = self.fields[name].run_validation({})
+        attrs["source"] = {"kind": "provider", "visibility": "public"}
+        attrs["runtime"]["parallelism"] = 1
+        self._apply_sandbox_runtime_limits(attrs["runtime"])
+        return attrs
 
 
 class HarnessJobActionSerializer(serializers.Serializer):
@@ -1282,11 +1321,20 @@ class HarnessSecretValuesSerializer(serializers.Serializer):
 # ── Read DTO response serializers ───────────────────────────────────────
 
 
+class HarnessJobSourceReviewSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    state = serializers.CharField()
+    revision = serializers.IntegerField()
+    draft_digest = serializers.CharField(allow_blank=True)
+    schema_digest = serializers.CharField(allow_null=True)
+
+
 class HarnessJobInfoSerializer(serializers.Serializer):
     job_id = serializers.UUIDField()
     run_id = serializers.UUIDField()
     source = serializers.DictField()
     metadata = serializers.DictField(child=JsonValueField(allow_null=True))
+    source_review = HarnessJobSourceReviewSerializer(required=False)
     runtime = serializers.DictField(required=False)
     run_test_id = serializers.UUIDField(allow_null=True)
     test_execution_id = serializers.UUIDField(allow_null=True)

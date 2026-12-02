@@ -349,21 +349,15 @@ function Preparing({ jobId, onFailed, onClose }) {
     navigate,
     onFailed,
   ]);
+  const [waitExpired, setWaitExpired] = useState(false);
   const overdue = completed && !run && !refused && !notStarted;
   useEffect(() => {
     if (!overdue) return undefined;
-    const timer = setTimeout(
-      () =>
-        onFailed(
-          compositionId
-            ? "Your environment is ready, but its run didn't start. Open it to run the cases."
-            : "Preparing finished without a run. Try again.",
-          compositionId,
-        ),
-      RUN_WAIT_MS,
-    );
+    // Elapsed time is not a run outcome. Keep polling this job with the original
+    // operation intact until the server confirms a run or an explicit failure.
+    const timer = setTimeout(() => setWaitExpired(true), RUN_WAIT_MS);
     return () => clearTimeout(timer);
-  }, [overdue, compositionId, onFailed]);
+  }, [overdue]);
   return (
     <Stack spacing={0.75}>
       <Stack spacing={0.75} role="status" aria-label="Preparing your run">
@@ -396,6 +390,11 @@ function Preparing({ jobId, onFailed, onClose }) {
           </Stack>
         ))}
       </Stack>
+      {overdue && waitExpired && (
+        <Alert severity="info" sx={{ ...T12 }}>
+          Run status is not confirmed yet. Still checking the original run.
+        </Alert>
+      )}
       {isError && (
         <Alert
           severity="error"

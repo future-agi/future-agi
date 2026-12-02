@@ -10,9 +10,11 @@ export default function SectionCard({
   dense,
   wrap,
   roomy,
+  id,
 }) {
   return (
     <Box
+      id={id}
       sx={{
         border: "1px solid",
         borderColor: "divider",
@@ -78,4 +80,6 @@ SectionCard.propTypes = {
   sx: PropTypes.object,
   dense: PropTypes.bool,
   wrap: PropTypes.bool,
+  // A page anchor, e.g. to scroll the card into view.
+  id: PropTypes.string,
 };

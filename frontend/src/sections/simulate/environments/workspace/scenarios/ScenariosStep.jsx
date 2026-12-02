@@ -137,7 +137,11 @@ export default function ScenariosStep({
   // An evidence import opened from Observe or a dataset, or a transcript added
   // here, lands as `?import=`.
   const [searchParams, setSearchParams] = useSearchParams();
-  const importId = searchParams.get(IMPORT_PARAM);
+  const evidenceEnvId =
+    env?.supportsEvidenceImports === false || env?.designBuild || env?.composition
+      ? null
+      : env?.id;
+  const importId = evidenceEnvId ? searchParams.get(IMPORT_PARAM) : null;
   const closeImport = () => {
     const next = new URLSearchParams(searchParams);
     next.delete(IMPORT_PARAM);
@@ -162,7 +166,11 @@ export default function ScenariosStep({
     : !canEdit
       ? WORKSPACE_COPY.viewer.scenarios
       : editHint;
-  const addLockReason = editLocked ? rowsLockTooltip : undefined;
+  const addLockReason = editLocked
+    ? rowsLockTooltip
+    : evidenceEnvId
+      ? undefined
+      : "Evidence imports are unavailable for this environment.";
   const [view, setView] = useState("table");
   const [rowHeight, setRowHeight] = useState("Short");
   // Repeats (k) for a selection run — how many times each selected scenario is
@@ -829,8 +837,8 @@ export default function ScenariosStep({
                 overflow: "hidden",
               }}
             >
-              {!editLocked && env?.id ? (
-                <DraftImports envId={env.id} onResume={openImport} />
+              {!editLocked && evidenceEnvId ? (
+                <DraftImports envId={evidenceEnvId} onResume={openImport} />
               ) : null}
               <PagedScenarioViews
                 pageData={pageData}
@@ -869,9 +877,9 @@ export default function ScenariosStep({
         </ClickAwayListener>
       )}
 
-      {importId && env?.id ? (
+      {importId && evidenceEnvId ? (
         <EvidenceReviewDrawer
-          envId={env.id}
+          envId={evidenceEnvId}
           importId={importId}
           open
           onClose={closeImport}

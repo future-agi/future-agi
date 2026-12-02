@@ -83,7 +83,7 @@ test('SIM-E2E-001: Simulate opens on Environments, and an org from after the cut
     await page.goto(`${ENVIRONMENTS}?tab=build`);
     await expect(page).toHaveURL(exactPath(`${ENVIRONMENTS}?tab=my-environments&build=`), { timeout: UI_READY });
     // BuildEnvironmentDrawer's header line.
-    await expect(page.getByText('Every environment belongs to one agent.', { exact: false }))
+    await expect(page.getByText('Connect an agent or design an environment from scratch.', { exact: true }))
       .toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 

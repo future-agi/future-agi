@@ -20,7 +20,10 @@ from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
-from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+from simulate.pydantic_schemas.agent_fix import (
+    HELD_BACK_VERIFIED_MIN,
+    CodingAgentReader,
+)
 from simulate.selectors.agent_fix import FINISHED_RUN_STATES
 from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
@@ -42,6 +45,9 @@ HELD_BACK_METADATA_KEY = "verify_held_back"
 # A verify run's payload metadata key: the locked version whose test split it held
 # back. A verify without one held back a sample.
 VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
+# A verify run's payload metadata key: how many of the lock's test split it left out
+# because a coding agent had read them before the lock.
+VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -56,11 +62,14 @@ class HeldBack:
     # Every case ever held back, so a suite that drops one never shows it again; a
     # verify runs those still in ``suite_version_id``.
     scenario_keys: tuple[str, ...]
-    # Every other case of a suite the set was carried to: the coding agent saw them.
+    # Every other case of a suite the set was carried to: a coding agent may read them.
     seen_keys: tuple[str, ...]
+    # The seen cases a coding agent was served: every seen case at its latest call. A
+    # lock never holds one of them back, since the agent already read it.
+    read_keys: tuple[str, ...]
     # The locked version of the default pair the set was chosen on, whose test split
     # it holds back; None off one.
-    locked_version_id: UUID | None = None
+    locked_version_id: UUID | None
 
 
 def held_back(environment: HostedHarnessJob) -> HeldBack | None:
@@ -75,6 +84,7 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
         suite_version_id=UUID(str(stored["suite_version_id"])),
         scenario_keys=tuple(stored["scenario_keys"]),
         seen_keys=tuple(stored.get("seen_keys") or ()),
+        read_keys=tuple(stored.get("read_keys") or ()),
         locked_version_id=UUID(str(locked_version_id)) if locked_version_id else None,
     )
 
@@ -82,6 +92,24 @@ def held_back(environment: HostedHarnessJob) -> HeldBack | None:
 def coding_agent_key(request: Any) -> OrgApiKey | None:
     """The coding agent API key the request authenticated with, else ``None``."""
     return request.org_api_key if is_coding_agent_key(request) else None
+
+
+# The MCP tool groups a coding agent signs in with. Each tool in them reads no case the
+# environment holds back from such a sign-in (agent_fix_outside.cases_readable); a group
+# joins only once every tool in it has been checked.
+CODING_AGENT_TOOL_GROUPS = frozenset({"epoch", "context"})
+
+
+def coding_agent_reader(request: Any) -> CodingAgentReader | None:
+    """The kind of coding agent the request comes from, when it cannot read every case
+    of a run: its scoped key, or an MCP OAuth sign-in granted only CODING_AGENT_TOOL_GROUPS.
+    None for any other caller, a person's session and a full-scope sign-in included."""
+    if coding_agent_key(request) is not None:
+        return "coding_agent_key"
+    scopes = getattr(request, "mcp_oauth_scopes", None)
+    if scopes is not None and scopes <= CODING_AGENT_TOOL_GROUPS:
+        return "coding_agent_mcp"
+    return None
 
 
 def refuse_coding_agent_split(request: Any, split: str | None) -> None:
@@ -342,7 +370,8 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     when every sub-goal held and fails on a failed required eval; one nothing decided
     counts as neither. The range is the 95% Wilson interval of the trial pass rate,
     once the run has finished. It says how the cases were chosen: a verify that ran
-    before its pair was locked held back a sample, and stays one."""
+    before its pair was locked held back a sample, and stays one. On a lock it counts
+    the test cases it left out because a coding agent had read them, never naming one."""
     from simulate.services.run_results_v3 import call_outcome
     from simulate.services.run_results_v3_scoring import (
         LiveEvals,
@@ -408,4 +437,5 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None
         ),
+        "read_cases_left_out": int(metadata.get(VERIFY_READ_LEFT_OUT_KEY) or 0),
     }

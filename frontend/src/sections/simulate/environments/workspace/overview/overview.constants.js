@@ -144,6 +144,7 @@ export const AGENT_SUMMARY_COPY = {
   copyPrompt: "Copy prompt",
   copied: "Copied to clipboard",
   copyFailed: "Couldn't copy the prompt",
+  connect: "Connect agent",
 };
 
 // The environment shape Overview reads. Local PropTypes.shape (Phase-2 owns the
@@ -262,6 +263,7 @@ export const CHECKLIST_COPY = {
   title: "Next steps",
   subtitle: (done, total) =>
     `${done} of ${total} complete, ${total - done} left to run your first simulation`,
+  connectSubtitle: "Connect the agent this environment tests to run it",
   created: {
     title: "Environment created",
     body: (name) => `${name} is set up and ready for configuration.`,
@@ -291,7 +293,7 @@ export const CHECKLIST_COPY = {
 // The seeded tables the agent works with. The harness's own bookkeeping
 // tables (`_alk_tool_trace`, `harness_seed_sentinel`) share the store but
 // aren't the agent's world, so they stay out of Seeded data.
-const isHarnessTable = (name = "") =>
+export const isHarnessTable = (name = "") =>
   name.startsWith("_") || name.startsWith("harness_");
 export const worldTables = (env) =>
   (env?.seed?.tables || []).filter((t) => !isHarnessTable(t.name));

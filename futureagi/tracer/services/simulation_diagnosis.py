@@ -56,13 +56,17 @@ def build_diagnosis(
     finding_goal: dict,
     clusters: dict,
     unanalyzed: frozenset = frozenset(),
+    hidden_calls: frozenset = frozenset(),
 ) -> dict[str, Any]:
-    """Goals the evals say broke, how they broke, and one-off agent issues."""
-    calls = list(
-        CallExecution.no_workspace_objects.filter(
+    """Goals the evals say broke, how they broke, and one-off agent issues; none of
+    ``hidden_calls`` counts or is named."""
+    calls = [
+        call
+        for call in CallExecution.no_workspace_objects.filter(
             test_execution=execution, deleted=False
         ).order_by("created_at", "id")
-    )
+        if call.id not in hidden_calls
+    ]
     order = {call.id: index for index, call in enumerate(calls)}
     # The run page's own reading of an errored call (the harness verdict, else the
     # call status), so the drawer and the page count the same calls. Eval ids only

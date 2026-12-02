@@ -133,11 +133,17 @@ def serialize_conversation(
     lease = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation=conversation
     ).first()
+    from simulate.services.harness_designs import is_design
+
     # A live job always accepts messages: they wait in order until its sandbox can run chat.
+    terminal = conversation.job.state in _TERMINAL_JOB_STATES
     chat_available = (
         conversation.state != HostedHarnessConversation.State.RETIRED
+        # Only a design's own process answers it: a finished design is continued or started
+        # again, never chatted with.
+        and not (terminal and is_design(job_metadata))
         and bool(
-            conversation.job.state not in _TERMINAL_JOB_STATES
+            not terminal
             or conversation.latest_workspace_object_key
             or job_metadata.get("authoring_object_key")
             # A composition's workspace is assembled from its releases (contract §7.8).
@@ -501,6 +507,20 @@ def _abandon_outstanding(conversation_id) -> int:
                 "delivered. Send it again to retry."
             ),
         )
+
+
+@transaction.atomic
+def fail_source_mismatch(conversation_id, message):
+    conversation = (
+        HostedHarnessConversation.no_workspace_objects.select_for_update().get(
+            pk=conversation_id
+        )
+    )
+    return _fail_outstanding(
+        conversation,
+        state=HostedHarnessConversation.State.DEGRADED,
+        reply=message,
+    )
 
 
 def _fail_outstanding(
@@ -1134,6 +1154,36 @@ def _keep_working_sandbox_alive(conversation, lease, now) -> None:
         )
 
 
+def _attachment_notes(conversation, messages):
+    from simulate.models import HarnessSourceReview
+
+    ids = set()
+    for message in messages:
+        if review_id := (message.payload or {}).get("source_review_id"):
+            try:
+                ids.add(uuid.UUID(str(review_id)))
+            except ValueError:
+                continue
+    if not ids:
+        return {}
+    reviews = HarnessSourceReview.objects.filter(
+        id__in=ids,
+        owner_id=conversation.job_id,
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        owner_kind=HarnessSourceReview.Owner.ENVIRONMENT,
+    ).values_list("id", "state")
+    return {
+        str(review_id): (
+            f"The user attached a source review. Its current state is {state}. "
+            "Acknowledge the attachment. If it is awaiting approval, direct the user to "
+            "Review sources on the attachment card. Its contents can only be used after approval. "
+            "Keep any already approved workspace sources distinct from this attachment."
+        )
+        for review_id, state in reviews
+    }
+
+
 def pending_commands(
     conversation: HostedHarnessConversation, *, after: int
 ) -> dict[str, Any]:
@@ -1160,6 +1210,7 @@ def pending_commands(
         )
         .order_by("sequence")[:COMMAND_LIMIT]
     )
+    attachment_notes = _attachment_notes(conversation, messages)
     return {
         "schema_version": CONVERSATION_SCHEMA_VERSION,
         "commands": [
@@ -1179,6 +1230,17 @@ def pending_commands(
                         for key, value in message.payload.items()
                         if key != "command_kind" and not key.startswith("_")
                     },
+                    **(
+                        {
+                            "content": f"{message.content}\n\n[Platform source review] {note}"
+                        }
+                        if (
+                            note := attachment_notes.get(
+                                str(message.payload.get("source_review_id"))
+                            )
+                        )
+                        else {}
+                    ),
                 },
             }
             for message in messages
@@ -2663,6 +2725,11 @@ def promote_conversation_checkpoint(
     environment = job.environment or job
     if environment.state != HostedHarnessJob.State.COMPLETED:
         return None
+    from simulate.services.harness_designs import is_design
+
+    # A design's checkpoints are for continuing it; what it made is the releases it sealed.
+    if is_design((environment.payload or {}).get("metadata") or {}):
+        return None
     checkpoint = _read_object(object_key)
     if checkpoint is None:
         raise HostedHarnessError(
@@ -2974,7 +3041,7 @@ def _bind_added_scenarios(
     *,
     personas: dict[str, dict[str, Any]] | None = None,
 ) -> None:
-    """Give scenarios the chat added the platform identity a Run creates its calls from.
+    """Bind newly added scenarios to the platform identities used by Runs.
 
     ``rows`` limits it to those scenarios, dropped ones included; by default every live
     unbound scenario of the environment is bound. ``personas`` gives each new scenario's
@@ -2985,6 +3052,7 @@ def _bind_added_scenarios(
         ALKSimulateIngestionError,
         append_alk_sim_scenarios,
     )
+    from simulate.services.harness_scenarios import provision_persona
 
     added = (
         sorted(
@@ -3004,7 +3072,7 @@ def _bind_added_scenarios(
         shared, created = append_alk_sim_scenarios(
             environment.run_test,
             [
-                personas[one.scenario_key] if personas else _provision_persona(one)
+                personas[one.scenario_key] if personas else provision_persona(one)
                 for one in added
             ],
         )
@@ -3020,18 +3088,6 @@ def _bind_added_scenarios(
     HostedHarnessScenario._base_manager.bulk_update(
         added, ["scenario", "dataset_row", "updated_at"]
     )
-
-
-def _provision_persona(registration: HostedHarnessScenario) -> dict[str, Any]:
-    """The persona record ALK registers for a scenario (fi.alk.harness.platform.persona_of)."""
-    persona = registration.persona if isinstance(registration.persona, dict) else {}
-    return {
-        "name": str(persona.get("name") or registration.name or "caller")[:255],
-        "role": str(persona.get("role") or persona.get("occupation") or "")[:255],
-        "situation": registration.instruction,
-        "outcome": registration.tests,
-        "persona": persona,
-    }
 
 
 def _workspace_object_key(conversation: HostedHarnessConversation, digest: str) -> str:

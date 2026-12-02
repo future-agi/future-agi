@@ -24,6 +24,9 @@ import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
+import { useDesignBuild } from "./designBuild";
+import { designEnvironmentOf, isDesignEnvId } from "./designEnvironment";
+import { useDesignDraftStore } from "src/sections/simulate/environments/design/useDesignDraftStore";
 
 // The §6 environment-detail endpoint is implemented on the backend branch but not
 // yet merged/served (see environments-api-contracts §6). Until it lands and the
@@ -58,7 +61,11 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
-  if (data?.status?.stage === AWAITING_APPROVAL_STAGE) return PARKED_REFETCH_MS;
+  if (
+    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
+    !data?.job?.metadata?.design
+  )
+    return PARKED_REFETCH_MS;
   return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
 };
 
@@ -266,11 +273,15 @@ export function harnessJobToEnvironment(item) {
 
   const env = {
     id: job.job_id,
+    supportsEvidenceImports: !(
+      job.metadata?.design || job.metadata?.adaptation
+    ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
     status: jobStatusFor(status, job),
     buildStatus: buildStatusFor(status.stage),
-    awaitingApproval: status.stage === AWAITING_APPROVAL_STAGE,
+    awaitingApproval:
+      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
     designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.
@@ -286,7 +297,9 @@ export function harnessJobToEnvironment(item) {
     stageOutputs: item?.stage_outputs,
     parallelism: item?.parallelism || null,
     // Whether this environment shows its version history ({enabled, nudges_enabled}).
-    versioning: item?.versioning || null,
+    versioning: job.metadata?.design
+      ? { ...item?.versioning, enabled: false }
+      : item?.versioning || null,
     tools: world.tools,
     rules: world.rules,
     seed: world.seed,
@@ -334,11 +347,41 @@ const withEarlyDetail = (env, detailEnv) => {
   return { ...env, ...early };
 };
 
+// A design draft's id opens the environment its approved build makes, read
+// from this browser (designEnvironment.js), never fetched. Its scenarios are
+// written into the per-env state as the build writes them.
+function useDesignEnvironment(envId) {
+  const isDesign = isDesignEnvId(envId);
+  const draft = useDesignDraftStore((s) => (isDesign ? s.drafts[envId] : null));
+  const build = useDesignBuild(isDesign ? envId : null);
+  const view = useMemo(
+    () => (isDesign ? designEnvironmentOf(draft) : null),
+    // The build's polls move the view on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isDesign, draft, build],
+  );
+  const patchEnvState = useEnvironmentsStore((s) => s.patchEnvState);
+  const scenarios = view?.envState?.scenarios || null;
+  const queryClient = useQueryClient();
+  const written = `${draft?.build?.startedAt}:${scenarios?.length ?? "none"}:${build?.status}:${draft?.connectedAgent?.id}`;
+  useEffect(() => {
+    if (!isDesign || !draft?.build) return;
+    patchEnvState(envId, view?.envState || { scenarios: [] });
+    // The stubbed reads (drafts, review, versions, scenarios) answer from the
+    // draft, so they're asked again as the build moves on.
+    queryClient.invalidateQueries({ queryKey: environmentVersionsKey(envId) });
+    queryClient.invalidateQueries({ queryKey: ["harness-scenarios", envId] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDesign, envId, written]);
+  return { isDesign, env: view?.env || null };
+}
+
 // Client records and prebuilt templates resolve locally. Other ids go to the
 // harness backend; a 404 there means the environment was not found.
 export function useEnvironment(envId) {
   const clientEnv = useEnvironmentsStore((s) => s.workspaceEnvs[envId]);
   const prebuilt = usePrebuiltEnvironments();
+  const design = useDesignEnvironment(envId);
   const templateEnv = useMemo(
     () => prebuilt.data?.find((tpl) => tpl.id === envId) || null,
     [prebuilt.data, envId],
@@ -346,7 +389,8 @@ export function useEnvironment(envId) {
 
   // Catalogue entries have no job. Resolve the local catalogue before issuing
   // either backend lookup, including on a cold workspace load.
-  const lookupJob = !clientEnv && !prebuilt.isPending && !templateEnv;
+  const lookupJob =
+    !design.isDesign && !clientEnv && !prebuilt.isPending && !templateEnv;
   const jobQuery = useHarnessJob(envId, { enabled: lookupJob });
 
   // §6 detail (gated by HARNESS_DETAIL_ENABLED). The job poll stays the live
@@ -443,6 +487,16 @@ export function useEnvironment(envId) {
     () => (jobQuery.data ? harnessJobToEnvironment(jobQuery.data) : null),
     [jobQuery.data],
   );
+
+  if (design.isDesign) {
+    return {
+      env: design.env,
+      source: design.env ? "client" : null,
+      bootstrapState: undefined,
+      notFound: !design.env,
+      isLoading: false,
+    };
+  }
 
   if (clientEnv) {
     return {

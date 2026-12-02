@@ -23,11 +23,20 @@ export default function LivePill({ env, building }) {
     Boolean(env?.awaitingApproval) ||
     env?.status === ENV_STATUS.AWAITING_APPROVAL;
   const isCancelling = env?.status === ENV_STATUS.CANCELLING;
-  const isCancelled = env?.status === ENV_STATUS.CANCELLED;
+  // A design's first build that was stopped or failed says so too.
+  const design = env?.designBuild?.status;
+  const isCancelled =
+    env?.status === ENV_STATUS.CANCELLED || design === "cancelled";
   const isFinalizing = env?.status === ENV_STATUS.FINALIZING;
   const isReading = env?.status === ENV_STATUS.READING;
-  const isBuilding = building ?? env?.buildStatus === BUILD_STATUS.BUILDING;
-  const isFailed = !isBuilding && env?.buildStatus === BUILD_STATUS.FAILED;
+  // A design's first build streams into the workspace without being a job
+  // build, so it names itself ("Building v1").
+  const isBuilding =
+    building ??
+    (env?.buildStatus === BUILD_STATUS.BUILDING || !!env?.buildingLabel);
+  const isFailed =
+    !isBuilding &&
+    (env?.buildStatus === BUILD_STATUS.FAILED || design === "failed");
   const isRunning =
     !isBuilding && !isFailed && env?.status === ENV_STATUS.RUNNING;
   const key = isAwaiting
@@ -60,12 +69,12 @@ export default function LivePill({ env, building }) {
             : isReading
               ? WORKSPACE_COPY.readingLabel
               : isBuilding
-                ? WORKSPACE_COPY.buildingLabel
+                ? env?.buildingLabel || WORKSPACE_COPY.buildingLabel
                 : isRunning
                   ? STATUS_META.running.label
                   : WORKSPACE_COPY.live;
   const tooltip = isAwaiting
-    ? WORKSPACE_COPY.awaitingApprovalTooltip
+    ? env?.buildingTooltip || WORKSPACE_COPY.awaitingApprovalTooltip
     : isCancelled
       ? WORKSPACE_COPY.cancelledTooltip
       : isCancelling
@@ -77,7 +86,7 @@ export default function LivePill({ env, building }) {
             : isReading
               ? WORKSPACE_COPY.readingTooltip
               : isBuilding
-                ? WORKSPACE_COPY.buildingTooltip
+                ? env?.buildingTooltip || WORKSPACE_COPY.buildingTooltip
                 : isRunning
                   ? WORKSPACE_COPY.runningTooltip
                   : WORKSPACE_COPY.liveTooltip;
@@ -104,6 +113,9 @@ LivePill.propTypes = {
     awaitingApproval: PropTypes.bool,
     buildStatus: PropTypes.string,
     status: PropTypes.string,
+    buildingLabel: PropTypes.string,
+    buildingTooltip: PropTypes.string,
+    designBuild: PropTypes.shape({ status: PropTypes.string }),
   }),
   building: PropTypes.bool,
 };

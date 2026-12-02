@@ -656,6 +656,7 @@ const FilterPanel = ({
   // Render the filter rows alone — no tabs, no AI box, no caption. The Query
   // tab and AI parsing are power-user surfaces that not every list needs.
   basicOnly = false,
+  preserveTextOperators = false,
   // Hide just the AI filter box (keep Basic + Query) where the grounded AI
   // backend isn't wired for this source — e.g. scenarios, until model-hub's
   // ai-filter accepts a `scenarios` source.
@@ -666,6 +667,7 @@ const FilterPanel = ({
   operatorKeys = false,
 }) => {
   const popoverEdge = placement === "bottom-end" ? "right" : "left";
+  const keyedOperators = operatorKeys || preserveTextOperators;
   const fieldMap = useMemo(
     () => Object.fromEntries(filterFields.map((f) => [f.value, f])),
     [filterFields],
@@ -735,7 +737,7 @@ const FilterPanel = ({
         const { field, operator: op } = operatorOfKey(
           key,
           fieldMap,
-          operatorKeys,
+          keyedOperators,
         );
         const isNeg = op === "is_not" || op === "not_equals";
         const fieldDef = fieldMap[field];
@@ -769,7 +771,7 @@ const FilterPanel = ({
     // Seed the guard with what these rows would apply to, so merely opening
     // the panel doesn't re-emit filters the caller already holds.
     lastAppliedRef.current = serializeFilters(
-      buildFilterResult(initialRows, fieldMap, operatorKeys),
+      buildFilterResult(initialRows, fieldMap, keyedOperators),
     );
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -778,7 +780,7 @@ const FilterPanel = ({
     if (!open) return;
     if (applyTimerRef.current) clearTimeout(applyTimerRef.current);
     applyTimerRef.current = setTimeout(() => {
-      const result = buildFilterResult(rows, fieldMap, operatorKeys);
+      const result = buildFilterResult(rows, fieldMap, keyedOperators);
       // `result` is rebuilt on every run, so callers keying off its identity
       // (an AG Grid datasource, a memo) would refetch even when nothing
       // changed. Compare by value and stay quiet when it hasn't.
@@ -1107,6 +1109,7 @@ FilterPanel.propTypes = {
   projectId: PropTypes.string,
   source: PropTypes.string,
   basicOnly: PropTypes.bool,
+  preserveTextOperators: PropTypes.bool,
   placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
   operatorKeys: PropTypes.bool,
 };
