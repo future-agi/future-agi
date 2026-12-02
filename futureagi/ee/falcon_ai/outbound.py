@@ -58,6 +58,15 @@ HEADER_NOT_ALLOWED = (
     "Authorization or another API key header."
 )
 
+OAUTH_TOKEN_UNAVAILABLE = (
+    "The connector's OAuth access token is missing or could not be refreshed. "
+    "Reconnect the connector and try again."
+)
+
+
+class OAuthTokenUnavailable(Exception):
+    """An OAuth connector has no usable access token, so nothing is sent."""
+
 
 def private_targets_allowed() -> bool:
     return os.environ.get(ALLOW_PRIVATE_ENV, "").strip().lower() in ("1", "t", "true")
@@ -106,6 +115,8 @@ def failure_message(exc: BaseException) -> str:
     remote server's or the network's own text."""
     if isinstance(exc, SsrfBlocked):
         return URL_NOT_ALLOWED
+    if isinstance(exc, OAuthTokenUnavailable):
+        return OAUTH_TOKEN_UNAVAILABLE
     if isinstance(exc, httpx.HTTPStatusError):
         return f"The MCP server answered with HTTP {exc.response.status_code}."
     if isinstance(exc, httpx.TimeoutException):

@@ -14,6 +14,7 @@ from datetime import timedelta
 from urllib.parse import urlencode, urljoin
 
 import structlog
+from django.db import connection, transaction
 from django.utils import timezone
 
 from ee.falcon_ai import outbound
@@ -21,6 +22,12 @@ from ee.falcon_ai import outbound
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+
+# How long a refresh waits for the connector row lock while another refresh
+# holds it. HTTP_TIMEOUT applies to each connect, write and read, not to the
+# whole token request, so a slow issuer can keep the row locked for longer;
+# this bounds the wait for the lock, not how long the holder keeps it.
+REFRESH_LOCK_WAIT = "20s"
 
 
 def _encode_token(value: str) -> str:
@@ -338,6 +345,53 @@ def refresh_access_token(connector) -> dict:
     return token_data
 
 
+_REFRESHED_FIELDS = (
+    "oauth_access_token",
+    "oauth_refresh_token",
+    "oauth_token_expires_at",
+    "last_error",
+)
+
+
+def _refresh_due(connector) -> bool:
+    expires_at = connector.oauth_token_expires_at
+    if not expires_at:
+        return False
+    return timezone.now() >= expires_at - timedelta(seconds=60)
+
+
+def _lock_connector_row(pk):
+    """Lock the connector row, waiting at most REFRESH_LOCK_WAIT for it."""
+    from ee.falcon_ai.models import MCPConnector
+
+    query = MCPConnector.no_workspace_objects.select_for_update()
+    if connection.vendor != "postgresql":
+        return query.get(pk=pk)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT current_setting('lock_timeout')")
+        previous = cursor.fetchone()[0]
+        cursor.execute(
+            "SELECT set_config('lock_timeout', %s, true)", [REFRESH_LOCK_WAIT]
+        )
+    locked = query.get(pk=pk)
+    # Put back the caller's setting for the rest of an enclosing transaction.
+    # A wait that timed out is undone by the atomic block's rollback.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [previous])
+    return locked
+
+
+def _refresh_under_lock(connector) -> None:
+    """Refresh with the connector row locked, so concurrent calls do not spend
+    the same refresh token twice. A call that waited uses the new token."""
+    with transaction.atomic():
+        locked = _lock_connector_row(connector.pk)
+        if _refresh_due(locked):
+            refresh_access_token(locked)
+    for field in _REFRESHED_FIELDS:
+        setattr(connector, field, getattr(locked, field))
+
+
 def get_valid_access_token(connector) -> str:
     """Get a valid access token, refreshing if expired.
 
@@ -351,10 +405,10 @@ def get_valid_access_token(connector) -> str:
 
     # Check expiration (with 60-second buffer)
     if connector.oauth_token_expires_at:
-        if timezone.now() >= connector.oauth_token_expires_at - timedelta(seconds=60):
+        if _refresh_due(connector):
             logger.info("oauth_token_expired_refreshing", connector=connector.name)
             try:
-                refresh_access_token(connector)
+                _refresh_under_lock(connector)
                 access_token = _decode_token(connector.oauth_access_token)
             except Exception as e:
                 logger.error(

@@ -353,8 +353,11 @@ class MCPConnectorProxy:
         Sends a JSON-RPC tools/list request and caches the result.
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
+        from channels.db import database_sync_to_async
+
         try:
-            headers = self._build_headers(connector)
+            # An OAuth token refresh saves to the database.
+            headers = await database_sync_to_async(self._build_headers)(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -369,15 +372,11 @@ class MCPConnectorProxy:
             tools = data.get("result", {}).get("tools", [])
 
             # Update connector with discovered tools
-            from channels.db import database_sync_to_async
-
             await database_sync_to_async(self._save_discovery)(connector, tools)
 
             return {"success": True, "tools": tools, "count": len(tools)}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
-            from channels.db import database_sync_to_async
-
             message = outbound.failure_message(e)
             await database_sync_to_async(self._save_error)(connector, message)
             return {"success": False, "error": message}
@@ -410,8 +409,11 @@ class MCPConnectorProxy:
         Returns a ToolResult-like dict with content and is_error.
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
+        from channels.db import database_sync_to_async
+
         try:
-            headers = self._build_headers(connector)
+            # An OAuth token refresh saves to the database.
+            headers = await database_sync_to_async(self._build_headers)(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -574,13 +576,17 @@ class MCPConnectorProxy:
 
             try:
                 access_token = get_valid_access_token(connector)
-                headers["Authorization"] = f"Bearer {access_token}"
             except RuntimeError as e:
                 logger.error(
                     "oauth_header_error",
                     connector=connector.name,
                     error=str(e),
                 )
+                raise outbound.OAuthTokenUnavailable() from e
+            # Never send the request without the connector's credential.
+            if not access_token:
+                raise outbound.OAuthTokenUnavailable()
+            headers["Authorization"] = f"Bearer {access_token}"
         return headers
 
     def _save_discovery(self, connector, tools):
