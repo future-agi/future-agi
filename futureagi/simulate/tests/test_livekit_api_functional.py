@@ -1,5 +1,6 @@
 """Functional tests for LiveKit listener-token and validate-credentials endpoints (SDK patched)."""
 
+import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,7 +12,31 @@ from simulate.models.test_execution import (
     CallExecution,
     TestExecution as SimulationTestExecution,
 )
+from simulate.views.livekit_api import (
+    LIVEKIT_CHECK_FAILED_MESSAGE,
+    LIVEKIT_URL_REFUSED_MESSAGE,
+)
 from tracer.models.observability_provider import ProviderChoices
+
+_real_getaddrinfo = socket.getaddrinfo
+_FAKE_ADDRESSES = {
+    "customer.example.livekit.cloud": "93.184.215.14",
+    "rebind.example.com": "10.0.0.5",
+    "localhost": "127.0.0.1",
+}
+
+
+def _resolve(host, *args, **kwargs):
+    address = _FAKE_ADDRESSES.get(host)
+    if address is None:
+        return _real_getaddrinfo(host, *args, **kwargs)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))]
+
+
+@pytest.fixture
+def fake_dns():
+    with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", _resolve):
+        yield
 
 
 @pytest.fixture
@@ -169,7 +194,7 @@ class TestValidateCredentials:
         base.update(overrides)
         return base
 
-    def test_validate_credentials_valid_returns_ok(self, auth_client):
+    def test_validate_credentials_valid_returns_ok(self, auth_client, fake_dns):
         create_room = AsyncMock()
         delete_room = AsyncMock()
         aclose = AsyncMock()
@@ -209,7 +234,7 @@ class TestValidateCredentials:
 
         aclose.assert_awaited_once()
 
-    def test_validate_credentials_invalid_returns_error(self, auth_client):
+    def test_validate_credentials_invalid_returns_error(self, auth_client, fake_dns):
         create_room = AsyncMock(side_effect=RuntimeError("401 unauthorized"))
         delete_room = AsyncMock()
         aclose = AsyncMock()
@@ -229,8 +254,39 @@ class TestValidateCredentials:
         assert body["status"] is True
         result = body["result"]
         assert result["valid"] is False
-        assert "401 unauthorized" in result["error"]
+        # The client gets fixed text, not the text of the raised error.
+        assert result["error"] == LIVEKIT_CHECK_FAILED_MESSAGE
+        assert "401 unauthorized" not in result["error"]
 
         # Even on failure the view still calls aclose so the SDK does not
         # leak a client session.
         aclose.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        "livekit_url",
+        [
+            "http://127.0.0.1:6379",
+            "ws://10.0.0.5:8080",
+            "https://169.254.169.254",
+            "wss://localhost",
+            "https://user:pw@customer.example.livekit.cloud",
+            "wss://rebind.example.com",
+        ],
+    )
+    def test_validate_credentials_refuses_url_without_contacting_it(
+        self, auth_client, fake_dns, livekit_url
+    ):
+        livekit_api_cls = MagicMock()
+
+        with patch("livekit.api.LiveKitAPI", livekit_api_cls):
+            response = auth_client.post(
+                self.URL, self._payload(livekit_url=livekit_url), format="json"
+            )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] is True
+        result = body["result"]
+        assert result["valid"] is False
+        assert result["error"] == LIVEKIT_URL_REFUSED_MESSAGE
+        livekit_api_cls.assert_not_called()

@@ -127,7 +127,11 @@ def _fake_livekit_api():
 
 def _check_masked_credentials(organization, workspace, livekit_agent, url):
     livekit_api = _fake_livekit_api()
-    with patch("livekit.api.LiveKitAPI", livekit_api):
+    with (
+        patch("livekit.api.LiveKitAPI", livekit_api),
+        # The .example hosts do not resolve; address checks are tested elsewhere.
+        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
+    ):
         response = _member_client(organization, workspace).post(
             VALIDATE,
             {

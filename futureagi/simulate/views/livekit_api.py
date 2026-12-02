@@ -521,6 +521,20 @@ class LiveCallListenerTokenView(APIView):
             )
 
 
+LIVEKIT_URL_REFUSED_MESSAGE = (
+    "This LiveKit URL cannot be checked. Use the https:// or wss:// address "
+    "of a publicly reachable LiveKit server."
+)
+LIVEKIT_CHECK_FAILED_MESSAGE = (
+    "Could not validate the LiveKit credentials. Check the URL, API key "
+    "and API secret."
+)
+
+
+class LiveKitAgentMissing(Exception):
+    """The named agent worker is not registered on the LiveKit server."""
+
+
 class ValidateLiveKitCredentialsView(APIView):
     """Validate customer-provided LiveKit credentials.
 
@@ -611,8 +625,17 @@ class ValidateLiveKitCredentialsView(APIView):
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
 
-        # Convert wss:// to https:// and ws:// to http:// for the API URL
-        http_url = livekit_url.replace("wss://", "https://").replace("ws://", "http://")
+        from simulate.services.harness_credential_probes import _livekit_base_url
+
+        # Only https:// or wss:// hosts that resolve to public addresses are
+        # contacted; the API is called over https:// at that host and port.
+        try:
+            http_url = _livekit_base_url(livekit_url)
+        except ValueError:
+            logger.info("livekit_validate_credentials_url_refused")
+            return self.gm.success_response(
+                {"valid": False, "error": LIVEKIT_URL_REFUSED_MESSAGE}
+            )
 
         async def _validate():
             room_name = f"_validate_creds_{uuid.uuid4().hex[:8]}"
@@ -641,10 +664,7 @@ class ValidateLiveKitCredentialsView(APIView):
                             or "no agent" in err_str
                             or "unavailable" in err_str
                         ):
-                            raise RuntimeError(
-                                f"agent_not_found:No agent worker with name '{agent_name}' "
-                                f"is registered on {livekit_url}"
-                            ) from dispatch_err
+                            raise LiveKitAgentMissing() from dispatch_err
                         # Other dispatch errors — agent might still be valid,
                         # just not available right now
             finally:
@@ -657,13 +677,21 @@ class ValidateLiveKitCredentialsView(APIView):
 
         try:
             async_to_sync(_validate)()
+        except LiveKitAgentMissing:
+            missing = (
+                f"agent_not_found:No agent worker with name '{agent_name}' "
+                f"is registered on {http_url}"
+            )
+            return self.gm.success_response({"valid": False, "error": missing})
         except Exception as exc:
             logger.warning(
                 "livekit_validate_credentials_failed",
                 error=str(exc),
-                url=livekit_url,
+                url=http_url,
             )
-            return self.gm.success_response({"valid": False, "error": str(exc)})
+            return self.gm.success_response(
+                {"valid": False, "error": LIVEKIT_CHECK_FAILED_MESSAGE}
+            )
 
         return self.gm.success_response({"valid": True})
 
