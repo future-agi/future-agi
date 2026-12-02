@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1747,3 +1747,53 @@ def test_a_graded_row_keeps_what_each_kind_it_read_gave_and_never_the_content(
             }
         }
         assert text not in json.dumps(row.evidence)
+
+
+# --- the cost of the give-up -----------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_claimed_row_with_no_answer_holds_one_of_the_organisations_places_until_the_give_up(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """A worker lost mid-ask (a deploy) leaves its claimed rows pending. Each holds
+    a place of the organisation's four, whichever ask it is in, until the give-up
+    time passes: nothing of the organisation is graded in the meantime."""
+    ask = _launch(selection, organization, workspace, user)
+    lost_ask = _launch(selection, organization, workspace, user)
+    waiting = _rows(ask)[0]
+    lost = _rows(lost_ask)
+    assert len(lost) >= 2
+    claimed_at = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
+    places = list(lost)
+    places += [
+        SimulateEvalResult.objects.create(
+            organization=organization,
+            workspace=workspace,
+            origin=SimulateEvalResult.Origin.ASK,
+            ask=lost_ask,
+            call_execution=lost[0].call_execution,
+            question_key=f"lost-{index}",
+            state=STATE.PENDING,
+        )
+        for index in range(MAX_GRADING_AT_ONCE_PER_ORG - len(lost))
+    ]
+    assert len(places) == MAX_GRADING_AT_ONCE_PER_ORG
+    SimulateEvalResult.objects.filter(id__in=[row.id for row in places]).update(
+        claimed_at=claimed_at
+    )
+
+    def claim_at(moment):
+        with patch("django.utils.timezone.now", return_value=moment):
+            return engine._claim(SimulateEvalResult.objects.get(id=waiting.id))
+
+    just_before = claimed_at + engine.GRADING_GIVE_UP - timedelta(seconds=1)
+    just_after = claimed_at + engine.GRADING_GIVE_UP + timedelta(seconds=1)
+    assert claim_at(claimed_at) == "busy"
+    assert claim_at(just_before) == "busy"
+    waiting.refresh_from_db()
+    assert waiting.claimed_at is None
+    # Their claims are past the give-up time: the places are free again.
+    assert claim_at(just_after) == just_after
+    waiting.refresh_from_db()
+    assert waiting.claimed_at == just_after
