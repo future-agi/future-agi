@@ -140,8 +140,15 @@ def _postgres_json_safe(value: Any) -> Any:
         return value.replace("\x00", "")
     if isinstance(value, list):
         return [_postgres_json_safe(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_postgres_json_safe(item) for item in value)
     if isinstance(value, dict):
-        return {key: _postgres_json_safe(item) for key, item in value.items()}
+        return {
+            (key.replace("\x00", "") if isinstance(key, str) else key): (
+                _postgres_json_safe(item)
+            )
+            for key, item in value.items()
+        }
     return value
 
 
