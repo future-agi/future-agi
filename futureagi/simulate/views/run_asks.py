@@ -60,7 +60,10 @@ from simulate.services.run_asks import (
 from simulate.views.run_results_v3 import _execution_for_request
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
-from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
+from tfc.utils.api_serializers import (
+    ApiErrorWithDetailsResponseSerializer,
+    EmptyRequestSerializer,
+)
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.views._license import InstantEvalLicenseRequired
 
@@ -297,6 +300,7 @@ class RunAskStopView(InstantEvalLicenseRequired, APIView):
 
     @viewer_denied("stop a question about calls")
     @validated_request(
+        EmptyRequestSerializer,
         responses={
             200: AskDetailResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
