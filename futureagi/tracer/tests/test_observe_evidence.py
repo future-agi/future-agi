@@ -564,6 +564,53 @@ def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("output", "reply"),
+    [
+        ({"input": "What is our refund policy?", "answer": "14 days."}, "14 days."),
+        ({"query": "What is our refund policy?", "result": "14 days."}, "14 days."),
+        ({"input": "Q", "response": "S"}, "S"),
+        ({"output": "done"}, "done"),
+        (
+            {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "hello"},
+                ],
+                "output": "not the reply",
+            },
+            "hello",
+        ),
+        ({"input": "Q", "query": "q", "score": 1}, None),
+        (["doc one", "doc two"], None),
+        ([{"type": "text", "text": "Refund issued"}], None),
+        ({"messages": ["doc one", "doc two"]}, None),
+    ],
+    ids=[
+        "input-answer",
+        "query-result",
+        "input-response",
+        "output-key",
+        "messages-before-fields",
+        "no-agent-field",
+        "role-less-array",
+        "content-parts",
+        "role-less-messages",
+    ],
+)
+def test_an_object_output_reads_as_the_session_view_reads_it(project, output, reply):
+    """An object gives the agent's field, never ``input`` or ``query``; an
+    array is a chat only when an item has a role. None: the raw output."""
+    session, raw = _id(), json.dumps(output)
+    roots = [_root(_id(), session=session, input="Q", output=raw)]
+
+    found, _ = _read(project, "session", [session], roots)
+
+    agent = [t.text for t in found[session].turns if t.role == "agent"]
+    assert agent == [raw if reply is None else reply]
+
+
+@pytest.mark.django_db
 def test_span_labels_are_read_through_their_trace(
     organization, workspace, observe_project, user
 ):
