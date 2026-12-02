@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1415,
+  endpointCount: 1416,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -1482,6 +1482,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/test-executions/{test_execution_id}/preview-calls/": ["get"],
       "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
+      "/simulate/test-executions/{test_execution_id}/status/": ["get"],
       "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
       "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],
@@ -3209,6 +3210,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/test-executions/{test_execution_id}/performance-summary/": ["get"],
   "/simulate/test-executions/{test_execution_id}/preview-calls/": ["get"],
   "/simulate/test-executions/{test_execution_id}/rerun-calls/": ["post"],
+  "/simulate/test-executions/{test_execution_id}/status/": ["get"],
   "/simulate/test-executions/{test_execution_id}/transcripts/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/": ["get"],
   "/simulate/v3/call-executions/{call_execution_id}/workers/": ["get"],

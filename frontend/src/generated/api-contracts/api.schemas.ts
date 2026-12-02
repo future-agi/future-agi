@@ -33365,7 +33365,7 @@ export const HarnessCompareCallApiCsatStatus = {
 
 export type HarnessCompareChangeApi = {
   up: boolean;
-  better: boolean;
+  better: boolean | null;
   /** The absolute change: ms, a tenth of CSAT, points of a score. */
   change: number;
 } | null;
@@ -38815,12 +38815,6 @@ export interface HarnessGitHubPushApi {
   repository: HarnessGitHubPushRepositoryApi;
 }
 
-export type HarnessIngressProxyRequestApiPayload = { [key: string]: unknown };
-
-export interface HarnessIngressProxyRequestApi {
-  payload?: HarnessIngressProxyRequestApiPayload;
-}
-
 export type LiveKitCallConfigResponseApiCallMetadata = {
   [key: string]: { [key: string]: unknown };
 };
@@ -42006,6 +42000,11 @@ export interface RerunCallsResponseApi {
   failure_count: number;
   /** @minLength 1 */
   dispatch_error?: string;
+}
+
+export interface ExecutionStatusOnlyApi {
+  /** @minLength 1 */
+  readonly status?: string;
 }
 
 export interface TestExecutionTranscriptCallApi {
@@ -60154,6 +60153,21 @@ export type ModelHubSkillsListParams = {
   label?: string;
   sort?: ModelHubSkillsListSort;
   order?: ModelHubSkillsListOrder;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /**
+   * How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+   */
+  frontmatter_op?: ModelHubSkillsListFrontmatterOp;
+  /**
+   * Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
 };
 
 export type ModelHubSkillsListSort =
@@ -60171,6 +60185,18 @@ export type ModelHubSkillsListOrder =
 export const ModelHubSkillsListOrder = {
   asc: "asc",
   desc: "desc",
+} as const;
+
+export type ModelHubSkillsListFrontmatterOp =
+  (typeof ModelHubSkillsListFrontmatterOp)[keyof typeof ModelHubSkillsListFrontmatterOp];
+
+export const ModelHubSkillsListFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
 } as const;
 
 export type ModelHubSkillsArchivedListParams = {

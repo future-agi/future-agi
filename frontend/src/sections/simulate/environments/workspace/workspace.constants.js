@@ -797,8 +797,11 @@ export const COMPARE_COPY = {
   notRun: "Not run",
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
+  // `better` is null for a run that isn't comparable with the baseline.
   diffSpoken: ({ up, better, text }) =>
-    `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
+    better == null
+      ? `${up ? "up" : "down"} ${text}`
+      : `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
   scenarioColumn: "Scenario",
   statusColumn: "Status",
   scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
@@ -817,7 +820,9 @@ export const COMPARE_COPY = {
   openRow: (name) => `Open calls for ${name}`,
   // A run of a split compares with the baseline only on the same split of the same versions.
   notComparable: (ordinals) =>
-    `Not comparable with the baseline: ${runsNamed(ordinals)} ran different versions or another split, so better or worse doesn't hold.`,
+    `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
+      ordinals.length > 1 ? "their" : "its"
+    } results don't show better or worse.`,
 };
 
 const SPLIT_NAMES = { train: "Train", test: "Test" };

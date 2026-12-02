@@ -206,12 +206,23 @@ export default function VersionBar({
 
       {!showPairing && subject && (
         <>
-          <Tooltip arrow title={versionBar.subjectTooltip}>
+          {/* A long agent name ends in "…": the tooltip leads with it whole. */}
+          <Tooltip
+            arrow
+            title={
+              <>
+                <Box sx={{ fontWeight: "fontWeightSemiBold" }}>
+                  {subject.name || versionBar.unnamedAgent}
+                </Box>
+                {versionBar.subjectTooltip}
+              </>
+            }
+          >
             <Stack
               direction="row"
               alignItems="center"
               spacing={0.75}
-              sx={{ cursor: "default" }}
+              sx={{ cursor: "default", minWidth: 0 }}
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
@@ -228,10 +239,12 @@ export default function VersionBar({
                 {versionBar.testSubject}
               </Typography>
               <Typography
+                noWrap
                 sx={{
                   typography: "s2",
                   color: "text.primary",
                   fontWeight: "fontWeightSemiBold",
+                  maxWidth: 240,
                 }}
               >
                 {subject.name || versionBar.unnamedAgent}

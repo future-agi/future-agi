@@ -701,7 +701,12 @@ describe("the versions' names", () => {
         item({ id: "e2", label: "v2", name: "Refunds", is_default: true }),
       ],
       suite: [
-        item({ id: "s3", label: "v3", name: "More refusals", is_default: true }),
+        item({
+          id: "s3",
+          label: "v3",
+          name: "More refusals",
+          is_default: true,
+        }),
       ],
     };
     render(<VersionBar env={VERSIONED_ENV} />);
@@ -909,6 +914,25 @@ describe("VersionBar", () => {
       />,
     );
     expect(screen.getByText("42 scenarios")).toBeInTheDocument();
+  });
+
+  it("ends a long agent name in an ellipsis, whole in the tooltip", async () => {
+    const long =
+      "Northwind refunds and rebooking voice assistant for weekend callers";
+    render(
+      <VersionBar
+        env={{ ...ENV, testSubject: { name: long }, counts: { scenarios: 2 } }}
+        envState={{}}
+      />,
+    );
+    const name = screen.getByText(long);
+    expect(name).toHaveStyle({
+      whiteSpace: "nowrap",
+      textOverflow: "ellipsis",
+      maxWidth: "240px",
+    });
+    await userEvent.hover(name);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(long);
   });
 
   it("leaves the agent out when no agent is connected yet", () => {

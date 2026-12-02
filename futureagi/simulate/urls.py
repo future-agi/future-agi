@@ -43,6 +43,7 @@ from simulate.views.run_test import (
     CallExecutionRerunView,
     CSVExportView,
     DeleteEvalConfigView,
+    ExecutionStatusOnlyView,
     GetEvalConfigStructureView,
     PerformanceSummaryView,
     RunNewEvalsOnTestExecutionView,
@@ -683,6 +684,11 @@ urlpatterns = [
         "api/call-executions/",
         CallExecutionAPIView.as_view(),
         name="api-call-executions",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/status/",
+        ExecutionStatusOnlyView.as_view(),
+        name="test-execution-status-only",
     ),
     # New endpoints for individual details
     path(

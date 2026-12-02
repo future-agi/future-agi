@@ -33,6 +33,7 @@ import ScenarioDrawer from "./ScenarioDrawer";
 import EvidenceReviewDrawer from "../../evidence/EvidenceReviewDrawer";
 import DraftImports from "../../evidence/DraftImports";
 import { IMPORT_PARAM } from "../../evidence/evidence.constants";
+import { ADD_PARAM, HANDOFF_PARAMS } from "../../evidence/sourcePanel";
 import PropTypes from "prop-types";
 import {
   publishScenarioSelection,
@@ -138,7 +139,9 @@ export default function ScenariosStep({
   // here, lands as `?import=`.
   const [searchParams, setSearchParams] = useSearchParams();
   const evidenceEnvId =
-    env?.supportsEvidenceImports === false || env?.designBuild || env?.composition
+    env?.supportsEvidenceImports === false ||
+    env?.designBuild ||
+    env?.composition
       ? null
       : env?.id;
   const importId = evidenceEnvId ? searchParams.get(IMPORT_PARAM) : null;
@@ -191,6 +194,33 @@ export default function ScenariosStep({
     };
   }, [filters]);
   const [adding, setAdding] = useState(false);
+  // The Observe and Datasets shortcuts land with `?add=`: the drawer opens on
+  // it for anyone who may add scenarios here, as the button would.
+  const addOpen = (adding || searchParams.has(ADD_PARAM)) && !addLockReason;
+  // Resume on an import still drafting opens its progress in the drawer.
+  const [resumeId, setResumeId] = useState(null);
+  const resumeImport = (id, state) => {
+    if (!state?.drafting) return openImport(id);
+    setResumeId(id);
+    setAdding(true);
+  };
+  // Closing the drawer ends the hand-off; one URL write, so a review opened
+  // in the same moment keeps its `?import=`.
+  const closeAdding = (reviewId) => {
+    setAdding(false);
+    setResumeId(null);
+    const next = new URLSearchParams(searchParams);
+    HANDOFF_PARAMS.forEach((key) => next.delete(key));
+    if (reviewId) next.set(IMPORT_PARAM, reviewId);
+    if (next.toString() !== searchParams.toString())
+      setSearchParams(next, { replace: !reviewId });
+  };
+  // A hand-off this person can't act on would sit in the URL: drop it.
+  const staleHandoff = editLocked && searchParams.has(ADD_PARAM);
+  useEffect(() => {
+    if (staleHandoff) closeAdding();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleHandoff]);
   const [editing, setEditing] = useState(null);
   // The row opened in full from the table (the scenario drawer).
   const [openRow, setOpenRow] = useState(null);
@@ -489,7 +519,7 @@ export default function ScenariosStep({
     !!openRow ||
     !!editing ||
     !!pendingDelete ||
-    adding ||
+    addOpen ||
     !!importId;
   const clearSelection = sel.clear;
   const hasSelection = sel.count > 0;
@@ -725,7 +755,9 @@ export default function ScenariosStep({
                         anchorEl={tagAnchor}
                         onClose={() => setTagAnchor(null)}
                         count={sel.count}
-                        resolveKeys={() => resolveSelection(runnableScenarioKey)}
+                        resolveKeys={() =>
+                          resolveSelection(runnableScenarioKey)
+                        }
                         onDone={() => {
                           setTagAnchor(null);
                           sel.clear();
@@ -838,7 +870,7 @@ export default function ScenariosStep({
               }}
             >
               {!editLocked && evidenceEnvId ? (
-                <DraftImports envId={evidenceEnvId} onResume={openImport} />
+                <DraftImports envId={evidenceEnvId} onResume={resumeImport} />
               ) : null}
               <PagedScenarioViews
                 pageData={pageData}
@@ -886,10 +918,11 @@ export default function ScenariosStep({
         />
       ) : null}
       <AddScenariosDrawer
-        open={adding}
-        onClose={() => setAdding(false)}
-        envId={env.id}
-        onImported={openImport}
+        open={addOpen}
+        onClose={() => closeAdding()}
+        env={env}
+        onImported={closeAdding}
+        resumeImportId={resumeId}
       />
       <ScenarioDrawer
         envId={env?.id}
