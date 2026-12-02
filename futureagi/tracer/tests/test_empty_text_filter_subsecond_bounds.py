@@ -18,10 +18,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.services.clickhouse import exact_graph_reads, session_graph
 from tracer.services.clickhouse.query_builders.base import (
     _unix_microseconds,
     exact_datetime_bounds_in_sql,
+)
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    latest_span_membership_source_sql,
 )
 from tracer.services.clickhouse.v2.query_builders.eval_metrics import (
     EvalMetricsQueryBuilderV2,
@@ -329,6 +333,64 @@ def test_annotation_membership_window_is_exact_only_when_fractional(reader):
         FRACTIONAL_START
     )
     assert params["snapshot_end_date_exact_us"] == _unix_microseconds(FRACTIONAL_END)
+
+
+@pytest.mark.unit
+def test_whole_second_annotation_membership_keeps_origin_sql_and_params():
+    """The exact-bound pass is a no-op for the historical membership read."""
+
+    source = latest_span_membership_source_sql(
+        predicate="1",
+        identity_scope="AND trace_id IN %(candidate_trace_ids)s",
+    )
+    expected_source = """
+        SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
+        FROM (
+            SELECT tuple(trace_id, id, start_time, is_deleted,
+                         toUInt8(1)) AS membership_state
+            FROM spans FINAL
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND toStartOfHour(start_time) >=
+                  toStartOfHour(toDateTime64(%(snapshot_start_date)s, 6, 'UTC'))
+              AND toStartOfHour(start_time) <
+                  toDateTime64(%(snapshot_end_date)s, 6, 'UTC')
+              AND trace_id IN %(candidate_trace_ids)s
+        )
+        ARRAY JOIN [membership_state] AS winner
+        WHERE winner.3 >= %(snapshot_start_date)s
+          AND winner.3 < %(snapshot_end_date)s AND winner.4 = 0
+    """
+    assert source == expected_source
+
+    analytics = _CapturingAnalytics()
+    exact_graph_reads._matching_trace_ids(
+        analytics=analytics,
+        project_id=PROJECT,
+        trace_ids=("trace",),
+        start_date=WHOLE_START,
+        end_date=WHOLE_END,
+        predicate="1",
+        predicate_params={},
+        timeout_ms=1000,
+        settings={},
+    )
+    ((query, params),) = analytics.calls
+    assert (
+        query
+        == f"""
+        SELECT DISTINCT trace_id
+        FROM ({expected_source})
+        WHERE matched
+        """
+    )
+    assert params == {
+        "project_id": PROJECT,
+        "start_date": WHOLE_START,
+        "end_date": WHOLE_END,
+        "snapshot_start_date": WHOLE_START,
+        "snapshot_end_date": WHOLE_END,
+        "candidate_trace_ids": ("trace",),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -707,6 +769,49 @@ def test_filtered_list_page_count_and_id_windows(native_graph_db, reader):
         )
         page = NativeAnalytics(client).execute_ch_query(*wider.build(since=E)).data
         assert [row["id"] for row in page] == ["event"]
+
+
+@pytest.mark.integration
+def test_bounded_trace_reader_keeps_empty_text_subsecond_window(native_graph_db):
+    """The view's bounded reader, not only legacy build(), honors both leaves."""
+
+    client = native_graph_db
+    client.execute("ALTER TABLE spans ADD COLUMN created_at DateTime64(6, 'UTC')")
+    rows = [
+        ("event", E, E, {"stage": ""}),
+        ("non-empty", E, E, {"stage": "prod"}),
+        ("outside", E + US, E + US, {"stage": ""}),
+    ]
+    for span, event, arrival, attrs in rows:
+        client.execute(
+            "INSERT INTO spans (project_id, observation_type, trace_id, id, "
+            "start_time, created_at, attrs_string, _version) VALUES",
+            [(PROJECT, "conversation", span, span, event, arrival, attrs, 1)],
+        )
+
+    filters = [_window_filter(E, E + US), _empty_text_filter()]
+    builder = TraceListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=filters,
+        bounded_internal_scan=True,
+        page_size=10,
+    )
+    assert builder.supports_bounded_filter_scan()
+    page = read_bounded_filter_page(
+        builder=builder,
+        analytics=NativeAnalytics(client),
+        filters=filters,
+        key_field="trace_id",
+        page_number=0,
+        page_size=10,
+        deadline_ms=10_000,
+        max_seed_attempts=4,
+        max_candidates=50,
+        max_query_count=16,
+    )
+
+    assert page.complete, page.error_code
+    assert [row["trace_id"] for row in page.rows] == ["event"]
 
 
 @pytest.mark.integration

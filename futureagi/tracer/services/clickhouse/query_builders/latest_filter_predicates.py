@@ -1714,15 +1714,36 @@ def latest_span_membership_source_sql(
     a plain FINAL/WHERE or optimizer setting alone can revive an older part.
     This buffers one tuple per row, not the complete window in groupArray.
     """
+    if not adjacent_days:
+        # Keep the annotation membership statement byte-identical to the
+        # historical source. The exact bound renderer replaces only the two
+        # snapshot placeholders when a caller supplies fractional datetimes.
+        return f"""
+        SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
+        FROM (
+            SELECT tuple(trace_id, id, start_time, is_deleted,
+                         toUInt8({predicate})) AS membership_state
+            FROM spans FINAL
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND toStartOfHour(start_time) >=
+                  toStartOfHour(toDateTime64(%(snapshot_start_date)s, 6, 'UTC'))
+              AND toStartOfHour(start_time) <
+                  toDateTime64(%(snapshot_end_date)s, 6, 'UTC')
+              {identity_scope}
+        )
+        ARRAY JOIN [membership_state] AS winner
+        WHERE winner.3 >= %(snapshot_start_date)s
+          AND winner.3 < %(snapshot_end_date)s AND winner.4 = 0
+    """
+
     start = "%(snapshot_start_date)s"
     end = "%(snapshot_end_date)s"
     replay_start = f"toDateTime64({start}, 6, 'UTC')"
     replay_end = f"toDateTime64({end}, 6, 'UTC')"
-    if adjacent_days:
-        # Ordinary scalar trace filters historically allow a sibling witness
-        # one day on either side. Widen the replay and the winner check alike.
-        start = replay_start = f"{replay_start} - INTERVAL 1 DAY"
-        end = replay_end = f"{replay_end} + INTERVAL 1 DAY"
+    # Ordinary scalar trace filters historically allow a sibling witness one
+    # day on either side. Widen the replay and the winner check alike.
+    start = replay_start = f"{replay_start} - INTERVAL 1 DAY"
+    end = replay_end = f"{replay_end} + INTERVAL 1 DAY"
     return f"""
         SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
         FROM (
