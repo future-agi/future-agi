@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { useCallback, useMemo, useRef } from "react";
 import { Box, Stack, Typography } from "@mui/material";
 import ChatSplitPane from "../components/ChatSplitPane";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
@@ -7,6 +8,48 @@ import SourceReviewDesign from "./SourceReviewDesign";
 import { useEnvironmentSourceReview } from "src/api/simulate-environments/sourceImports";
 import { ROLES } from "../workspace/sources/sources.constants";
 import ChatMarkdown from "../buildEnvironment/console/ChatMarkdown";
+import { LineActions } from "../workspace/designReview/ReviewLine";
+import RuleEditor from "../workspace/designReview/RuleEditor";
+import RemovedList from "../workspace/designReview/RemovedList";
+import RemoveImpactDialog from "../workspace/designReview/RemoveImpactDialog";
+import {
+  REVIEW_COPY,
+  SOURCE_LABEL,
+} from "../workspace/designReview/designReview.constants";
+import useScratchDesignEdits, {
+  SCRATCH_COPY,
+  isApproveAnswer,
+} from "./useScratchDesignEdits";
+
+const shortName = (item) => String(item).split("(")[0].trim();
+const NAMED = new Set(["records", "tools", "people"]);
+
+function withApproveRoutedTo(turns, questionId, approve) {
+  if (!Array.isArray(turns) || !questionId) return turns;
+  return turns.map((turn) =>
+    turn.steps?.some(
+      (step) => step.kind === "ask" && step.replyTo === questionId,
+    )
+      ? {
+          ...turn,
+          steps: turn.steps.map((step) =>
+            step.kind === "ask" &&
+            step.replyTo === questionId &&
+            !step.resolved &&
+            step.onSubmit
+              ? {
+                  ...step,
+                  onSubmit: (answers) =>
+                    isApproveAnswer((answers || []).join(", "))
+                      ? approve()
+                      : step.onSubmit(answers),
+                }
+              : step,
+          ),
+        }
+      : turn,
+  );
+}
 
 function ProposedPlan({
   question,
@@ -16,11 +59,15 @@ function ProposedPlan({
   requirements,
   modality,
   sourceReviewId,
+  edits,
 }) {
   // No question yet: the builder is still drafting, so every part is read.
   const proposal = question?.design_proposal;
-  const names = (items = []) => items.map((name) => ({ name }));
-  const texts = (items = []) => items.map((text) => ({ text }));
+  const kept = (section) => (item) => !edits.isRemoved(section, item.index);
+  const names = (items = [], section) =>
+    items.map((name, index) => ({ name, index })).filter(kept(section));
+  const texts = (items = [], section) =>
+    items.map((text, index) => ({ text, index })).filter(kept(section));
   const review = useEnvironmentSourceReview(sourceReviewId);
   const sources = (
     review.data?.state === "accepted" ? review.data.preview?.sources || [] : []
@@ -33,7 +80,11 @@ function ProposedPlan({
       visibility: source.visibility,
       reviewed: true,
     }));
-  const rules = texts(proposal?.rules).map((rule, index) => {
+  const rules = texts(proposal?.rules, "rules").map((rule) => {
+    const { index } = rule;
+    const reworded = edits.ruleText(index);
+    if (reworded !== undefined)
+      return { ...rule, text: reworded, src: SOURCE_LABEL.your_change };
     const locations = (proposal.rule_sources || []).filter(
       (ref) =>
         ref.rule_index === index &&
@@ -73,11 +124,11 @@ function ProposedPlan({
         ? "Reviewed source material"
         : "None selected",
     },
-    records: names(proposal?.records),
-    tools: names(proposal?.tools),
+    records: names(proposal?.records, "records"),
+    tools: names(proposal?.tools, "tools"),
     rules,
-    people: names(proposal?.people),
-    scenarios: texts(proposal?.use_cases),
+    people: names(proposal?.people, "people"),
+    scenarios: texts(proposal?.use_cases, "use_cases"),
     deps: (proposal?.dependencies || []).map((request) => ({
       id: request,
       request,
@@ -94,13 +145,67 @@ function ProposedPlan({
     unusable: [],
     approveBlocked: Boolean(proposal?.dependencies?.length),
   };
+  const keptUseCases = summary.scenarios.length;
+  const rowActions = (section, item) => {
+    if (!edits.editable) return null;
+    const name = NAMED.has(section)
+      ? shortName(item.name)
+      : SCRATCH_COPY.kind[section].toLowerCase();
+    return (
+      <LineActions
+        onEdit={
+          section === "rules"
+            ? () => edits.setEditingRule(item.index)
+            : undefined
+        }
+        onRemove={() => edits.remove(section, item.index, name)}
+        removeLabel={REVIEW_COPY.removeNamed(name)}
+        removeBlocked={
+          section === "use_cases" && keptUseCases <= 1
+            ? SCRATCH_COPY.keepOneUseCase
+            : null
+        }
+        disabled={edits.pending}
+      />
+    );
+  };
+  const rowEditor = (section, item) =>
+    section === "rules" && edits.editingRule === item.index ? (
+      <RuleEditor
+        key={`rule-${item.index}-edit`}
+        rule={item}
+        busy={edits.pending}
+        onCancel={() => edits.setEditingRule(null)}
+        onSave={(text) => edits.saveRule(item.index, text)}
+      />
+    ) : null;
   return (
     <DesignReview
       live
-      disabled={busy || !canEdit}
+      disabled={busy || !canEdit || edits.pending || edits.approved}
+      viewerLocked={!canEdit}
+      approveHint={edits.editingRule !== null ? REVIEW_COPY.finishEditing : ""}
       draft={{ description: requirements, files: [] }}
       summary={summary}
-      onApprove={() => send("Build this")}
+      rowActions={rowActions}
+      rowEditor={rowEditor}
+      afterParts={
+        <>
+          <RemovedList
+            items={edits.removedItems}
+            editable={edits.editable}
+            busy={edits.pending}
+            onUndo={edits.undo}
+          />
+          <RemoveImpactDialog
+            pending={edits.confirmRemove}
+            busy={edits.pending}
+            onClose={edits.closeConfirm}
+            onConfirm={edits.confirm}
+          />
+        </>
+      }
+      onApprove={edits.approve}
       onDepChoice={(dependency, choice) =>
         send(
           "Revise the design. " +
@@ -121,9 +226,11 @@ ProposedPlan.propTypes = {
   requirements: PropTypes.string,
   modality: PropTypes.string,
   sourceReviewId: PropTypes.string,
+  edits: PropTypes.object.isRequired,
 };
 
 export default function DesignWorkspace({
+  envId,
   chat,
   canEdit,
   question,
@@ -134,6 +241,26 @@ export default function DesignWorkspace({
   modality,
   sourceReviewId,
 }) {
+  const busy = Boolean(chat.running || chat.frozen);
+  const edits = useScratchDesignEdits({
+    envId,
+    question,
+    canEdit,
+    busy,
+    send: chat.send,
+  });
+  const approveRef = useRef(edits.approve);
+  approveRef.current = edits.approve;
+  const approve = useCallback(() => approveRef.current(), []);
+  const { offered } = edits;
+  const questionId = question?.message_id;
+  const turns = useMemo(
+    () =>
+      offered
+        ? withApproveRoutedTo(chat.turns, questionId, approve)
+        : chat.turns,
+    [offered, chat.turns, questionId, approve],
+  );
   return (
     <Box sx={{ flex: 1, minHeight: 0 }}>
       <ChatSplitPane
@@ -145,7 +272,7 @@ export default function DesignWorkspace({
                 ? "The builder starts after source review. Check the status of your files beside this conversation."
                 : undefined
             }
-            turns={chat.turns}
+            turns={turns}
             running={chat.running}
             working={chat.working}
             onSend={chat.send}
@@ -181,7 +308,8 @@ export default function DesignWorkspace({
               sourceReviewId={sourceReviewId}
               canEdit={canEdit}
               send={chat.send}
-              busy={chat.running || chat.frozen}
+              busy={busy}
+              edits={edits}
             />
           ) : (
             <>
@@ -200,6 +328,7 @@ export default function DesignWorkspace({
   );
 }
 DesignWorkspace.propTypes = {
+  envId: PropTypes.string,
   chat: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
   question: PropTypes.object,

@@ -1,18 +1,16 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
-  ButtonBase,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
@@ -40,13 +38,14 @@ import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
 import ToolChip from "./ToolChip";
+import RuleEditor from "./RuleEditor";
+import RemovedList, { undoActionSx as actionSx } from "./RemovedList";
+import RemoveImpactDialog from "./RemoveImpactDialog";
 import {
   AGENT_TOOL_SOURCES,
-  MAX_RULE_LENGTH,
   PARK_AFTER_MS,
   REVIEW_COPY,
   REVIEW_STATUS,
-  RULE_COUNTER_FROM,
   sourceWords,
 } from "./designReview.constants";
 import {
@@ -63,23 +62,6 @@ import {
 const showError = (error) =>
   enqueueSnackbar(errorMessage(error), { variant: "error" });
 
-const actionSx = {
-  height: 24,
-  px: 1,
-  minWidth: 0,
-  typography: "s3",
-  color: "text.primary",
-  borderColor: "divider",
-  flexShrink: 0,
-};
-
-const linkSx = {
-  typography: "s2",
-  fontWeight: 600,
-  textDecoration: "underline",
-  color: "text.secondary",
-};
-
 function useMinuteClock() {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -88,77 +70,6 @@ function useMinuteClock() {
   }, []);
   return now;
 }
-
-function RuleEditor({ rule, busy, onSave, onCancel }) {
-  const [text, setText] = useState(rule.text);
-  const hintId = useId();
-  const trimmed = text.trim();
-  const tooLong = trimmed.length > MAX_RULE_LENGTH;
-  const invalid = !trimmed || tooLong;
-  let hint = "";
-  if (!trimmed) hint = REVIEW_COPY.ruleEmpty;
-  else if (tooLong) hint = REVIEW_COPY.ruleTooLong;
-  else if (trimmed.length >= RULE_COUNTER_FROM)
-    hint = REVIEW_COPY.ruleLength(trimmed.length);
-  const save = () => {
-    if (!busy && !invalid && trimmed !== rule.text) onSave(trimmed);
-  };
-  return (
-    <Box sx={{ px: 1.5, py: 0.75 }}>
-      <Stack direction="row" alignItems="center" spacing={1}>
-        <TextField
-          size="small"
-          fullWidth
-          autoFocus
-          value={text}
-          error={invalid}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") save();
-            if (event.key === "Escape") onCancel();
-          }}
-          inputProps={{
-            "aria-label": REVIEW_COPY.ruleLabel,
-            "aria-describedby": hint ? hintId : undefined,
-          }}
-          sx={{ "& .MuiInputBase-input": { typography: "s2", py: 0.5 } }}
-        />
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={invalid || trimmed === rule.text || busy}
-          onClick={save}
-          sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
-        >
-          {REVIEW_COPY.save}
-        </Button>
-        <ButtonBase onClick={onCancel} sx={{ ...linkSx, flexShrink: 0 }}>
-          {REVIEW_COPY.cancel}
-        </ButtonBase>
-      </Stack>
-      {hint && (
-        <Typography
-          id={hintId}
-          role={invalid ? "alert" : undefined}
-          sx={{
-            typography: "s3",
-            mt: 0.5,
-            color: invalid ? "error.main" : "text.secondary",
-          }}
-        >
-          {hint}
-        </Typography>
-      )}
-    </Box>
-  );
-}
-
-RuleEditor.propTypes = {
-  rule: PropTypes.shape({ text: PropTypes.string.isRequired }).isRequired,
-  busy: PropTypes.bool,
-  onSave: PropTypes.func.isRequired,
-  onCancel: PropTypes.func.isRequired,
-};
 
 function ApproveButton({ disabled, tip, onClick }) {
   return (
@@ -185,17 +96,9 @@ ApproveButton.propTypes = {
   onClick: PropTypes.func,
 };
 
-export default function DesignReviewStage({
-  envId,
-  sources = null,
-}) {
+export default function DesignReviewStage({ envId, sources = null }) {
   const { canEdit } = useSimulationAccess();
-  const {
-    data: review,
-    isLoading,
-    isError,
-    refetch,
-  } = useDesignReview(envId);
+  const { data: review, isLoading, isError, refetch } = useDesignReview(envId);
   const { data: sourceReview } = useEnvironmentSourceReview(sources?.reviewId);
   const [reported, setAcceptable] = useState(null);
   const onAcceptable = useCallback((next) => setAcceptable(next), []);
@@ -805,59 +708,29 @@ export default function DesignReviewStage({
           </ReviewSection>
         )}
 
-        {removed.length > 0 && (
-          <ReviewSection label={REVIEW_COPY.removed} count={removed.length}>
-            {removed.map((one) => (
-              <ReviewLine
-                key={one.editId}
-                source={REVIEW_COPY.removedKind[one.kind]}
-                action={
-                  editable ? (
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      disabled={busy}
-                      onClick={() => undoChange(one.editId)}
-                      aria-label={REVIEW_COPY.undoNamed(one.label)}
-                      sx={actionSx}
-                    >
-                      {REVIEW_COPY.undo}
-                    </Button>
-                  ) : null
-                }
-              >
-                <Box component="span" sx={{ color: "text.secondary" }}>
-                  {one.label}
-                </Box>
-              </ReviewLine>
-            ))}
-          </ReviewSection>
-        )}
+        <RemovedList
+          items={removed.map((one) => ({
+            ...one,
+            kindLabel: REVIEW_COPY.removedKind[one.kind],
+          }))}
+          editable={editable}
+          busy={busy}
+          onUndo={undoChange}
+        />
       </Box>
 
-      <ConfirmDialog
-        open={Boolean(confirmRemove)}
+      <RemoveImpactDialog
+        pending={
+          confirmRemove
+            ? { ...confirmRemove, name: confirmRemove.item.name }
+            : null
+        }
+        busy={addEdit.isPending}
         onClose={() => setConfirmRemove(null)}
-        title={
-          confirmRemove ? REVIEW_COPY.removeTitle(confirmRemove.item.name) : ""
-        }
-        content={
-          confirmRemove ? REVIEW_COPY.removeContent(confirmRemove.impact) : ""
-        }
-        action={
-          <Button
-            variant="contained"
-            color="error"
-            disabled={addEdit.isPending}
-            onClick={() => {
-              const pendingRemove = confirmRemove;
-              setConfirmRemove(null);
-              commitRemove(pendingRemove);
-            }}
-          >
-            {REVIEW_COPY.removeAnyway}
-          </Button>
-        }
+        onConfirm={(pendingRemove) => {
+          setConfirmRemove(null);
+          commitRemove(pendingRemove);
+        }}
       />
 
       <ConfirmDialog

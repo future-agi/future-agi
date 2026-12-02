@@ -1,0 +1,175 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import { enqueueSnackbar } from "notistack";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import {
+  getDesignEditImpact,
+  isDesignEditsClosed,
+  useAddDesignEditLine,
+  useApproveDesignWithEdits,
+  useDesignEdits,
+  useUndoDesignEditLine,
+} from "src/api/simulate-environments/designEdits";
+
+export const APPROVE_ANSWER = "Build this";
+
+export const SCRATCH_COPY = {
+  keepOneUseCase: "Keep at least one use case",
+  kind: {
+    records: "Record",
+    tools: "Tool",
+    rules: "Rule",
+    people: "Person",
+    use_cases: "Use case",
+  },
+};
+
+const IMPACT_SECTIONS = new Set(["records", "tools"]);
+
+const keyOf = (section, index) => `${section}:${index}`;
+
+const showError = (error) =>
+  enqueueSnackbar(errorMessage(error), { variant: "error" });
+
+export function isApproveAnswer(text) {
+  const said = String(text || "").trim();
+  return (
+    said === "approve" ||
+    said === APPROVE_ANSWER ||
+    said.startsWith(`${APPROVE_ANSWER}:`)
+  );
+}
+
+export function foldEdits(edits = []) {
+  const removed = new Set();
+  const reworded = new Map();
+  edits.forEach((edit) => {
+    if (edit.op === "remove") removed.add(keyOf(edit.section, edit.index));
+    else if (edit.op === "edit") reworded.set(edit.index, edit.text);
+  });
+  return { removed, reworded };
+}
+
+export function removedLines(edits = [], proposal = {}) {
+  return edits
+    .filter((edit) => edit.op === "remove")
+    .map((edit) => {
+      const label = (proposal[edit.section] || [])[edit.index];
+      return label === undefined
+        ? null
+        : {
+            editId: edit.edit_id,
+            kindLabel: SCRATCH_COPY.kind[edit.section],
+            label: String(label),
+          };
+    })
+    .filter(Boolean);
+}
+
+export default function useScratchDesignEdits({
+  envId,
+  question,
+  canEdit,
+  busy,
+  send,
+}) {
+  const questionId = question?.message_id || null;
+  const proposal = question?.design_proposal || null;
+  const offered = Boolean(question?.design_edits?.accepted && proposal);
+  const query = useDesignEdits(envId, questionId, { enabled: offered });
+  const addEdit = useAddDesignEditLine(envId, questionId);
+  const undoEdit = useUndoDesignEditLine(envId, questionId);
+  const approveEdits = useApproveDesignWithEdits(envId, questionId);
+  const [editingRule, setEditingRule] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(null);
+  const approving = useRef(false);
+
+  const data =
+    offered &&
+    query.data?.question_id === questionId &&
+    query.data?.status === "awaiting_approval"
+      ? query.data
+      : null;
+  const edits = useMemo(() => data?.edits || [], [data]);
+  const { removed, reworded } = useMemo(() => foldEdits(edits), [edits]);
+  const pending =
+    addEdit.isPending ||
+    undoEdit.isPending ||
+    approveEdits.isPending ||
+    checking;
+  const editable = Boolean(
+    canEdit && !busy && data?.accepted && !approveEdits.isSuccess,
+  );
+
+  const commitRemove = useCallback(
+    ({ section, index }) =>
+      addEdit.mutate({ op: "remove", section, index }, { onError: showError }),
+    [addEdit],
+  );
+
+  const remove = async (section, index, name) => {
+    if (!IMPACT_SECTIONS.has(section)) {
+      commitRemove({ section, index });
+      return;
+    }
+    setChecking(true);
+    try {
+      const impact = await getDesignEditImpact(envId, section, index);
+      if (impact.tools.length || impact.rules.length)
+        setConfirmRemove({ section, index, name, impact });
+      else commitRemove({ section, index });
+    } catch (error) {
+      showError(error);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const saveRule = (index, text) =>
+    addEdit.mutate(
+      { op: "edit", section: "rules", index, text },
+      { onSuccess: () => setEditingRule(null), onError: showError },
+    );
+
+  const undo = (editId) => undoEdit.mutate(editId, { onError: showError });
+
+  const approve = async () => {
+    if (!offered) {
+      send(APPROVE_ANSWER);
+      return;
+    }
+    if (approving.current) return;
+    approving.current = true;
+    try {
+      const revision = data?.revision || (await query.refetch()).data?.revision;
+      await approveEdits.mutateAsync(revision);
+    } catch (error) {
+      if (!isDesignEditsClosed(error)) showError(error);
+    } finally {
+      approving.current = false;
+    }
+  };
+
+  return {
+    offered,
+    editable,
+    pending,
+    removed,
+    isRemoved: (section, index) => removed.has(keyOf(section, index)),
+    ruleText: (index) => reworded.get(index),
+    removedItems: removedLines(edits, proposal || {}),
+    editingRule: editable ? editingRule : null,
+    setEditingRule,
+    remove,
+    saveRule,
+    undo,
+    approve,
+    approved: approveEdits.isSuccess,
+    confirmRemove,
+    closeConfirm: () => setConfirmRemove(null),
+    confirm: (one) => {
+      setConfirmRemove(null);
+      commitRemove(one);
+    },
+  };
+}

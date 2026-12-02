@@ -4,6 +4,10 @@ from simulate.serializers.harness_source_review import (
     HarnessSourceReviewAcceptSerializer,
 )
 from simulate.services.harness_design_contract import KINDS
+from simulate.services.harness_design_edits import MAX_RULE_CHARS, NAMED_SECTIONS
+from simulate.services.harness_design_edits import OPS as SCRATCH_OPS
+from simulate.services.harness_design_edits import SECTIONS as SCRATCH_SECTIONS
+from simulate.services.harness_design_edits import STATUSES as SCRATCH_STATUSES
 from simulate.services.harness_design_review import OPS, STATUSES
 
 
@@ -158,3 +162,58 @@ class DesignImpactSerializer(serializers.Serializer):
     id = serializers.CharField()
     tools = DesignImpactToolSerializer(many=True)
     rules = DesignImpactRuleSerializer(many=True)
+
+
+class ScratchDesignEditRequestSerializer(serializers.Serializer):
+    op = serializers.ChoiceField(choices=SCRATCH_OPS)
+    section = serializers.ChoiceField(choices=SCRATCH_SECTIONS)
+    index = serializers.IntegerField(min_value=0)
+    text = serializers.CharField(required=False, max_length=MAX_RULE_CHARS)
+
+    def validate(self, attrs):
+        if attrs["op"] == "edit" and not attrs.get("text", "").strip():
+            raise serializers.ValidationError({"text": "The rule needs some text"})
+        return attrs
+
+
+class ScratchDesignApproveRequestSerializer(serializers.Serializer):
+    revision = serializers.CharField(min_length=64, max_length=64)
+
+
+class ScratchDesignImpactQuerySerializer(serializers.Serializer):
+    section = serializers.ChoiceField(choices=NAMED_SECTIONS)
+    index = serializers.IntegerField(min_value=0)
+
+
+class ScratchDesignEditSerializer(serializers.Serializer):
+    edit_id = serializers.CharField()
+    op = serializers.ChoiceField(choices=SCRATCH_OPS)
+    section = serializers.ChoiceField(choices=SCRATCH_SECTIONS)
+    index = serializers.IntegerField(min_value=0)
+    text = serializers.CharField(required=False)
+    by = serializers.CharField(allow_blank=True)
+    at = serializers.CharField()
+
+
+class ScratchDesignEditsSerializer(serializers.Serializer):
+    environment_id = serializers.UUIDField()
+    status = serializers.ChoiceField(choices=SCRATCH_STATUSES)
+    accepted = serializers.BooleanField()
+    question_id = serializers.CharField(allow_null=True)
+    proposal_digest = serializers.CharField(allow_blank=True)
+    max_rule_chars = serializers.IntegerField(min_value=1)
+    edits = ScratchDesignEditSerializer(many=True)
+    revision = serializers.CharField()
+    approved_at = serializers.DateTimeField(allow_null=True)
+
+
+class ScratchDesignImpactRuleSerializer(serializers.Serializer):
+    index = serializers.IntegerField(min_value=0)
+    text = serializers.CharField()
+
+
+class ScratchDesignImpactSerializer(serializers.Serializer):
+    section = serializers.ChoiceField(choices=NAMED_SECTIONS)
+    index = serializers.IntegerField(min_value=0)
+    tools = DesignImpactToolSerializer(many=True)
+    rules = ScratchDesignImpactRuleSerializer(many=True)

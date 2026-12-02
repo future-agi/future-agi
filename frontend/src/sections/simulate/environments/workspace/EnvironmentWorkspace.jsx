@@ -644,11 +644,7 @@ export default function EnvironmentWorkspace() {
             <DesignReviewStage
               key={env.id}
               envId={env.id}
-              sources={
-                sourcedReady
-                  ? { reviewId, items: reviewSources }
-                  : null
-              }
+              sources={sourcedReady ? { reviewId, items: reviewSources } : null}
             />
           </ChatSplitPane>
         </Box>
@@ -742,6 +738,7 @@ export default function EnvironmentWorkspace() {
         (reviewId && reviewStage) ||
         (metadata.design && buildFailed) ? (
           <DesignWorkspace
+            envId={envId}
             chat={chat}
             canEdit={canEdit}
             question={question}

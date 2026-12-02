@@ -34,6 +34,47 @@ LineAction.propTypes = {
   hint: PropTypes.string,
 };
 
+export function LineActions({
+  onEdit,
+  onRemove,
+  editLabel = REVIEW_COPY.edit,
+  removeLabel = REVIEW_COPY.remove,
+  removeBlocked = null,
+  disabled = false,
+}) {
+  if (!onEdit && !onRemove) return null;
+  return (
+    <Stack direction="row" sx={{ flexShrink: 0, ml: 1 }}>
+      {onEdit && (
+        <LineAction
+          icon="solar:pen-linear"
+          label={editLabel}
+          onClick={onEdit}
+          disabled={disabled}
+        />
+      )}
+      {onRemove && (
+        <LineAction
+          icon="solar:trash-bin-minimalistic-linear"
+          label={removeLabel}
+          onClick={onRemove}
+          disabled={disabled}
+          hint={removeBlocked}
+        />
+      )}
+    </Stack>
+  );
+}
+
+LineActions.propTypes = {
+  onEdit: PropTypes.func,
+  onRemove: PropTypes.func,
+  editLabel: PropTypes.string,
+  removeLabel: PropTypes.string,
+  removeBlocked: PropTypes.string,
+  disabled: PropTypes.bool,
+};
+
 export default function ReviewLine({
   children,
   source = null,
@@ -83,27 +124,13 @@ export default function ReviewLine({
         </OverflowTooltip>
       )}
       {action && <Box sx={{ flexShrink: 0, ml: 1 }}>{action}</Box>}
-      {(onEdit || onRemove) && (
-        <Stack direction="row" sx={{ flexShrink: 0, ml: 1 }}>
-          {onEdit && (
-            <LineAction
-              icon="solar:pen-linear"
-              label={REVIEW_COPY.edit}
-              onClick={onEdit}
-              disabled={disabled}
-            />
-          )}
-          {onRemove && (
-            <LineAction
-              icon="solar:trash-bin-minimalistic-linear"
-              label={removeLabel}
-              onClick={onRemove}
-              disabled={disabled}
-              hint={removeBlocked}
-            />
-          )}
-        </Stack>
-      )}
+      <LineActions
+        onEdit={onEdit}
+        onRemove={onRemove}
+        removeLabel={removeLabel}
+        removeBlocked={removeBlocked}
+        disabled={disabled}
+      />
     </Stack>
   );
 }

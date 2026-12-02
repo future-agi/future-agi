@@ -8,6 +8,19 @@ vi.mock("../../components/ChatSplitPane", () => ({
   default: ({ children }) => children,
 }));
 
+vi.mock("src/api/simulate-environments/designEdits", () => ({
+  useDesignEdits: () => ({ data: undefined }),
+  useAddDesignEditLine: () => ({ mutate: vi.fn(), isPending: false }),
+  useUndoDesignEditLine: () => ({ mutate: vi.fn(), isPending: false }),
+  useApproveDesignWithEdits: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+    isSuccess: false,
+  }),
+  getDesignEditImpact: vi.fn(),
+  isDesignEditsClosed: () => false,
+}));
+
 const sourceReview = vi.hoisted(() => vi.fn(() => ({ data: null })));
 vi.mock("src/api/simulate-environments/sourceImports", () => ({
   useEnvironmentSourceReview: sourceReview,

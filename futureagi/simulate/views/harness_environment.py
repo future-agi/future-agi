@@ -81,6 +81,11 @@ from simulate.serializers.harness_design_review import (
     DesignReviewSerializer,
     DesignSourceRemoveRequestSerializer,
     DesignSourcesSerializer,
+    ScratchDesignApproveRequestSerializer,
+    ScratchDesignEditRequestSerializer,
+    ScratchDesignEditsSerializer,
+    ScratchDesignImpactQuerySerializer,
+    ScratchDesignImpactSerializer,
 )
 from simulate.serializers.harness_environment import (
     HarnessAgentCredentialsResponseSerializer,
@@ -1727,6 +1732,101 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(design_document(discard(job, user=request.user)))
+
+    @validated_request(
+        responses={200: ScratchDesignEditsSerializer},
+        operation_id="simulate_api_harness-environments_design_edits",
+    )
+    @action(detail=True, methods=["get"], url_path="design-edits")
+    def design_edits(self, request, pk=None):
+        from simulate.services.harness_design_edits import edits_document
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        return Response(edits_document(job))
+
+    @viewer_denied("change the environment's design")
+    @validated_request(
+        request_serializer=ScratchDesignEditRequestSerializer,
+        responses={200: ScratchDesignEditsSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_edits_add",
+    )
+    @action(detail=True, methods=["post"], url_path="design-edits/edits")
+    def add_scratch_design_edit(self, request, pk=None):
+        from simulate.services.harness_design_edits import add_edit, edits_document
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        job = add_edit(
+            job,
+            op=body["op"],
+            section=body["section"],
+            index=body["index"],
+            text=body.get("text"),
+            user=request.user,
+        )
+        return Response(edits_document(job))
+
+    @viewer_denied("change the environment's design")
+    @swagger_auto_schema(
+        responses={200: ScratchDesignEditsSerializer},
+        operation_id="simulate_api_harness-environments_design_edits_undo",
+    )
+    @action(
+        detail=True,
+        methods=["delete"],
+        url_path=r"design-edits/edits/(?P<edit_id>[0-9a-f]{32})",
+    )
+    def undo_scratch_design_edit(self, request, pk=None, edit_id=None):
+        from simulate.services.harness_design_edits import edits_document, undo_edit
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        job = undo_edit(job, edit_id, user=request.user)
+        return Response(edits_document(job))
+
+    @validated_request(
+        query_serializer=ScratchDesignImpactQuerySerializer,
+        responses={200: ScratchDesignImpactSerializer},
+        operation_id="simulate_api_harness-environments_design_edits_impact",
+    )
+    @action(detail=True, methods=["get"], url_path="design-edits/impact")
+    def scratch_design_impact(self, request, pk=None):
+        from simulate.services.harness_design_edits import impact
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(impact(job, query["section"], query["index"]))
+
+    @viewer_denied("approve the environment's design")
+    @validated_request(
+        request_serializer=ScratchDesignApproveRequestSerializer,
+        responses={200: ScratchDesignEditsSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_edits_approve",
+    )
+    @action(detail=True, methods=["post"], url_path="design-edits/approve")
+    def approve_scratch_design(self, request, pk=None):
+        from simulate.services.harness_design_edits import approve, edits_document
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        job = approve(
+            job,
+            user=request.user,
+            revision=request.validated_data["revision"],
+            base_url=_public_base_url(request),
+        )
+        return Response(edits_document(job))
 
     @validated_request(
         request_serializer=EvidenceImportCreateSerializer,
