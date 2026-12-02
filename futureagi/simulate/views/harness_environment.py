@@ -164,6 +164,7 @@ from simulate.serializers.harness_environment import (
     HarnessVersionsSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
 )
@@ -439,7 +440,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if identifier is None:
             return None
         return (
-            self._queryset(request, designs=designs, adaptations=adaptations)
+            self._scoped_jobs(request, designs=designs, adaptations=adaptations)
             .filter(id=identifier)
             .first()
         )
@@ -2076,6 +2077,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         trials = body.pop("trials")
         return Response(_selection_report(job, body, keys=keys, trials=trials))
 
+    # Only this POST carries read filters; other environment actions still require writes.
+    select_capabilities._read_query_post = True
+
     @validated_request(
         query_serializer=HarnessCapabilityHistoryQuerySerializer,
         responses={200: HarnessCertifiedPairingPageSerializer},
@@ -2422,6 +2426,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessRunCreateResponseSerializer},
         reject_unknown_fields=True,
     )
