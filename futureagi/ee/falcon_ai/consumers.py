@@ -178,11 +178,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
                 slash_skill = await database_sync_to_async(
                     lambda: Skill.no_workspace_objects.filter(
                         Q(organization=self.organization)
                         | Q(organization__isnull=True, is_builtin=True),
+                        models_workspace_filter(self.workspace),
                         slug=slug,
                         is_active=True,
                     ).first()
@@ -476,6 +478,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         agent = None
         try:
+            # Tools read through workspace-scoped managers, which stop scoping
+            # when no workspace is set. Without one, do not run the agent.
+            if self.workspace is None:
+                await self.send_json(
+                    {
+                        "type": "error",
+                        "data": {
+                            "error": "No workspace is available for this chat",
+                            "conversation_id": conversation_id,
+                        },
+                    }
+                )
+                await database_sync_to_async(stream_buffer.set_status)("error")
+                return
+
             # Build ToolContext
             tool_context = ToolContext(
                 user=self.user,
@@ -489,11 +506,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
                 skill = await database_sync_to_async(
                     lambda: Skill.no_workspace_objects.filter(
                         Q(organization=self.organization)
                         | Q(organization__isnull=True, is_builtin=True),
+                        models_workspace_filter(self.workspace),
                         id=skill_id,
                     ).first()
                 )()
@@ -714,8 +733,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     @database_sync_to_async
     def _get_workspace(self):
         from accounts.models import Workspace
+        from accounts.models.workspace import WorkspaceMembership
 
-        if not self.organization_id:
+        if self.user is None or not self.organization_id:
             return None
 
         # Prefer workspace_id from query params
@@ -749,15 +769,30 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             except (Workspace.DoesNotExist, ValueError):
                 pass
 
-        # Fallback to default workspace
+        # Then a workspace the user belongs to, as REST requests resolve it
+        membership = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=self.user,
+                workspace__organization_id=self.organization_id,
+                workspace__is_active=True,
+                is_active=True,
+            )
+            .select_related("workspace")
+            .first()
+        )
+        if membership:
+            return membership.workspace
+
+        # Fallback to default workspace, only when the user may use it
         try:
-            return Workspace.objects.get(
+            workspace = Workspace.objects.get(
                 organization_id=self.organization_id,
                 is_default=True,
                 is_active=True,
             )
         except Workspace.DoesNotExist:
             return None
+        return workspace if self.user.can_access_workspace(workspace) else None
 
     @database_sync_to_async
     def _save_user_message(self, conversation_id, content, files_metadata=None):

@@ -37,12 +37,12 @@ class MemoryListView(APIView):
         if not organization:
             return _gm.forbidden_response("No organization context")
 
+        # Every memory belongs to a workspace. When the request resolved no
+        # workspace, nothing matches rather than every workspace in the org.
         memories = FalconMemory.objects.filter(
             organization=organization,
+            workspace=workspace,
         )
-
-        if workspace:
-            memories = memories.filter(workspace=workspace)
 
         serializer = FalconMemorySerializer(memories, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -104,15 +104,12 @@ class MemoryDeleteView(APIView):
         if not organization:
             return _gm.forbidden_response("No organization context")
 
-        filters = {
-            "id": memory_id,
-            "organization": organization,
-        }
-        if workspace:
-            filters["workspace"] = workspace
-
         try:
-            memory = FalconMemory.objects.get(**filters)
+            memory = FalconMemory.objects.get(
+                id=memory_id,
+                organization=organization,
+                workspace=workspace,
+            )
         except FalconMemory.DoesNotExist:
             return _gm.not_found("Memory not found")
 
