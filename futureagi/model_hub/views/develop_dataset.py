@@ -16239,7 +16239,7 @@ class CreateKnowledgeBaseView(APIView):
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
                     user=request.user,
-                    knowledge_base=kb.id,
+                    knowledge_base=kb,
                     file_ids=created_files["files"],
                 )
                 track_mixpanel_event(MixpanelEvents.SDK_KB_CREATE.value, properties)
