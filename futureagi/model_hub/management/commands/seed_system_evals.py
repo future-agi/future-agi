@@ -100,9 +100,16 @@ def seed_evals(dry_run=False, force=False, verbose=False):
         if not force:
             cached_version = cache.get("system_evals_version", 0)
             if cached_version >= SYSTEM_EVALS_VERSION:
-                if verbose:
-                    logger.info("system_evals_up_to_date", version=SYSTEM_EVALS_VERSION)
-                return 0, 0, 0
+                # The cached marker is only a cache: a database restored or
+                # rebuilt behind a cache that kept its marker has no live
+                # system templates, so it must seed again. One cheap
+                # existence query, before any YAML is loaded.
+                if _live_system_templates_exist():
+                    if verbose:
+                        logger.info(
+                            "system_evals_up_to_date", version=SYSTEM_EVALS_VERSION
+                        )
+                    return 0, 0, 0
 
         yaml_evals = load_yaml_evals()
         if not yaml_evals:
@@ -206,6 +213,20 @@ def seed_evals(dry_run=False, force=False, verbose=False):
     )
 
     return created_count, updated_count, skipped_count
+
+
+def _live_system_templates_exist():
+    """True when the database holds at least one live system-owned eval template.
+
+    ``no_workspace_objects`` already excludes soft-deleted rows, so a template
+    a user removed does not count.
+    """
+    from model_hub.models.choices import OwnerChoices
+    from model_hub.models.evals_metric import EvalTemplate
+
+    return EvalTemplate.no_workspace_objects.filter(
+        owner=OwnerChoices.SYSTEM.value
+    ).exists()
 
 
 def _eval_accepts_pdf(config):
