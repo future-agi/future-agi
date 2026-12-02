@@ -1,0 +1,156 @@
+"""Second-factor verification limits: per challenge and per account."""
+
+import threading
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from django.core.cache import cache
+from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
+
+from accounts.authentication import generate_encrypted_message
+from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.services import two_factor_challenge
+from accounts.services.two_factor_challenge import (
+    MAX_ATTEMPTS,
+    create_challenge,
+    validate_challenge,
+)
+
+FIFTEEN_MINUTES = 15 * 60
+ONE_DAY = 24 * 60 * 60
+
+
+@pytest.fixture(autouse=True)
+def _empty_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def _account(user_id=None):
+    return SimpleNamespace(id=user_id or uuid.uuid4(), email="synthetic@example.com")
+
+
+def _attempt(account):
+    """One verification attempt on a new challenge; True when it may go on."""
+    return validate_challenge(create_challenge(account, ["totp"])) is not None
+
+
+def _start_new_short_window(account):
+    # Stands in for fifteen minutes passing.
+    cache.delete(f"2fa_rate:{account.id}:{FIFTEEN_MINUTES}")
+
+
+@pytest.mark.unit
+def test_concurrent_attempts_on_one_challenge_get_only_the_allowed_number():
+    challenge_id = create_challenge(_account(), ["totp"])
+    start = threading.Barrier(20)
+    passed = []
+
+    def attempt():
+        start.wait()
+        if validate_challenge(challenge_id) is not None:
+            passed.append(1)
+
+    threads = [threading.Thread(target=attempt) for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len(passed) == MAX_ATTEMPTS
+    assert validate_challenge(challenge_id) is None
+
+
+@pytest.mark.unit
+def test_an_account_gets_fifteen_attempts_in_fifteen_minutes_across_challenges():
+    account = _account()
+    results = [_attempt(account) for _ in range(20)]
+    assert results == [True] * 15 + [False] * 5
+
+
+@pytest.mark.unit
+def test_an_account_gets_fifty_attempts_in_a_day():
+    account = _account()
+    passed = 0
+    for _ in range(4):
+        _start_new_short_window(account)
+        passed += sum(_attempt(account) for _ in range(15))
+    assert passed == 50
+    _start_new_short_window(account)
+    assert _attempt(account) is False
+
+
+@pytest.mark.unit
+def test_limits_are_per_account():
+    first, second = _account(), _account()
+    for _ in range(15):
+        _attempt(first)
+    assert _attempt(first) is False
+    assert _attempt(second) is True
+
+
+@pytest.mark.unit
+def test_a_read_only_check_counts_nothing():
+    account = _account()
+    challenge_id = create_challenge(account, ["totp"])
+    for _ in range(MAX_ATTEMPTS + 2):
+        assert validate_challenge(challenge_id, count_attempt=False) is not None
+    assert cache.get(f"2fa_challenge_attempts:{challenge_id}") is None
+    assert cache.get(f"2fa_rate:{account.id}:{FIFTEEN_MINUTES}") is None
+
+
+@pytest.mark.unit
+def test_a_read_only_check_sees_a_used_up_challenge():
+    challenge_id = create_challenge(_account(), ["totp"])
+    for _ in range(MAX_ATTEMPTS):
+        assert validate_challenge(challenge_id) is not None
+    assert validate_challenge(challenge_id, count_attempt=False) is None
+
+
+@pytest.mark.unit
+def test_a_counter_that_expires_mid_count_starts_a_new_window(monkeypatch):
+    real_incr = cache.incr
+    calls = []
+
+    def incr_once_missing(key, *args, **kwargs):
+        calls.append(key)
+        if len(calls) == 1:
+            cache.delete(key)
+        return real_incr(key, *args, **kwargs)
+
+    monkeypatch.setattr(two_factor_challenge.cache, "incr", incr_once_missing)
+    assert two_factor_challenge._count("2fa_rate:synthetic:900", 900) == 1
+
+
+@pytest.mark.django_db
+def test_a_completed_password_reset_clears_the_account_limits(api_client, user):
+    for _ in range(15):
+        _attempt(user)
+    assert _attempt(user) is False
+
+    reset_row = AuthToken.objects.create(
+        user=user,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+    reset_token = generate_encrypted_message(
+        {"user_id": str(user.id), "id": str(reset_row.id)}
+    )
+    uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+    new_password = "BrandNewPass123!"
+    response = api_client.post(
+        f"/accounts/password-reset-confirm/{uidb64}/{reset_token}/",
+        {"new_password": new_password, "repeat_password": new_password},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+
+    assert cache.get(f"2fa_rate:{user.id}:{FIFTEEN_MINUTES}") is None
+    assert cache.get(f"2fa_rate:{user.id}:{ONE_DAY}") is None
+    assert _attempt(user) is True
