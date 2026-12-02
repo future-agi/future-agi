@@ -1561,6 +1561,38 @@ def _scrub_raw_log(raw_log, provider: str):
     return scrubbed
 
 
+_CALL_LOG_KEPT_FIELDS = ("id", "logged_at", "level", "severity_text", "category")
+_CALL_LOG_PAYLOAD_KEPT_FIELDS = ("level", "severityText", "timestamp", "time")
+
+
+def _masked_keypad_call_logs(entries: list) -> list:
+    """The Vapi call log with every keypad event masked whole.
+
+    Vapi logs one keypad event (``call.dtmfReceived`` / ``call.dtmfSent``) per
+    key, so the scrubber, which reads each entry alone, would let a number typed
+    on the keypad through in order. Any entry that mentions DTMF keeps only its
+    id, time, level and category; its body is the keypad token. Matching on the
+    text of the entry can only mask more than the keypad events, never less.
+    """
+    masked = []
+    for entry in entries:
+        text = json.dumps(entry, default=str) if isinstance(entry, dict) else ""
+        if "dtmf" not in text.lower():
+            masked.append(entry)
+            continue
+        payload = entry.get("payload")
+        kept_payload = {
+            key: payload[key]
+            for key in _CALL_LOG_PAYLOAD_KEPT_FIELDS
+            if isinstance(payload, dict) and key in payload
+        }
+        kept_payload["body"] = _DTMF_TOKEN
+        kept = {key: entry[key] for key in _CALL_LOG_KEPT_FIELDS if key in entry}
+        kept.update({"body": _DTMF_TOKEN, "attributes": {}, "payload": kept_payload})
+        masked.append(kept)
+    return masked
+
+
 def _rebuild_call_log_bodies(entries: list) -> None:
     """Re-cut each Vapi call-log ``body`` from its scrubbed ``payload`` body, so
     no fragment the first cut split (and the scrubber could not recognise)
@@ -1617,6 +1649,8 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
             # The batch path's rule. It returns a new dict; the steps below
             # work on that one.
             attrs = scrub_span_attributes(attrs, strict=True)
+            if isinstance(attrs.get("call_logs"), list):
+                attrs["call_logs"] = _masked_keypad_call_logs(attrs["call_logs"])
             for key, value in list(attrs.items()):
                 if key == "raw_log":
                     attrs[key] = _scrub_raw_log(value, provider)

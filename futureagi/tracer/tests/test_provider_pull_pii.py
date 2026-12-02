@@ -696,6 +696,49 @@ def test_vapi_call_log_body_is_cut_again_from_its_scrubbed_payload(monkeypatch):
     assert fragment not in json.dumps(span, default=str)
 
 
+def test_vapi_keypad_events_in_the_call_log_are_masked_whole(monkeypatch):
+    from tracer.utils.vapi_recording import VapiRecordingService
+
+    _engines(monkeypatch)
+    card = "4111111111111111"
+    keypad = [
+        VapiRecordingService._normalise_call_log_entry(
+            {
+                "body": f"call.dtmfReceived {digit}",
+                "time": 1767261600000 + i,
+                "level": 30,
+                "attributes": {"category": "call", "event": "dtmf", "digit": digit},
+            }
+        )
+        for i, digit in enumerate(card)
+    ]
+    other = VapiRecordingService._normalise_call_log_entry(
+        {"body": "assistant started", "time": 1767261599000, "level": 30}
+    )
+    entries = [other, *keypad]
+    monkeypatch.setattr(
+        VapiRecordingService,
+        "fetch_and_parse_call_logs",
+        classmethod(lambda cls, **_kwargs: copy.deepcopy(entries)),
+    )
+
+    span = _only_span(*_run(monkeypatch, "vapi", [_vapi_call()], lookup=True))
+
+    first, *logged = span["attributes"]["call_logs"]
+    assert first["body"] == "assistant started"
+    assert len(logged) == len(card)
+    for sent, kept in zip(keypad, logged, strict=True):
+        assert kept["body"] == "<DTMF>"
+        assert kept["attributes"] == {}
+        assert kept["payload"] == {
+            "level": 30,
+            "time": sent["payload"]["time"],
+            "body": "<DTMF>",
+        }
+        assert kept["logged_at"] == sent["logged_at"]
+        assert kept["category"] == sent["category"]
+
+
 # The 200-character cut of a provider-log message splits the address.
 _LONG_ISSUE = "x" * 190 + f"{EMAIL} failed"
 _SPLIT_ISSUE_FRAGMENT = EMAIL[:10]
