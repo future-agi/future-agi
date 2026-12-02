@@ -46671,6 +46671,38 @@
                             "desc"
                         ],
                         "default": "desc"
+                    },
+                    {
+                        "name": "frontmatter_key",
+                        "in": "query",
+                        "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+                        "maxLength": 128
+                    },
+                    {
+                        "name": "frontmatter_op",
+                        "in": "query",
+                        "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "equals",
+                            "contains",
+                            "is_set",
+                            "not_equals",
+                            "not_contains",
+                            "is_not_set"
+                        ]
+                    },
+                    {
+                        "name": "frontmatter_value",
+                        "in": "query",
+                        "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {

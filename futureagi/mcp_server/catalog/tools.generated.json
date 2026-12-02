@@ -18361,6 +18361,29 @@
               "desc"
             ],
             "default": "desc"
+          },
+          "frontmatter_key": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+            "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -."
+          },
+          "frontmatter_op": {
+            "type": "string",
+            "enum": [
+              "equals",
+              "contains",
+              "is_set",
+              "not_equals",
+              "not_contains",
+              "is_not_set"
+            ],
+            "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match."
+          },
+          "frontmatter_value": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text."
           }
         },
         "additionalProperties": false
@@ -18383,7 +18406,10 @@
             "tag",
             "label",
             "sort",
-            "order"
+            "order",
+            "frontmatter_key",
+            "frontmatter_op",
+            "frontmatter_value"
           ],
           "body": []
         }

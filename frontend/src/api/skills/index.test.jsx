@@ -89,6 +89,18 @@ describe('queries', () => {
     expect(result.current.data.pageSize).toBe(50);
     expect(axios.get).toHaveBeenCalledWith('/model-hub/skills/', { params: { page: 2, page_size: 50, search: 'policy' }, signal: expect.any(AbortSignal), headers });
   });
+  it('sends frontmatter filters in snake case only with a key', async () => {
+    axios.get.mockResolvedValue(envelope({ results: [], page: 1, page_size: 25, total_pages: 0, count: 0 }));
+    const filtered = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'metadata.owner', frontmatterOp: 'contains', frontmatterValue: 'ali' }), { wrapper });
+    await waitFor(() => expect(filtered.result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'metadata.owner', frontmatter_op: 'contains', frontmatter_value: 'ali' }, signal: expect.any(AbortSignal), headers });
+    const presence = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: 'review', frontmatterOp: 'is_set' }), { wrapper });
+    await waitFor(() => expect(presence.result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1, frontmatter_key: 'review', frontmatter_op: 'is_set' }, signal: expect.any(AbortSignal), headers });
+    const keyless = renderHook(() => api.useSkillsList({ page: 1, frontmatterKey: '', frontmatterOp: 'equals', frontmatterValue: 'ali' }), { wrapper });
+    await waitFor(() => expect(keyless.result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenLastCalledWith('/model-hub/skills/', { params: { page: 1 }, signal: expect.any(AbortSignal), headers });
+  });
   it('maps only draft_not_found to null', async () => {
     axios.get.mockRejectedValue({ code: 'draft_not_found', statusCode: 404 });
     const { result } = renderHook(() => api.useSkillDraft('id'), { wrapper });

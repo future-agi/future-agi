@@ -25950,6 +25950,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
               default: "desc",
             },
           },
+          frontmatter_key: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 128,
+            },
+          },
+          frontmatter_op: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "equals",
+                "contains",
+                "is_set",
+                "not_equals",
+                "not_contains",
+                "is_not_set",
+              ],
+            },
+          },
+          frontmatter_value: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 200,
+            },
+          },
         },
         responses: {
           200: {
