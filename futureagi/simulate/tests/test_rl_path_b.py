@@ -12,6 +12,7 @@ from simulate.models import (
     HostedHarnessReceipt,
     HostedHarnessSecret,
 )
+from simulate.models.harness_versioning import HashKind
 from simulate.serializers.hosted_harness import HarnessCallSerializer
 from simulate.services import rl_runs
 from simulate.services.harness_versioning.locked_versions import lock_version
@@ -44,8 +45,10 @@ def versioning_on(settings):
 def chat_agent(lock):
     """An environment authored from its agent's source and locked, with no sealed release:
     the agent is chat, its code run in our sandbox."""
-    lock.environment_release = lock.suite_release = None
-    lock.save(update_fields=["environment_release", "suite_release"])
+    # Authored: its versions are its own trees, not indexes of sealed releases.
+    for version in (lock.environment_version, lock.suite_version):
+        version.hash_kind = HashKind.TREE_V1
+        version.save(update_fields=["hash_kind"])
     environment = lock.environment
     environment.name = ENV
     payload = dict(environment.payload)
@@ -110,6 +113,18 @@ def test_a_run_is_the_locked_train_split_with_the_trainers_endpoint(
     assert body["episodes"] == 2 * len(body["task_specs"])
     assert body["policy"] == {"base_url": POLICY["base_url"]}
     assert started == [str(run.id)]
+
+
+def test_a_chat_agent_whose_contract_says_chat_can_start_a_run(trainer, chat_agent, started):
+    # Builds record a chat agent's contract modality as "chat"; "text" is the older spelling.
+    environment = chat_agent.environment
+    environment.stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+    environment.save(update_fields=["stage_outputs", "updated_at"])
+
+    response = _start(trainer)
+
+    assert response.status_code == 201, response.content
+    assert len(started) == 1
 
 
 def test_another_organization_cannot_start_a_run_by_this_environments_name(
@@ -227,6 +242,7 @@ def test_a_test_task_is_refused_as_the_front_door_refuses_it(
             "policy_agent_not_source",
         ),
         ({"connector": "auto"}, None, "voice", "policy_agent_not_chat"),
+        ({"connector": "auto"}, None, "", "policy_agent_not_chat"),
     ],
 )
 def test_an_agent_whose_model_the_relay_cannot_front_is_refused_up_front(

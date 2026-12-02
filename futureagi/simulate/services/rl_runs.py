@@ -86,10 +86,21 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     return base_url.rstrip("/"), api_key
 
 
+def _chat_modality(environment: HostedHarnessJob) -> bool:
+    """Whether the environment's authored contract is a chat agent's. Builds write "chat";
+    "text" is the older spelling of the same thing. Voice, or no contract yet, is not chat."""
+    for output in environment.stage_outputs or []:
+        if isinstance(output, dict) and output.get("kind") == "contract":
+            data = output.get("data")
+            if isinstance(data, dict):
+                modality = str(data.get("modality") or "").lower()
+                if modality in {"chat", "text", "voice"}:
+                    return modality != "voice"
+    return False
+
+
 def _require_eligible(environment: HostedHarnessJob) -> None:
     """Refuse an agent whose model the relay cannot stand in front of."""
-    from simulate.services.hosted_harness_gateway import _authored_modality
-
     payload = environment.payload or {}
     connector = str((payload.get("agent") or {}).get("connector") or "").lower()
     source = str((payload.get("source") or {}).get("kind") or "").lower()
@@ -101,7 +112,7 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
             " be sent to your trainer.",
             422,
         )
-    if _authored_modality(environment) != "text":
+    if _chat_modality(environment) is False:
         raise _refuse(
             "policy_agent_not_chat",
             "Path B runs chat agents only; this environment's agent is a voice agent.",
