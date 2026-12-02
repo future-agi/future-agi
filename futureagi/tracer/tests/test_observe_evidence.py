@@ -26,6 +26,11 @@ from tracer.selectors.observe_evidence import (
     TURN_CHARS,
     observe_evidence,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_INLINE,
+    CONTENT_MISSING,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
 T0 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
@@ -174,6 +179,79 @@ class TestSessions:
         found, _ = _read(project, "session", [session], roots)
 
         assert [t.text for t in found[session].turns] == ["kept", "y"]
+
+
+def _unread(root, *sides):
+    """``root`` as the reader hands back a compacted span whose ``sides``
+    could not be read in full: each holds only its stored preview."""
+    root.content_state = tuple(
+        CONTENT_MISSING if side in sides else CONTENT_INLINE
+        for side in ("input", "output")
+    )
+    return root
+
+
+@pytest.mark.django_db
+class TestContentUnavailable:
+    def test_a_preview_side_makes_the_transcript_unreadable(self, project):
+        session = _id()
+        roots = [
+            _root(_id(), session=session, input="Refund order 42", output="Done."),
+            _unread(
+                _root(
+                    _id(),
+                    session=session,
+                    at=T0 + timedelta(minutes=1),
+                    input="Where is my refund?",
+                    output="stored preview",
+                ),
+                "output",
+            ),
+        ]
+
+        found, _ = _read(project, "session", [session], roots)
+
+        # No turn is read from a preview, nor from the rest of the session.
+        evidence = found[session]
+        assert evidence.transcript_unreadable is True
+        assert evidence.turns == ()
+
+    def test_an_exact_attribute_stands_in_for_a_preview_side(self, project):
+        trace = _id()
+        roots = [
+            _unread(
+                _root(
+                    trace,
+                    input="stored preview",
+                    output="Done.",
+                    attrs={"input.value": "Refund order 42"},
+                ),
+                "input",
+            )
+        ]
+
+        found, _ = _read(project, "trace", [trace], roots)
+
+        evidence = found[trace]
+        assert evidence.transcript_unreadable is False
+        assert [(t.role, t.text) for t in evidence.turns] == [
+            ("user", "Refund order 42"),
+            ("agent", "Done."),
+        ]
+
+    def test_items_not_readable_yet_are_raised_not_read_as_previews(self, project):
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.roots_by_session_ids.side_effect = TrajectoryHydrationUnavailable(
+            "items_not_yet_visible"
+        )
+
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            pytest.raises(TrajectoryHydrationUnavailable),
+        ):
+            observe_evidence(project, "session", [_id()])
 
 
 @pytest.mark.django_db

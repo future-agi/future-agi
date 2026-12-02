@@ -79,8 +79,10 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableContextMessage,
   contentUnavailableRunMessage,
   findUnavailableMappedVariables,
+  findUnavailableWholeContextSides,
   mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
@@ -557,6 +559,11 @@ const TracingTestMode = React.forwardRef(
       // one's resolver is audited.
       allowCustomFieldPath = false,
       taskMapping = false,
+      // The eval's type (agent / llm / code) and the evaluator its template
+      // runs (config.eval_type_id). An agent or custom code eval reads a
+      // Span row's span_context whole, not only the mapped values.
+      evalType = null,
+      evalTypeId = null,
     },
     ref,
   ) => {
@@ -1818,6 +1825,23 @@ const TracingTestMode = React.forwardRef(
           onTestResult?.(false, errMsg);
           return;
         }
+        // An agent or custom code eval reads the whole span_context: any
+        // side that is only the preview refuses the run, whatever is mapped.
+        // A composite's children are checked by the server.
+        const unavailableSides = isComposite
+          ? []
+          : findUnavailableWholeContextSides({
+              evalTypeId,
+              evalType,
+              rowType,
+              spanDetail,
+            });
+        if (unavailableSides.length) {
+          const errMsg = contentUnavailableContextMessage(unavailableSides);
+          setError(errMsg);
+          onTestResult?.(false, errMsg);
+          return;
+        }
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
@@ -1931,6 +1955,8 @@ const TracingTestMode = React.forwardRef(
       codeParams,
       runConfig,
       model,
+      evalType,
+      evalTypeId,
     ]);
 
     useImperativeHandle(
@@ -2742,6 +2768,8 @@ TracingTestMode.propTypes = {
   localFilters: PropTypes.array,
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
+  evalType: PropTypes.string,
+  evalTypeId: PropTypes.string,
 };
 
 export default TracingTestMode;

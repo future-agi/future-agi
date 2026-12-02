@@ -324,7 +324,7 @@ def composite(auth_client, organization, workspace, monkeypatch):
             format="json",
         )
 
-    return SimpleNamespace(post=post, run_eval=run_eval)
+    return SimpleNamespace(post=post, run_eval=run_eval, child=child)
 
 
 def _span_details_context(chspan):
@@ -427,6 +427,120 @@ def test_composite_execute_refuses_only_the_sides_its_mapping_reads(
                 trace_context=row,
             )
             assert response.status_code == status, response.data
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("adhoc", [False, True], ids=["execute", "execute_adhoc"])
+@pytest.mark.parametrize("eval_type_id", ["AgentEvaluator", "CustomCodeEval"])
+def test_composite_with_a_whole_context_child_refuses_any_marked_side(
+    composite, missing, adhoc, eval_type_id
+):
+    from model_hub.models.evals_metric import EvalTemplate
+
+    # An agent or code child reads the contexts whole, not only the mapped
+    # values: a marked side is refused even when the value was read from the
+    # full output.
+    EvalTemplate.no_workspace_objects.filter(id=composite.child.id).update(
+        config={**composite.child.config, "eval_type_id": eval_type_id}
+    )
+    trace_row = {"id": TRACE_ID, "input": PREVIEW, CONTENT_UNAVAILABLE_KEY: ["input"]}
+    for contexts in (
+        {"span_context": _span_details_context(missing)},
+        {"trace_context": trace_row},
+    ):
+        response = composite.post(
+            adhoc=adhoc, config={"mapping_paths": {"input": "output"}}, **contexts
+        )
+        assert response.status_code == 503, response.data
+        assert response.data["code"] == "trace_content_unsupported"
+        composite.run_eval.assert_not_called()
+
+    # A full context is evaluated as before.
+    response = composite.post(
+        adhoc=adhoc,
+        config={"mapping_paths": {"input": "output"}},
+        span_context=_span_details_context(span()),
+    )
+    assert response.status_code == 200, response.data
+    assert composite.run_eval.call_args.kwargs["span_context"]["input"] == INLINE_INPUT
+
+
+_NESTED_MARKED_SPAN = {
+    "id": "span-2",
+    "input": PREVIEW,
+    "output": OUTPUT,
+    CONTENT_UNAVAILABLE_KEY: ["input"],
+}
+_NESTED_FULL_SPAN = {"id": "span-1", "input": INLINE_INPUT, "output": OUTPUT}
+
+# Posted contexts a child reading them whole must refuse: a Session row whose
+# first message (a column other than input or output) is only the stored
+# preview, as the session list marks it, a marked call context, and a marked
+# span nested in a trace_context under ``spans`` or ``observation_span``.
+_MARKED_WHOLE_READ_CONTEXTS = {
+    "session_context": {
+        "session_context": {
+            "id": "session-1",
+            "first_message": PREVIEW,
+            "last_message": OUTPUT,
+            CONTENT_UNAVAILABLE_KEY: ["first_message"],
+        },
+    },
+    "call_context": {
+        "call_context": {
+            "id": "call-1",
+            "transcript": [],
+            CONTENT_UNAVAILABLE_KEY: ["transcript"],
+        },
+    },
+    "trace_context.spans": {
+        "trace_context": {
+            "id": TRACE_ID,
+            "input": INLINE_INPUT,
+            "output": OUTPUT,
+            "spans": [_NESTED_FULL_SPAN, _NESTED_MARKED_SPAN],
+        },
+    },
+    "trace_context.observation_span": {
+        "trace_context": {
+            "id": TRACE_ID,
+            "observation_span": [_NESTED_FULL_SPAN, _NESTED_MARKED_SPAN],
+        },
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("adhoc", [False, True], ids=["execute", "execute_adhoc"])
+@pytest.mark.parametrize("posted", list(_MARKED_WHOLE_READ_CONTEXTS))
+@pytest.mark.parametrize(
+    ("eval_type_id", "status"),
+    [
+        ("AgentEvaluator", 503),
+        ("CustomCodeEval", 503),
+        ("CustomPromptEvaluator", 200),
+    ],
+)
+def test_composite_whole_read_child_refuses_a_marked_session_or_nested_span(
+    composite, adhoc, posted, eval_type_id, status
+):
+    from model_hub.models.evals_metric import EvalTemplate
+
+    # A child that reads the contexts whole is refused when a posted session
+    # or call context lists any column under content_unavailable, or a span
+    # nested in a trace_context does. A prompt child is not refused by this
+    # rule: the trace's own sides are full, and the per-path rule never reads
+    # a session or call context.
+    EvalTemplate.no_workspace_objects.filter(id=composite.child.id).update(
+        config={**composite.child.config, "eval_type_id": eval_type_id}
+    )
+    response = composite.post(adhoc=adhoc, **_MARKED_WHOLE_READ_CONTEXTS[posted])
+    assert response.status_code == status, response.data
+    if status == 503:
+        assert response.data["code"] == "trace_content_unsupported"
+        composite.run_eval.assert_not_called()
+    else:
+        composite.run_eval.assert_called_once()
 
 
 # --------------------------------------------------------------------------- #

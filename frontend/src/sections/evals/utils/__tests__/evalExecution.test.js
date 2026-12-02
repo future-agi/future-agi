@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildAutoCtx,
   buildCompositeCtx,
+  contentUnavailableContextMessage,
   contentUnavailableRunMessage,
   executeEvalForRow,
   findUnavailableMappedVariables,
+  findUnavailableWholeContextSides,
   normalizeRowType,
   resolveMappingFromRow,
 } from "../evalExecution";
@@ -714,5 +716,185 @@ describe("content_unavailable mapped values", () => {
         trace_context: { trace_id: "t1" },
       }),
     );
+  });
+});
+
+// An agent eval renders the whole span and loads it into its tools; a custom
+// code eval hands every input to the user's code. Either reads a Span row's
+// span_context whole, so a marked side refuses the run whatever is mapped.
+// Keyed, as on the server, on the template's config.eval_type_id.
+describe("agent and custom code evals read a Span row's context whole", () => {
+  const markedSpan = {
+    ...VERIFIED_SPAN,
+    input: "input preview",
+    output: "output full",
+    content_unavailable: ["input"],
+  };
+
+  it.each([
+    ["AgentEvaluator", "agent"],
+    ["CustomCodeEval", "code"],
+    ["", "agent"],
+    [undefined, "Agent"],
+  ])(
+    "unit: an eval running %s (%s) refuses any marked side of the span",
+    (evalTypeId, evalType) => {
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual(["input"]);
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "spans",
+          spanDetail: { ...VERIFIED_SPAN, content_unavailable: ["output"] },
+        }),
+      ).toEqual(["output"]);
+    },
+  );
+
+  it("unit: only the posted span_context is read, never the list row", () => {
+    // The list row was marked but the detail read returned full content:
+    // the detail is what is posted, so nothing is refused.
+    expect(
+      findUnavailableWholeContextSides({
+        evalTypeId: "AgentEvaluator",
+        evalType: "agent",
+        rowType: "spans",
+        spanDetail: VERIFIED_SPAN,
+        currentRow: { ...VERIFIED_SPAN, content_unavailable: ["output"] },
+      }),
+    ).toEqual([]);
+  });
+
+  it("unit: other evals and row types keep the per-variable rule", () => {
+    for (const evalType of ["llm", "composite", "", null, undefined]) {
+      expect(
+        findUnavailableWholeContextSides({
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual([]);
+    }
+    // A built-in function eval also has eval_type "code", and a custom
+    // prompt eval may be tagged "agent": each reads only its mapped values.
+    for (const [evalTypeId, evalType] of [
+      ["Contains", "code"],
+      ["Regex", "code"],
+      ["CustomPromptEvaluator", "agent"],
+    ]) {
+      expect(
+        findUnavailableWholeContextSides({
+          evalTypeId,
+          evalType,
+          rowType: "Span",
+          spanDetail: markedSpan,
+        }),
+      ).toEqual([]);
+    }
+    // Without its evaluator type, a code eval is left to the server (503).
+    expect(
+      findUnavailableWholeContextSides({
+        evalType: "code",
+        rowType: "Span",
+        spanDetail: markedSpan,
+      }),
+    ).toEqual([]);
+    expect(
+      findUnavailableWholeContextSides({
+        evalType: "agent",
+        rowType: "Trace",
+        spanDetail: markedSpan,
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["evalType", { evalType: "agent" }],
+    ["eval_type_id", { eval_type: "code", eval_type_id: "CustomCodeEval" }],
+    [
+      "evalTemplate.config.eval_type_id",
+      {
+        evalTemplate: {
+          evalType: "code",
+          config: { eval_type_id: "CustomCodeEval" },
+        },
+      },
+    ],
+  ])(
+    "unit: refuses a run mapped to the full side before any request (%s)",
+    async (_label, typed) => {
+      const result = await executeEvalForRow({
+        evalItem: { template_id: "tpl-1", model: "turing_large", ...typed },
+        rowType: "Span",
+        currentRow: VERIFIED_SPAN,
+        spanDetail: markedSpan,
+        mapping: { answer: "output" },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        contentUnavailable: true,
+        errorMessage: contentUnavailableContextMessage(["input"]),
+      });
+      expect(POST).not.toHaveBeenCalled();
+    },
+  );
+
+  it("unit: still posts an agent run on a full Span row", async () => {
+    POST.mockResolvedValueOnce({ data: { status: true, result: { score: 1 } } });
+    const result = await executeEvalForRow({
+      evalItem: { template_id: "tpl-1", evalType: "agent" },
+      rowType: "Span",
+      currentRow: VERIFIED_SPAN,
+      spanDetail: { ...VERIFIED_SPAN, input: "input full", output: "full" },
+      mapping: {},
+    });
+    expect(result.ok).toBe(true);
+    expect(POST).toHaveBeenCalledTimes(1);
+  });
+
+  it("unit: posts a built-in code eval on a marked Span row", async () => {
+    // A built-in function eval has eval_type "code" too, but Contains reads
+    // only its mapped value, here the full output; the server runs it under
+    // the per-path rule.
+    POST.mockResolvedValueOnce({ data: { status: true, result: { score: 1 } } });
+    const result = await executeEvalForRow({
+      evalItem: {
+        template_id: "tpl-1",
+        evalTemplate: {
+          evalType: "code",
+          config: { eval_type_id: "Contains" },
+        },
+      },
+      rowType: "Span",
+      currentRow: VERIFIED_SPAN,
+      spanDetail: markedSpan,
+      mapping: { answer: "output" },
+    });
+    expect(result.ok).toBe(true);
+    expect(POST).toHaveBeenCalledTimes(1);
+  });
+
+  it("unit: leaves a composite's children to the server", async () => {
+    POST.mockResolvedValueOnce({ data: { status: true, result: {} } });
+    const result = await executeEvalForRow({
+      evalItem: {
+        template_id: "tpl-c",
+        template_type: "composite",
+        evalType: "agent",
+      },
+      rowType: "Span",
+      currentRow: VERIFIED_SPAN,
+      spanDetail: markedSpan,
+      mapping: { answer: "output" },
+    });
+    expect(result.ok).toBe(true);
+    expect(POST).toHaveBeenCalledTimes(1);
   });
 });

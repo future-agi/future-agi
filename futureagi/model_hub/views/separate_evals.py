@@ -4,7 +4,7 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -174,6 +174,7 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
     CONTENT_UNAVAILABLE_TEXT,
     TrajectoryContentUnavailable,
     TrajectoryHydrationUnavailable,
@@ -5241,7 +5242,7 @@ def _context_sides_read(paths: dict[str, str] | None) -> set[str]:
     posted row (fail closed)."""
     if paths is None:
         return set(_MAPPED_SIDES)
-    sides = set()
+    sides: set[str] = set()
     for path in paths.values():
         segments = path.split(".")
         if segments[0] in _SPAN_COLLECTION_KEYS:
@@ -5289,6 +5290,64 @@ def _require_full_composite_context(req) -> None:
     req.trace_context = _require_full_mapped_context(
         req.trace_context, paths, consumer=COMPOSITE_EVAL_CONSUMER
     )
+
+
+# Evaluators that read a posted span_context / trace_context whole, not only
+# the mapped values: the agent renders {{span}} / {{span.X}} and loads the
+# context into its tools, and a code eval hands every kwarg, the contexts
+# included, to the user's code.
+_WHOLE_CONTEXT_EVAL_TYPE_IDS = frozenset({"AgentEvaluator", "CustomCodeEval"})
+
+
+def _reads_whole_context(template) -> bool:
+    """Whether ``template``'s evaluator reads a posted context whole. Keyed on
+    the evaluator type ``run_eval_func`` runs (``config.eval_type_id``), never
+    on the saved ``data_injection``, which a run can override."""
+    config = getattr(template, "config", None)
+    type_id = config.get("eval_type_id") if isinstance(config, dict) else None
+    return type_id in _WHOLE_CONTEXT_EVAL_TYPE_IDS
+
+
+def _holds_a_preview(obj: Mapping[str, Any]) -> bool:
+    """Whether a posted context, or a span nested in one, lists any column at
+    all under ``content_unavailable`` (a session row's ``first_message`` /
+    ``last_message`` as well as a span's ``input`` / ``output``), or has a
+    side ``unavailable_sides`` reads."""
+    marked = obj.get(CONTENT_UNAVAILABLE_KEY)
+    if isinstance(marked, (list, tuple, set, frozenset)) and marked:
+        return True
+    return bool(unavailable_sides(obj))
+
+
+def _require_full_whole_read_contexts(templates, contexts, *, consumer: str) -> None:
+    """Refuse (``TrajectoryContentUnavailable``, 503) the posted ``contexts``
+    (span, trace, session and call contexts) when one of ``templates`` reads
+    them whole and any of them holds a stored preview, whatever the mapping
+    reads: the marker in place of the preview would still be evaluated as the
+    content. That is a context listing any column under
+    ``content_unavailable``, or a span nested in it (``spans`` /
+    ``observation_span``) that does. The per-mapped-path rule holds for every
+    other evaluator."""
+    if not any(_reads_whole_context(template) for template in templates):
+        return
+    for context in contexts:
+        if not isinstance(context, Mapping):
+            if context is not None:
+                require_full_content(context, consumer=consumer)
+            continue
+        objs = [context]
+        for key in _SPAN_COLLECTION_KEYS:
+            spans = context.get(key)
+            if isinstance(spans, list):
+                objs.extend(one for one in spans if isinstance(one, Mapping))
+        marked = [obj for obj in objs if _holds_a_preview(obj)]
+        if marked:
+            raise TrajectoryContentUnavailable(
+                f"{consumer}: full content unavailable for {len(marked)} "
+                "item(s) of a context read whole",
+                span_ids=tuple(str(obj.get("id") or "") for obj in marked),
+                surface=consumer,
+            )
 
 
 class CompositeEvalExecuteView(APIView):
@@ -5345,6 +5404,19 @@ class CompositeEvalExecuteView(APIView):
             )
             if not child_links:
                 return self._gm.bad_request("Composite eval has no children.")
+
+            # An agent or code child reads the contexts whole: any marked
+            # side or column is refused, not only the sides the mapping reads.
+            _require_full_whole_read_contexts(
+                [link.child for link in child_links],
+                (
+                    req.span_context,
+                    req.trace_context,
+                    req.session_context,
+                    req.call_context,
+                ),
+                consumer=COMPOSITE_EVAL_CONSUMER,
+            )
 
             # Defence in depth — if a child has been edited since it was added
             # to the composite, reject the run with a clear message rather than
@@ -5507,6 +5579,19 @@ class CompositeEvalAdhocExecuteView(APIView):
                 return self._gm.bad_request(
                     "One or more child template IDs are invalid or not accessible."
                 )
+
+            # An agent or code child reads the contexts whole: any marked
+            # side or column is refused, not only the sides the mapping reads.
+            _require_full_whole_read_contexts(
+                children_by_id.values(),
+                (
+                    req.span_context,
+                    req.trace_context,
+                    req.session_context,
+                    req.call_context,
+                ),
+                consumer=COMPOSITE_EVAL_CONSUMER,
+            )
 
             if req.composite_child_axis:
                 for child in children_by_id.values():
@@ -7243,7 +7328,7 @@ def _mapped_trace_sides(spans, paths: dict[str, str]) -> list[tuple[Any, str]]:
         roots.append(conversation)
     voice = [conversation or (parentless[0] if parentless else None)]
     voice += [s for s in spans if s.parent_span_id]
-    read = []
+    read: list[tuple[Any, str]] = []
     for path in paths.values():
         segments = path.split(".")
         targets = roots
@@ -7387,18 +7472,22 @@ class EvalPlayGroundAPIView(APIView):
             _session_id = validated_data.get("session_id")
             _call_id = validated_data.get("call_id")
             _run_test_id = validated_data.get("run_test_id")
+            # A span_context or trace_context the client built from a detail
+            # whose content was not all read carries the marker. As for a
+            # composite, only the sides the mapped values were read from
+            # (their paths in ``mapping_paths``) are refused (503), and
+            # without a path for every mapped value any marked side is. Any
+            # other marked side reaches the evaluator as the fixed marker,
+            # never as the preview. An evaluator that reads the contexts
+            # whole is checked again once its template is known.
+            _posted_paths = _mapped_paths(mapping, mapping_paths)
             if span_context is not None:
-                # A span_context the client built from a span detail whose
-                # content was not all read carries the marker. As for a
-                # composite, only the sides the mapped values were read from
-                # (their paths in ``mapping_paths``) are refused (503), and
-                # without a path for every mapped value any marked side is.
-                # Any other marked side reaches the evaluator as the fixed
-                # marker, never as the preview.
                 span_context = _require_full_mapped_context(
-                    span_context,
-                    _mapped_paths(mapping, mapping_paths),
-                    consumer=EVAL_PLAYGROUND_CONSUMER,
+                    span_context, _posted_paths, consumer=EVAL_PLAYGROUND_CONSUMER
+                )
+            if trace_context is not None:
+                trace_context = _require_full_mapped_context(
+                    trace_context, _posted_paths, consumer=EVAL_PLAYGROUND_CONSUMER
                 )
             if span_context is None and _span_id:
                 try:
@@ -7766,6 +7855,15 @@ class EvalPlayGroundAPIView(APIView):
                 eval_template = _get_accessible_eval_template(template_id, org)
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            # An agent or code eval reads the span, trace, session and call
+            # contexts whole, not only the mapped values: any marked side or
+            # column is refused (503), whatever the mapping reads.
+            _require_full_whole_read_contexts(
+                [eval_template],
+                (span_context, trace_context, session_context, call_context),
+                consumer=EVAL_PLAYGROUND_CONSUMER,
+            )
 
             from model_hub.utils.jev_templates import validate_jev_binding
 

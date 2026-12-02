@@ -187,7 +187,7 @@ def playground(auth_client, organization, workspace, monkeypatch):
             format="json",
         )
 
-    return SimpleNamespace(post=post, run_eval=run_eval)
+    return SimpleNamespace(post=post, run_eval=run_eval, template=template)
 
 
 @pytest.mark.django_db
@@ -286,6 +286,169 @@ def test_eval_playground_span_row_without_a_mapping_masks_a_marked_side(
     context = playground.run_eval.call_args.kwargs["span_context"]
     assert context["input"] == CONTENT_UNAVAILABLE_TEXT
     assert context["output"] == OUTPUT
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("eval_type_id", ["AgentEvaluator", "CustomCodeEval"])
+def test_eval_playground_whole_context_evaluator_refuses_any_marked_side(
+    playground, eval_type_id
+):
+    # An agent renders {{span}} / {{span.X}} and loads the context into its
+    # tools; a code eval hands every kwarg to the user's code. Either reads
+    # the span_context whole, so a marked side no mapped value reads is
+    # refused too: with no mapping, and with one read from the full output.
+    playground.template.config = {"eval_type_id": eval_type_id}
+    for body in ({}, {"mapping": {"q": OUTPUT}, "mapping_paths": {"q": "output"}}):
+        response = playground.post(span_context=_MARKED_SPAN_ROW, **body)
+        assert response.status_code == 503, response.data
+        assert response.data["code"] == "trace_content_unsupported"
+        playground.run_eval.assert_not_called()
+
+    # A full context is evaluated as before.
+    full_row = {"id": "span-1", "input": INLINE_INPUT, "output": OUTPUT}
+    response = playground.post(span_context=full_row)
+    assert response.status_code == 200, response.data
+    context = playground.run_eval.call_args.kwargs["span_context"]
+    assert (context["input"], context["output"]) == (INLINE_INPUT, OUTPUT)
+
+
+@pytest.mark.django_db
+def test_eval_playground_mapped_only_evaluator_keeps_masking_an_unread_side(
+    playground,
+):
+    # A prompt evaluator reads only its mapped values: a marked side nothing
+    # maps is masked, not refused.
+    playground.template.config = {"eval_type_id": "CustomPromptEvaluator"}
+    response = playground.post(span_context=_MARKED_SPAN_ROW)
+    assert response.status_code == 200, response.data
+    context = playground.run_eval.call_args.kwargs["span_context"]
+    assert context["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert context["output"] == OUTPUT
+
+
+# A Trace row's trace_context posted whole: its root input is only the stored
+# preview and its output is full.
+_MARKED_TRACE_ROW = {
+    "id": TRACE_ID,
+    "input": PREVIEW,
+    "output": OUTPUT,
+    CONTENT_UNAVAILABLE_KEY: ["input"],
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("path", "status"), [("input", 503), ("output", 200)])
+def test_eval_playground_posted_trace_context_refuses_a_marked_mapped_side(
+    playground, path, status
+):
+    response = playground.post(
+        mapping={"q": "mapped value"},
+        mapping_paths={"q": path},
+        trace_context=_MARKED_TRACE_ROW,
+    )
+    assert response.status_code == status, response.data
+    if status == 503:
+        assert response.data["code"] == "trace_content_unsupported"
+        playground.run_eval.assert_not_called()
+        return
+    # The marked input reaches the evaluator as the fixed marker, never as
+    # the preview.
+    context = playground.run_eval.call_args.kwargs["trace_context"]
+    assert context["input"] == CONTENT_UNAVAILABLE_TEXT
+    assert context["output"] == OUTPUT
+
+
+@pytest.mark.django_db
+def test_eval_playground_posted_trace_context_is_read_whole_by_an_agent(
+    playground,
+):
+    # Without a path for every mapped value, any marked side is refused.
+    response = playground.post(
+        mapping={"q": "mapped value"}, trace_context=_MARKED_TRACE_ROW
+    )
+    assert response.status_code == 503, response.data
+    playground.run_eval.assert_not_called()
+
+    # An agent reads the trace_context whole: refused whatever is mapped.
+    playground.template.config = {"eval_type_id": "AgentEvaluator"}
+    response = playground.post(trace_context=_MARKED_TRACE_ROW)
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "trace_content_unsupported"
+    playground.run_eval.assert_not_called()
+
+
+# A span nested in a posted trace_context whose input is only the stored
+# preview; the trace's own sides are full.
+_NESTED_MARKED_SPAN = {
+    "id": "span-2",
+    "input": PREVIEW,
+    "output": OUTPUT,
+    CONTENT_UNAVAILABLE_KEY: ["input"],
+}
+_NESTED_FULL_SPAN = {"id": "span-1", "input": INLINE_INPUT, "output": OUTPUT}
+
+# Posted contexts an evaluator reading them whole must refuse, with nothing
+# mapped: a Session row whose first message (a column other than input or
+# output) is only the stored preview, a marked call context, and a marked
+# span nested in a trace_context under ``spans`` or ``observation_span``.
+_MARKED_WHOLE_READ_BODIES = {
+    "session_context": {
+        "session_context": {
+            "id": "session-1",
+            "first_message": PREVIEW,
+            "last_message": OUTPUT,
+            CONTENT_UNAVAILABLE_KEY: ["first_message"],
+        },
+    },
+    "call_context": {
+        "call_context": {
+            "id": "call-1",
+            "transcript": [],
+            CONTENT_UNAVAILABLE_KEY: ["transcript"],
+        },
+    },
+    "trace_context.spans": {
+        "trace_context": {
+            "id": TRACE_ID,
+            "input": INLINE_INPUT,
+            "output": OUTPUT,
+            "spans": [_NESTED_FULL_SPAN, _NESTED_MARKED_SPAN],
+        },
+    },
+    "trace_context.observation_span": {
+        "trace_context": {
+            "id": TRACE_ID,
+            "observation_span": [_NESTED_FULL_SPAN, _NESTED_MARKED_SPAN],
+        },
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("posted", list(_MARKED_WHOLE_READ_BODIES))
+@pytest.mark.parametrize(
+    ("eval_type_id", "status"),
+    [
+        ("AgentEvaluator", 503),
+        ("CustomCodeEval", 503),
+        ("CustomPromptEvaluator", 200),
+    ],
+)
+def test_eval_playground_whole_read_refuses_a_marked_session_or_nested_span(
+    playground, posted, eval_type_id, status
+):
+    # An evaluator that reads the contexts whole is refused when a posted
+    # session or call context lists any column under content_unavailable, or
+    # a span nested in a trace_context does. A prompt evaluator reads only
+    # its mapped values, and nothing is mapped: this rule does not refuse it.
+    playground.template.config = {"eval_type_id": eval_type_id}
+    response = playground.post(**_MARKED_WHOLE_READ_BODIES[posted])
+    assert response.status_code == status, response.data
+    if status == 503:
+        assert response.data["code"] == "trace_content_unsupported"
+        playground.run_eval.assert_not_called()
+    else:
+        playground.run_eval.assert_called_once()
 
 
 # --------------------------------------------------------------------------- #

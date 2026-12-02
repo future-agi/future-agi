@@ -148,6 +148,64 @@ export const mappedPaths = (mapping) =>
 export const contentUnavailableRunMessage = (variables) =>
   `Can't run this test: the full content mapped to ${variables.join(", ")} could not be loaded, only a shortened preview. Retry in a moment or map a different field.`;
 
+// An agent eval renders the whole span ({{span}}, {{span.X}}) and loads it
+// into its tools; a custom code eval hands every input to the user's code.
+// Either reads a Span row's span_context whole, not only the mapped values.
+// Keyed, as on the server, on the evaluator the template runs
+// (config.eval_type_id): a built-in function eval also has eval_type "code"
+// but reads only its mapped values.
+const WHOLE_CONTEXT_EVAL_TYPE_IDS = new Set([
+  "AgentEvaluator",
+  "CustomCodeEval",
+]);
+
+// The eval type of a configured eval item, lower-cased; "" when not known.
+export const evalTypeOf = (evalItem) =>
+  String(
+    evalItem?.evalType ??
+      evalItem?.eval_type ??
+      evalItem?.evalTemplate?.evalType ??
+      evalItem?.evalTemplate?.eval_type ??
+      "",
+  ).toLowerCase();
+
+// The evaluator a configured eval item's template runs (its
+// config.eval_type_id); "" when not known.
+export const evalTypeIdOf = (evalItem) =>
+  String(
+    evalItem?.evalTypeId ??
+      evalItem?.eval_type_id ??
+      evalItem?.evalTemplate?.config?.eval_type_id ??
+      evalItem?.evalTemplate?.config?.evalTypeId ??
+      "",
+  );
+
+// The sides of a Span row's span_context that hold only the stored preview,
+// when the eval reads that context whole; [] for any other eval or row type,
+// which keep the per-variable rule. Without its `evalTypeId`, only an agent
+// eval is refused here; the server refuses a custom code eval (503).
+// Only the posted span_context (`spanDetail`) is read, never the list row.
+export const findUnavailableWholeContextSides = ({
+  evalTypeId,
+  evalType,
+  rowType,
+  spanDetail,
+}) => {
+  const typeId = String(evalTypeId || "");
+  const readsWhole = typeId
+    ? WHOLE_CONTEXT_EVAL_TYPE_IDS.has(typeId)
+    : String(evalType || "").toLowerCase() === "agent";
+  if (!readsWhole) return [];
+  if (normalizeRowType(rowType) !== "Span") return [];
+  const marked = new Set(
+    knownUnavailableSides(spanDetail?.content_unavailable),
+  );
+  return ["input", "output"].filter((side) => marked.has(side));
+};
+
+export const contentUnavailableContextMessage = (sides) =>
+  `Can't run this test: this eval reads the whole span, and its full ${sides.join(" and ")} could not be loaded, only a shortened preview. Retry in a moment.`;
+
 // Returns: { ok, isComposite, output, reason, compositeResult, logId, raw, errorMessage }
 //
 // `singleEvalConfigExtras` / `compositeConfigExtras` are merged into the
@@ -194,6 +252,24 @@ export const executeEvalForRow = async ({
       isComposite,
       contentUnavailable: true,
       errorMessage: contentUnavailableRunMessage(unavailableVariables),
+    };
+  }
+  // A composite's children are checked by the server, which knows each one's
+  // evaluator type.
+  const unavailableSides = isComposite
+    ? []
+    : findUnavailableWholeContextSides({
+        evalTypeId: evalTypeIdOf(evalItem),
+        evalType: evalTypeOf(evalItem),
+        rowType: t,
+        spanDetail,
+      });
+  if (unavailableSides.length) {
+    return {
+      ok: false,
+      isComposite,
+      contentUnavailable: true,
+      errorMessage: contentUnavailableContextMessage(unavailableSides),
     };
   }
 
