@@ -790,9 +790,9 @@ class TestBootLimits:
         assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.OPEN
 
     def test_an_organization_holds_a_bounded_number_of_sandboxes(
-        self, trainer, lock, provider, monkeypatch
+        self, trainer, lock, provider, settings
     ):
-        monkeypatch.setattr(rl_sessions, "MAX_LIVE_SANDBOXES_PER_ORGANIZATION", 1)
+        settings.RL_MAX_LIVE_SANDBOXES = 1
         first = _open(trainer)
         assert (
             _create(trainer, first, {"split": "train", "index": 0}).status_code == 200

@@ -489,11 +489,13 @@ def _require_sandbox_capacity(session: RlSession) -> None:
         state__in=(RlSession.State.STARTING, RlSession.State.READY),
         expires_at__gt=timezone.now(),
     ).count()
-    if held >= MAX_LIVE_SANDBOXES_PER_ORGANIZATION:
+    # Per organization; a deployment may set it (RL_MAX_LIVE_SANDBOXES), e.g. by plan.
+    limit = int(getattr(settings, "RL_MAX_LIVE_SANDBOXES", MAX_LIVE_SANDBOXES_PER_ORGANIZATION))
+    if held >= limit:
         # Refused, not queued: the trainer asks again after Retry-After (the view sets it).
         raise HostedHarnessError(
             "rl_session_limit",
-            f"At most {MAX_LIVE_SANDBOXES_PER_ORGANIZATION} sessions may run an episode "
+            f"At most {limit} sessions may run an episode "
             f"at once; retry in {CAPACITY_RETRY_SECONDS} seconds or close one.",
             status_code=429,
             retryable=True,

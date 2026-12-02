@@ -128,8 +128,8 @@ class TestSessionsEnd:
         assert result["cancelled_key_revoked"] == 1
         assert (session.state, session.cancel_reason, session.outcome) == ("closed", "key_revoked", "cancelled")
 
-    def test_a_full_organization_is_refused_retryable_with_retry_after(self, trainer, lock, provider, monkeypatch):
-        monkeypatch.setattr(rl_sessions, "MAX_LIVE_SANDBOXES_PER_ORGANIZATION", 0)
+    def test_a_full_organization_is_refused_retryable_with_retry_after(self, trainer, lock, provider, settings):
+        settings.RL_MAX_LIVE_SANDBOXES = 0
         sid = _open(trainer)
         response = _call(trainer, "post", "/create", sid, {"split": "train", "index": 0})
         assert response.status_code == 429
