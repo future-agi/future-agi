@@ -417,7 +417,7 @@ class WorkspaceManagementView(APIView):
                             created_users.append(email)
                             added_users.append(email)
 
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - one user's failure must not stop the rest
                             # Log error but continue with other users. The
                             # address, the error text and the traceback can
                             # all carry personal data, so none is logged.

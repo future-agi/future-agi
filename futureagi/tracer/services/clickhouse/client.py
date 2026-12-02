@@ -14,7 +14,6 @@ from typing import Any
 
 from django.conf import settings
 
-from tfc.utils.sql_fingerprint import error_log_fields, query_log_fields
 from tracer.services.clickhouse.application_read_policy import (
     application_read_settings,
     is_application_read,
@@ -390,11 +389,9 @@ class ClickHouseClient:
             settings = None
         client = self._get_client()
         t_start = time.monotonic()
-        # Log lines describe the statement by shape, never by its text.
-        query_fields = query_log_fields(query)
 
         try:
-            logger.debug("Executing ClickHouse query", **query_fields)
+            logger.debug("Executing ClickHouse query", query=query[:200])
             result = client.execute(
                 query,
                 bind_outer_skill_bounds(query, params or {}),
@@ -412,7 +409,7 @@ class ClickHouseClient:
             )
             logger.info(
                 "ClickHouse query completed",
-                **query_fields,
+                query=query[:200],
                 query_time_ms=round(query_time_ms, 2),
                 rows_returned=rows_returned,
                 backend="clickhouse",
@@ -424,8 +421,8 @@ class ClickHouseClient:
             query_time_ms = (time.monotonic() - t_start) * 1000
             logger.error(
                 "ClickHouse query failed",
-                **error_log_fields(e),
-                **query_fields,
+                error=str(e),
+                query=query[:200],
                 query_time_ms=round(query_time_ms, 2),
                 backend="clickhouse",
             )
@@ -583,8 +580,6 @@ class ClickHouseClient:
         t_start = time.monotonic()
         admission_acquired = False
         client = None
-        # Log lines describe the statement by shape, never by its text.
-        query_fields = {} if retained_lookup else query_log_fields(query)
 
         admission = (
             self._retained_lookup_admission if retained_lookup else self._read_admission
@@ -605,7 +600,7 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.debug(
                     "Executing ClickHouse read query",
-                    **query_fields,
+                    query=query[:200],
                     timeout_ms=timeout_ms,
                 )
             params = bind_outer_skill_bounds(query, params or {})
@@ -684,7 +679,7 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.info(
                     "ClickHouse read query completed",
-                    **query_fields,
+                    query=query[:200],
                     query_time_ms=round(query_time_ms, 2),
                     rows_returned=rows_returned,
                     read_rows=read_rows,
@@ -708,8 +703,8 @@ class ClickHouseClient:
             if not retained_lookup:
                 logger.error(
                     "ClickHouse read query failed",
-                    **error_log_fields(e),
-                    **query_fields,
+                    error=str(e),
+                    query=query[:200],
                     query_time_ms=round(query_time_ms, 2),
                     backend="clickhouse",
                 )
@@ -910,11 +905,7 @@ class ClickHouseClient:
             )
 
         except CHError as e:
-            logger.error(
-                "ClickHouse query failed",
-                **error_log_fields(e),
-                **query_log_fields(query),
-            )
+            logger.error("ClickHouse query failed", error=str(e), query=query[:200])
             raise
 
     def insert(
@@ -980,7 +971,7 @@ class ClickHouseClient:
             query_time_ms = (time.monotonic() - t_start) * 1000
             logger.error(
                 "ClickHouse insert failed",
-                **error_log_fields(e),
+                error=str(e),
                 table=table,
                 row_count=len(rows),
                 query_time_ms=round(query_time_ms, 2),

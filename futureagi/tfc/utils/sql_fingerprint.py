@@ -73,7 +73,7 @@ _MAX_TABLE_NAME = 64
 UNAVAILABLE = SqlFingerprint("unavailable", (), "OTHER")
 
 
-def _replace_token(match: re.Match) -> str:
+def _replace_token(match: re.Match[str]) -> str:
     kind = match.lastgroup
     if kind in ("str", "num", "tail"):
         return "?"
@@ -106,7 +106,7 @@ def sql_fingerprint(query: object) -> SqlFingerprint:
             tables=tuple(sorted(names))[:_MAX_TABLES],
             kind=head if head in _KINDS else "OTHER",
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - logging must never break a query
         return UNAVAILABLE
 
 
