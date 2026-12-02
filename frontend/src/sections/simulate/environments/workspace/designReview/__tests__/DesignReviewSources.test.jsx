@@ -226,6 +226,26 @@ describe("DesignReviewStage with sources", () => {
     expect(approveButton()).toBeDisabled();
   });
 
+  it("never approves with the choices made on a review a remove replaced", () => {
+    const { rerender } = render(
+      <DesignReviewStage envId="e1" sources={sources} />,
+    );
+    expect(approveButton()).toBeEnabled();
+
+    rerender(
+      <DesignReviewStage
+        envId="e1"
+        sources={{ reviewId: "review-2", items }}
+      />,
+    );
+
+    expect(approveButton()).toBeDisabled();
+    expect(approveButton().parentElement).toHaveAttribute(
+      "aria-label",
+      REVIEW_COPY.approveBlocked.sourceChoices,
+    );
+  });
+
   it("keeps the page, its sources and the reason while the design loads", () => {
     designLoading = true;
     sourceReview = { state: "reading", preview: {} };

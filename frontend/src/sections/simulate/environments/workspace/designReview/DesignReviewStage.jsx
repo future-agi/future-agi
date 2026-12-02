@@ -201,8 +201,12 @@ export default function DesignReviewStage({
     refetch,
   } = useDesignReview(envId, { enabled: !designReading });
   const { data: sourceReview } = useEnvironmentSourceReview(sources?.reviewId);
-  const [acceptable, setAcceptable] = useState(null);
+  const [reported, setAcceptable] = useState(null);
   const onAcceptable = useCallback((next) => setAcceptable(next), []);
+  const acceptable =
+    reported?.body && reported.body.review_id !== sources?.reviewId
+      ? null
+      : reported;
   const addEdit = useAddDesignEdit(envId);
   const undoEdit = useUndoDesignEdit(envId);
   const approve = useApproveDesign(envId);
