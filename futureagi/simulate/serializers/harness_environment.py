@@ -2668,7 +2668,10 @@ class HarnessCapabilityReportSerializer(serializers.Serializer):
     counts = HarnessCapabilityCountsSerializer()
     blockers = serializers.IntegerField(
         min_value=0,
-        help_text="Blocked rows plus blocked workers: what the run plan counts as blockers.",
+        help_text=(
+            "Blocked rows plus blocked workers. A failed check that names no row is not"
+            " counted."
+        ),
     )
     catalog_version = serializers.CharField()
     rules_version = serializers.CharField()
@@ -3138,6 +3141,11 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
     locked_version = RunLockedVersionLabelSerializer(
         allow_null=True,
         help_text="The locked version whose test split was held back; null for a sample.",
+    )
+    read_cases_left_out = serializers.IntegerField(
+        min_value=0,
+        help_text="Cases of the lock's test split a coding agent had already read, left"
+        " out of the held-back cases; 0 for a sample.",
     )
 
 

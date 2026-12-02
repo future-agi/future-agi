@@ -72415,13 +72415,6 @@
                         "format": "uuid"
                     },
                     {
-                        "name": "tree",
-                        "in": "formData",
-                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
-                        "required": true,
-                        "type": "file"
-                    },
-                    {
                         "name": "summary",
                         "in": "formData",
                         "required": false,
@@ -72457,6 +72450,13 @@
                         "type": "integer",
                         "maximum": 50000,
                         "minimum": 1
+                    },
+                    {
+                        "name": "tree",
+                        "in": "formData",
+                        "description": "A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted.",
+                        "required": true,
+                        "type": "file"
                     }
                 ],
                 "responses": {
@@ -72476,6 +72476,42 @@
                 "consumes": [
                     "multipart/form-data"
                 ],
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-fix-runs/coding-agent-attempts/changes/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_coding-agent-attempts_submit_changes",
+                "description": "Submit a coding agent's fix for a finished run as its changes on the run's",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixCodingAgentChanges"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
                 "tags": [
                     "simulate"
                 ],
@@ -186268,6 +186304,31 @@
                 }
             }
         },
+        "AgentFixChangedFile": {
+            "required": [
+                "path",
+                "added",
+                "removed"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "added": {
+                    "title": "Added",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "removed": {
+                    "title": "Removed",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "AgentFixOutsideCandidate": {
             "required": [
                 "summary",
@@ -186284,6 +186345,12 @@
                     "type": "integer",
                     "maximum": 4,
                     "minimum": 1
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             },
             "x-nullable": true
@@ -187004,6 +187071,85 @@
                     "title": "Cost limit usd",
                     "type": "number",
                     "x-nullable": true
+                }
+            }
+        },
+        "AgentFixSentFile": {
+            "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+            "required": [
+                "path",
+                "content"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "content": {
+                    "title": "Content",
+                    "type": "string"
+                }
+            }
+        },
+        "AgentFixCodingAgentChanges": {
+            "required": [
+                "source_run_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                },
+                "base_commit": {
+                    "title": "Base commit",
+                    "description": "A GitHub agent's change is refused unless this is the brief's base_commit.",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 64
+                },
+                "locked_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    }
+                },
+                "budget_credits": {
+                    "title": "Budget credits",
+                    "description": "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 50,000 credits. Its hold is the most its check runs can hold at once.",
+                    "type": "integer",
+                    "maximum": 50000,
+                    "minimum": 1
+                },
+                "files": {
+                    "description": "Each file the change adds or changes, with its full new text. Send the exact files you tested. A binary file needs `fagi epoch submit`.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixSentFile"
+                    },
+                    "default": []
+                },
+                "deleted_paths": {
+                    "description": "Each file of the brief the change deletes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "minLength": 1
+                    },
+                    "default": []
                 }
             }
         },
@@ -187965,7 +188111,8 @@
                 "counted",
                 "must_pass_regressions",
                 "patch_available",
-                "pull_request_url"
+                "pull_request_url",
+                "changed_files"
             ],
             "type": "object",
             "properties": {
@@ -188049,6 +188196,12 @@
                 "pull_request_url": {
                     "title": "Pull request url",
                     "type": "string"
+                },
+                "changed_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixChangedFile"
+                    }
                 }
             }
         },
@@ -197662,7 +197815,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -198408,7 +198561,7 @@
                 },
                 "blockers": {
                     "title": "Blockers",
-                    "description": "Blocked rows plus blocked workers: what the run plan counts as blockers.",
+                    "description": "Blocked rows plus blocked workers. A failed check that names no row is not counted.",
                     "type": "integer",
                     "minimum": 0
                 },
@@ -203007,6 +203160,7 @@
         "HarnessRunReportComparability": {
             "required": [
                 "baseline_run_id",
+                "baseline_trials",
                 "comparable",
                 "differing"
             ],
@@ -203016,6 +203170,10 @@
                     "title": "Baseline run id",
                     "type": "string",
                     "minLength": 1
+                },
+                "baseline_trials": {
+                    "title": "Baseline trials",
+                    "type": "integer"
                 },
                 "comparable": {
                     "title": "Comparable",
@@ -204558,7 +204716,8 @@
                 "held_back_pass_rate",
                 "limited_validation",
                 "held_back_by",
-                "locked_version"
+                "locked_version",
+                "read_cases_left_out"
             ],
             "type": "object",
             "properties": {
@@ -204629,6 +204788,12 @@
                 },
                 "locked_version": {
                     "$ref": "#/definitions/RunLockedVersionLabel"
+                },
+                "read_cases_left_out": {
+                    "title": "Read cases left out",
+                    "description": "Cases of the lock's test split a coding agent had already read, left out of the held-back cases; 0 for a sample.",
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },
