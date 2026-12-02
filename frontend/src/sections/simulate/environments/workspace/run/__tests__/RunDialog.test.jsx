@@ -1473,7 +1473,7 @@ describe("RunDialog split of a locked version", () => {
       expect(row).toBeDisabled();
     }
     expect(screen.getByTestId("run-split-picks")).toHaveTextContent(
-      "The test split runs all its scenarios, so your 2 picked scenarios aren't used. Pick All scenarios to choose them again.",
+      "Only the test split's scenarios run, so this list is locked and your 2 picked scenarios aren't used. Pick All scenarios to choose them again.",
     );
     expect(planCalls.at(-1)).toMatchObject({
       scenarioKeys: null,

@@ -828,6 +828,11 @@ export default function RunDialog({
             onFixHeld={firstHeldArea ? () => fixHeld(firstHeldArea) : null}
           />
         )}
+        {checklist && runSplit && (
+          <RunPlanNote data-testid="run-split-picks">
+            {COPY.split.locked(runSplit, picksSetAside)}
+          </RunPlanNote>
+        )}
         {switchTargets.map(({ piece, saved }) => (
           <SwitchPrompt
             key={piece}
@@ -931,11 +936,6 @@ export default function RunDialog({
         {missing.length > 0 && !blocked && (
           <RunPlanNote severity="warning">
             {COPY.notInSuite(missing, named(suite))}
-          </RunPlanNote>
-        )}
-        {picksSetAside > 0 && (
-          <RunPlanNote data-testid="run-split-picks">
-            {COPY.split.picksSetAside(picksSetAside, runSplit)}
           </RunPlanNote>
         )}
         {/* Kept rendered while empty so the live region is announced. */}

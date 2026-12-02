@@ -617,8 +617,11 @@ export const RUN_DIALOG_COPY = {
       `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
     empty: (split) => `The ${split} split has no scenarios to run.`,
     loadError: (split) => `Couldn't load the scenarios in the ${split} split.`,
-    picksSetAside: (n, split) =>
-      `The ${split} split runs all its scenarios, so your ${n} picked scenario${n === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`,
+    // Under the locked list: why it can't change, and the user's own picks it sets aside.
+    locked: (split, picks) =>
+      picks
+        ? `Only the ${split} split's scenarios run, so this list is locked and your ${picks} picked scenario${picks === 1 ? " isn't" : "s aren't"} used. Pick All scenarios to choose them again.`
+        : `Only the ${split} split's scenarios run, so this list is locked. Pick All scenarios to choose your own.`,
     rerunFallback:
       "That run's versions are unlocked now, so this run doesn't use its split.",
   },
