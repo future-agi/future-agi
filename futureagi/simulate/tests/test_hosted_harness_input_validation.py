@@ -770,6 +770,127 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
     assert projected == {**fixture["timeline"], **duration}
 
 
+def _placed_ms(index, turn):
+    """Where a reader places a turn's part: part observed, then part start; an
+    untimed part is placed at the time of the nearest earlier timed part, and only
+    a leading untimed part at the turn's observed time, then the turn's start."""
+    for part in reversed(turn["content"][: index + 1]):
+        for value in (part.get("observed_start_time_ms"), part.get("start_time_ms")):
+            if value is not None:
+                return value
+    return next(
+        (
+            value
+            for value in (
+                turn.get("observed_start_time_ms"),
+                turn.get("start_time_ms"),
+            )
+            if value is not None
+        ),
+        None,
+    )
+
+
+def test_text_receipt_folded_turn_keeps_its_order_around_a_provider_tool(
+    receipt_channel, auth_client
+):
+    job, capability, body = receipt_channel
+    start = datetime.fromisoformat(body["call"]["started_at"]).timestamp()
+    objects = {}
+    messages = [
+        {"role": "user", "content": "Where is order A1?", "at": start + 1},
+        # Untimed, in a turn whose other part is inside the call.
+        {"role": "assistant", "content": "One moment"},
+        {"role": "assistant", "content": "Let me check", "at": start + 2},
+        {"role": "user", "content": "Thanks, go ahead", "at": start + 9},
+        # Said after the 10s call ended: shown at its end, kept as observed.
+        {
+            "role": "assistant",
+            "content": "Looking up A1",
+            "tool_calls": [{"name": "lookup"}],
+            "at": start + 10.2,
+        },
+        {"role": "assistant", "content": "Querying"},
+        {"role": "assistant", "content": "A1 shipped yesterday", "at": start + 11},
+        # Untimed, after a later timed part of the same turn.
+        {"role": "assistant", "content": "Anything else?"},
+    ]
+    digest = _upload(
+        capability, objects, json.dumps({"messages": messages}).encode(), "transcript"
+    )
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    trace = json.dumps({"id": "lookup", "name": "lookup", "at": start + 10.5})
+    _upload(capability, objects, trace.encode(), "tool_trace")
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 200, response.content
+    call = job.scenario_registrations.get().call_execution
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    stored = list(rows.order_by("receipt_ordinal").values_list("content", flat=True))
+
+    response = auth_client.get(f"/simulate/v3/call-executions/{call.pk}/")
+    assert response.status_code == 200, response.content
+    detail = response.json()
+    detail = detail.get("result", detail)
+    assert detail["text_timeline_source"] == "hosted_receipt"
+    transcript = detail["transcript"]
+    first, folded = [turn for turn in transcript if turn["role"] == "assistant"]
+    # The folded turn's parts share one display time, so the drawer cannot order
+    # them by it; the turn and each part keep when they were said.
+    assert folded["start_time_ms"] == 10000
+    assert folded["observed_start_time_ms"] == 10200
+    assert [part.get("start_time_ms") for part in folded["content"]] == [
+        10000,
+        None,
+        10000,
+        None,
+    ]
+    assert [part.get("observed_start_time_ms") for part in folded["content"]] == [
+        10200,
+        None,
+        11000,
+        None,
+    ]
+    (tool,) = [row for row in detail["function_calls"] if row.get("id") == "lookup"]
+    assert (tool["start_time_ms"], tool["observed_start_time_ms"]) == (10000, 10500)
+    # No delivery time is invented for an untimed part.
+    untimed = (first["content"][0], folded["content"][1], folded["content"][3])
+    for part in untimed:
+        assert not {"start_time_ms", "observed_start_time_ms"} & part.keys()
+    # Fallback: an untimed part takes the nearest earlier timed part of its turn,
+    # not the turn's earliest time, so a trailing one stays after a later answer.
+    assert _placed_ms(1, folded) == 10200
+    assert _placed_ms(3, folded) == 11000
+    # Only a leading untimed part takes the turn's observed time, else its start.
+    assert "observed_start_time_ms" not in first
+    assert first["start_time_ms"] == 2000
+    assert _placed_ms(0, first) == 2000
+    placed = [
+        (_placed_ms(index, turn), part["content"])
+        for turn in transcript
+        for index, part in enumerate(turn["content"])
+    ]
+    placed.append((tool["observed_start_time_ms"], "lookup tool"))
+    # Sorting is stable, so content order breaks a tie.
+    assert [text for _, text in sorted(placed, key=lambda one: one[0])] == [
+        "Where is order A1?",
+        "One moment",
+        "Let me check",
+        "Thanks, go ahead",
+        "Looking up A1",
+        "Querying",
+        "lookup tool",
+        "A1 shipped yesterday",
+        "Anything else?",
+    ]
+    # Projected on the detail copy only; stored rows and evidence are unchanged.
+    after = list(rows.order_by("receipt_ordinal").values_list("content", flat=True))
+    assert after == stored
+    call.refresh_from_db()
+    traced = call.provider_call_data["livekit"]["tool_calls"]
+    (kept,) = [row for row in traced if row.get("id") == "lookup"]
+    assert (kept["start_time_ms"], kept["observed_start_time_ms"]) == (10000, 10500)
+
+
 def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):
     from django.db import connection
 

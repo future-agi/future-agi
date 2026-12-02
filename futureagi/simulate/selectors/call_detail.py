@@ -363,8 +363,18 @@ def call_actors(metadata: object) -> list[dict[str, str]]:
 
 
 def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> None:
-    """Bound the detail copies, not provider evidence. Preserve order across a clamped tie."""
-    if text_timeline_source(call) != "alk_result":
+    """Bound the detail copies, not provider evidence. Preserve order across a clamped tie.
+
+    A direct result and a hosted receipt fold chat turns alike, so both get per-part
+    and per-turn times. A reader places a part by its observed_start_time_ms, then
+    its start_time_ms. An untimed part is placed at the time of the nearest earlier
+    timed part in the same turn's content, as ingestion does for untimed rows; only
+    a leading untimed part falls back to the turn's observed_start_time_ms, then the
+    turn's start_time_ms. Content order breaks ties. An untimed part stays untimed:
+    no time field is written onto it.
+    """
+    source = text_timeline_source(call)
+    if source not in ("alk_result", "hosted_receipt"):
         return
     window = wall_window_ms(call.started_at, call.ended_at)
     if window is None:
@@ -386,6 +396,10 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
             turn["start_time_ms"] = in_call_ms(observed, window)
             if observed != turn["start_time_ms"]:
                 turn["observed_start_time_ms"] = observed
+    if source == "hosted_receipt":
+        # Hosted tool and world-action rows were projected when the receipt was
+        # stored, observed time kept; projecting again would drop it.
+        return
     for event in events:
         at = provider_offset_ms(event.get("at"), seconds=True)
         epoch_ms = None
