@@ -2604,8 +2604,8 @@ class TestPromptChatTextCallUsageEvent:
         ongoing_call_execution.started_at = registered_at
         ongoing_call_execution.save(update_fields=["started_at"])
         if ends == "completed":
-            conversation.chat_service.send_message.return_value = (
-                self._simulator_reply(chat_ended=True)
+            conversation.chat_service.send_message.return_value = self._simulator_reply(
+                chat_ended=True
             )
         else:
             first_reply = self._agent_replies_then_stops()[0]
@@ -3243,7 +3243,6 @@ class TestTextCallChargedOnceByTheConsumer:
     def ledger(self, settings, organization):
         """The real usage stream, emptied before and after, and the consumer's
         group; the organization on the free plan."""
-        from ee.cloud.billing.consumer import _ensure_consumer_group
         from ee.usage.models.usage import (
             OrganizationSubscription,
             PlanChoices,
@@ -3264,6 +3263,8 @@ class TestTextCallChargedOnceByTheConsumer:
             )
 
         redis = get_redis()
+        # ee.cloud is absent in the open-source tree, so it is imported on its own.
+        from ee.cloud.billing.consumer import _ensure_consumer_group
 
         def purge():
             for pattern in ("usage:*", "plan:*", "pause:*", "budget:*"):
@@ -3654,9 +3655,7 @@ class TestChatSendMessageViewInitiateOnce:
     ):
         # Another initiate holds the claim: PENDING, with a start just written.
         claimed_at = timezone.now()
-        CallExecution.objects.filter(id=call_execution.id).update(
-            started_at=claimed_at
-        )
+        CallExecution.objects.filter(id=call_execution.id).update(started_at=claimed_at)
 
         response = self._initiate(auth_client, call_execution)
 
@@ -3673,9 +3672,7 @@ class TestChatSendMessageViewInitiateOnce:
         # the status PENDING, so only the start in the claim tells them apart.
         stale = CallExecution.objects.get(id=call_execution.id)
         claimed_at = timezone.now()
-        CallExecution.objects.filter(id=call_execution.id).update(
-            started_at=claimed_at
-        )
+        CallExecution.objects.filter(id=call_execution.id).update(started_at=claimed_at)
 
         with patch(
             "simulate.views.chat_simulation.get_object_or_404", return_value=stale
@@ -3720,9 +3717,7 @@ class TestChatSendMessageViewInitiateOnce:
         CallExecution.objects.filter(id=call_execution.id).update(
             started_at=started_at, status=CallExecution.CallStatus.FAILED
         )
-        _store_message(
-            call_execution, organization, workspace, tokens=self.TURN_TOKENS
-        )
+        _store_message(call_execution, organization, workspace, tokens=self.TURN_TOKENS)
 
         response = self._initiate(auth_client, call_execution)
 
