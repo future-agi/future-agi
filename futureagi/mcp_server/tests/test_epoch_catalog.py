@@ -52,6 +52,7 @@ EPOCH = [
     ("stop_epoch", "POST", EPOCHS + "{id}/stop/"),
     ("retry_epoch", "POST", EPOCHS + "{id}/retry/"),
     ("get_epoch_coding_agent_brief", "GET", EPOCHS + "coding-agent-brief/"),
+    ("submit_epoch_attempt", "POST", EPOCHS + "coding-agent-attempts/changes/"),
     ("get_epoch_attempt_verdict", "GET", EPOCHS + "{id}/verdict/"),
     ("get_epoch_candidate_patch", "GET", CANDIDATE + "patch/"),
     ("make_epoch_candidate_default", "POST", CANDIDATE + "make-default/"),
@@ -80,6 +81,7 @@ SPENDING = {
     "draft_evidence_import",
     "launch_epoch",
     "retry_epoch",
+    "submit_epoch_attempt",
     "start_issue_epoch",
     "run_issue_epoch",
 }
