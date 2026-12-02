@@ -2074,6 +2074,75 @@ func TestParseStreamData_ChunkWithUsage(t *testing.T) {
 	if chunk.Usage.TotalTokens != 30 {
 		t.Errorf("TotalTokens = %d, want 30", chunk.Usage.TotalTokens)
 	}
+	if chunk.Usage.PromptTokensDetails != nil {
+		t.Errorf("PromptTokensDetails = %s, want nil when the cached count is absent",
+			string(*chunk.Usage.PromptTokensDetails))
+	}
+}
+
+func TestParseStreamData_ChunkWithCachedTokens(t *testing.T) {
+	data := `{
+		"candidates": [{
+			"content": {
+				"role": "model",
+				"parts": [{"text": "final"}]
+			},
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {
+			"promptTokenCount": 100,
+			"cachedContentTokenCount": 75,
+			"candidatesTokenCount": 20,
+			"totalTokenCount": 120
+		}
+	}`
+
+	state := newStreamState("gemini-1.5-pro")
+	chunk, err := state.parseStreamData(data)
+
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if chunk.Usage == nil {
+		t.Fatal("Usage should not be nil")
+	}
+	if chunk.Usage.PromptTokens != 100 {
+		t.Errorf("PromptTokens = %d, want 100", chunk.Usage.PromptTokens)
+	}
+	if chunk.Usage.PromptTokensDetails == nil || string(*chunk.Usage.PromptTokensDetails) != `{"cached_tokens":75}` {
+		t.Errorf("PromptTokensDetails = %v, want the cached tokens", chunk.Usage.PromptTokensDetails)
+	}
+}
+
+func TestParseStreamData_CachedTokensMatchNonStreaming(t *testing.T) {
+	for _, data := range []string{
+		`{"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":20,"totalTokenCount":120}}`,
+		`{"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":0,"candidatesTokenCount":20,"totalTokenCount":120}}`,
+		`{"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":75,"candidatesTokenCount":20,"totalTokenCount":120}}`,
+	} {
+		var resp geminiResponse
+		if err := json.Unmarshal([]byte(data), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		want := translateResponse(&resp, "gemini-1.5-pro").Usage
+
+		state := newStreamState("gemini-1.5-pro")
+		chunk, err := state.parseStreamData(data)
+		if err != nil {
+			t.Fatalf("parseStreamData: %v", err)
+		}
+		got := chunk.Usage
+		if got == nil || want == nil {
+			t.Fatalf("usage missing: stream=%v non-stream=%v", got, want)
+		}
+		if (got.PromptTokensDetails == nil) != (want.PromptTokensDetails == nil) {
+			t.Fatalf("%s: stream details %v, non-stream details %v", data, got.PromptTokensDetails, want.PromptTokensDetails)
+		}
+		if got.PromptTokensDetails != nil && string(*got.PromptTokensDetails) != string(*want.PromptTokensDetails) {
+			t.Errorf("%s: stream details %s, non-stream details %s", data,
+				string(*got.PromptTokensDetails), string(*want.PromptTokensDetails))
+		}
+	}
 }
 
 func TestParseStreamData_NoFinishReason(t *testing.T) {
