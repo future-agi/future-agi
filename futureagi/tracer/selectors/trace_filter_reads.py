@@ -485,6 +485,7 @@ def read_bounded_filter_page(
     bounded_continuation: bool = False,
     exact_population_time_discovery: bool = False,
     carry_continuation_slice_width: bool = False,
+    carried_slice_width_cap: timedelta | None = None,
     root_time_discovery: bool = False,
     read_settings: dict[str, Any] | None = None,
     classify_read_settings: dict[str, Any] | None = None,
@@ -524,6 +525,10 @@ def read_bounded_filter_page(
     across empty cursor responses. Without it, each HTTP continuation starts
     again at the builder's initial slice width, so a sparse year-long filter
     can require thousands of otherwise successful transport pages.
+    ``carried_slice_width_cap`` bounds that carried width for a builder that
+    declares no seed width policy. A policy already clamps the carried hint;
+    without one, a carried slice could otherwise replay up to the maximum
+    slice as the first, unmeasured statement of the next response.
     ``root_time_discovery`` opts exact trace cursors into up to three optional
     raw-root max-time probes, each over at most 24 remaining hours, sharing the
     original one-second optional wall budget. Completed absence skips only
@@ -615,6 +620,8 @@ def read_bounded_filter_page(
         )
     if carry_continuation_slice_width and not bounded_continuation:
         raise ValueError("continuation slice width carry requires bounded continuation")
+    if carried_slice_width_cap is not None and carried_slice_width_cap <= timedelta(0):
+        raise ValueError("carried slice width cap must be positive")
     if root_time_discovery and (
         not bounded_continuation or anchor_probe_only or defer_classification
     ):
@@ -1648,6 +1655,18 @@ def read_bounded_filter_page(
         active_slice_start = max(
             active_slice_start,
             slice_end - seed_width_policy.carried_width(slice_end - active_slice_start),
+        )
+    elif (
+        carried_slice_width_cap is not None
+        and carried_slice_width_is_hint
+        and active_slice_start is not None
+    ):
+        # No policy measures this lane, so the carried width is an unmeasured
+        # hint too. Shrink it to the caller's cap; the uncovered older part of
+        # the carried slice is the next contiguous slice's work, so the scan
+        # stays exact.
+        active_slice_start = max(
+            active_slice_start, slice_end - carried_slice_width_cap
         )
 
     slice_width = _INITIAL_SLICE
