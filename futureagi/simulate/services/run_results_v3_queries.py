@@ -66,7 +66,11 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.models.hosted_harness import (
+    HostedHarnessExecution,
+    HostedHarnessJob,
+    HostedHarnessScenario,
+)
 from simulate.selectors.runs import user_executions
 from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_scenarios import GROUP_BY as SCENARIO_GROUP_BY
@@ -772,9 +776,44 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q]:
     return failed_eval, passed_eval, errored_eval
 
 
+def _harness_error_conditions() -> tuple[Q, Q]:
+    harness_error = Q(call_metadata__harness_outcome_status__in=HARNESS_ERROR)
+    agent_harness_error = harness_error & Q(
+        call_metadata__hosted_harness_receipt__failure__domain="agent"
+    )
+    return harness_error, agent_harness_error
+
+
+# Shared by the Debug KPI and the failure breakdown. The public outcome itself
+# remains a health/lifecycle bucket, not a grading decision.
+GRADED_FAILURE = Q(
+    result_outcome__in=("failed", "error"), result_environment_error=False
+)
+
+
+def _environment_error():
+    # Metadata is also present on imported/non-hosted calls. Qualify this exact
+    # call against a live registration or trial allocation in its own run.
+    membership = {
+        "call_execution_id": OuterRef("pk"),
+        "job__test_execution_id": OuterRef("test_execution_id"),
+        "job__deleted": False,
+    }
+    hosted = Exists(
+        HostedHarnessScenario.no_workspace_objects.filter(**membership)
+    ) | Exists(HostedHarnessExecution.no_workspace_objects.filter(**membership))
+    harness_error, agent_error = _harness_error_conditions()
+    return Case(
+        When(agent_error, then=Value(False)),
+        When(Q(result_outcome="error") & harness_error & hosted, then=Value(True)),
+        default=Value(False),
+    )
+
+
 # Twin: ``_outcome`` in run_results_v3_scan; change both. Guarded by
 # test_every_stored_entry_shape_scores_like_the_sql_read_model.
 def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
+    harness_error, agent_harness_error = _harness_error_conditions()
     return Case(
         When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
         When(status__in=list(IN_PROGRESS_CALL_STATUSES), then=Value("in_progress")),
@@ -786,15 +825,8 @@ def _call_outcome(failed_eval: Q, passed_eval: Q, errored_eval: Q) -> Case:
         ),
         When(status__in=list(CANCELLED_CALL_STATUSES), then=Value("cancelled")),
         # The trial ended on the agent's own failure (it stalled, it hung up): the agent failed it.
-        When(
-            Q(call_metadata__harness_outcome_status__in=list(HARNESS_ERROR))
-            & Q(call_metadata__hosted_harness_receipt__failure__domain="agent"),
-            then=Value("failed"),
-        ),
-        When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_ERROR),
-            then=Value("error"),
-        ),
+        When(agent_harness_error, then=Value("failed")),
+        When(harness_error, then=Value("error")),
         When(status__in=list(ERRORED_CALL_STATUSES), then=Value("error")),
         When(~Q(status="completed"), then=Value("inconclusive")),
         When(
@@ -841,7 +873,9 @@ def trial_calls_queryset(run_ids_by_test: Mapping[Any, list[Any]]) -> QuerySet:
         default=_call_outcome(*_eval_verdicts(LiveEvals())),
         output_field=CharField(),
     )
-    scored: QuerySet = calls.annotate(result_outcome=outcome)
+    scored: QuerySet = calls.annotate(result_outcome=outcome).alias(
+        result_environment_error=_environment_error()
+    )
     return scored
 
 
@@ -1089,9 +1123,10 @@ def run_calls_queryset(
             output_field=FloatField(),
         ),
     )
-    return project_annotation(queryset, "result_outcome").select_related(
-        "scenario", "test_execution__agent_definition"
-    )
+    projected: QuerySet[CallExecution] = project_annotation(
+        queryset, "result_outcome"
+    ).alias(result_environment_error=_environment_error())
+    return projected.select_related("scenario", "test_execution__agent_definition")
 
 
 def run_call_rows_queryset(queryset: QuerySet) -> QuerySet:
@@ -1255,7 +1290,12 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
 def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
     expressions: dict[str, Any] = {
         "total": Count("id"),
+        # Keep raw error counts for the public outcome buckets, while retaining
+        # the health-error count needed to build the graded denominator.
         "measured": Count("id", filter=Q(result_outcome__in=EVALUATED_OUTCOMES)),
+        "environment_errors": Count(
+            "id", filter=Q(result_outcome="error", result_environment_error=True)
+        ),
         "tokens_total_value": Sum("result_tokens"),
         "cost_cents_total_value": Sum("result_cost_cents"),
         "csat_average": Avg("result_csat"),
@@ -1283,8 +1323,12 @@ def _aggregate_expressions(include_percentiles: bool = True) -> dict[str, Any]:
 
 def _summary_from_values(values: dict[str, Any]) -> dict[str, Any]:
     total = values.get("total") or 0
-    measured = values.get("measured") or 0
     outcomes = {outcome: values.get(f"outcome_{outcome}") or 0 for outcome in OUTCOMES}
+    # `error` is a raw public bucket. Only proven hosted health errors are
+    # outside grading; an ordinary transport/evaluation error is a failure.
+    environment_errors = values.get("environment_errors") or 0
+    graded_failed = outcomes["failed"] + max(outcomes["error"] - environment_errors, 0)
+    measured = outcomes["passed"] + graded_failed
 
     def stats(name: str) -> dict[str, Any]:
         return {
@@ -1886,7 +1930,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         cost_expressions[f"{key}_total"] = Sum(field)
         cost_expressions[f"{key}_measured"] = Count(field)
     evaluation_values = queryset.aggregate(
-        **_aggregate_expressions(), **evaluation_expressions, **cost_expressions
+        **_aggregate_expressions(),
+        **evaluation_expressions,
+        **cost_expressions,
     )
     summary = _summary_from_values(evaluation_values)
     evaluations = []
@@ -1912,7 +1958,7 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         )
 
     failure_rows = (
-        queryset.filter(result_outcome__in=["failed", "error"])
+        queryset.filter(GRADED_FAILURE)
         .annotate(
             failure_reason=Case(
                 When(result_outcome="failed", then=Value("Evaluation failure")),
@@ -1998,7 +2044,11 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
             **run_trials,
             # The run's verdict from its calls, by the rule the runs list reads.
             "outcome_status": run_outcome(
-                status=execution.status, counts=call_outcome_counts(summary["outcomes"])
+                status=execution.status,
+                counts=call_outcome_counts(
+                    summary["outcomes"],
+                    environment_errors=evaluation_values["environment_errors"],
+                ),
             )["outcome_status"],
         },
         "scenario_risk": risk,
