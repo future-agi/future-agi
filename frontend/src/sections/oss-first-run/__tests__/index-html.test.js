@@ -18,6 +18,9 @@ const build = (env) =>
     key in env ? env[key] : text,
   );
 
+// Tracking and reCAPTCHA hosts. The IBM Plex Sans stylesheet on
+// fonts.googleapis.com is in every build's markup and is deliberately not
+// matched (it was requested from global.css before it moved to index.html).
 const GOOGLE_HOST = /google\.com|gstatic\.com|googletagmanager\.com/;
 
 const urlsIn = (document) =>
@@ -90,11 +93,11 @@ function serializeFixtureState({ history }) {
 }
 
 describe("index.html third-party requests", () => {
-  it("contacts no Google host when the build sets no key", () => {
+  it("contacts no Google tracking host when the build sets no key", () => {
     expect(googleUrls({})).toEqual([]);
   });
 
-  it("contacts no Google host when the keys are set but empty", () => {
+  it("contacts no Google tracking host when the keys are set but empty", () => {
     expect(googleUrls({ VITE_GTM_ID: "", VITE_GOOGLE_SITE_KEY: "" })).toEqual(
       [],
     );
@@ -484,5 +487,40 @@ describe("index.html third-party requests", () => {
 
   it("leaves reCAPTCHA to the app when the build sets a site key", () => {
     expect(googleUrls({ VITE_GOOGLE_SITE_KEY: "site-key" })).toEqual([]);
+  });
+});
+
+// Run index.html's vite:preloadError handler against a stub window, so the
+// reload can be observed, then fire one cancelable failure event.
+function firePreloadError(hoverPreloads) {
+  const dom = new JSDOM(build({}));
+  const scripts = dom.window.document.querySelectorAll("script:not([src])");
+  const handler = [...scripts].find((el) =>
+    el.textContent.includes("vite:preloadError"),
+  );
+  const window = {
+    location: { reload: vi.fn() },
+    addEventListener: dom.window.addEventListener.bind(dom.window),
+  };
+  if (hoverPreloads !== undefined) window.__fagiHoverPreloads = hoverPreloads;
+  runInNewContext(handler.textContent, { window });
+  const event = new dom.window.Event("vite:preloadError", { cancelable: true });
+  dom.window.dispatchEvent(event);
+  return { window, event };
+}
+
+describe("index.html vite:preloadError recovery", () => {
+  it.each([undefined, 0])("reloads the page when the counter is %s", (n) => {
+    const { window, event } = firePreloadError(n);
+    expect(event.defaultPrevented).toBe(true);
+    expect(window.location.reload).toHaveBeenCalledOnce();
+    expect(window.__RELOADING_FOR_VITE_PRELOAD_ERROR).toBe(true);
+  });
+
+  it("leaves a failure during a hover preload alone", () => {
+    const { window, event } = firePreloadError(1);
+    expect(event.defaultPrevented).toBe(false);
+    expect(window.location.reload).not.toHaveBeenCalled();
+    expect(window.__RELOADING_FOR_VITE_PRELOAD_ERROR).toBeUndefined();
   });
 });

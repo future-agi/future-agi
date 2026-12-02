@@ -119,11 +119,14 @@ export default defineConfig({
     ],
   },
   build: {
-    // Don't preload all chunks — let the browser fetch them on demand.
-    // Vite's default injects <link rel="modulepreload"> for every chunk in the
-    // entry graph, which forces the browser to download 5MB+ of JS upfront
-    // (including AG Grid 2.1MB, charts 543KB) even if the page doesn't need them.
-    modulePreload: false,
+    // Preload the JS a chunk statically imports together with the chunk. The
+    // HTML entry is the small entry.js shim (since 13 Nov), and for each
+    // dynamic import Vite lists only that chunk's static imports, which the
+    // browser must fetch before the chunk can run anyway. So no bytes are
+    // added: imports one level deeper start in parallel instead of one round
+    // trip at a time. A failed JS preload does not fire vite:preloadError.
+    // No polyfill: the build target is esnext.
+    modulePreload: { polyfill: false },
     // Enable file hashing for better caching
     rollupOptions: {
       output: {

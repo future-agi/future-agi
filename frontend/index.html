@@ -214,6 +214,9 @@
     <!-- Load global styles outside the guarded application import. A blocked
          optional font must not reject main's CSS preload and loop on reload. -->
     <link rel="stylesheet" href="/src/global.css" />
+    <!-- IBM Plex Sans for in-app pages (Inter is self-hosted, see main.jsx).
+         media=print fetches it without blocking first paint; onload applies it. -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&display=swap" media="print" onload="this.media='all'" />
     <!-- Google Tag Manager (gated on VITE_GTM_ID at build time so OSS
          builds don't load third-party tracking) -->
     <script id="google-tag-manager">(function(){

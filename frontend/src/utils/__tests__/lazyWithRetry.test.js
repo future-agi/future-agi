@@ -1,5 +1,6 @@
+import process from "node:process";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { retryImport, isChunkError } from "../lazyWithRetry.js";
+import lazyWithRetry, { retryImport, isChunkError } from "../lazyWithRetry.js";
 import { CHUNK_IMPORT_TIMEOUT_MS } from "src/config/runtime_limits";
 
 const RELOAD_KEY = "chunk_reload_attempted";
@@ -109,6 +110,113 @@ describe("retryImport — resolved-to-undefined / missing-default recovery", () 
     await vi.runAllTimersAsync();
     await expect(p).resolves.toBe(mod);
     expect(importFn).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Link hovers and the early auth-page import (routes/sections/auth.jsx) use
+// preload: it must never call the reload path or touch the reload guard. Only
+// a counted preload raises the counter that index.html's vite:preloadError
+// handler checks (see oss-first-run/__tests__/index-html.test.js).
+describe("Component.preload", () => {
+  let reloadMock;
+  let store;
+
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  beforeEach(() => {
+    store = {};
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete store[k];
+      },
+    });
+    reloadMock = vi.fn();
+    Object.defineProperty(window, "location", {
+      value: { reload: reloadMock },
+      writable: true,
+      configurable: true,
+    });
+    window.__fagiHoverPreloads = 2;
+  });
+
+  afterEach(() => {
+    delete window.__fagiHoverPreloads;
+    vi.unstubAllGlobals();
+  });
+
+  it("counts the preload while the import is pending, then after it resolves", async () => {
+    let finish;
+    const importFn = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    lazyWithRetry(importFn).preload();
+    expect(window.__fagiHoverPreloads).toBe(3);
+    await flush();
+    expect(importFn).toHaveBeenCalledOnce();
+    expect(window.__fagiHoverPreloads).toBe(3);
+    finish({ default: () => null });
+    await flush();
+    expect(window.__fagiHoverPreloads).toBe(2);
+  });
+
+  it("ignores a failed import without reloading the page", async () => {
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let fail;
+      const importFn = vi.fn(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      lazyWithRetry(importFn).preload();
+      await flush();
+      expect(window.__fagiHoverPreloads).toBe(3);
+      fail(new Error("Failed to fetch dynamically imported module"));
+      await flush();
+      await flush();
+      expect(window.__fagiHoverPreloads).toBe(2);
+      expect(onUnhandled).not.toHaveBeenCalled();
+      expect(reloadMock).not.toHaveBeenCalled();
+      expect(store).not.toHaveProperty(RELOAD_KEY);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("leaves the counter alone for an uncounted preload", async () => {
+    let finish;
+    const importFn = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    lazyWithRetry(importFn).preload({ countAsHover: false });
+    expect(window.__fagiHoverPreloads).toBe(2);
+    await flush();
+    expect(importFn).toHaveBeenCalledOnce();
+    expect(window.__fagiHoverPreloads).toBe(2);
+    finish({ default: () => null });
+    await flush();
+    expect(window.__fagiHoverPreloads).toBe(2);
+  });
+
+  it("does nothing while the browser is offline", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const importFn = vi.fn(() => Promise.resolve({ default: () => null }));
+    lazyWithRetry(importFn).preload();
+    await flush();
+    expect(importFn).not.toHaveBeenCalled();
+    expect(window.__fagiHoverPreloads).toBe(2);
   });
 });
 

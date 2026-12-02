@@ -120,18 +120,24 @@ export default function lazyWithRetry(
 ) {
   const Component = lazy(() => retryImport(importFn, maxRetries));
   // Warm the chunk ahead of render (link hover, see routes/preload.js). The
-  // browser caches the module, so the later lazy() import resolves at once;
-  // a failed preload is ignored and the real import retries as usual. The
+  // browser caches the module, so the later lazy() import resolves at once.
+  // A failed preload is ignored. The real import retries a failed JS chunk,
+  // but a stylesheet the preload failed on may not be requested again. The
   // counter tells index.html's vite:preloadError handler not to reload the
   // page for a hover (a network blip or a stale tab would lose form state).
-  Component.preload = () => {
+  // Pass { countAsHover: false } for a preload at boot, so that handler keeps
+  // its reload recovery while the preload runs.
+  Component.preload = (options) => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    window.__fagiHoverPreloads = (window.__fagiHoverPreloads || 0) + 1;
+    const counted = options?.countAsHover !== false;
+    if (counted) {
+      window.__fagiHoverPreloads = (window.__fagiHoverPreloads || 0) + 1;
+    }
     Promise.resolve()
       .then(importFn)
       .catch(() => {})
       .finally(() => {
-        window.__fagiHoverPreloads -= 1;
+        if (counted) window.__fagiHoverPreloads -= 1;
       });
   };
   return Component;
