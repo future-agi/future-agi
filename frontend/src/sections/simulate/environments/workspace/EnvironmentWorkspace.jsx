@@ -659,6 +659,7 @@ export default function EnvironmentWorkspace() {
               envId={env.id}
               designReading={designReviewStatus === "reading"}
               readingSince={metadata.design_review?.created_at}
+              readingName={metadata.name || env.name}
               readingBrief={{
                 channel: metadata.channel,
                 agent: {

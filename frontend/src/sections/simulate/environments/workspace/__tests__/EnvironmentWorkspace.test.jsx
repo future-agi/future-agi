@@ -1217,7 +1217,8 @@ describe("EnvironmentWorkspace route shell", () => {
       expect(screen.getAllByText("policy.pdf").length).toBeGreaterThan(0);
       expect(screen.getAllByText(pill).length).toBeGreaterThan(0);
       if (agentReading) {
-        expect(screen.getByTestId("design-reading")).toBeInTheDocument();
+        expect(screen.getByTestId("build-strip")).toBeInTheDocument();
+        expect(screen.queryByTestId("design-reading")).toBeNull();
       } else {
         expect(
           await screen.findByText("Greet the caller."),

@@ -14,6 +14,7 @@ import { ROW_HEIGHT } from "src/theme/sizes";
 import SourceReviewPanel from "../sources/SourceReviewPanel";
 import { ROLES, plural } from "../sources/sources.constants";
 import { REVIEW_COPY } from "./designReview.constants";
+import { Spinner } from "./BuildStrip";
 import { nothingPrepared, sourceRows } from "./designReview.utils";
 
 const COPY = REVIEW_COPY.sources;
@@ -72,6 +73,7 @@ function SourceRow({ row, editable, busy, onRemove }) {
         spacing={1}
         sx={{ minWidth: 0, flexShrink: 1 }}
       >
+        {row.status === "reading" && <Spinner />}
         <StatusBadge
           status={badge.status}
           label={badge.label}

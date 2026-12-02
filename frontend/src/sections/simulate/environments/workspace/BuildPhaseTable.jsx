@@ -40,7 +40,16 @@ export default function BuildPhaseTable({ rows }) {
                   <Iconify
                     icon={mark.icon}
                     width={14}
-                    sx={{ color: mark.color, flexShrink: 0 }}
+                    sx={{
+                      color: mark.color,
+                      flexShrink: 0,
+                      ...(row.state === "now" && {
+                        animation: "phase-row-spin 1s linear infinite",
+                        "@keyframes phase-row-spin": {
+                          to: { transform: "rotate(360deg)" },
+                        },
+                      }),
+                    }}
                   />
                   <Typography
                     sx={{

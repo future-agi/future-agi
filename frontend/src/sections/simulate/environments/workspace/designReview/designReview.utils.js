@@ -113,6 +113,17 @@ export function sourceRows(items = [], review) {
   });
 }
 
+export function sourcesStep(items, review) {
+  if (!items?.length) return null;
+  const rows = sourceRows(items, review);
+  const failed = rows.find((row) => row.status === "failed");
+  if (failed)
+    return { state: "stopped", count: rows.length, code: failed.code };
+  if (!review || review.state === "reading")
+    return { state: "now", count: rows.length };
+  return { state: "done", count: rows.length };
+}
+
 export const nothingPrepared = (review) =>
   review?.state === "needs_repair" && !review?.draft_digest;
 

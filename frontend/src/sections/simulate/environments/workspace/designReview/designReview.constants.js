@@ -157,9 +157,6 @@ export const REVIEW_COPY = {
   removeAnyway: "Remove anyway",
   readingAgent:
     "Reading the agent. Its tables, tools and rules show here once it's read.",
-  design: "Design",
-  readingDesign: "Reading the agent…",
-  readingDesignFor: (elapsed) => `Reading the agent… ${elapsed}`,
   loadingDesign: "Loading the design",
   approvedAddingSources:
     "Approved. The sources are being added, then the build starts.",
@@ -227,6 +224,17 @@ export const BUILD_COPY = {
   count: (no, total) => ` · ${no} of ${total}`,
   after: (elapsed) => `Runs start once it's ready · ${elapsed} so far`,
   afterNoClock: "Runs start once it's ready",
+  sourcesLine: (name) =>
+    name ? `Reading the sources for ${name}` : "Reading the sources",
+  sourcesAttentionLine: (name) =>
+    name
+      ? `A source for ${name} could not be read`
+      : "A source could not be read",
+  sourcesLabel: "Reading the sources",
+  sourcesRange: "With the agent",
+  sourcesReading: (count, elapsed) =>
+    `Reading ${plural(count, "file")} · ${elapsed}`,
+  done: "Done",
 };
 
 export const elapsedWords = (ms) => {
