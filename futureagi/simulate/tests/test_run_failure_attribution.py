@@ -355,6 +355,76 @@ def test_graded_breakdown_keeps_health_buckets(auth_client, run, hosted, mixed):
     ] == int(mixed)
 
 
+def _conversation(job):
+    env = HostedHarnessJob.no_workspace_objects.get(pk=job.pk)
+    env.pk = uuid4()
+    env.run_id = uuid4()
+    env.idempotency_key = uuid4().hex
+    env.test_execution = None
+    env.save(force_insert=True)
+    job.environment = env
+    job.save(update_fields=["environment"])
+    return HostedHarnessConversation.objects.create(
+        job=env, organization_id=env.organization_id, workspace_id=env.workspace_id
+    )
+
+
+def test_chat_run_list_grades_only_unlinked_errors(run, hosted):
+    from rest_framework.test import APIClient
+
+    from simulate.services.hosted_harness_conversation import (
+        issue_conversation_capability,
+    )
+    from simulate.tests.test_hosted_harness_conversation import BASE, _headers
+
+    job, _ = hosted
+    conversation = _conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="http://testserver",
+        provider_ref="test",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    client = APIClient()
+
+    def graded():
+        response = client.post(
+            f"{BASE}/{conversation.id}/runs/", {}, format="json", **_headers(capability)
+        )
+        assert response.status_code == 200, response.content
+        [row] = response.json()["runs"]
+        return row["pass_rate"], row["measured"]
+
+    for key in ("first", "second"):
+        _seal(run, hosted, key, None, sealed="passed")
+    assert graded() == (100, 2)
+    linked, _ = _seal(run, hosted, "world", "world")
+    assert graded() == (100, 2)
+    _call(run, metadata=linked.call_metadata)
+    assert graded() == (66.67, 3)
+
+
+def test_run_list_trial_pass_rate_excludes_errors(auth_client, run, hosted):
+    execution, _ = run
+
+    def shown_rate():
+        response = auth_client.get(
+            f"/simulate/run-tests/{execution.run_test_id}/executions/"
+        )
+        assert response.status_code == 200, response.content
+        [row] = response.json()["results"]
+        return row["trial_pass_rate"]
+
+    for key in ("first", "second"):
+        _seal(run, hosted, key, None, sealed="passed")
+    assert shown_rate() == 100
+    linked, _ = _seal(run, hosted, "world", "world")
+    assert shown_rate() == 100
+    _call(run, metadata=linked.call_metadata)
+    assert shown_rate() == 100
+
+
 def test_conversation_and_list_share_current_graded_failures(
     auth_client, run, hosted, django_assert_num_queries
 ):
@@ -366,17 +436,8 @@ def test_conversation_and_list_share_current_graded_failures(
 
     execution, _ = run
     job, _ = hosted
-    env = HostedHarnessJob.no_workspace_objects.get(pk=job.pk)
-    env.pk = uuid4()
-    env.run_id = uuid4()
-    env.idempotency_key = uuid4().hex
-    env.test_execution = None
-    env.save(force_insert=True)
-    job.environment = env
-    job.save(update_fields=["environment"])
-    conversation = HostedHarnessConversation.objects.create(
-        job=env, organization_id=env.organization_id, workspace_id=env.workspace_id
-    )
+    conversation = _conversation(job)
+    env = conversation.job
     _seal(run, hosted, "keep", "agent", allocated=True)
     _, replace = _seal(run, hosted, "replace", "agent", allocated=True)
     _seal(run, hosted, "world", "world", allocated=True)
@@ -389,10 +450,15 @@ def test_conversation_and_list_share_current_graded_failures(
             f"/simulate/run-tests/{execution.run_test_id}/executions/"
         ).json()["results"]
         assert listed["outcome_failed"] == expected
-        assert conversation_runs(conversation)["runs"][0]["failed"] == expected
+        # failed is the raw harness counter; pass_rate, measured and outcome_failed are graded.
+        [row] = conversation_runs(conversation)["runs"]
+        assert row["failed"] == job.failed_count
         assert (
-            conversation_overview(conversation)["recent_runs"][0]["failed"] == expected
+            conversation_overview(conversation)["recent_runs"][0]["failed"]
+            == job.failed_count
         )
+        assert row["measured"] == expected
+        assert row["pass_rate"] == 0
 
     from simulate.services.run_outcome import receipt_outcome_counts
 
