@@ -16840,9 +16840,7 @@ class ExistingKnowledgeBaseView(APIView):
             # A KB-wide delete ignores any search the caller had applied, so
             # callers must name the exact files to delete.
             if delete_all:
-                return self._gm.bad_request(
-                    "Select the files to delete."
-                )
+                return self._gm.bad_request("Select the files to delete.")
 
             # Without a workspace the filter below would match the whole
             # organization.
