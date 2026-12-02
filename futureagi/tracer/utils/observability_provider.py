@@ -1,6 +1,7 @@
 import copy
 import json
 import random
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -1593,6 +1594,24 @@ def _masked_keypad_call_logs(entries: list) -> list:
     return masked
 
 
+# Vapi adds the keys pressed to the conversation as "User's Keypad Entry: 1234",
+# one message per pause, so a number typed in groups reaches the scrubber as
+# short runs it cannot recognise. Everything after the marker, up to the end
+# of the line or of an embedded JSON string, is masked.
+_KEYPAD_ENTRY = re.compile(r'(keypad entry:[ \t]*)[^\n"\\]*', re.IGNORECASE)
+
+
+def _masked_keypad_entries(value):
+    """*value* with the keys of every keypad entry message masked."""
+    if isinstance(value, str):
+        return _KEYPAD_ENTRY.sub(lambda match: match.group(1) + _DTMF_TOKEN, value)
+    if isinstance(value, dict):
+        return {key: _masked_keypad_entries(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_masked_keypad_entries(item) for item in value]
+    return value
+
+
 def _rebuild_call_log_bodies(entries: list) -> None:
     """Re-cut each Vapi call-log ``body`` from its scrubbed ``payload`` body, so
     no fragment the first cut split (and the scrubber could not recognise)
@@ -1666,11 +1685,13 @@ def _scrub_pulled_call(normalized_data: dict, provider: str) -> None:
             phone = attrs.get(CallAttributes.PARTICIPANT_PHONE_NUMBER)
             if isinstance(phone, str) and phone:
                 attrs[CallAttributes.PARTICIPANT_PHONE_NUMBER] = _masked_phone(phone)
-            normalized_data["span_attributes"] = attrs
+            normalized_data["span_attributes"] = _masked_keypad_entries(attrs)
         for key in ("input", "output"):
             value = normalized_data.get(key)
             if value not in (None, "", [], {}):
-                normalized_data[key] = scrub_pii_in_value(value, strict=True)
+                normalized_data[key] = _masked_keypad_entries(
+                    scrub_pii_in_value(value, strict=True)
+                )
     except PIIScrubError:
         raise
     except Exception as exc:  # noqa: BLE001 - a call that fails stays unexported

@@ -696,6 +696,29 @@ def test_vapi_call_log_body_is_cut_again_from_its_scrubbed_payload(monkeypatch):
     assert fragment not in json.dumps(span, default=str)
 
 
+def test_vapi_keypad_entry_messages_are_masked(monkeypatch):
+    _engines(monkeypatch)
+    call = _vapi_call()
+    # Typed in two groups, so Vapi adds two keypad entry messages.
+    for i, keys in enumerate(("975319", "864208 7")):
+        call["messages"].append(
+            {
+                "role": "user",
+                "message": f"User's Keypad Entry: {keys}",
+                "time": 1767261610000 + i * 5000,
+                "secondsFromStart": 10 + i * 5,
+                "duration": 500,
+            }
+        )
+
+    span = _only_span(*_run(monkeypatch, "vapi", [call], lookup=True))
+
+    exported = json.dumps(span, default=str)
+    assert "975319" not in exported
+    assert "864208" not in exported
+    assert "Keypad Entry: <DTMF>" in exported
+
+
 def test_vapi_keypad_events_in_the_call_log_are_masked_whole(monkeypatch):
     from tracer.utils.vapi_recording import VapiRecordingService
 
