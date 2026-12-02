@@ -75,6 +75,8 @@ class TestTheRecord:
         _call(trainer, "post", "/delete_session", sid)
         record = _record(trainer, sid)
         assert (record["status"], record["reward"], record["scored"]) == ("cancelled", None, False)
+        # Not scored, yet it still names the reward its lock pinned.
+        assert record["reward_version"] == "futureagi.reward.v1"
 
     def test_a_grading_failure_is_a_grading_error_never_a_zero(self, lock):
         session = RlSession.no_workspace_objects.create(

@@ -110,6 +110,9 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
 
 # A full organization's refusal tells the trainer when to ask again; the SDK waits it out.
 CAPACITY_RETRY_SECONDS = 30
+# The reward a lock pins. Every session records it at open, so a cancelled one still says
+# which reward it would have been scored by.
+REWARD_VERSION = "futureagi.reward.v1"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
@@ -336,6 +339,7 @@ def open_session(request, playable: Playable) -> RlSession:
                 "digest": playable.suite_release.digest,
             },
             "lock": playable.lock.label,
+            "reward_version": REWARD_VERSION,
         },
     )
 
@@ -1107,7 +1111,7 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "task": session.task or None,
         "split": session.split or "train",
         "release": session.release,
-        "reward_version": grading.get("reward_definition"),
+        "reward_version": grading.get("reward_definition") or (session.release or {}).get("reward_version"),
         "status": session.outcome,
         "ended": grading.get("ended"),
         "reward": session.reward if session.outcome in ("complete", "step_limit") else None,

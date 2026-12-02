@@ -309,7 +309,7 @@ class RlAccessView(APIView):
             "served_to_trainers": playable.environment_release is not None,
             "env_name": playable.environment_release.name if playable.environment_release else None,
             "base_url": request.build_absolute_uri(f"/simulate/api/rl/v1"),
-            "reward_version": "futureagi.reward.v1",
+            "reward_version": rl_sessions.REWARD_VERSION,
         }
         sessions = RlSession.no_workspace_objects.filter(locked_version__environment=environment).order_by(
             "-created_at"
