@@ -1,5 +1,4 @@
 import React, { useEffect } from "react";
-import { useLocation } from "react-router-dom";
 import {
   clearChunkReloadAttempt,
   isChunkError,
@@ -42,7 +41,6 @@ import { useGoogleReCaptcha } from "react-google-recaptcha-v3";
 import { setRecaptchaExecutor } from "./utils/recaptchaService";
 import { AudioPlaybackProvider } from "./components/custom-audio/context-provider/AudioPlaybackContext";
 import { handleError } from "./utils/queryErrorHandler";
-import { syncMixpanelSessionReplay } from "./utils/Mixpanel";
 
 // ----------------------------------------------------------------------
 const queryClient = new QueryClient({
@@ -71,7 +69,6 @@ const queryClient = new QueryClient({
 
 export default function App() {
   useScrollToTop();
-  const location = useLocation();
 
   // Register global memory cleanup
   useEffect(() => {
@@ -83,10 +80,6 @@ export default function App() {
   useEffect(() => {
     releaseBootSplash();
   }, []);
-
-  useEffect(() => {
-    syncMixpanelSessionReplay(location.pathname);
-  }, [location.pathname]);
 
   const logError = (error, info) => {
     // Chunk errors after a deploy — silently reload once instead of showing error page

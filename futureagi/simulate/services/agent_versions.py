@@ -5,7 +5,7 @@ version is production; and whether an environment follows it or is pinned."""
 from __future__ import annotations
 
 import tarfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -28,16 +28,23 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    bound_environments,
     create_agent_version,
     discard_agent_version,
     environment_owned,
     environment_policy,
+    generated_value_names,
     lock_agent_production,
+    missing_required_names,
     next_version_number,
     promote_to_production,
     record_hand_move,
     retry_preflight,
     stamp_requested_at,
+    uploaded_fingerprint,
+    values_made_by_environment,
+    version_credential_names,
+    version_provider_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -166,20 +173,19 @@ def _branch_head(definition: AgentDefinition, source: dict[str, Any]) -> str:
 
 def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, Any]):
     """The commit a source's branch points at now; a private repository is read
-    through the workspace's GitHub installation, a public one with the workspace's
-    read credential."""
+    through its installation, and a public one can be read anonymously."""
     from simulate.services.harness_agent_changes import github_head
     from simulate.services.harness_github import read_credential, read_refused
 
     installation_id = source.get("installation_id")
-    if source.get("visibility") == "private" and installation_id:
+    if source.get("visibility") == "private":
         from integrations.services.github_app import (
             GitHubAppError,
             branch_head,
             installation_connected,
         )
 
-        if not installation_connected(
+        if not installation_id or not installation_connected(
             organization_id=organization_id,
             workspace_id=workspace_id,
             installation_id=str(installation_id),
@@ -202,7 +208,9 @@ def branch_head_of(organization_id: Any, workspace_id: Any, source: dict[str, An
         if sha is None:
             raise _source_gone()
         return sha
-    with read_credential(organization_id, workspace_id) as credential:
+    with read_credential(
+        organization_id, workspace_id, allow_public=True
+    ) as credential:
         head = github_head(
             str(source["repository"]),
             source.get("ref"),
@@ -242,7 +250,7 @@ def live_version_at(
     definition_id: Any,
     commit_sha: str,
     *,
-    credential_set_hash: str | None,
+    credential_fingerprints: Mapping[str, str],
     access: Mapping[str, Any],
     failed_stands: bool = False,
 ) -> AgentVersion | None:
@@ -261,7 +269,7 @@ def live_version_at(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=definition_id,
             source__commit_sha__iexact=commit_sha,
-            credential_set_hash=credential_set_hash,
+            credential_fingerprints=dict(credential_fingerprints),
             agent_payload__source_access=dict(access),
         )
         .exclude(preflight_status__in=not_standing)
@@ -315,7 +323,7 @@ def version_at_head(
     existing = live_version_at(
         definition.id,
         head_sha,
-        credential_set_hash=runtime.credential_set_hash,
+        credential_fingerprints=runtime.credential_fingerprints or {},
         access=source_access({"source": at_head}),
         failed_stands=trigger == Trigger.PUSH,
     )
@@ -483,13 +491,15 @@ def upload_version(
     existing = _same_upload_version(definition, archive_artifact_id, runtime)
     if existing is not None:
         return existing
+    source = {"kind": "archive", "archive_artifact_id": str(archive_artifact_id)}
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
-        source={"kind": "archive", "archive_artifact_id": str(archive_artifact_id)},
+        source=source,
         trigger=Trigger.UPLOAD,
         user=user,
+        source_fingerprint=uploaded_fingerprint(definition.organization_id, source),
     )
     return version
 
@@ -510,7 +520,7 @@ def _same_upload_version(
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=definition.id,
             source_kind=SourceKind.ARCHIVE,
-            credential_set_hash=parent_runtime.credential_set_hash,
+            credential_fingerprints=parent_runtime.credential_fingerprints or {},
         )
         .exclude(preflight_status__in=(Status.FAILED, Status.DISCARDED))
         .select_related("agent_version")
@@ -561,14 +571,29 @@ def _upload_digests(
 
 
 def credentials_version(
-    definition: AgentDefinition, *, secret_values: Mapping[str, str], user: Any = None
+    definition: AgentDefinition,
+    *,
+    secret_values: Mapping[str, str],
+    remove_names: Iterable[str] = (),
+    user: Any = None,
 ) -> AgentVersion:
+    """The agent's values with these set and these removed, as its next version. A
+    value under a name the test environment makes itself is refused; removing one
+    is always allowed. An agent an environment made takes its values there."""
+    if environment_owned(definition.id):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change its values from there",
+            status_code=409,
+        )
     parent = _parent(definition)
+    values_made_by_environment(secret_values, generated_value_names(parent.id))
     version = create_agent_version(
         definition,
         parent=parent,
         env=None,
         secret_values=dict(secret_values),
+        remove_names=list(remove_names),
         trigger=Trigger.CREDENTIALS,
         user=user,
     )
@@ -683,6 +708,7 @@ def change_version(
     user: Any = None,
     archive_artifact_id: UUID | None = None,
     secret_values: Mapping[str, str] | None = None,
+    remove_names: Iterable[str] = (),
     prompt: str | None = None,
     settings: Mapping[str, Any] | None = None,
 ) -> VersionChange:
@@ -702,7 +728,10 @@ def change_version(
         )
     elif kind == KIND_CREDENTIALS:
         version = credentials_version(
-            definition, secret_values=secret_values or {}, user=user
+            definition,
+            secret_values=secret_values or {},
+            remove_names=remove_names,
+            user=user,
         )
     elif kind == KIND_MANUAL:
         version = manual_version(
@@ -713,6 +742,68 @@ def change_version(
             "kind_unknown", f"unknown kind {kind!r}", status_code=400
         )
     return VersionChange(version, version.id not in before)
+
+
+def version_values(version: AgentVersion) -> dict[str, Any]:
+    """The names of a version's values, never a value: each with whether the reading
+    lists it as required, whether the test environment makes it itself and whether
+    it is a voice provider's key, and the required names it has no value for."""
+    runtime = _runtime(version)
+    if runtime is None:
+        return {"names": [], "missing_required_names": [], "made_by_environment": []}
+    provider_keys = version_provider_keys(runtime)
+    required = {str(name) for name in runtime.required_variable_names or []}
+    generated = generated_value_names(version.id)
+    names = version_credential_names(runtime)
+    return {
+        "names": [
+            {
+                "name": name,
+                "required": name in required,
+                "made_by_environment": name in generated,
+                "provider_key": name in provider_keys,
+            }
+            for name in names
+        ],
+        "missing_required_names": missing_required_names(runtime),
+        "made_by_environment": sorted(generated),
+    }
+
+
+def followers_to_rebuild(version: AgentVersion) -> int:
+    """How many built environments following production keep their values although
+    ``version`` becomes production: nothing is prepared for it there and preparing
+    is turned off, so each moves only when it is rebuilt. A number: the agent's
+    environments may be in workspaces the caller does not see."""
+    from simulate.services.harness_versioning.assembly import (
+        bundle_ready,
+        certify_enabled,
+    )
+    from simulate.services.hosted_harness import replays_default_pair
+
+    runtime = _runtime(version)
+    if runtime is None or certify_enabled():
+        return 0
+    left = 0
+    for environment in bound_environments(version.agent_definition_id):
+        built, suite = environment.environment_version, environment.suite_version
+        if (
+            environment.agent_version_id == version.id
+            or environment_policy(environment) != POLICY_FOLLOW
+            or built is None
+            or suite is None
+        ):
+            continue
+        left += not (
+            replays_default_pair(environment, version.id, built.id, suite.id)
+            or bundle_ready(environment, runtime, built, suite)
+        )
+    return left
+
+
+def missing_required(version: AgentVersion) -> list[str]:
+    """Names the reading lists as required that ``version`` has no value for."""
+    return missing_required_names(_runtime(version))
 
 
 def set_production(version: AgentVersion) -> list[Any]:
@@ -855,7 +946,10 @@ def build_preflight(
     """What a build from this agent would find: the version to build from, its
     check, its stored code and the credential names it answers for."""
     from simulate.models import CodeArchive
-    from simulate.services.harness_agent_versions import version_credential_names
+    from simulate.services.harness_agent_versions import (
+        values_to_warn_of,
+        version_credential_names,
+    )
     from simulate.services.harness_versioning.archives import archive_exists
     from simulate.services.hosted_harness_gateway import _source_object_key
 
@@ -916,6 +1010,19 @@ def build_preflight(
         True,
         f"{len(names)} credential name{'s' if len(names) != 1 else ''} come from the version",
     )
+    missing = values_to_warn_of(runtime)
+    if missing:
+        checks.append(
+            {
+                "name": "values",
+                "status": "warning",
+                "message": "This version has no value for "
+                + ", ".join(missing)
+                + ". You can ignore this if the agent's Compose file or the test "
+                + "environment supplies "
+                + ("it." if len(missing) == 1 else "them."),
+            }
+        )
     from simulate.services.agent_connect import found_check_required
 
     if found_check_required(definition):
@@ -925,7 +1032,7 @@ def build_preflight(
             "check what we found about this agent first",
         )
     return {
-        "ok": all(one["status"] == "ok" for one in checks),
+        "ok": not any(one["status"] == "blocked" for one in checks),
         "version_id": str(version.id),
         "checks": checks,
     }

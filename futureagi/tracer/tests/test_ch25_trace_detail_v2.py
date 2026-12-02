@@ -307,17 +307,19 @@ class TestV2TenantGate:
         analytics = _FakeAnalytics(project_rows=[{"project_id": "P1"}])
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=False)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
         # gate fails closed before the spans query runs
         assert not any("ORDER BY start_time" in q for q in analytics.queries)
+        assert raised.value.args == ("scope_empty",)
 
     def test_denies_when_trace_has_no_spans_in_ch(self):
         analytics = _FakeAnalytics(project_rows=[])  # no project resolved
         with ExitStack() as stack:
             _patch_v2_pg(stack, project_accessible=True)
-            with pytest.raises(Trace.DoesNotExist):
+            with pytest.raises(Trace.DoesNotExist) as raised:
                 retrieve_trace_detail_ch(MagicMock(), MagicMock(), "T1", analytics)
+        assert raised.value.args == ("scope_searched",)
 
     def test_span_sentinel_fails_closed_before_content_hydration(self):
         started = datetime(2026, 1, 1, tzinfo=UTC)

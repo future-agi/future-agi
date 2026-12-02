@@ -652,7 +652,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit #162, #172 and #173 together: without #173 the exporter never sends the agent's key."
+    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS"]
@@ -731,6 +731,24 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` tells an environment when its agent or environment version changed and offers a rebuild. Turn it on together with `HARNESS_BUNDLE_CERTIFY_ENABLED`, after `HARNESS_VERSIONING_ENABLED`, once the sandbox template carries an agent-learning-kit release that supports versioning."
+
+    [[part.section.row]]
+    keys = ["ALK_HARNESS_SANDBOX_URL"]
+    default = "Empty"
+    setups = ["S", "D"]
+    text = "Base URL of the ALK harness HTTP service. When empty, environment source processing uses the configured hosted sandbox provider."
+
+    [[part.section.row]]
+    keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
+    default = "Empty"
+    setups = ["S", "D"]
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled."
+
+    [[part.section.row]]
+    keys = ["HARNESS_READINESS_FIX_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` groups the Ready to run panel's rows by who fixes them and lets the builder chat fix an environment's rows, then save and re-check them. Takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`. `false` stops a Fix already running at its next check (it ends as stopped with `feature_disabled`, and turning Fix on again resumes nothing); test runs already started are left alone."
 
     [[part.section.row]]
     keys = ["HARNESS_SOURCE_SUBFOLDER_ENABLED"]

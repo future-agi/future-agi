@@ -37,6 +37,9 @@ vi.mock("../overview/OverviewPanel", () => ({ default: OverviewPanelStub }));
 vi.mock("../contract/RlContractPanel", () => ({
   default: () => <div>contract-body</div>,
 }));
+vi.mock("../world/WorldToolsPanel", () => ({
+  default: () => <div>world-body</div>,
+}));
 vi.mock("../actors/ActorsTab", () => ({
   default: () => <div>actors-body</div>,
 }));
@@ -188,6 +191,13 @@ describe("WorkspacePanels", () => {
     );
     expect(screen.getByText("runs-body")).toBeInTheDocument();
     expect(screen.queryByText(/^overview-body:/)).toBeNull();
+  });
+
+  it.each([undefined, { runs: 4 }])("keeps the requested Runs tab after a cold history failure (%j)", (overviewCounts) => {
+    runsApi.useEnvironmentRuns.mockReturnValue({ runs: [], count: null, error: new Error("offline"), isLoading: false });
+    renderPanels({ tab: "runs", overviewCounts });
+    expect(screen.getByRole("tab", { name: /Runs/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("runs-body")).toBeInTheDocument();
   });
 
   it("does not show the Runs tab on other tabs while the runs are loading", () => {
@@ -456,7 +466,7 @@ describe("useWorkspaceTab", () => {
 describe("Versions tab", () => {
   it("is hidden while versioning is off", () => {
     renderPanels();
-    expect(screen.queryByRole("tab", { name: /Versions/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
   it("is shown and renders the versions body when versioning is on", () => {
@@ -464,7 +474,7 @@ describe("Versions tab", () => {
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.getByRole("tab", { name: /Versions/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
   });
 

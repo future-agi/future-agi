@@ -6,6 +6,7 @@ import datetime
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -365,9 +366,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         return {pair["file"] for pair in self.MEASURED["pairs"]}
 
     def test_enforced_the_measured_skips_all_pass(self):
-        # Every skipped test of a real Backend CI run on 22 Nov, each under an
+        # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
+        # platform and ALK source lifecycle suites measured on 1 Dec, each under an
         # exact, ticketed, owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 268)
+        self.assertEqual(self.MEASURED["total"], 284)
         error, report, _ = self.report(
             self.measured_rows(), files=self.measured_files()
         )
@@ -1513,6 +1515,19 @@ class GhApiRetryTest(unittest.TestCase):
         self.assertEqual(calls, [["gh", "api", "--paginate", "--slurp", "x"]] * 2)
         self.assertEqual(pauses, [2])
 
+    def test_an_http2_stream_reset_is_read_again(self):
+        reset = (
+            b"gh api --paginate --slurp repos/o/r/actions/runs/1/jobs failed: "
+            b"stream error: stream ID 1; CANCEL; received from peer"
+        )
+        run, calls = self.runner((1, b"", reset), (0, b'[{"jobs": [1]}]', b""))
+        pauses = []
+        self.assertEqual(
+            checker.gh_api(["x"], run=run, pause=pauses.append), [{"jobs": [1]}]
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pauses, [2])
+
     def test_a_cut_short_body_is_never_used(self):
         run, _ = self.runner((0, b'[{"jobs": [1,', b""), (0, b'[{"jobs": [1]}]', b""))
         self.assertEqual(
@@ -1531,6 +1546,7 @@ class GhApiRetryTest(unittest.TestCase):
         for bad in (
             (1, b"", self.CUT),
             (1, b"", b"HTTP 502: Bad Gateway"),
+            (1, b"", b"stream error: stream ID 3; REFUSED_STREAM; received from peer"),
             (0, b"[{", b""),
         ):
             with self.subTest(bad=bad):
@@ -1590,6 +1606,37 @@ class PluginProtocolTest(unittest.TestCase):
             capture_output=True,
             text=True,
         )
+
+    def test_full_nodeids_are_opt_in_for_collection_and_terminal_receipts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            param_id = "long" * 100 + "tail"
+            (root / "test_case.py").write_text(
+                "import pytest\n"
+                f"@pytest.mark.parametrize('value', [1], ids=[{param_id!r}])\n"
+                "def test_case(value): assert value == 1\n"
+            )
+            nodeid = f"test_case.py::test_case[{param_id}]"
+            digest = hashlib.sha256(nodeid.encode()).hexdigest()
+            for full in (False, True):
+                with self.subTest(full=full):
+                    collected = root / "collected.txt"
+                    terminal = root / "terminal.jsonl"
+                    terminal.write_text("")
+                    options = ["--ci-full-nodeids"] if full else []
+                    self.pytest_run(
+                        root,
+                        f"--ci-collected-ids={collected}",
+                        f"--ci-terminal-ids={terminal}",
+                        *options,
+                    )
+                    display = nodeid if full else nodeid[: plugin.SHOWN_ID_LENGTH]
+                    self.assertEqual(
+                        collected.read_text(), f"{digest[:24]} {display}\n"
+                    )
+                    self.assertEqual(
+                        json.loads(terminal.read_text())[:2], [digest, display]
+                    )
 
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1769,7 +1816,7 @@ class WorkflowTest(unittest.TestCase):
             "agentic-eval",
             "slim-smoke",
         )
-        for selected in (True, False):
+        for selected, internal in itertools.product((True, False), repeat=2):
             value = str(selected).lower()
             wanted = "success" if selected else "skipped"
             needs = {job: {"result": wanted} for job in jobs}
@@ -1780,6 +1827,7 @@ class WorkflowTest(unittest.TestCase):
                         "outputs": {
                             "backend": value,
                             "metrics": value,
+                            "internal": str(internal).lower(),
                             "executor_base": "false",
                             "update_safety": "true",
                         },

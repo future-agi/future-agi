@@ -824,7 +824,9 @@ AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 # a "rabbitmq" host that no longer ships; a legacy Celery worker needs
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
-CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+CELERY_RESULT_BACKEND = "tfc.result_backend:BatchedDatabaseBackend"
+# Keep the task below the Redis transport's one-hour visibility window.
+CELERY_TASK_ANNOTATIONS = {"celery.backend_cleanup": {"time_limit": 900}}
 # While results expire, beat schedules a daily celery.backend_cleanup task that
 # only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
 # and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
@@ -834,6 +836,11 @@ if all(
     for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 ):
     CELERY_RESULT_EXPIRES = None
+# Opt in on beat only after workers with bounded cleanup consume this queue.
+# Without an override, Celery routes cleanup to its normal default queue.
+_cleanup_queue = os.getenv("CELERY_RESULT_CLEANUP_QUEUE", "").strip()
+if _cleanup_queue:
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": _cleanup_queue}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -1250,6 +1257,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1323,6 +1335,10 @@ HARNESS_ACTORS_SHARE = (
 # Raising agent-change nudges; only takes effect while versioning is enabled.
 HARNESS_VERSIONING_NUDGES_ENABLED = os.getenv(
     "HARNESS_VERSIONING_NUDGES_ENABLED", ""
+).lower() in ("1", "true", "yes")
+# Run readiness offers its Fix groups; only takes effect while versioning is enabled.
+HARNESS_READINESS_FIX_ENABLED = os.getenv(
+    "HARNESS_READINESS_FIX_ENABLED", ""
 ).lower() in ("1", "true", "yes")
 # Accepting source.subfolder on a build; only once the sandbox's agent-learning-kit
 # reads it, else the harness would silently build from the repository root.
@@ -1674,6 +1690,15 @@ RECAPTCHA_HOSTNAMES = tuple(
     host.strip().lower()
     for host in os.getenv("RECAPTCHA_HOSTNAMES", "").split(",")
     if host.strip()
+)
+
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
 )
 
 # Integration encryption key (Fernet) for storing external platform credentials
