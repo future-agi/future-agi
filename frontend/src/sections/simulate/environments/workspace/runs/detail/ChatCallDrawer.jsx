@@ -25,6 +25,7 @@ import { SCORING_STATUS } from "../runs.constants";
 import { runOutcome } from "./trace/traceTable.constants";
 import ChatTranscriptPane from "./ChatTranscriptPane";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import { ATTEMPT_COPY } from "./attempts.constants";
@@ -225,7 +226,11 @@ export default function ChatCallDrawer({
         }}
       >
         <TrialPicker trials={trials} currentId={task.id} onPick={onPickTrial} />
-        <Typography noWrap sx={{ typography: "s2", color: "text.secondary" }}>
+        <CallHeadline task={task} />
+        <Typography
+          noWrap
+          sx={{ typography: "s2", color: "text.secondary", flexShrink: 0 }}
+        >
           Conversation ID :{" "}
           <Box component="span" sx={{ color: "text.primary" }}>
             {task.id}

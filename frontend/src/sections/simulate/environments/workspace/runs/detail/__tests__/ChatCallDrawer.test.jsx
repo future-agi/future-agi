@@ -138,9 +138,10 @@ describe("ChatCallDrawer tabs", () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText(STATUS_META.no_score.label)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    // The header's outcome and the status chip.
     expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(2);
+    await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
+    expect(screen.getAllByText(STATUS_META.no_score.label)).toHaveLength(3);
     expect(screen.queryByText("no_score")).not.toBeInTheDocument();
   });
 
