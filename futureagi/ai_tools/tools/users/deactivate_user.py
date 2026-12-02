@@ -99,7 +99,8 @@ class DeactivateUserTool(BaseTool):
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)
 
-        if target_user.is_active:
+        # The account stays on when another organization membership is active.
+        if has_other_orgs:
             status = "Deactivated in this organization"
             action = (
                 "User is removed from this organization. Their account stays "
