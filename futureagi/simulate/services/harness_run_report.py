@@ -43,10 +43,11 @@ def differing_fields(first: dict[str, Any], second: dict[str, Any]) -> list[str]
     differing = [
         field for field in COMPARABLE_FIELDS if first.get(field) != second.get(field)
     ]
-    if (first.get("selection") or {}).get("scenario_keys") != (
-        second.get("selection") or {}
-    ).get("scenario_keys"):
-        differing.append("selection.scenario_keys")
+    first_selection = first.get("selection") or {}
+    second_selection = second.get("selection") or {}
+    for field in ("scenario_keys", "trials"):
+        if first_selection.get(field) != second_selection.get(field):
+            differing.append(f"selection.{field}")
     return differing
 
 
@@ -189,6 +190,7 @@ def run_report(
         differing = differing_fields(manifest, baseline_manifest)
         comparability = {
             "baseline_run_id": baseline_run_id,
+            "baseline_trials": baseline_manifest["selection"]["trials"],
             "comparable": not differing,
             "differing": differing,
         }

@@ -52,7 +52,9 @@ func (s *Server) pricePreparedExport(ctx context.Context, td ptrace.Traces, held
 // scanPreparedTraces uses the same row/curated accounting as the wire scanners
 // on already-leased pdata. No maps, strings or serialized payloads are built.
 // The original scan remains the high-water price for overwritten fields and
-// JSON-decoder temporaries; this pass adds only a larger final shape.
+// JSON-decoder temporaries; this pass adds only a larger final shape. Its span
+// attributes go through the same addKV, so a "metadata" string set or changed
+// before this pass gets the derived typed-entry bound (derivedMetadataBound).
 func scanPreparedTraces(td ptrace.Traces) (otlpShape, error) {
 	var s otlpShape
 	rss := td.ResourceSpans()
