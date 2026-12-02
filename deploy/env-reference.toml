@@ -308,6 +308,12 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
     text = "URL the browser uses to reach the API, e.g. `https://api.example.com`. Written into the UI's `config.js` at container start, no rebuild. Wrong or unset on a remote host: the UI loads but every API call fails (often reported as a CORS error). Required by the production overlay and by `docker-compose.frontend.yml` (UI only)."
 
     [[part.section.row]]
+    keys = ["VITE_PUBLIC_API_ORIGIN"]
+    default = "unset: `VITE_HOST_API`"
+    setups = ["S", "D", "H"]
+    text = "The API address written into the skill and context install commands (`FI_CONTEXT_ORIGIN`), e.g. `https://app.example.com/api`. Set it when `VITE_HOST_API` is not what a terminal outside the browser should call. A path such as `/api` resolves against the UI's address and the path is kept. It must be `https://` (or `http://` when both the UI and the API are on `localhost` or `127.0.0.1`), without credentials, query or fragment. Written into the UI's `config.js` at container start. Distributed: set it in a compose override; Helm: `frontend.extraEnv`. Wrong: the Install tabs say no public HTTPS API address is configured, or the copied commands call the wrong address."
+
+    [[part.section.row]]
     keys = ["BASE_URL"]
     default = "`http://localhost:8000`"
     setups = ["S", "D", "H"]

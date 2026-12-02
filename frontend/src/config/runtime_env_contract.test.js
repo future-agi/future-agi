@@ -29,6 +29,11 @@ describe("frontend runtime environment contract", () => {
     },
   );
 
+  // Read by src/sections/skills/utils/origin.js for the skill and context install commands.
+  it("exposes VITE_PUBLIC_API_ORIGIN through the container entrypoint", () => {
+    expect(containerEntrypointSource).toMatch(/^VITE_PUBLIC_API_ORIGIN$/m);
+  });
+
   it.each(runtimeNames)("documents %s in the example environment", (name) => {
     expect(exampleEnvironmentSource).toMatch(new RegExp(`^${name}=`, "m"));
   });

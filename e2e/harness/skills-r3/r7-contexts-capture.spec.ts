@@ -256,7 +256,9 @@ test('R7 context surface states', async ({ browser, request, scopeActors }) => {
     await page.evaluate(() => navigator.clipboard.writeText(''));
     expect(command).toContain('--allow-preview');
     const lines = command.split('\n');
-    expect(lines).toContain(`export FI_CONTEXT_ORIGIN='${new URL(E2E.apiUrl).origin}'`);
+    // The install commands keep an API path prefix (VITE_HOST_API=/api behind a single-origin proxy).
+    const apiBase = new URL(E2E.apiUrl);
+    expect(lines).toContain(`export FI_CONTEXT_ORIGIN='${apiBase.origin}${apiBase.pathname.replace(/\/+$/, '')}'`);
     expect(lines).toContain(`export FI_CONTEXT_ORGANIZATION_ID='${actor.organizationId}'`);
     expect(lines).toContain(`export FI_CONTEXT_WORKSPACE_ID='${actor.workspaceId}'`);
     expect(lines.at(-1)).toBe("python -m fi.context inspect --plan 'context-plan.json' --diff");
