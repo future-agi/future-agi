@@ -16668,7 +16668,7 @@ class ExistingKnowledgeBaseView(APIView):
             # workspace scope.
             if not _has_request_workspace(request, org):
                 return self._gm.bad_request(
-                    get_error_message("KNOWLEDGE_BASE_WORKSPACE_REQUIRED")
+                    "Select a workspace to manage knowledge base files."
                 )
             kb = KnowledgeBaseFile.objects.prefetch_related("files").filter(
                 _request_workspace_filter(request),
@@ -16841,14 +16841,14 @@ class ExistingKnowledgeBaseView(APIView):
             # callers must name the exact files to delete.
             if delete_all:
                 return self._gm.bad_request(
-                    get_error_message("BULK_DELETE_REQUIRES_FILE_IDS")
+                    "Select the files to delete."
                 )
 
             # Without a workspace the filter below would match the whole
             # organization.
             if not _has_request_workspace(request, org):
                 return self._gm.bad_request(
-                    get_error_message("KNOWLEDGE_BASE_WORKSPACE_REQUIRED")
+                    "Select a workspace to manage knowledge base files."
                 )
 
             kb = (
