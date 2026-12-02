@@ -1,17 +1,24 @@
 """Free-text tags on an environment's scenarios: kept apart from the versioned suite."""
 
+import uuid
+
 import pytest
 from django.db import connection
 from django.http import QueryDict
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.harness_scenario_tags import HarnessScenarioTags
 from simulate.services import harness_scenario_tags as tags_service
 from simulate.services.harness_scenarios import index_scenarios
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_scenario_amend import SUITE, _job
+from tfc.constants.roles import OrganizationRoles
 
 pytestmark = pytest.mark.django_db
 
@@ -274,6 +281,98 @@ class TestApi:
         )
 
         assert response.status_code == 404
+
+
+def _outsider():
+    organization = Organization.objects.create(name="Other Organization")
+    outsider = User.objects.create_user(
+        email=f"outsider-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Outsider",
+        organization=organization,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    membership = OrganizationMembership.no_workspace_objects.create(
+        user=outsider,
+        organization=organization,
+        role=OrganizationRoles.OWNER,
+        is_active=True,
+    )
+    workspace = Workspace.objects.create(
+        name="Other Workspace",
+        organization=organization,
+        is_default=True,
+        is_active=True,
+        created_by=outsider,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=outsider,
+        workspace=workspace,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        organization_membership=membership,
+        is_active=True,
+    )
+    client = APIClient()
+    client.force_authenticate(user=outsider)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    return client
+
+
+def _other_workspace(user, environment):
+    workspace = Workspace.objects.create(
+        name="Second Workspace",
+        organization=environment.organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        organization_membership=OrganizationMembership.no_workspace_objects.get(
+            user=user, organization=environment.organization
+        ),
+        is_active=True,
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(workspace.id))
+    return client
+
+
+class TestIsolation:
+    @pytest.mark.parametrize("outside", ["organization", "workspace"])
+    def test_an_environment_outside_the_callers_scope_is_not_found(
+        self, user, environment, outside
+    ):
+        client = (
+            _outsider()
+            if outside == "organization"
+            else _other_workspace(user, environment)
+        )
+        first, second = _keys(environment)
+        tags_service.set_tags(environment, first, ["billing"])
+
+        listed = client.get(_base(environment))
+        changed = client.post(
+            f"{_base(environment)}change/",
+            {"scenario_keys": [first, second], "add": ["stolen"]},
+            format="json",
+        )
+        set_one = client.put(
+            f"{_base(environment)}scenarios/{second}/",
+            {"tags": ["stolen"]},
+            format="json",
+        )
+
+        assert [listed.status_code, changed.status_code, set_one.status_code] == [
+            404,
+            404,
+            404,
+        ]
+        assert b"billing" not in listed.content
+        assert tags_service.environment_tags(environment) == ["billing"]
 
 
 class TestScale:
