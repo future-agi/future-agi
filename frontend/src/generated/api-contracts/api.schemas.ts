@@ -24349,96 +24349,6 @@ export const AgentDefinitionListResponseApiAgentType = {
   text: "text",
 } as const;
 
-/**
- * Language of the agent
- */
-export type AgentDefinitionListResponseApiLanguage =
-  (typeof AgentDefinitionListResponseApiLanguage)[keyof typeof AgentDefinitionListResponseApiLanguage];
-
-export const AgentDefinitionListResponseApiLanguage = {
-  ar: "ar",
-  bg: "bg",
-  zh: "zh",
-  cs: "cs",
-  da: "da",
-  nl: "nl",
-  en: "en",
-  fi: "fi",
-  fr: "fr",
-  de: "de",
-  el: "el",
-  hi: "hi",
-  hu: "hu",
-  id: "id",
-  it: "it",
-  ja: "ja",
-  ko: "ko",
-  ms: "ms",
-  no: "no",
-  pl: "pl",
-  pt: "pt",
-  ro: "ro",
-  ru: "ru",
-  sk: "sk",
-  es: "es",
-  sv: "sv",
-  tr: "tr",
-  uk: "uk",
-  vi: "vi",
-} as const;
-
-/**
- * Language of the agent
- */
-export type AgentDefinitionListResponseApiLanguagesItem =
-  (typeof AgentDefinitionListResponseApiLanguagesItem)[keyof typeof AgentDefinitionListResponseApiLanguagesItem];
-
-export const AgentDefinitionListResponseApiLanguagesItem = {
-  ar: "ar",
-  bg: "bg",
-  zh: "zh",
-  cs: "cs",
-  da: "da",
-  nl: "nl",
-  en: "en",
-  fi: "fi",
-  fr: "fr",
-  de: "de",
-  el: "el",
-  hi: "hi",
-  hu: "hu",
-  id: "id",
-  it: "it",
-  ja: "ja",
-  ko: "ko",
-  ms: "ms",
-  no: "no",
-  pl: "pl",
-  pt: "pt",
-  ro: "ro",
-  ru: "ru",
-  sk: "sk",
-  es: "es",
-  sv: "sv",
-  tr: "tr",
-  uk: "uk",
-  vi: "vi",
-} as const;
-
-/**
- * Headers to be sent to the websocket server
- */
-export type AgentDefinitionListResponseApiWebsocketHeaders = {
-  [key: string]: unknown;
-};
-
-/**
- * Details of the model
- */
-export type AgentDefinitionListResponseApiModelDetails = {
-  [key: string]: unknown;
-};
-
 export interface RunEnvironmentRefApi {
   id: string;
   /** @minLength 1 */
@@ -24451,6 +24361,14 @@ export interface ObserveProjectRefApi {
   name: string;
 }
 
+export type AgentDefinitionListResponseApiWebsocketHeaders = {
+  [key: string]: unknown;
+} | null;
+
+export type AgentDefinitionListResponseApiModelDetails = {
+  [key: string]: unknown;
+} | null;
+
 export interface AgentDefinitionListResponseApi {
   readonly id?: string;
   /**
@@ -24459,64 +24377,109 @@ export interface AgentDefinitionListResponseApi {
    */
   readonly agent_name?: string;
   readonly agent_type?: AgentDefinitionListResponseApiAgentType;
-  /**
-   * Phone number associated with the AI agent
-   * @minLength 1
-   */
-  readonly contact_number?: string;
+  contact_number?: string | null;
   /** Whether the agent handles inbound calls */
   readonly inbound?: boolean;
-  /** Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation). */
-  readonly target_speaks_first?: boolean;
+  target_speaks_first?: boolean | null;
   /**
    * Detailed description of the AI agent's purpose and capabilities
    * @minLength 1
    */
   readonly description?: string;
-  /**
-   * External identifier for the assistant
-   * @minLength 1
-   */
-  readonly assistant_id?: string;
-  /**
-   * Provider of the AI agent
-   * @minLength 1
-   */
-  readonly provider?: string;
-  /** Language of the agent */
-  readonly language?: AgentDefinitionListResponseApiLanguage;
-  readonly languages?: readonly AgentDefinitionListResponseApiLanguagesItem[];
-  /**
-   * WebSocket URL for real-time communication with the agent
-   * @minLength 1
-   */
-  readonly websocket_url?: string;
-  /** Headers to be sent to the websocket server */
-  readonly websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
-  readonly workspace?: string;
-  readonly knowledge_base?: string;
+  assistant_id?: string | null;
+  provider?: string | null;
+  language?:
+    | "ar"
+    | "bg"
+    | "zh"
+    | "cs"
+    | "da"
+    | "nl"
+    | "en"
+    | "fi"
+    | "fr"
+    | "de"
+    | "el"
+    | "hi"
+    | "hu"
+    | "id"
+    | "it"
+    | "ja"
+    | "ko"
+    | "ms"
+    | "no"
+    | "pl"
+    | "pt"
+    | "ro"
+    | "ru"
+    | "sk"
+    | "es"
+    | "sv"
+    | "tr"
+    | "uk"
+    | "vi"
+    | null;
+  languages?:
+    | readonly (
+        | "ar"
+        | "bg"
+        | "zh"
+        | "cs"
+        | "da"
+        | "nl"
+        | "en"
+        | "fi"
+        | "fr"
+        | "de"
+        | "el"
+        | "hi"
+        | "hu"
+        | "id"
+        | "it"
+        | "ja"
+        | "ko"
+        | "ms"
+        | "no"
+        | "pl"
+        | "pt"
+        | "ro"
+        | "ru"
+        | "sk"
+        | "es"
+        | "sv"
+        | "tr"
+        | "uk"
+        | "vi"
+      )[]
+    | null;
+  websocket_url?: string | null;
+  websocket_headers?: AgentDefinitionListResponseApiWebsocketHeaders;
+  workspace?: string | null;
+  knowledge_base?: string | null;
   /** Organization this agent definition belongs to */
   readonly organization?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
-  readonly latest_version?: string;
-  readonly latest_version_id?: string;
-  /** Details of the model */
-  readonly model_details?: AgentDefinitionListResponseApiModelDetails;
-  /**
-   * Model of the agent
-   * @minLength 1
-   */
-  readonly model?: string;
-  /** @minLength 1 */
-  readonly agent_kind?: string;
-  /** @minLength 1 */
-  readonly source?: string;
+  latest_version?: number | null;
+  latest_version_id?: string | null;
+  model_details?: AgentDefinitionListResponseApiModelDetails;
+  model?: string | null;
+  agent_kind?: string | null;
+  source?: string | null;
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
-  observe_project?: ObserveProjectRefApi;
+  observe_project?: ObserveProjectRefApi | null;
+}
+
+export interface AgentDefinitionListPaginatedResponseApi {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  total_pages: number;
+  current_page: number;
+  results: AgentDefinitionListResponseApi[];
 }
 
 export interface AgentDefinitionBulkDeleteRequestApi {
@@ -32818,7 +32781,7 @@ export const HarnessCompareCallApiCsatStatus = {
 
 export type HarnessCompareChangeApi = {
   up: boolean;
-  better: boolean;
+  better: boolean | null;
   /** The absolute change: ms, a tenth of CSAT, points of a score. */
   change: number;
 } | null;
@@ -37841,12 +37804,6 @@ export interface HarnessGitHubPushApi {
   repository: HarnessGitHubPushRepositoryApi;
 }
 
-export type HarnessIngressProxyRequestApiPayload = { [key: string]: unknown };
-
-export interface HarnessIngressProxyRequestApi {
-  payload?: HarnessIngressProxyRequestApiPayload;
-}
-
 export type LiveKitCallConfigResponseApiCallMetadata = {
   [key: string]: { [key: string]: unknown };
 };
@@ -41032,6 +40989,11 @@ export interface RerunCallsResponseApi {
   failure_count: number;
   /** @minLength 1 */
   dispatch_error?: string;
+}
+
+export interface ExecutionStatusOnlyApi {
+  /** @minLength 1 */
+  readonly status?: string;
 }
 
 export interface TestExecutionTranscriptCallApi {
@@ -59174,6 +59136,21 @@ export type ModelHubSkillsListParams = {
   label?: string;
   sort?: ModelHubSkillsListSort;
   order?: ModelHubSkillsListOrder;
+  /**
+   * SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.
+   * @maxLength 128
+   * @pattern ^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$
+   */
+  frontmatter_key?: string;
+  /**
+   * How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.
+   */
+  frontmatter_op?: ModelHubSkillsListFrontmatterOp;
+  /**
+   * Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.
+   * @maxLength 200
+   */
+  frontmatter_value?: string;
 };
 
 export type ModelHubSkillsListSort =
@@ -59191,6 +59168,18 @@ export type ModelHubSkillsListOrder =
 export const ModelHubSkillsListOrder = {
   asc: "asc",
   desc: "desc",
+} as const;
+
+export type ModelHubSkillsListFrontmatterOp =
+  (typeof ModelHubSkillsListFrontmatterOp)[keyof typeof ModelHubSkillsListFrontmatterOp];
+
+export const ModelHubSkillsListFrontmatterOp = {
+  equals: "equals",
+  contains: "contains",
+  is_set: "is_set",
+  not_equals: "not_equals",
+  not_contains: "not_contains",
+  is_not_set: "is_not_set",
 } as const;
 
 export type ModelHubSkillsArchivedListParams = {
