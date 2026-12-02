@@ -350,6 +350,34 @@ class TestIsContentKey:
             arguments_key: json.dumps({"to": "<EMAIL_ADDRESS>"}),
         }
 
+    @pytest.mark.parametrize(
+        "arguments_key",
+        [
+            "gen_ai.completion.0.tool_calls.0.function.arguments",
+            "llm.tool_calls.0.function.arguments",
+            "conversation.transcript.3.tool_calls.0.tool_call.function.arguments",
+        ],
+    )
+    def test_tool_call_arguments_without_message_in_the_key_are_content(
+        self, arguments_key
+    ):
+        from tracer.utils.pii_scrubber import _is_content_key, scrub_span_attributes
+
+        name_key = arguments_key.removesuffix(".arguments") + ".name"
+        arguments = json.dumps({"to": "jane.doe@example.com"})
+
+        assert "message" not in arguments_key
+        assert _is_content_key(arguments_key) is True
+        assert _is_content_key(name_key) is False
+        scrubbed = scrub_span_attributes(
+            {name_key: "send_email", arguments_key: arguments}, strict=True
+        )
+
+        assert scrubbed == {
+            name_key: "send_email",
+            arguments_key: json.dumps({"to": "<EMAIL_ADDRESS>"}),
+        }
+
 
 # ---------------------------------------------------------------------------
 # The keys conversion stores as a span's input and output
@@ -381,7 +409,7 @@ class TestConversionKeys:
     def test_a_disabled_project_keeps_them(self):
         from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
 
-        attributes = dict.fromkeys(CONVERSION_KEYS, self.RAW)
+        attributes = dict.fromkeys(CONVERSION_KEYS + ADAPTER_COPY_KEYS, self.RAW)
         spans = [{"project_name": "proj", "attributes": dict(attributes)}]
         scrub_pii_in_span_batch(spans, {"proj": False})
 
@@ -953,14 +981,14 @@ class TestParsedAdapterCopyKeys:
         return _parse_otel_request(deserialize_trace_payload(payload, "protobuf"))
 
     @staticmethod
-    def _converted(spans):
+    def _converted(spans, *, enabled=True):
         """The observation span the ingestion task stores for the first span."""
         from types import SimpleNamespace
 
         from tracer.utils import otel
         from tracer.utils.pii_scrubber import scrub_pii_in_span_batch
 
-        scrub_pii_in_span_batch(spans, {"proj": True})
+        scrub_pii_in_span_batch(spans, {"proj": enabled})
         project = SimpleNamespace(id="project", trace_type="observe")
         projects = {("proj", "org", "observe"): project}
         with mock.patch.object(otel, "calculate_cost_from_tokens", return_value=0):
@@ -986,6 +1014,19 @@ class TestParsedAdapterCopyKeys:
             assert stored[column]["query"] == self.SCRUBBED_INPUT
             assert stored[column]["response"] == self.SCRUBBED_OUTPUT
         assert "jane.doe@example.com" not in json.dumps(stored, default=str)
+
+    @pytest.mark.parametrize("source", ["langfuse", "openllmetry", "otel_genai"])
+    def test_a_disabled_project_stores_query_and_response(self, source):
+        from tracer.utils.adapters import normalize_span_attributes
+
+        spans = self._parsed(source)
+        normalize_span_attributes(spans)
+
+        stored = self._converted(spans, enabled=False)
+
+        for column in ("span_attributes", "eval_attributes"):
+            assert stored[column]["query"] == self.INPUT
+            assert stored[column]["response"] == self.OUTPUT
 
     def test_tool_call_arguments_are_stored_as_tokens(self):
         from tracer.utils.adapters import normalize_span_attributes

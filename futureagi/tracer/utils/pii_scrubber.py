@@ -163,7 +163,9 @@ def _get_operator_config() -> dict:
 # ``fi.llm.input_messages`` keep the handling the rules below give them.
 #
 # A tool call's ``.function.arguments`` hold model or user text, so they are
-# content and are not among the structural suffixes; ``.function.name`` is.
+# content under any prefix (a voice transcript's tool calls carry no other
+# content marker) and are not among the structural suffixes;
+# ``.function.name`` is.
 # ---------------------------------------------------------------------------
 _CONTENT_KEYS_EXACT = frozenset(
     {"fi.llm.input", "fi.llm.output", "raw.input", "raw.output", "query", "response"}
@@ -179,6 +181,7 @@ _CONTENT_KEY_SUBSTRINGS = (
     "user.query",
     "completion",
     "prompt",
+    "function.arguments",
 )
 
 _STRUCTURAL_KEY_SUFFIXES = (
