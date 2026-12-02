@@ -146,7 +146,8 @@ def _readable(value, read=_message_text) -> str:
     """A root's input or output as text, read with Instant eval's parser
     (``read``: the agent-side reader for an output); content parts and inline
     media become notes."""
-    text = read(value)
+    # Nothing recorded reads as nothing, never as "null".
+    text = "" if value is None else read(value)
     return _scrub(_parts_text(text) or text)
 
 

@@ -230,8 +230,8 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
 
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:
-    """A text session: each trace is one exchange, the user's input then the
-    agent's output, read as the session conversation view reads it."""
+    """A text session: each trace is one exchange, the user's text in its input
+    (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
     for root in roots:
         attrs = root.attrs_string or {}

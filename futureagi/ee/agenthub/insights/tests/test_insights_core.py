@@ -646,9 +646,43 @@ class TestUnitText:
                 ],
                 "14 days.",
             ),
+            (
+                [
+                    {"type": "human", "content": "Refund policy?"},
+                    {"type": "AIMessageChunk", "content": "14 days."},
+                ],
+                "14 days.",
+            ),
+            (
+                {
+                    "messages": [
+                        {
+                            "lc": 1,
+                            "type": "constructor",
+                            "id": ["langchain", "schema", "messages", "HumanMessage"],
+                            "kwargs": {"content": "Refund policy?"},
+                        },
+                        {
+                            "lc": 1,
+                            "type": "constructor",
+                            "id": ["langchain", "schema", "messages", "AIMessage"],
+                            "kwargs": {"content": "14 days."},
+                        },
+                    ]
+                },
+                "14 days.",
+            ),
             ([{"title": "doc one"}, {"title": "doc two"}], None),
         ],
-        ids=["input-answer", "query-result", "output-key", "chat", "role-less-array"],
+        ids=[
+            "input-answer",
+            "query-result",
+            "output-key",
+            "chat",
+            "langchain-typed-chat",
+            "langchain-constructor-chat",
+            "role-less-array",
+        ],
     )
     def test_a_turns_reply_is_the_agents_side_of_its_output(self, output, reply):
         """An output object gives the agent's field, never its ``input`` or

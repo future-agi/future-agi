@@ -382,6 +382,19 @@ def message_text(value) -> str:
 
 
 _AGENT_ROLES = ("assistant", "ai", "agent", "model", "bot")
+# LangChain and LangGraph write a message's role as its ``type``, or as the class
+# named last in a serialised constructor object's ``id``.
+_LANGCHAIN_TYPES = ("human", "ai", "system", "tool", "function", "chat", "developer")
+_LANGCHAIN_CLASSES = {
+    "HumanMessage": "human",
+    "HumanMessageChunk": "human",
+    "AIMessage": "ai",
+    "AIMessageChunk": "ai",
+    "SystemMessage": "system",
+    "ToolMessage": "tool",
+    "FunctionMessage": "function",
+    "ChatMessage": "chat",
+}
 # The agent's text fields in an output object; never ``input`` or ``query``,
 # which hold the user's side.
 _AGENT_TEXT_KEYS = (
@@ -396,47 +409,74 @@ _AGENT_TEXT_KEYS = (
 
 
 def agent_text(value) -> str:
-    """The agent's reply in a root's output, read as the session view reads it.
-    A chat gives its last agent message, and nothing when it holds none, since
-    its user message is not the reply. An object gives one of the agent's text
-    fields, never the user's (``input``, ``query``). Anything else is its raw
-    text."""
-    if value is None:
-        return ""
+    """The agent's reply in a root's output, which is JSON or plain text.
+
+    A chat (``_chat_messages``) gives the content of its last message whose role
+    is in ``_AGENT_ROLES``, and nothing when it holds none: its user message is
+    not the reply. Otherwise an object gives its first string field among
+    ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``. Anything else, including
+    text that is not JSON, is its raw text."""
     text = value if isinstance(value, str) else json.dumps(value)
     stripped = (text or "").strip()
     if stripped[:1] not in ("[", "{"):
         return text or ""
     try:
         parsed = json.loads(stripped)
-    except ValueError:
+    except (ValueError, RecursionError):
         return text
     messages = _chat_messages(parsed)
     if messages is not None:
-        for message in reversed(messages):
-            if isinstance(message, dict) and message.get("role") in _AGENT_ROLES:
-                content = message.get("content")
+        for role, content in reversed(messages):
+            if role in _AGENT_ROLES:
                 if content is None:
                     return ""
                 return content if isinstance(content, str) else json.dumps(content)
         return ""
     if isinstance(parsed, dict):
         for key in _AGENT_TEXT_KEYS:
-            reply = parsed.get(key)
-            if isinstance(reply, str):
-                return reply
+            field = parsed.get(key)
+            if isinstance(field, str):
+                return field
     return text
 
 
-def _chat_messages(parsed) -> list | None:
-    """A chat's messages: an array, or one held under ``messages``, in which
-    some item has a role. None for anything else, such as a list of documents
-    or content parts."""
+def _chat_messages(parsed) -> list[tuple[str, object]] | None:
+    """A chat's messages as (role, content): the messages of an array, or of
+    one held under ``messages``. None when it holds no message, such as a list
+    of documents or content parts."""
     messages = parsed.get("messages") if isinstance(parsed, dict) else parsed
     if not isinstance(messages, list):
         return None
-    if any(isinstance(m, dict) and isinstance(m.get("role"), str) for m in messages):
-        return messages
+    found = [m for item in messages if (m := _as_message(item)) is not None]
+    return found or None
+
+
+def _as_message(item) -> tuple[str, object] | None:
+    """An item's role and content when it is a chat message: an object with a
+    string ``role``; a LangChain message, whose ``type`` (in ``_LANGCHAIN_TYPES``)
+    is its role when it has no role, and which has ``content``; or a LangChain
+    constructor object, whose role is ``kwargs.type`` or the class named last in
+    its ``id`` and whose content is ``kwargs.content``. A class name in ``type``
+    (``AIMessageChunk``) reads as its base role (``ai``). None otherwise."""
+    if not isinstance(item, dict):
+        return None
+    kwargs = item.get("kwargs")
+    constructor = item.get("lc") and item.get("type") == "constructor"
+    if constructor and isinstance(kwargs, dict):
+        ids = item.get("id")
+        name = ids[-1] if isinstance(ids, list) and ids else ""
+        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
+        named = _LANGCHAIN_CLASSES.get(named, named)
+        if named == "chat" and isinstance(kwargs.get("role"), str):
+            named = kwargs["role"]
+        return named, kwargs.get("content")
+    role = item.get("role")
+    kind = item.get("type")
+    kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
+    if not role and kind in _LANGCHAIN_TYPES and "content" in item:
+        return kind, item["content"]
+    if isinstance(role, str):
+        return role, item.get("content")
     return None
 
 
