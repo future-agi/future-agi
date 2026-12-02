@@ -74,6 +74,13 @@ import {
   skipReleasePatch,
 } from "../_mock/releaseUpdate";
 import { agentRecordOf } from "../_mock/envCopy";
+import {
+  canSaveTemplate,
+  carriedEnvState,
+  freshTwin,
+  templateOfEnv,
+} from "../_mock/envTemplates";
+import SaveTemplateDialog from "./SaveTemplateDialog";
 import { foundValuesOf } from "../agents/foundFacts";
 import { runPlanHref } from "../_mock/runPlanLink";
 import {
@@ -740,6 +747,7 @@ export default function EnvironmentWorkspace() {
       : null;
   /* Make a copy: null, or { version } when a History entry preselects one. */
   const [copyOpen, setCopyOpen] = useState(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
   /* A newer release of the world this environment came from. */
   const [reviewOpen, setReviewOpen] = useState(false);
   /*
@@ -2174,6 +2182,9 @@ export default function EnvironmentWorkspace() {
     const keep = opts.scope?.ids ? new Set(opts.scope.ids) : null;
     const forked = {
       ...env,
+      /* A copy doesn't inherit the source's save-as-template wish. */
+      saveAsTemplate: undefined,
+      templateAuto: undefined,
       id: forkedId,
       name: opts.name || `${env.name} · fork`,
       custom: true,
@@ -2197,22 +2208,8 @@ export default function EnvironmentWorkspace() {
     };
     dispatch({ type: "adoptEnvironment", env: forked, now });
     /* History stays behind; everything else comes along. */
-    const {
-      runs,
-      releases,
-      optimizations,
-      previousAgents,
-      unsavedEnvChanges,
-      envVersions,
-      activeEnvVersion,
-      lockedRelease: lockedFrom,
-      releaseChecks,
-      rlKeys,
-      rlSessions,
-      rlReward,
-      rlToolFormat,
-      ...carried
-    } = envState;
+    const carried = carriedEnvState(envState);
+    const lockedFrom = envState.lockedRelease;
     const twin = envState.twinBacking;
     const agentLabel = currentAgentVersion(envState)?.label;
     dispatch({
@@ -2224,24 +2221,7 @@ export default function EnvironmentWorkspace() {
         ...(lockedFrom && {
           copiedFromLocked: { envId: env.id, version: lockedFrom.version },
         }),
-        twinBacking: twin
-          ? {
-              ...twin,
-              endpoints: Object.fromEntries(
-                (twin.services || []).map((sId) => [
-                  sId,
-                  `https://${sId}.sandbox.futureagi.com/e/${forkedId.slice(-6)}`,
-                ]),
-              ),
-              activity: Object.fromEntries(
-                (twin.services || []).map((sId) => [
-                  sId,
-                  { requests: 0, failures: 0 },
-                ]),
-              ),
-              provisionedAt: now,
-            }
-          : null,
+        twinBacking: freshTwin(twin, forkedId, now),
         agentVersions: envState.agentVersions
           ? envState.agentVersions.map((v) => ({ ...v }))
           : undefined,
@@ -3898,6 +3878,15 @@ export default function EnvironmentWorkspace() {
                     onClick: () => setReviewOpen(true),
                   },
                 "divider",
+                canSaveTemplate(env, envState) && {
+                  id: "template",
+                  icon: "solar:clipboard-add-linear",
+                  label: templateOfEnv(state.envTemplates, env.id)
+                    ? "Update template"
+                    : "Save as a template",
+                  hint: "Start new environments from it",
+                  onClick: () => setTemplateOpen(true),
+                },
                 {
                   id: "package",
                   icon: "solar:box-linear",
@@ -4035,6 +4024,12 @@ export default function EnvironmentWorkspace() {
           selectedIds={scenarioSelection?.ids || []}
           onClose={() => setCopyOpen(null)}
           onCreate={(o) => forkEnvironment(o)}
+        />
+        <SaveTemplateDialog
+          open={templateOpen}
+          env={env}
+          envState={envState}
+          onClose={() => setTemplateOpen(false)}
         />
         <DeleteEnvironmentDialog
           env={confirmDelete}

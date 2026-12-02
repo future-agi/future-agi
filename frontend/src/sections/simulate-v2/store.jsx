@@ -154,6 +154,9 @@ const initialState = {
   /* Actors your team saved to the shared library from an environment —
      offered under Add existing in every environment. */
   libraryActors: [],
+  /* Environments saved as templates: a snapshot to start new ones from
+     (_mock/envTemplates.js). Missing in older saves — read as []. */
+  envTemplates: [],
 };
 
 /* The signed-in user's workspace role — mock: an admin, who can preview the
@@ -982,6 +985,24 @@ function reducer(state, action) {
         ],
       };
     }
+
+    /* A template saved from an environment. An update keeps the id and
+       takes the next version; the snapshot is a copy, so the environment
+       can change freely after. */
+    case "saveEnvTemplate": {
+      const rest = (state.envTemplates || []).filter(
+        (t) => t.id !== action.template.id,
+      );
+      return { ...state, envTemplates: [action.template, ...rest] };
+    }
+
+    case "removeEnvTemplate":
+      return {
+        ...state,
+        envTemplates: (state.envTemplates || []).filter(
+          (t) => t.id !== action.id,
+        ),
+      };
 
     case "reset":
       return initialState;

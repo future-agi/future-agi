@@ -17,6 +17,8 @@ import {
   IconButton,
   MenuItem,
   Select,
+  Checkbox,
+  FormControlLabel,
   Stack,
   TextField,
   Tooltip,
@@ -298,33 +300,35 @@ export default function DesignReview({
         </Button>
       ) : (
         waiting && (
-          <Tooltip
-            arrow
-            title={
-              question
-                ? "Answer the builder's question first — it won't guess a policy."
-                : emptyWorld
-                  ? "Tell the builder what the agent works with first — there is nothing to build yet."
-                  : autoMode
-                    ? "Auto mode runs approved steps without stopping. It never approves a design for you."
-                    : ""
-            }
-          >
-            <span>
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                disabled={!!question || emptyWorld || reading}
-                onClick={onApprove}
-                startIcon={
-                  <Iconify icon="solar:check-circle-linear" width={14} />
-                }
-              >
-                Approve and build
-              </Button>
-            </span>
-          </Tooltip>
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <Tooltip
+              arrow
+              title={
+                question
+                  ? "Answer the builder's question first — it won't guess a policy."
+                  : emptyWorld
+                    ? "Tell the builder what the agent works with first — there is nothing to build yet."
+                    : autoMode
+                      ? "Auto mode runs approved steps without stopping. It never approves a design for you."
+                      : ""
+              }
+            >
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!!question || emptyWorld || reading}
+                  onClick={onApprove}
+                  startIcon={
+                    <Iconify icon="solar:check-circle-linear" width={14} />
+                  }
+                >
+                  Approve and build
+                </Button>
+              </span>
+            </Tooltip>
+          </Stack>
         )
       )}
     </>
@@ -882,6 +886,37 @@ export default function DesignReview({
               .join(" · ")
           : "None yet — connect one after you save",
       ],
+      /* Saved as a template too once v1 is saved (useReleaseAutoSave). A row
+         of the Brief, so it's read with the design, not hunted for. */
+      ...(onChange
+        ? [
+            [
+              "Template",
+              <FormControlLabel
+                key="tpl"
+                control={
+                  <Checkbox
+                    size="small"
+                    checked={!!env?.saveAsTemplate}
+                    onChange={(e) =>
+                      onChange({
+                        saveAsTemplate: e.target.checked || undefined,
+                      })
+                    }
+                    sx={{ p: 0.5, ml: -0.5 }}
+                  />
+                }
+                sx={{ m: 0, gap: 0.5 }}
+                label={
+                  <Typography sx={{ typography: "s2", color: "text.primary" }}>
+                    Also save it as a template, so your team can start new
+                    environments from it
+                  </Typography>
+                }
+              />,
+            ],
+          ]
+        : []),
     ];
     return (
       <Box sx={{ px: 3, py: 2.5 }}>

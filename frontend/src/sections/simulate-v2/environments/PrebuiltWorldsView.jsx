@@ -10,10 +10,12 @@ import {
   MenuItem,
   Select,
   Stack,
+  Tab,
   Tooltip,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import {
   SANDBOX_TYPE,
   WORLD_TYPES,
@@ -25,6 +27,10 @@ import {
 } from "./landingData";
 import { SaasSandboxCard } from "./SaasSandbox";
 import { WorldCard } from "./LandingBits";
+import TemplateCard from "./TemplateCard";
+import UseTemplateDialog from "./UseTemplateDialog";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import { useSimStore } from "../store";
 import { AGENT_TYPES } from "./connectOptions";
 import WorldDrawer from "./WorldDrawer";
 import { READINESS, SOURCES } from "../_mock/catalogue";
@@ -49,6 +55,13 @@ export default function PrebuiltWorldsView({
   bare = false,
 }) {
   const worlds = useMemo(() => prebuiltWorlds(), []);
+  const { state, dispatch } = useSimStore();
+  const templates = useMemo(
+    () => state.envTemplates || [],
+    [state.envTemplates],
+  );
+  const [useTemplate, setUseTemplate] = useState(null);
+  const [removeTemplate, setRemoveTemplate] = useState(null);
   const [query, setQuery] = useState("");
   const [type, setType] = useState("all");
   const [domain, setDomain] = useState("all");
@@ -99,6 +112,31 @@ export default function PrebuiltWorldsView({
     })),
   ].filter((t) => countOf(t.id) > 0);
   const listed = type === SANDBOX_TYPE.id ? [] : shown;
+  /* Two tabs: what we provide, and what your team saved as templates.
+     ?group=team opens the second (Save template's View link). */
+  const [group, setGroup] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("group") === "team"
+        ? "team"
+        : "futureagi";
+    } catch {
+      return "futureagi";
+    }
+  });
+  /* Templates follow search and task type; the catalogue-only filters
+     (category, readiness, split, source) don't describe them. */
+  const q = query.trim().toLowerCase();
+  const templatesShown =
+    group === "team"
+      ? templates.filter(
+          (t) =>
+            (type === "all" || t.type === type) &&
+            (!q ||
+              [t.name, t.description, t.from?.envName]
+                .filter(Boolean)
+                .some((x) => x.toLowerCase().includes(q))),
+        )
+      : [];
   const grid = {
     display: "grid",
     gap: 1.5,
@@ -161,6 +199,18 @@ export default function PrebuiltWorldsView({
           </Box>
         </Stack>
       )}
+
+      {/* A segmented toggle: what we provide, or what your team saved. */}
+      <Box sx={{ mb: 2 }}>
+        <SegmentedTabs
+          value={group}
+          onChange={(_, v) => setGroup(v)}
+          sx={{ flexShrink: 0, width: "fit-content" }}
+        >
+          <Tab value="futureagi" label="Catalogue" />
+          <Tab value="team" label="Your templates" />
+        </SegmentedTabs>
+      </Box>
 
       {/* Wraps rather than widening the page when the drawer is narrow. */}
       <Stack
@@ -236,112 +286,124 @@ export default function PrebuiltWorldsView({
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {countOf(t.id)}
+                {group === "team"
+                  ? t.id === "all"
+                    ? templates.length
+                    : templates.filter((x) => x.type === t.id).length
+                  : countOf(t.id)}
               </Box>
             </MenuItem>
           ))}
         </Select>
 
-        <Select
-          size="small"
-          value={domain}
-          onChange={(e) => setDomain(e.target.value)}
-          inputProps={{ "aria-label": "Category" }}
-          sx={{ ...selectSx, minWidth: 150 }}
-        >
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            All categories
-          </MenuItem>
-          {domains.map((d) => (
-            <MenuItem key={d} value={d} sx={{ typography: "s2" }}>
-              {domainLabelOf(d)}
-            </MenuItem>
-          ))}
-        </Select>
+        {group === "futureagi" && (
+          <>
+            <Select
+              size="small"
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              inputProps={{ "aria-label": "Category" }}
+              sx={{ ...selectSx, minWidth: 150 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                All categories
+              </MenuItem>
+              {domains.map((d) => (
+                <MenuItem key={d} value={d} sx={{ typography: "s2" }}>
+                  {domainLabelOf(d)}
+                </MenuItem>
+              ))}
+            </Select>
 
-        <Select
-          size="small"
-          value={readiness}
-          onChange={(e) => setReadiness(e.target.value)}
-          inputProps={{ "aria-label": "Readiness" }}
-          sx={{ ...selectSx, minWidth: 150 }}
-        >
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            Any readiness
-          </MenuItem>
-          {Object.entries(READINESS).map(([id, r]) => (
-            <MenuItem key={id} value={id} sx={{ typography: "s2", gap: 0.75 }}>
-              {r.label}
-              <Box
-                component="span"
-                sx={{
-                  ml: "auto",
-                  pl: 1.5,
-                  color: "text.disabled",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {readinessCount(id)}
-              </Box>
-            </MenuItem>
-          ))}
-        </Select>
+            <Select
+              size="small"
+              value={readiness}
+              onChange={(e) => setReadiness(e.target.value)}
+              inputProps={{ "aria-label": "Readiness" }}
+              sx={{ ...selectSx, minWidth: 150 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                Any readiness
+              </MenuItem>
+              {Object.entries(READINESS).map(([id, r]) => (
+                <MenuItem
+                  key={id}
+                  value={id}
+                  sx={{ typography: "s2", gap: 0.75 }}
+                >
+                  {r.label}
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: "auto",
+                      pl: 1.5,
+                      color: "text.disabled",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {readinessCount(id)}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
 
-        <Select
-          size="small"
-          value={split}
-          onChange={(e) => setSplit(e.target.value)}
-          inputProps={{ "aria-label": "Split" }}
-          sx={{ ...selectSx, minWidth: 130 }}
-        >
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            Any split
-          </MenuItem>
-          {SPLITS.map((sp) => (
-            <MenuItem key={sp.id} value={sp.id} sx={{ typography: "s2" }}>
-              {sp.label}
-              <Box
-                component="span"
-                sx={{
-                  ml: "auto",
-                  pl: 1.5,
-                  color: "text.disabled",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {splitCount(sp.id)}
-              </Box>
-            </MenuItem>
-          ))}
-        </Select>
+            <Select
+              size="small"
+              value={split}
+              onChange={(e) => setSplit(e.target.value)}
+              inputProps={{ "aria-label": "Split" }}
+              sx={{ ...selectSx, minWidth: 130 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                Any split
+              </MenuItem>
+              {SPLITS.map((sp) => (
+                <MenuItem key={sp.id} value={sp.id} sx={{ typography: "s2" }}>
+                  {sp.label}
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: "auto",
+                      pl: 1.5,
+                      color: "text.disabled",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {splitCount(sp.id)}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
 
-        <Select
-          size="small"
-          value={source}
-          onChange={(e) => setSource(e.target.value)}
-          inputProps={{ "aria-label": "Source" }}
-          sx={{ ...selectSx, minWidth: 140 }}
-        >
-          <MenuItem value="all" sx={{ typography: "s2" }}>
-            Any source
-          </MenuItem>
-          {Object.entries(SOURCES).map(([id, label]) => (
-            <MenuItem key={id} value={id} sx={{ typography: "s2" }}>
-              {label}
-              <Box
-                component="span"
-                sx={{
-                  ml: "auto",
-                  pl: 1.5,
-                  color: "text.disabled",
-                  fontVariantNumeric: "tabular-nums",
-                }}
-              >
-                {sourceCount(id)}
-              </Box>
-            </MenuItem>
-          ))}
-        </Select>
+            <Select
+              size="small"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              inputProps={{ "aria-label": "Source" }}
+              sx={{ ...selectSx, minWidth: 140 }}
+            >
+              <MenuItem value="all" sx={{ typography: "s2" }}>
+                Any source
+              </MenuItem>
+              {Object.entries(SOURCES).map(([id, label]) => (
+                <MenuItem key={id} value={id} sx={{ typography: "s2" }}>
+                  {label}
+                  <Box
+                    component="span"
+                    sx={{
+                      ml: "auto",
+                      pl: 1.5,
+                      color: "text.disabled",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {sourceCount(id)}
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
+          </>
+        )}
 
         <Box flex={1} />
         <Typography
@@ -352,80 +414,131 @@ export default function PrebuiltWorldsView({
             flexShrink: 0,
           }}
         >
-          {(() => {
-            const shown = listed.length + (withSandbox ? 1 : 0);
-            /* "of N" only when a filter hides some. */
-            return shown === total
-              ? `${total} environments`
-              : `${shown} of ${total} environments`;
-          })()}
+          {group === "team"
+            ? `${templatesShown.length} of ${templates.length} ${templates.length === 1 ? "template" : "templates"}`
+            : (() => {
+                const shown = listed.length + (withSandbox ? 1 : 0);
+                /* "of N" only when a filter hides some. */
+                return shown === total
+                  ? `${total} environments`
+                  : `${shown} of ${total} environments`;
+              })()}
         </Typography>
       </Stack>
 
-      {listed.length || withSandbox ? (
-        <Box sx={grid}>
-          {withSandbox && <SaasSandboxCard />}
-          {listed.map((w) => (
-            <WorldCard
-              key={w.id}
-              world={w}
-              onOpen={(world, tab) => {
-                setOpenTab(tab || "world");
-                setOpen(world);
-              }}
-              actions
-              selected={open?.id === w.id}
-            />
-          ))}
-        </Box>
-      ) : (
-        <EmptyContent
-          title="No world matches"
-          sx={{ height: "auto", flexGrow: 0 }}
-          description="Build the world from scratch, or customize a compatible template."
-          action={
-            <Stack direction="row" spacing={1} justifyContent="center">
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="small"
-                onClick={() => {
-                  setQuery("");
-                  setType("all");
-                  setDomain("all");
-                  setReadiness("all");
-                  setSplit("all");
-                  setSource("all");
+      {group === "team" &&
+        (templatesShown.length ? (
+          <Box sx={grid}>
+            {templatesShown.map((t) => (
+              <TemplateCard
+                key={t.id}
+                template={t}
+                onUse={setUseTemplate}
+                onRemove={setRemoveTemplate}
+              />
+            ))}
+          </Box>
+        ) : (
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {templates.length
+              ? "No template matches the search."
+              : "Nothing saved yet. Open an environment you built, then ⋯ → Save as a template, to start new ones from it here."}
+          </Typography>
+        ))}
+
+      {group === "futureagi" &&
+        (listed.length || withSandbox ? (
+          <Box sx={grid}>
+            {withSandbox && <SaasSandboxCard />}
+            {listed.map((w) => (
+              <WorldCard
+                key={w.id}
+                world={w}
+                onOpen={(world, tab) => {
+                  setOpenTab(tab || "world");
+                  setOpen(world);
                 }}
-              >
-                Clear filters
-              </Button>
-              {/* The way back to the landing, where Build from scratch lives. */}
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="small"
-                onClick={onBuildFromScratch || onBack}
-              >
-                Build from scratch
-              </Button>
-              {/* Ready worlds of the chosen type: each is a template to copy and edit. */}
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="small"
-                onClick={() => {
-                  setQuery("");
-                  setDomain("all");
-                  setReadiness("ready");
-                }}
-              >
-                Customize a compatible template
-              </Button>
-            </Stack>
-          }
-        />
-      )}
+                actions
+                selected={open?.id === w.id}
+              />
+            ))}
+          </Box>
+        ) : (
+          <EmptyContent
+            title="No world matches"
+            sx={{ height: "auto", flexGrow: 0 }}
+            description="Build the world from scratch, or customize a compatible template."
+            action={
+              <Stack direction="row" spacing={1} justifyContent="center">
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setType("all");
+                    setDomain("all");
+                    setReadiness("all");
+                    setSplit("all");
+                    setSource("all");
+                  }}
+                >
+                  Clear filters
+                </Button>
+                {/* The way back to the landing, where Build from scratch lives. */}
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={onBuildFromScratch || onBack}
+                >
+                  Build from scratch
+                </Button>
+                {/* Ready worlds of the chosen type: each is a template to copy and edit. */}
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    setQuery("");
+                    setDomain("all");
+                    setReadiness("ready");
+                  }}
+                >
+                  Customize a compatible template
+                </Button>
+              </Stack>
+            }
+          />
+        ))}
+
+      <UseTemplateDialog
+        template={useTemplate}
+        onClose={() => setUseTemplate(null)}
+      />
+      <ConfirmDialog
+        open={!!removeTemplate}
+        onClose={() => setRemoveTemplate(null)}
+        title="Remove template"
+        content={
+          removeTemplate
+            ? `${removeTemplate.name} is removed for everyone in your workspace. Environments already made from it stay.`
+            : ""
+        }
+        action={
+          <Button
+            size="small"
+            variant="contained"
+            color="error"
+            onClick={() => {
+              dispatch({ type: "removeEnvTemplate", id: removeTemplate.id });
+              setRemoveTemplate(null);
+            }}
+          >
+            Remove
+          </Button>
+        }
+      />
 
       <WorldDrawer
         world={open}

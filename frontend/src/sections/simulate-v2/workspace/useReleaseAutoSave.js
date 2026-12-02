@@ -3,6 +3,10 @@ import { Button } from "@mui/material";
 import { useSnackbar } from "notistack";
 import { checksStateOf, runChecksPatch } from "../_mock/release";
 import { designSourcesSummary } from "../_mock/designSources";
+import { useNavigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
+import { useSimStore } from "../store";
+import { buildTemplate, templateOfEnv } from "../_mock/envTemplates";
 
 /*
   One ending for every build — scratch, connect-and-build, an agent's own
@@ -85,6 +89,68 @@ export default function useReleaseAutoSave({
       },
     );
   }, [env?.id, built, env?.releaseSavedAt, ready, versionBuilding, hydrated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* "Save it as a template too", ticked when it was described: once v1 is
+     saved (by itself or after review), the template is saved with it. An
+     Undo of the auto-save takes the template back off; the next save puts
+     it back. */
+  const navigate = useNavigate();
+  const { state: simState } = useSimStore();
+  const ownTemplate = env
+    ? templateOfEnv(simState?.envTemplates || [], env.id)
+    : null;
+  const hasOwnTemplate = !!ownTemplate;
+  useEffect(() => {
+    if (!hydrated || !env?.saveAsTemplate) return;
+    if (env.releaseSavedAt && !ownTemplate) {
+      dispatch({
+        type: "saveEnvTemplate",
+        template: buildTemplate({
+          env,
+          envState: envState || {},
+          name: env.name,
+        }),
+      });
+      dispatch({
+        type: "patchEnvironment",
+        envId: env.id,
+        patch: { templateAuto: true },
+      });
+      enqueueSnackbar("Saved as a template too · it's in Your templates", {
+        variant: "success",
+        autoHideDuration: 8000,
+        action: (snack) =>
+          createElement(
+            Button,
+            {
+              size: "small",
+              color: "inherit",
+              onClick: () => {
+                closeSnackbar(snack);
+                navigate(
+                  `${paths.dashboard.simulate.environments}?view=worlds&group=team`,
+                );
+              },
+            },
+            "View",
+          ),
+      });
+    } else if (!env.releaseSavedAt && env.templateAuto && ownTemplate) {
+      dispatch({ type: "removeEnvTemplate", id: ownTemplate.id });
+      dispatch({
+        type: "patchEnvironment",
+        envId: env.id,
+        patch: { templateAuto: false },
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    env?.id,
+    env?.releaseSavedAt,
+    env?.saveAsTemplate,
+    hasOwnTemplate,
+    hydrated,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Built but not saved — the checks are still running, one failed, or
      something needs an answer: the header says so. */
