@@ -4,6 +4,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
 
+from .eval_scoring import ScoringTemplate as _ScoringTemplate
+from .eval_scoring import evaluator_reverses as _evaluator_reverses
+from .eval_scoring import reverse_score as _reverse_score
+
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -39,80 +43,9 @@ from model_hub.views.utils.evals import run_eval_func
 
 
 from agentic_eval.core.llm.llm import LLM
-from evaluations.decision_models import is_decision_model
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
-
-
-class _ScoringTemplate:
-    """Read-only view of an eval template for ``score_eval_output``.
-
-    Serialized templates (the Temporal proxy, templates rebuilt from
-    execution data) may not carry ``output_type_normalized``,
-    ``choice_scores`` or ``multi_choice``. A Pass/Fail template is then read
-    from ``config["output"]`` so its verdict scores 1.0 / 0.0.
-    """
-
-    def __init__(self, template: Any):
-        self._template = template
-        config = getattr(template, "config", None) or {}
-        output_type = getattr(template, "output_type_normalized", None)
-        if not output_type and config.get("output") == "Pass/Fail":
-            output_type = "pass_fail"
-        self.output_type_normalized = output_type
-        self.choice_scores = getattr(template, "choice_scores", None)
-        self.multi_choice = getattr(template, "multi_choice", False)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._template, name)
-
-
-def _runner_evaluator_reverses(
-    eval_template: Any, runtime_config: dict[str, Any], model: Any
-) -> bool:
-    """Whether ``run_eval_func`` runs an evaluator that applies
-    ``reverse_output`` itself.
-
-    The agent evaluator and the decision-model evaluators (picked by the
-    effective model, as in ``create_eval_instance``) flip their own failure
-    bit, unless the binding's ``run_config`` turns ``reverse_output`` off.
-    """
-    template_config = getattr(eval_template, "config", None) or {}
-    run_config = runtime_config.get("run_config") or {}
-    reverse_override = run_config.get("reverse_output")
-    if reverse_override is not None and not reverse_override:
-        return False
-    if template_config.get("eval_type_id") == "AgentEvaluator":
-        return True
-    effective_model = (
-        run_config.get("model")
-        or runtime_config.get("model")
-        or model
-        or template_config.get("model")
-    )
-    return is_decision_model(effective_model)
-
-
-def _reverse_score(
-    score: float | None,
-    eval_template: Any,
-    scoring_template: _ScoringTemplate,
-    evaluator_reverses: bool,
-) -> float | None:
-    """Apply the template's ``reverse_output`` to a 0-1 score.
-
-    A Pass/Fail verdict is read from the evaluator's failure bit. When the
-    evaluator already applied ``reverse_output`` to that bit, the verdict is
-    final and is not flipped again. Raw scores are never flipped by the
-    evaluator, so they are flipped here.
-    """
-    config = getattr(eval_template, "config", None) or {}
-    if score is None or not config.get("reverse_output", False):
-        return score
-    if evaluator_reverses and scoring_template.output_type_normalized == "pass_fail":
-        return score
-    return 1.0 - score
 
 
 class SimulationEvaluator(Evaluator):
@@ -756,6 +689,8 @@ class SimulationEvaluator(Evaluator):
                     error_localizer = bool(
                         getattr(eval_config, "error_localizer", False)
                     )
+                    # The evaluator the runner built, to read what it applied.
+                    evaluators_run: list[Any] = []
 
                     eval_result = run_eval_func(
                         config=config,
@@ -767,6 +702,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        on_evaluator=evaluators_run.append,
                     )
 
                     if isinstance(eval_result, dict):
@@ -784,8 +720,9 @@ class SimulationEvaluator(Evaluator):
                             score,
                             eval_template,
                             scoring_template,
-                            evaluator_reverses=_runner_evaluator_reverses(
-                                eval_template_for_runner, config, model
+                            evaluator_reverses=any(
+                                _evaluator_reverses(instance)
+                                for instance in evaluators_run
                             ),
                         )
 
@@ -861,12 +798,11 @@ class SimulationEvaluator(Evaluator):
             # reverse_output=True means: 0.0 = didn't find bad thing = good = should be 1.0
             # An evaluator that applies reverse_output itself has already
             # reversed its Pass/Fail verdict.
-            reversed_by_eval = getattr(eval_instance, "_reverse_output", False) is True
             score = _reverse_score(
                 score,
                 eval_template,
                 _ScoringTemplate(eval_template),
-                evaluator_reverses=reversed_by_eval,
+                evaluator_reverses=_evaluator_reverses(eval_instance),
             )
 
             return score, reason

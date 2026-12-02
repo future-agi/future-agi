@@ -250,7 +250,38 @@ def _run_verdict_eval(evaluator, template, model=None, binding=None):
     )
 
 
-def _runner_score(shape, runner_output, config=None, model=None, binding=None):
+class _OrdinaryEval:
+    """An evaluator that leaves ``reverse_output`` to its caller."""
+
+    def __init__(self, **config):
+        self.config = config
+
+
+def _self_reversing_eval(reverse_output):
+    """The agent and decision evaluators keep the effective setting here."""
+    return SimpleNamespace(_reverse_output=reverse_output)
+
+
+def _reporting_runner(runner_output, evaluator=None):
+    """Stands in for ``run_eval_func``: reports the evaluator it built."""
+
+    def run(*args, **kwargs):
+        on_evaluator = kwargs.get("on_evaluator")
+        if on_evaluator is not None:
+            on_evaluator(evaluator if evaluator is not None else _OrdinaryEval())
+        return runner_output
+
+    return run
+
+
+def _runner_score(
+    shape, runner_output, config=None, model=None, binding=None, ran=None
+):
+    """Score through the runner path.
+
+    ``runner_output`` is either the payload the runner returns (with ``ran``
+    as the evaluator it reports) or a callable standing in for the runner.
+    """
     from ee.agenthub.fix_your_agent import fix_your_agent as module
 
     template = _verdict_template(shape, config)
@@ -258,7 +289,10 @@ def _runner_score(shape, runner_output, config=None, model=None, binding=None):
     evaluator.organization = SimpleNamespace(id="org-1")
     # The runner resolves a proxy from the database; skip that lookup.
     evaluator._eval_template_cache[str(template.id)] = _pass_fail_template(config)
-    runner = MagicMock(return_value=runner_output)
+    if callable(runner_output):
+        runner = MagicMock(side_effect=runner_output)
+    else:
+        runner = MagicMock(side_effect=_reporting_runner(runner_output, ran))
     with patch.object(module, "run_eval_func", runner):
         score, reason = _run_verdict_eval(
             evaluator, template, model=model, binding=binding
@@ -372,7 +406,10 @@ def test_runner_verdict_reversed_by_evaluator_is_not_reversed_again(
     # With reverse_output the agent evaluator turns a judge "Pass" into
     # "Failed" itself; that verdict is final.
     score, _ = _runner_score(
-        shape, {"output": verdict}, config=REVERSED_AGENT_VERDICT_CONFIG
+        shape,
+        {"output": verdict},
+        config=REVERSED_AGENT_VERDICT_CONFIG,
+        ran=_self_reversing_eval(True),
     )
 
     assert score == expected
@@ -387,6 +424,7 @@ def test_runner_verdict_is_reversed_when_binding_turns_evaluator_reversal_off(sh
         {"output": "Failed"},
         config=REVERSED_AGENT_VERDICT_CONFIG,
         binding=binding,
+        ran=_self_reversing_eval(False),
     )
 
     assert score == 1.0
@@ -399,9 +437,153 @@ def test_runner_verdict_from_decision_model_is_not_reversed_again(shape):
 
     config = {**VERDICT_CONFIG, "reverse_output": True}
     score, _ = _runner_score(
-        shape, {"output": "Failed"}, config=config, model=next(iter(DECISION_MODELS))
+        shape,
+        {"output": "Failed"},
+        config=config,
+        model=next(iter(DECISION_MODELS)),
+        ran=_self_reversing_eval(True),
     )
 
+    assert score == 0.0
+
+
+JUDGED_VERDICT_CONFIG = {
+    "output": "Pass/Fail",
+    "eval_type_id": "CustomPromptEvaluator",
+    "rule_prompt": "Judge {{input}}",
+    "required_keys": ["input"],
+    "reverse_output": True,
+}
+
+
+def _default_version(model=None, **snapshot):
+    return SimpleNamespace(
+        model=model,
+        config_snapshot=snapshot,
+        prompt_messages=[],
+        pass_threshold=None,
+        choice_scores=None,
+    )
+
+
+def _engine_runner(default_version, built, judge_verdict="Pass"):
+    """Stands in for ``run_eval_func`` around the real evaluator selection.
+
+    The evaluator is built by ``create_eval_instance`` from the template,
+    its default version and the binding, as ``run_eval_func`` builds it,
+    kept in ``built`` and reported to the caller. The returned verdict is
+    the one that evaluator gives for the judge's answer: the decision
+    evaluators flip their own failure bit with ``reverse_output``, the
+    others do not.
+    """
+    from copy import deepcopy
+
+    from evaluations.engine.instance import create_eval_instance
+
+    def run(config, mappings, template, org, model=None, **kwargs):
+        engine_template = SimpleNamespace(
+            config=dict(template.config),
+            organization=SimpleNamespace(id="org-1"),
+            workspace=None,
+            choice_scores=None,
+            choices=[],
+            pass_threshold=0.5,
+            multi_choice=False,
+        )
+        with (
+            patch(
+                "evaluations.engine.instance.resolve_version",
+                return_value=default_version,
+            ),
+            patch("tfc.capabilities.service.check_or_raise"),
+            patch(
+                "evaluations.engine.instance._get_typesafe_api_key",
+                return_value="org-key",
+            ),
+        ):
+            instance, _ = create_eval_instance(
+                _OrdinaryEval,
+                engine_template,
+                config=deepcopy(config.get("config") or {}),
+                model=model,
+                runtime_config=config,
+            )
+        built.append(instance)
+        on_evaluator = kwargs.get("on_evaluator")
+        if on_evaluator is not None:
+            on_evaluator(instance)
+        failure = judge_verdict == "Fail"
+        if getattr(instance, "_reverse_output", False) is True:
+            failure = not failure
+        return {"output": "Failed" if failure else "Passed", "reason": "judged"}
+
+    return run
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_from_default_version_decision_model_is_not_reversed_again(
+    shape,
+):
+    from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+    # Only the default version names the decision model. The engine runs the
+    # Jev evaluator, which turns the judge's "Pass" into "Failed" itself.
+    built = []
+    score, reason = _runner_score(
+        shape,
+        _engine_runner(_default_version(model="jev-latest"), built),
+        config=JUDGED_VERDICT_CONFIG,
+    )
+
+    [instance] = built
+    assert isinstance(instance, JevEvaluator)
+    assert instance._reverse_output is True
+    assert reason == "judged"
+    assert score == 0.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_is_reversed_when_default_version_runs_an_ordinary_evaluator(
+    shape,
+):
+    # template.config names a decision model, but the default version's model
+    # wins and runs an evaluator that leaves reverse_output to the caller.
+    config = {**JUDGED_VERDICT_CONFIG, "model": "jev-latest"}
+    built = []
+    score, reason = _runner_score(
+        shape,
+        _engine_runner(_default_version(model="turing_large"), built),
+        config=config,
+    )
+
+    [instance] = built
+    assert type(instance) is _OrdinaryEval
+    assert reason == "judged"
+    assert score == 0.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_is_reversed_when_default_version_turns_reversal_off(shape):
+    # The decision evaluator runs with the default version's
+    # reverse_output=False and does not flip; the caller applies the
+    # template's reverse_output once, as when the binding turns it off.
+    from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+    config = {**JUDGED_VERDICT_CONFIG, "model": "jev-latest"}
+    built = []
+    score, reason = _runner_score(
+        shape,
+        _engine_runner(_default_version(reverse_output=False), built),
+        config=config,
+    )
+
+    [instance] = built
+    assert isinstance(instance, JevEvaluator)
+    assert instance._reverse_output is False
+    assert reason == "judged"
     assert score == 0.0
 
 
@@ -418,7 +600,27 @@ def test_runner_verdict_from_non_reversing_evaluator_is_reversed(shape):
 @pytest.mark.parametrize("shape", ["template", "proxy"])
 def test_runner_raw_score_from_agent_evaluator_is_reversed(shape):
     config = {**REVERSED_AGENT_VERDICT_CONFIG, "output": "score"}
-    score, _ = _runner_score(shape, {"output": 0.2}, config=config)
+    score, _ = _runner_score(
+        shape, {"output": 0.2}, config=config, ran=_self_reversing_eval(True)
+    )
+
+    assert score == pytest.approx(0.8)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_raw_score_is_reversed_when_binding_turns_reversal_on(shape):
+    # The template leaves reverse_output off and the binding turns it on: the
+    # agent evaluator runs with it but leaves the raw score unflipped.
+    config = {"output": "score", "eval_type_id": "AgentEvaluator"}
+    binding = {"run_config": {"reverse_output": True}}
+    score, _ = _runner_score(
+        shape,
+        {"output": 0.2},
+        config=config,
+        binding=binding,
+        ran=_self_reversing_eval(True),
+    )
 
     assert score == pytest.approx(0.8)
 

@@ -171,3 +171,103 @@ class TestNestedListResultReasonExtraction:
 
         assert score == 0.72
         assert reason == "nested_reason"
+
+
+def _reversing_template(model, config, output_type_normalized="pass_fail"):
+    return SimpleNamespace(
+        id="00000000-0000-0000-0000-0000000000a2",
+        name="verdict",
+        model=model,
+        config=dict(config),
+        choice_scores=None,
+        choices=[],
+        multi_choice=False,
+        output_type_normalized=output_type_normalized,
+    )
+
+
+def _runner_path_score(template, runner):
+    """Score through ``run_eval_func``, with ``runner`` standing in for it."""
+    with (
+        patch("model_hub.views.utils.evals.run_eval_func", side_effect=runner),
+        patch(
+            "model_hub.models.evals_metric.EvalTemplate.objects.get",
+            side_effect=Exception("skip DB fetch"),
+        ),
+    ):
+        return _direct_evaluator()._run_eval_with_config(
+            _EvalConfig(template), {}, "output_text", "prompt"
+        )
+
+
+@pytest.mark.unit
+class TestReverseOutputAppliedOnce:
+    """``reverse_output`` is applied once, whether or not the evaluator that
+    ran applies it to its own failure bit.
+    """
+
+    @pytest.mark.parametrize("judge_verdict, expected", [("Pass", 0.0), ("Fail", 1.0)])
+    def test_verdict_reversed_by_decision_evaluator_is_not_reversed_again(
+        self, judge_verdict, expected
+    ):
+        from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+        from ee.tests.test_simulation_evaluator_judge_failures import (
+            JUDGED_VERDICT_CONFIG,
+            _default_version,
+            _engine_runner,
+        )
+
+        # The engine builds the Jev evaluator, which turns the judge's "Pass"
+        # into "Failed" itself; that verdict is final.
+        built = []
+        template = _reversing_template("jev-latest", JUDGED_VERDICT_CONFIG)
+        score, reason = _runner_path_score(
+            template, _engine_runner(_default_version(), built, judge_verdict)
+        )
+
+        [instance] = built
+        assert isinstance(instance, JevEvaluator)
+        assert instance._reverse_output is True
+        assert reason == "judged"
+        assert score == expected
+
+    @pytest.mark.parametrize("judge_verdict, expected", [("Pass", 0.0), ("Fail", 1.0)])
+    def test_verdict_from_non_reversing_evaluator_is_reversed(
+        self, judge_verdict, expected
+    ):
+        from ee.tests.test_simulation_evaluator_judge_failures import (
+            JUDGED_VERDICT_CONFIG,
+            _default_version,
+            _engine_runner,
+            _OrdinaryEval,
+        )
+
+        built = []
+        template = _reversing_template("turing_large", JUDGED_VERDICT_CONFIG)
+        score, reason = _runner_path_score(
+            template, _engine_runner(_default_version(), built, judge_verdict)
+        )
+
+        [instance] = built
+        assert type(instance) is _OrdinaryEval
+        assert reason == "judged"
+        assert score == expected
+
+    @pytest.mark.parametrize("template_reverse", [True, False])
+    def test_raw_score_from_reversing_evaluator_is_reversed(self, template_reverse):
+        # The evaluator flips only its failure bit, never the raw score. Its
+        # reverse_output may come from the binding when the template's is off.
+        config = {
+            "output": "score",
+            "eval_type_id": "AgentEvaluator",
+            "reverse_output": template_reverse,
+        }
+        template = _reversing_template("gpt-4o", config, "percentage")
+
+        def runner(**kwargs):
+            kwargs["on_evaluator"](SimpleNamespace(_reverse_output=True))
+            return {"output": 0.2, "reason": "r"}
+
+        score, _ = _runner_path_score(template, runner)
+
+        assert score == pytest.approx(0.8)

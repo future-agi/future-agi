@@ -244,6 +244,43 @@ def test_a_caller_learns_what_jev_billed_and_nothing_is_billed_twice(
     assert emitted == []
 
 
+@pytest.mark.django_db
+def test_a_caller_learns_which_evaluator_ran(
+    monkeypatch, pass_fail_template, organization
+):
+    built = _FakeEvalInstance()
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner._create_eval_instance",
+        lambda *_args, **_kwargs: built,
+    )
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner.map_fields",
+        lambda *_args, **_kwargs: {"input": "hello"},
+    )
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.EvaluationRunner.format_output",
+        lambda *_args, **_kwargs: "Passed",
+    )
+    monkeypatch.setattr(
+        "model_hub.views.utils.evals.GroundTruthService.resolve_preview_examples",
+        lambda **_kwargs: None,
+    )
+    monkeypatch.setattr(evals_module, "log_and_deduct_cost_for_api_request", None)
+    ran = []
+
+    output = run_eval_func(
+        {"config": {}, "params": {}},
+        {"input": "hello"},
+        pass_fail_template,
+        organization,
+        source="fix_your_agent",
+        on_evaluator=ran.append,
+    )
+
+    assert ran == [built]
+    assert output["output"] == "Passed"
+
+
 @pytest.mark.parametrize(
     "value",
     [
