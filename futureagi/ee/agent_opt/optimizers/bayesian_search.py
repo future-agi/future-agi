@@ -6,7 +6,12 @@ import re
 import time
 from typing import List, Dict, Any, Optional, Callable
 from ..base.base_optimizer import BaseOptimizer
-from ..types import OptimizationResult, IterationHistory, EvaluationResult
+from ..types import (
+    OptimizationResult,
+    IterationHistory,
+    EvaluationResult,
+    is_unscored,
+)
 from ..datamappers import BasicDataMapper
 from ..generators.litellm_generator import LiteLLMGenerator
 from ..base.evaluator import Evaluator
@@ -389,7 +394,11 @@ class BayesianSearchOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = self.score_aggregator(results)
+            scored = [res for res in results if not is_unscored(res)]
+            if results and not scored:
+                logging.warning("No evaluation result could be scored for the prompt.")
+                return None
+            avg_score = self.score_aggregator(scored)
             return IterationHistory(
                 prompt=stored_prompt,
                 average_score=avg_score,

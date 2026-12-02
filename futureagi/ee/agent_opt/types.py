@@ -24,6 +24,22 @@ class EvaluationResult(BaseModel):
     )
 
 
+# Metadata flag for a result where no scoring component produced a score.
+# Its ``score`` is a placeholder and must stay out of every average.
+SCORING_FAILED = "scoring_failed"
+
+
+def is_unscored(result: EvaluationResult) -> bool:
+    metadata = getattr(result, "metadata", None)
+    return isinstance(metadata, dict) and metadata.get(SCORING_FAILED) is True
+
+
+def scored_average(results: list[EvaluationResult]) -> float | None:
+    """Mean score of the scored results; ``None`` when none was scored."""
+    scores = [r.score for r in results if not is_unscored(r)]
+    return sum(scores) / len(scores) if scores else None
+
+
 class IterationHistory(BaseModel):
     """
     A detailed record of a single optimization iteration.

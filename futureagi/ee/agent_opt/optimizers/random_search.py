@@ -10,7 +10,7 @@ from ..base.base_optimizer import BaseOptimizer
 from ..base.base_generator import BaseGenerator
 
 from ..datamappers import BasicDataMapper
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, scored_average
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import RandomSearchStepper
 
@@ -189,9 +189,16 @@ class RandomSearchOptimizer(BaseOptimizer):
                 continue
 
             # Calculate average score for decision-making
-            avg_score = sum(res.score for res in evaluation_results) / len(
-                evaluation_results
-            )
+            avg_score = scored_average(evaluation_results)
+            if avg_score is None:
+                logger.warning(
+                    "No evaluation result could be scored for variation %s.",
+                    trial_number,
+                )
+                stepper.on_result(prompt=variation, score=float("-inf"))
+                if max_new_trials is not None:
+                    max_new_trials -= 1
+                continue
             logger.info(f"Average Score for Variation {trial_number}: {avg_score:.4f}")
 
             iteration_history = IterationHistory(

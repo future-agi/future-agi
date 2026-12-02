@@ -20,7 +20,7 @@ except ImportError:
 from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
-from ..types import OptimizationResult, IterationHistory
+from ..types import OptimizationResult, IterationHistory, is_unscored
 from ..utils.template_variables import (
     extract_template_variables,
     validate_template_variables,
@@ -128,6 +128,7 @@ class GEPAOptimizer(BaseOptimizer):
         history: List[IterationHistory] = []
         run_steps = kwargs.get("agent_optimiser_run_steps")
         prompt_trial_numbers: Dict[str, int] = {}
+        unscored_reasons: list[str] = []
 
         completed_metric_calls = 0
         if resume_state:
@@ -179,6 +180,12 @@ class GEPAOptimizer(BaseOptimizer):
             oa.log(f"Eval feedback: {reason}")
             if task_description:
                 oa.log(f"Task constraints: {task_description}")
+
+            if result is not None and is_unscored(result):
+                # GEPA ranks candidates on every row's score and cannot leave
+                # a row out, so an unscored row ends the run instead.
+                unscored_reasons.append(reason)
+                raise RuntimeError(f"GEPA cannot rank an unscored input: {reason}")
 
             item_id = (
                 example.get("call_execution_id")
@@ -262,6 +269,12 @@ class GEPAOptimizer(BaseOptimizer):
                 ),
             ),
         )
+
+        if unscored_reasons:
+            # Do not report a ranking if GEPA caught the error and scored the row.
+            raise RuntimeError(
+                f"GEPA cannot rank an unscored input: {unscored_reasons[0]}"
+            )
 
         best_candidate = gepa_result.best_candidate
         if isinstance(best_candidate, dict):
