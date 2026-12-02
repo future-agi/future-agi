@@ -16,12 +16,13 @@ logger = structlog.get_logger(__name__)
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
-    Sessions are cached per connector URL to avoid reinitializing on every call.
+    Sessions are cached per connector (id and URL) to avoid reinitializing on
+    every call. Connectors that share a URL each keep their own session.
     """
 
     TIMEOUT = 30.0  # seconds per call
     _request_id = 0
-    # Cache: connector_url -> (session_id, endpoint_url)
+    # Cache: (connector_id, connector_url) -> (session_id, endpoint_url)
     #
     # Session cache is process-level (not shared across workers).
     # In multi-worker deployments (e.g., gunicorn with multiple workers),
@@ -169,9 +170,21 @@ class MCPConnectorProxy:
 
             return session_id
 
+    @staticmethod
+    def _session_cache_key(connector):
+        """Cache key for a connector's session: the connector itself, not
+        only its URL, so two connectors pointing at the same server never
+        share a remote session. ``None`` when the connector has no id."""
+        connector_id = getattr(connector, "id", None)
+        if connector_id is None:
+            return None
+        return (str(connector_id), connector.server_url)
+
     def _get_cached_session(self, connector):
         """Get cached session for a connector, if any."""
-        cache_key = connector.server_url
+        cache_key = self._session_cache_key(connector)
+        if cache_key is None:
+            return None, None
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
@@ -179,12 +192,15 @@ class MCPConnectorProxy:
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse."""
-        if session_id:
-            self._session_cache[connector.server_url] = (session_id, url)
+        cache_key = self._session_cache_key(connector)
+        if session_id and cache_key is not None:
+            self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
         """Clear cached session (e.g. on expiry)."""
-        self._session_cache.pop(connector.server_url, None)
+        cache_key = self._session_cache_key(connector)
+        if cache_key is not None:
+            self._session_cache.pop(cache_key, None)
 
     def _post_with_fallback(self, connector, payload, headers, timeout=None):
         """Try posting to each candidate URL, returning first success.
