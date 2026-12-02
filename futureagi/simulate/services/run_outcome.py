@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from django.db.models import Case, CharField, Count, F, Q, Value, When
 from django.db.models.fields.json import KeyTextTransform
@@ -212,16 +212,17 @@ def outcome_fields(
     }
 
 
-def receipt_outcome_annotations() -> dict[str, Any]:
-    """Each receipt's graded outcome and its call's outcome, as run tallies read them.
+def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
+    """Each receipt's call outcome and graded outcome, as run tallies read them.
 
-    Apply both, in this order, to a receipt queryset: ``outcome`` reads
-    ``call_outcome``.
+    Annotate both by name, in this order (``outcome`` reads ``call_outcome``):
+    ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
+    the type checker see the annotated fields.
     """
-    return {
+    return (
         # A receipt with no execution (a registration's own call) reads its
         # registration's call.
-        "call_outcome": Coalesce(
+        Coalesce(
             KeyTextTransform(
                 "harness_outcome_status", "execution__call_execution__call_metadata"
             ),
@@ -233,7 +234,7 @@ def receipt_outcome_annotations() -> dict[str, Any]:
         ),
         # A call the user stopped is its own count, never an error; a skipped
         # scenario stays skipped.
-        "outcome": Case(
+        Case(
             When(
                 (
                     Q(execution__call_execution__status__in=CANCELLED_CALL_STATUSES)
@@ -273,13 +274,13 @@ def receipt_outcome_annotations() -> dict[str, Any]:
             default=F("status"),
             output_field=CharField(),
         ),
-    }
+    )
 
 
 def graded_receipt_outcome(outcome: str, call_outcome: str) -> str:
     """One receipt's outcome as ``receipt_counts`` counts it.
 
-    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_annotations``. A
+    ``outcome`` and ``call_outcome`` come from ``receipt_outcome_expressions``. A
     passed receipt whose call has no score is counted as no score, not passed.
     """
     if outcome == "passed" and call_outcome == NO_SCORE:
@@ -308,10 +309,11 @@ def receipt_outcome_counts(
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
         execution__isnull=True, scenario__call_execution__deleted=True
     )
+    call_outcome, outcome = receipt_outcome_expressions()
     for row in (
         HostedHarnessReceipt.no_workspace_objects.filter(current)
         .exclude(receipt_of_deleted_call)
-        .annotate(**receipt_outcome_annotations())
+        .annotate(call_outcome=call_outcome, outcome=outcome)
         .values("job_id", "outcome", "call_outcome")
         .annotate(count=Count("id"))
         .order_by()

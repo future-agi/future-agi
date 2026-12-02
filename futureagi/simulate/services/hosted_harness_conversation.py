@@ -43,7 +43,7 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
     graded_receipt_outcome,
-    receipt_outcome_annotations,
+    receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
@@ -2245,10 +2245,11 @@ def conversation_runs(
     # replacement receipts and soft-deleted calls are historical, not results.
     # Each row also carries the graded outcome the run tallies count it as; the
     # raw receipt status stays for clients that already read it.
+    call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
-        .annotate(**receipt_outcome_annotations())
+        .annotate(call_outcome=call_outcome, outcome=outcome)
         .select_related("scenario", "execution")
     )
     calls = []
