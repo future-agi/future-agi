@@ -9,6 +9,11 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   }),
 }));
 
+// A call's column reads its call detail; here it only has to show its transcript.
+vi.mock("../CompareVoiceColumn", () => ({
+  default: ({ transcript }) => transcript ?? null,
+}));
+
 const { default: CompareRowDrawer } = await import("../CompareRowDrawer");
 
 const RUNS = [{ id: "run-1", ordinal: 1, colorIndex: 0 }];

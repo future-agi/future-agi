@@ -51,11 +51,11 @@ const capitalize = (text) =>
     : text;
 
 /**
- * One run's voice call in the compare drawer, laid out as the design has it:
- * its chips, its figures, latency, cost and summary, then its recording with
- * a player of its own and its transcript.
+ * One run's call in the compare drawer, laid out as the design has it: its
+ * chips, its figures, latency, cost and summary, then (voice) its recording
+ * with a player of its own and its transcript, or (chat) the transcript given.
  */
-export default function CompareVoiceColumn({ callId }) {
+export default function CompareVoiceColumn({ callId, transcript = null }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     callId,
     !!callId,
@@ -101,12 +101,18 @@ export default function CompareVoiceColumn({ callId }) {
         {provider && <Chip label="Provider" value={provider} />}
       </Stack>
       <CallAnalyticsView {...simulateAnalyticsProps(call)} kpiColumns={4} />
-      <VoiceAudioScope>
-        <Box sx={{ minHeight: 480, display: "flex" }}>
-          <VoiceLeftPanel data={call} embedded hidePathTabs />
-        </Box>
-      </VoiceAudioScope>
+      {transcript ?? (
+        <VoiceAudioScope>
+          <Box sx={{ minHeight: 480, display: "flex" }}>
+            <VoiceLeftPanel data={call} embedded hidePathTabs />
+          </Box>
+        </VoiceAudioScope>
+      )}
     </Stack>
   );
 }
-CompareVoiceColumn.propTypes = { callId: PropTypes.string.isRequired };
+CompareVoiceColumn.propTypes = {
+  callId: PropTypes.string.isRequired,
+  // A chat call's transcript, in place of the voice recording and transcript.
+  transcript: PropTypes.node,
+};

@@ -221,7 +221,10 @@ function CallColumn({
         {task && isVoiceCall(task, run.agentType) ? (
           <CompareVoiceColumn callId={task.id} />
         ) : task ? (
-          <CallTranscript callId={task.id} />
+          <CompareVoiceColumn
+            callId={task.id}
+            transcript={<CallTranscript callId={task.id} />}
+          />
         ) : (
           <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>
             {emptyText}
