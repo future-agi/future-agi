@@ -4,6 +4,8 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 (Redis-backed) for storage of clients, codes, and tokens.
 """
 
+import base64
+import hashlib
 import secrets
 import time
 from contextvars import ContextVar
@@ -35,6 +37,10 @@ REFRESH_PREFIX = "mcp_oauth_refresh:"
 CLIENT_META_PREFIX = "mcp_oauth_client_meta:"
 # Separate key claimed with cache.add, whose backend operation is atomic.
 CLIENT_OWNER_PREFIX = "mcp_oauth_client_owner:"
+# Marks a revoked access token until it would have expired. Access tokens are
+# encrypted and self-contained, so deleting the cached copy alone does not stop
+# them from authenticating.
+REVOKED_ACCESS_PREFIX = "mcp_oauth_revoked_access:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -85,6 +91,34 @@ def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
         return _principal_is_active(user_id, organization_id)
     finally:
         close_old_connections()
+
+
+def _revoked_access_key(token: str) -> str:
+    # Key on the decoded bytes, decoded the way Fernet decodes them: base64
+    # decoding skips stray characters, so one token has many spellings that
+    # all decrypt. Strings that are not base64 fall back to their own bytes.
+    try:
+        raw = base64.urlsafe_b64decode(token.encode())
+    except ValueError:
+        raw = token.encode()
+    return f"{REVOKED_ACCESS_PREFIX}{hashlib.sha256(raw).hexdigest()}"
+
+
+def access_token_is_revoked(token: str) -> bool:
+    """Whether the access token was revoked. A cache error propagates, so a
+    request fails rather than authenticating unchecked."""
+    return cache.get(_revoked_access_key(token)) is not None
+
+
+def _mark_access_token_revoked(token: str, expires_at: int | None) -> None:
+    # Keep the marker for the rest of the token's life, at least one second.
+    # The stored expiry is rounded down to whole seconds and the subtraction
+    # below rounds down again, so add two seconds to outlast the real expiry.
+    if expires_at:
+        ttl = max(int(expires_at - time.time()) + 2, 1)
+    else:
+        ttl = ACCESS_TTL
+    cache.set(_revoked_access_key(token), True, ttl)
 
 
 def _record_client_owner(client_id: str, user_id: str, organization_id: str) -> None:
@@ -443,7 +477,10 @@ class FutureAGIOAuthProvider:
     async def load_access_token(self, token: str) -> FutureAGIAccessToken | None:
         # No account check here: /revoke loads tokens through this method, and a
         # token that loads is a token it can delete. Requests to /mcp check the
-        # account in mcp_app._authenticate_via_oauth.
+        # account and revocation in mcp_app._authenticate_via_oauth.
+        # A revoked token stays revoked even though it would still decrypt.
+        if await sync_to_async(access_token_is_revoked)(token):
+            return None
         # Try cache first
         data = await sync_to_async(cache.get)(f"{ACCESS_PREFIX}{token}")
         if data is not None:
@@ -605,6 +642,11 @@ class FutureAGIOAuthProvider:
         token: FutureAGIAccessToken | FutureAGIRefreshToken,
     ) -> None:
         if isinstance(token, FutureAGIAccessToken):
+            # Mark first: the token decrypts on its own, so without the marker
+            # it would keep authenticating after its cached copy is deleted.
+            await sync_to_async(_mark_access_token_revoked)(
+                token.token, token.expires_at
+            )
             await sync_to_async(cache.delete)(f"{ACCESS_PREFIX}{token.token}")
         elif isinstance(token, FutureAGIRefreshToken):
             await sync_to_async(cache.delete)(f"{REFRESH_PREFIX}{token.token}")

@@ -369,6 +369,25 @@ class TestRevokeToken:
 
         assert cache.get(f"{ACCESS_PREFIX}access-1") is None
 
+    async def test_revoked_access_token_does_not_load_from_its_own_contents(
+        self, provider, client
+    ):
+        """An issued token still decrypts after revocation, so deleting its
+        cache entry alone would let the decrypt fallback load it again."""
+        revoked_code = _code(code="code-1")
+        kept_code = _code(code="code-2")
+        _store_code(revoked_code)
+        _store_code(kept_code)
+        revoked = await provider.exchange_authorization_code(client, revoked_code)
+        kept = await provider.exchange_authorization_code(client, kept_code)
+
+        loaded = await provider.load_access_token(revoked.access_token)
+        assert loaded is not None
+        await provider.revoke_token(loaded)
+
+        assert await provider.load_access_token(revoked.access_token) is None
+        assert await provider.load_access_token(kept.access_token) is not None
+
     async def test_revoking_a_refresh_token_makes_it_unloadable(self, provider, client):
         rt = _refresh()
         _store_refresh(rt)
