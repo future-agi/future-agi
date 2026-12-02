@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from django.http import QueryDict
 
 from simulate.models import HostedHarnessJob, HostedHarnessScenario
@@ -44,23 +44,24 @@ def clean_tags(values: Iterable[Any]) -> list[str]:
     return cleaned
 
 
-def known_keys(environment: HostedHarnessJob) -> set[str]:
-    """The scenario keys the environment has, its open draft's included."""
-    from simulate.services.harness_versioning.drafts import draft_rows
+def known_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` the environment has, its open draft's included."""
+    from simulate.services.harness_versioning.drafts import draft_keys
 
-    keys = set(
-        HostedHarnessScenario.no_workspace_objects.filter(job=environment).values_list(
-            "scenario_key", flat=True
-        )
+    wanted = {str(one) for one in keys}
+    found = set(
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment, scenario_key__in=wanted
+        ).values_list("scenario_key", flat=True)
     )
-    drafted = draft_rows(environment)
-    if drafted is not None:
-        keys.update(str(one.scenario_key) for one in drafted)
-    return keys
+    if wanted - found:
+        found.update(draft_keys(environment, wanted - found))
+    return found
 
 
 def _require_known(environment: HostedHarnessJob, keys: Iterable[str]) -> None:
-    unknown = sorted(set(keys) - known_keys(environment))
+    wanted = {str(one) for one in keys}
+    unknown = sorted(wanted - known_keys(environment, wanted))
     if unknown:
         raise HostedHarnessError(
             "scenario_not_found",
@@ -177,14 +178,12 @@ def filter_by_tags(
         return rows
 
     def keys_with(tags: list[str]) -> set[str]:
-        found: set[str] = set()
+        match = Q()
         for tag in tags:
-            found.update(
-                _rows(environment)
-                .filter(tags__contains=[tag])
-                .values_list("scenario_key", flat=True)
-            )
-        return found
+            match |= Q(tags__contains=[tag])
+        return set(
+            _rows(environment).filter(match).values_list("scenario_key", flat=True)
+        )
 
     keep = keys_with(picked) if picked else None
     drop = keys_with(refused) if refused else set()

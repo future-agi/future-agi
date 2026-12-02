@@ -2,6 +2,7 @@
 
 import pytest
 from django.db import connection
+from django.http import QueryDict
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
@@ -229,6 +230,33 @@ class TestApi:
             assert response.json()["error"] == "scenario_tags_invalid"
             assert response.json()["message"] == message
 
+    @pytest.mark.parametrize(
+        ("body", "message"),
+        [
+            ({"scenario_keys": []}, "Pick at least one scenario"),
+            (
+                {"scenario_keys": ["k"] * 1001, "add": ["a"]},
+                "Tag at most 1000 scenarios in one change",
+            ),
+            (
+                {"scenario_keys": ["k" * 256], "add": ["a"]},
+                "A scenario key can be at most 255 characters",
+            ),
+            (
+                {"scenario_keys": "k", "add": ["a"]},
+                "Send the scenarios as a list of scenario keys",
+            ),
+            ({"scenario_keys": ["k"], "add": "a"}, "Send add as a list of tags"),
+        ],
+    )
+    def test_each_refusal_names_its_real_cause(self, user, environment, body, message):
+        response = _client(user, environment).post(
+            f"{_base(environment)}change/", body, format="json"
+        )
+
+        assert response.status_code == 400, response.content
+        assert response.json()["message"] == message
+
     def test_an_empty_change_is_refused(self, user, environment):
         response = _client(user, environment).post(
             f"{_base(environment)}change/",
@@ -246,3 +274,30 @@ class TestApi:
         )
 
         assert response.status_code == 404
+
+
+class TestScale:
+    def test_filtering_by_many_tags_reads_the_tags_once(self, environment):
+        params = QueryDict(mutable=True)
+        params.setlist("tags", [f"tag{n}" for n in range(15)])
+        rows = HostedHarnessScenario.no_workspace_objects.filter(job=environment)
+        table = HarnessScenarioTags._meta.db_table
+
+        with CaptureQueriesContext(connection) as queries:
+            list(tags_service.filter_by_tags(environment, rows, params))
+
+        reads = [q for q in queries.captured_queries if f'FROM "{table}"' in q["sql"]]
+        assert len(reads) == 1
+
+    def test_tagging_one_scenario_checks_only_that_key(self, environment):
+        key = _keys(environment)[0]
+        table = HostedHarnessScenario._meta.db_table
+
+        with CaptureQueriesContext(connection) as queries:
+            tags_service.set_tags(environment, key, ["billing"])
+
+        reads = [
+            q["sql"] for q in queries.captured_queries if f'FROM "{table}"' in q["sql"]
+        ]
+        assert reads
+        assert all("scenario_key" in sql.split("WHERE")[-1] for sql in reads)

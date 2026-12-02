@@ -1991,6 +1991,24 @@ def draft_rows(environment: HostedHarnessJob):
     return shown
 
 
+def draft_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` the suite draft's scenarios hold, without loading its rows."""
+    if not drafts_apply(environment):
+        return set()
+    draft = fresh_draft(environment_head(environment), "suite")
+    if draft is None:
+        return set()
+    documents = draft.documents or {}
+    tokens = {document_token(one) for one in documents.get("scenarios") or []}
+    wanted = set(keys)
+    return {
+        str(pair["key"])
+        for pair in documents.get("pairs") or []
+        if str(pair.get("key")) in wanted
+        and document_token({"scenario_key": pair.get("doc_key")}) in tokens
+    }
+
+
 def draft_changes(environment: HostedHarnessJob) -> dict[str, Any]:
     """What the unsaved scenarios add, drop and change against the default, by number."""
     rows = draft_rows(environment)

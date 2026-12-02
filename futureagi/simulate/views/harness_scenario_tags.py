@@ -26,17 +26,40 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
 
+def _error_codes(problem) -> set[str]:
+    if isinstance(problem, dict):
+        return {code for one in problem.values() for code in _error_codes(one)}
+    if isinstance(problem, (list, tuple)):
+        return {code for one in problem for code in _error_codes(one)}
+    return {getattr(problem, "code", "invalid")}
+
+
+def _field_message(field: str, problem) -> str:
+    codes = _error_codes(problem)
+    too_long = isinstance(problem, dict) and "max_length" in codes
+    too_many = isinstance(problem, list) and "max_length" in codes
+    if field == "scenario_keys":
+        if too_long:
+            return "A scenario key can be at most 255 characters"
+        if too_many:
+            return f"Tag at most {MAX_SCENARIOS_PER_CHANGE} scenarios in one change"
+        if codes & {"min_length", "required", "null", "empty"}:
+            return "Pick at least one scenario"
+        return "Send the scenarios as a list of scenario keys"
+    if too_long:
+        return f"A tag can be at most {MAX_TAG_LENGTH} characters"
+    if too_many:
+        return f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags"
+    if isinstance(problem, dict):
+        return "Each tag must be text"
+    return f"Send {field} as a list of tags"
+
+
 def _tags_refused(errors: dict) -> Response:
     message = "Those tags can't be saved"
-    if "scenario_keys" in errors:
-        message = f"Tag at most {MAX_SCENARIOS_PER_CHANGE} scenarios in one change"
-    for field in ("tags", "add", "remove"):
-        problem = errors.get(field)
-        if isinstance(problem, dict):
-            message = f"A tag can be at most {MAX_TAG_LENGTH} characters"
-            break
-        if problem:
-            message = f"A scenario can have at most {MAX_TAGS_PER_SCENARIO} tags"
+    for field in ("scenario_keys", "tags", "add", "remove"):
+        if errors.get(field):
+            message = _field_message(field, errors[field])
             break
     refusal = HostedHarnessError("scenario_tags_invalid", message, status_code=400)
     return Response(refusal.as_dict(), status=refusal.status_code)
