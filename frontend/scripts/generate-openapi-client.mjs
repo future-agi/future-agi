@@ -261,6 +261,10 @@ const NULLABLE_REFS = {
   ...EVIDENCE_IMPORT_NULLABLE_REFS,
   ...HARNESS_LOCKED_VERSION_NULLABLE_REFS,
   ...HARNESS_READINESS_NULLABLE_REFS,
+  // First and last pages use null links rather than omitting them.
+  AgentDefinitionListPaginatedResponse: [],
+  // An agent without linked observability has no Observe project.
+  AgentDefinitionListResponse: ["observe_project"],
 };
 
 function hasNullableFields(name) {
