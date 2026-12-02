@@ -39,6 +39,7 @@ from model_hub.views.utils.evals import run_eval_func
 
 
 from agentic_eval.core.llm.llm import LLM
+from evaluations.decision_models import is_decision_model
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.scoring import score_eval_output
 from simulate.models import SimulateEvalConfig
@@ -65,6 +66,53 @@ class _ScoringTemplate:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._template, name)
+
+
+def _runner_evaluator_reverses(
+    eval_template: Any, runtime_config: dict[str, Any], model: Any
+) -> bool:
+    """Whether ``run_eval_func`` runs an evaluator that applies
+    ``reverse_output`` itself.
+
+    The agent evaluator and the decision-model evaluators (picked by the
+    effective model, as in ``create_eval_instance``) flip their own failure
+    bit, unless the binding's ``run_config`` turns ``reverse_output`` off.
+    """
+    template_config = getattr(eval_template, "config", None) or {}
+    run_config = runtime_config.get("run_config") or {}
+    reverse_override = run_config.get("reverse_output")
+    if reverse_override is not None and not reverse_override:
+        return False
+    if template_config.get("eval_type_id") == "AgentEvaluator":
+        return True
+    effective_model = (
+        run_config.get("model")
+        or runtime_config.get("model")
+        or model
+        or template_config.get("model")
+    )
+    return is_decision_model(effective_model)
+
+
+def _reverse_score(
+    score: float | None,
+    eval_template: Any,
+    scoring_template: _ScoringTemplate,
+    evaluator_reverses: bool,
+) -> float | None:
+    """Apply the template's ``reverse_output`` to a 0-1 score.
+
+    A Pass/Fail verdict is read from the evaluator's failure bit. When the
+    evaluator already applied ``reverse_output`` to that bit, the verdict is
+    final and is not flipped again. Raw scores are never flipped by the
+    evaluator, so they are flipped here.
+    """
+    config = getattr(eval_template, "config", None) or {}
+    if score is None or not config.get("reverse_output", False):
+        return score
+    if evaluator_reverses and scoring_template.output_type_normalized == "pass_fail":
+        return score
+    return 1.0 - score
 
 
 class SimulationEvaluator(Evaluator):
@@ -722,19 +770,24 @@ class SimulationEvaluator(Evaluator):
                     )
 
                     if isinstance(eval_result, dict):
+                        scoring_template = _ScoringTemplate(eval_template)
                         # A returned output with no score reading stays
                         # neutral; None is kept for failed eval calls.
                         score = score_eval_output(
                             eval_result.get("output"),
-                            _ScoringTemplate(eval_template),
+                            scoring_template,
                             default_score=0.5,
                         )
                         reason = eval_result.get("reason") or ""
 
-                        if score is not None and eval_template.config.get(
-                            "reverse_output", False
-                        ):
-                            score = 1.0 - score
+                        score = _reverse_score(
+                            score,
+                            eval_template,
+                            scoring_template,
+                            evaluator_reverses=_runner_evaluator_reverses(
+                                eval_template_for_runner, config, model
+                            ),
+                        )
 
                         return score, reason
 
@@ -806,8 +859,15 @@ class SimulationEvaluator(Evaluator):
             # Apply reverse_output if configured
             # For evals that detect "bad things" (e.g., answer_refusal, prompt_injection),
             # reverse_output=True means: 0.0 = didn't find bad thing = good = should be 1.0
-            if score is not None and eval_template.config.get("reverse_output", False):
-                score = 1.0 - score
+            # An evaluator that applies reverse_output itself has already
+            # reversed its Pass/Fail verdict.
+            reversed_by_eval = getattr(eval_instance, "_reverse_output", False) is True
+            score = _reverse_score(
+                score,
+                eval_template,
+                _ScoringTemplate(eval_template),
+                evaluator_reverses=reversed_by_eval,
+            )
 
             return score, reason
 

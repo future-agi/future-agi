@@ -195,32 +195,40 @@ def test_failed_runner_eval_without_direct_class_leaves_input_unscored():
     assert "quality: unscored" in result.reason
 
 
-def _pass_fail_template():
+VERDICT_CONFIG = {"output": "Pass/Fail", "eval_type_id": "SyntheticVerdictEval"}
+REVERSED_AGENT_VERDICT_CONFIG = {
+    "output": "Pass/Fail",
+    "eval_type_id": "AgentEvaluator",
+    "reverse_output": True,
+}
+
+
+def _pass_fail_template(config=None):
     """A template rebuilt from execution data: no normalized output type."""
     from model_hub.models.evals_metric import EvalTemplate
 
     return EvalTemplate(
         id="00000000-0000-0000-0000-0000000000a1",
         name="verdict",
-        config={"output": "Pass/Fail", "eval_type_id": "SyntheticVerdictEval"},
+        config=dict(config or VERDICT_CONFIG),
     )
 
 
-def _verdict_config(template):
+def _verdict_config(template, model=None, binding=None):
     return SimpleNamespace(
         name="verdict",
         id="cfg-verdict",
         eval_template=template,
         mapping={"output": "transcript"},
-        config={},
-        model=None,
+        config=dict(binding or {}),
+        model=model,
         error_localizer=False,
         kb_id=None,
     )
 
 
-def _verdict_template(shape):
-    template = _pass_fail_template()
+def _verdict_template(shape, config=None):
+    template = _pass_fail_template(config)
     if shape == "template":
         return template
     from tfc.temporal.agent_prompt_optimiser.eval_activities import (
@@ -233,26 +241,28 @@ def _verdict_template(shape):
     return EvalConfigProxy(wire).eval_template
 
 
-def _run_verdict_eval(evaluator, template):
+def _run_verdict_eval(evaluator, template, model=None, binding=None):
     return evaluator._run_eval_with_config(
-        eval_config=_verdict_config(template),
+        eval_config=_verdict_config(template, model=model, binding=binding),
         transcript=TRANSCRIPT,
         agent_prompt="prompt",
         scenario={},
     )
 
 
-def _runner_score(shape, runner_output):
+def _runner_score(shape, runner_output, config=None, model=None, binding=None):
     from ee.agenthub.fix_your_agent import fix_your_agent as module
 
-    template = _verdict_template(shape)
-    evaluator = _simulation_evaluator([_verdict_config(template)])
+    template = _verdict_template(shape, config)
+    evaluator = _simulation_evaluator([_verdict_config(template, model=model)])
     evaluator.organization = SimpleNamespace(id="org-1")
     # The runner resolves a proxy from the database; skip that lookup.
-    evaluator._eval_template_cache[str(template.id)] = _pass_fail_template()
+    evaluator._eval_template_cache[str(template.id)] = _pass_fail_template(config)
     runner = MagicMock(return_value=runner_output)
     with patch.object(module, "run_eval_func", runner):
-        score, reason = _run_verdict_eval(evaluator, template)
+        score, reason = _run_verdict_eval(
+            evaluator, template, model=model, binding=binding
+        )
     runner.assert_called_once()
     return score, reason
 
@@ -279,13 +289,35 @@ def _verdict_eval(eval_results):
     return _VerdictEval
 
 
-def _direct_score(shape, eval_results):
-    template = _verdict_template(shape)
+def _reversing_verdict_eval(judge_verdict):
+    """Applies reverse_output to its own failure bit, as the agent evaluator does."""
+
+    class _ReversingVerdictEval:
+        def __init__(self, reverse_output=False, **config):
+            self._reverse_output = bool(reverse_output)
+
+        def run(self, **kwargs):
+            failure = judge_verdict == "Fail"
+            if self._reverse_output:
+                failure = not failure
+            entry = {
+                "data": judge_verdict,
+                "failure": failure,
+                "reason": "verdict given",
+            }
+            return SimpleNamespace(eval_results=[entry])
+
+    return _ReversingVerdictEval
+
+
+def _direct_score(shape, eval_results=None, config=None, eval_class=None):
+    template = _verdict_template(shape, config)
+    eval_type_id = template.config["eval_type_id"]
     # No organization: the eval class runs directly.
     evaluator = _simulation_evaluator([_verdict_config(template)])
     with patch(
-        "agentic_eval.core_evals.fi_evals.SyntheticVerdictEval",
-        _verdict_eval(eval_results),
+        f"agentic_eval.core_evals.fi_evals.{eval_type_id}",
+        eval_class or _verdict_eval(eval_results),
         create=True,
     ):
         return _run_verdict_eval(evaluator, template)
@@ -313,10 +345,108 @@ def test_direct_eval_with_no_result_entry_is_unscored(shape, eval_results):
 
 
 @pytest.mark.unit
-def test_returned_output_with_no_score_reading_stays_neutral():
-    score, _ = _runner_score("proxy", {"output": "free text", "reason": "text"})
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_direct_entry_with_no_score_reading_stays_neutral(shape):
+    config = {"output": "score", "eval_type_id": "SyntheticVerdictEval"}
+    entry = {"data": "free text", "failure": False, "metrics": [], "reason": "text"}
+    score, reason = _direct_score(shape, [entry], config=config)
 
     assert score == 0.5
+    assert reason == "text"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("output", ["free text", None])
+def test_returned_output_with_no_score_reading_stays_neutral(output):
+    score, _ = _runner_score("proxy", {"output": output, "reason": "text"})
+
+    assert score == 0.5
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+@pytest.mark.parametrize("verdict, expected", [("Failed", 0.0), ("Passed", 1.0)])
+def test_runner_verdict_reversed_by_evaluator_is_not_reversed_again(
+    shape, verdict, expected
+):
+    # With reverse_output the agent evaluator turns a judge "Pass" into
+    # "Failed" itself; that verdict is final.
+    score, _ = _runner_score(
+        shape, {"output": verdict}, config=REVERSED_AGENT_VERDICT_CONFIG
+    )
+
+    assert score == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_is_reversed_when_binding_turns_evaluator_reversal_off(shape):
+    binding = {"run_config": {"reverse_output": False}}
+    score, _ = _runner_score(
+        shape,
+        {"output": "Failed"},
+        config=REVERSED_AGENT_VERDICT_CONFIG,
+        binding=binding,
+    )
+
+    assert score == 1.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_from_decision_model_is_not_reversed_again(shape):
+    from evaluations.decision_models import DECISION_MODELS
+
+    config = {**VERDICT_CONFIG, "reverse_output": True}
+    score, _ = _runner_score(
+        shape, {"output": "Failed"}, config=config, model=next(iter(DECISION_MODELS))
+    )
+
+    assert score == 0.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_verdict_from_non_reversing_evaluator_is_reversed(shape):
+    config = {**VERDICT_CONFIG, "reverse_output": True}
+    score, _ = _runner_score(shape, {"output": "Failed"}, config=config)
+
+    assert score == 1.0
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_runner_raw_score_from_agent_evaluator_is_reversed(shape):
+    config = {**REVERSED_AGENT_VERDICT_CONFIG, "output": "score"}
+    score, _ = _runner_score(shape, {"output": 0.2}, config=config)
+
+    assert score == pytest.approx(0.8)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+@pytest.mark.parametrize("judge_verdict, expected", [("Pass", 0.0), ("Fail", 1.0)])
+def test_direct_verdict_reversed_by_evaluator_is_not_reversed_again(
+    shape, judge_verdict, expected
+):
+    score, reason = _direct_score(
+        shape,
+        config=REVERSED_AGENT_VERDICT_CONFIG,
+        eval_class=_reversing_verdict_eval(judge_verdict),
+    )
+
+    assert score == expected
+    assert reason == "verdict given"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shape", ["template", "proxy"])
+def test_direct_verdict_from_non_reversing_evaluator_is_reversed(shape):
+    config = {**VERDICT_CONFIG, "reverse_output": True}
+    entry = {"data": "verdict", "failure": True, "reason": "verdict given"}
+    score, _ = _direct_score(shape, [entry], config=config)
+
+    assert score == 1.0
 
 
 @pytest.mark.unit
