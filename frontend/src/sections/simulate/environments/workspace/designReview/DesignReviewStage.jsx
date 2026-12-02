@@ -304,7 +304,8 @@ export default function DesignReviewStage({ envId, sources = null }) {
           ? { text: REVIEW_COPY.emptyWorld, ...discardCta }
           : null;
 
-  const editingOpen = editable && editingRule !== null;
+  const editingOpen =
+    editable && rules.some((rule) => rule.id === editingRule);
   const approveTip = review.agent_changed
     ? REVIEW_COPY.agentChanged
     : emptyWorld
@@ -624,6 +625,7 @@ export default function DesignReviewStage({ envId, sources = null }) {
             label={REVIEW_COPY.rules}
             count={rules.length}
             source={ruleCommon ? sourceWords(ruleCommon) : null}
+            onCollapse={() => setEditingRule(null)}
           >
             {rules.map((rule) =>
               editingOpen && editingRule === rule.id ? (

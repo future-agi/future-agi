@@ -131,3 +131,40 @@ describe("DesignReviewStage with a design that cannot be approved", () => {
     expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
   });
 });
+
+describe("DesignReviewStage while a rule is being edited", () => {
+  it("keeps Approve usable when a refetch removes the edited rule", () => {
+    current = {
+      ...review,
+      rules: [
+        { id: "r1", text: "Greet the caller." },
+        { id: "r2", text: "Confirm the order." },
+      ],
+    };
+    const { rerender } = render(<DesignReviewStage envId="e1" />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^edit/i })[0]);
+    current = {
+      ...current,
+      rules: [current.rules[1]],
+      edits: [{ edit_id: "x", op: "remove", kind: "rule", id: "r1" }],
+    };
+    rerender(<DesignReviewStage envId="e1" />);
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+  });
+
+  it("ends the edit when the Rules section is collapsed", async () => {
+    current = review;
+    render(<DesignReviewStage envId="e1" />);
+    fireEvent.click(screen.getByRole("button", { name: /^Edit/ }));
+    expect(screen.getByRole("textbox", { name: "Rule" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Rules/ }));
+    await waitFor(() =>
+      expect(screen.queryByRole("textbox", { name: "Rule" })).toBeNull(),
+    );
+    expect(
+      screen.getByRole("button", { name: "Approve and build" }),
+    ).toBeEnabled();
+  });
+});

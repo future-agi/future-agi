@@ -21,10 +21,6 @@ const status = (tool, value, extra = {}) => ({
   ...extra,
 });
 
-const toolOf = (name) =>
-  screen.getByRole("button", { name: `Show the contract of ${name}` })
-    .parentElement;
-
 const tools = [
   status("issue_refund", "simulated", {
     reset_between_trials: true,

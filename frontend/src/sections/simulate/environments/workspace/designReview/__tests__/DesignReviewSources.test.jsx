@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
 import { REVIEW_COPY, REVIEW_STATUS } from "../designReview.constants";
 import { approveBlockedBy, sourceRows } from "../designReview.utils";
@@ -108,7 +108,7 @@ describe("DesignReviewStage with sources", () => {
   it("lists the files under Sources, below the Brief", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.sourcesValue)).toBeInTheDocument();
-    expect(screen.getByText(REVIEW_COPY.sources.label)).toBeInTheDocument();
+    expect(screen.getAllByText(REVIEW_COPY.sources.label)).toHaveLength(2);
     expect(screen.queryByText(REVIEW_COPY.sources.read)).toBeNull();
     expect(screen.getByText("Source details")).toBeInTheDocument();
   });
@@ -272,7 +272,7 @@ describe("DesignReviewStage never renders a blank review", () => {
       acceptable = { state: "needs_repair", ready: false, body: null };
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
-    expect(screen.getByText(REVIEW_COPY.sources.label)).toBeInTheDocument();
+    expect(screen.getAllByText(REVIEW_COPY.sources.label)).toHaveLength(2);
     if (badge[sourceState])
       expect(screen.getAllByText(badge[sourceState]).length).toBeGreaterThan(0);
     else expect(screen.getByText("Source details")).toBeInTheDocument();

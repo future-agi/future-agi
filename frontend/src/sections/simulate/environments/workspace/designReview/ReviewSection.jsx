@@ -8,13 +8,17 @@ export default function ReviewSection({
   count,
   countText = null,
   source = null,
+  onCollapse = undefined,
   children,
 }) {
   const [open, setOpen] = useState(true);
   return (
     <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }}>
       <ButtonBase
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (open && onCollapse) onCollapse();
+          setOpen((value) => !value);
+        }}
         aria-expanded={open}
         sx={{
           width: "100%",
@@ -78,5 +82,6 @@ ReviewSection.propTypes = {
   count: PropTypes.number,
   countText: PropTypes.string,
   source: PropTypes.string,
+  onCollapse: PropTypes.func,
   children: PropTypes.node,
 };
