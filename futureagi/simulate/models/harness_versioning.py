@@ -33,17 +33,23 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Indexes a sealed release of an environment started from a prebuilt one.
+    RELEASE = "release", "Release"
 
 
 class HashKind(models.TextChoices):
     TREE_V1 = "tree_v1", "Tree v1"
     LEGACY_COMBINED = "legacy_combined", "Legacy combined"
     LEGACY_KEY = "legacy_key", "Legacy key"
+    # A sealed release's digest.
+    RELEASE = "release", "Release"
 
 
 class ArchiveLayout(models.TextChoices):
     SPLIT = "split", "Split"
     COMBINED = "combined", "Combined"
+    # No archive of its own: the sealed release holds the bytes.
+    RELEASE = "release", "Release"
 
 
 class DiscardReason(models.TextChoices):
@@ -335,27 +341,6 @@ class HarnessLockedVersion(BaseModel):
     # these: a read never recounts them.
     train_count = models.PositiveIntegerField()
     test_count = models.PositiveIntegerField()
-    # The sealed releases an outside trainer is served this lock as, and the environment
-    # release's name is its ORS env_name. Null until the lock is published as releases.
-    # Django enforces PROTECT; no database constraint, so adding them locks no release table.
-    environment_release = models.ForeignKey(
-        "simulate.HarnessEnvironmentRelease",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        db_constraint=False,
-        db_index=False,
-        related_name="+",
-    )
-    suite_release = models.ForeignKey(
-        "simulate.HarnessSuiteRelease",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        db_constraint=False,
-        db_index=False,
-        related_name="+",
-    )
 
     class Meta:
         db_table = "simulate_harness_locked_version"
