@@ -20,6 +20,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import MONITOR_ALERTS
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.sql_fingerprint import error_log_fields
 from tfc.utils.webhook_delivery import post_webhook
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.monitor import (
@@ -171,9 +172,11 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
             unsubscribe_scope=str(monitor.id),
         )
         logger.info(f"Sent {alert_type} alert email for monitor {monitor.id}")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort alert, error type logged
+        # Error type only: the error text can name a recipient.
         logger.error(
-            f"Failed to send {alert_type} alert email for monitor {monitor.id}: {e}"
+            f"Failed to send {alert_type} alert email for monitor {monitor.id}",
+            error_type=type(e).__name__,
         )
 
 
@@ -365,7 +368,7 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
             "monitor_check_failed",
             monitor_id=str(monitor.id),
             metric_type=monitor.metric_type,
-            error=str(e),
+            **error_log_fields(e),
         )
         raise
 

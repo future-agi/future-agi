@@ -65,7 +65,7 @@ def validate_challenge(challenge_id, count_attempt=True):
         current = cache.get(email_rate_key, 0)
         if current >= PER_EMAIL_MAX_ATTEMPTS:
             # The address itself is a personal field and is not logged.
-            logger.warning("2fa_per_email_rate_limited")
+            logger.warning("2fa_per_email_rate_limited", user_id=data.get("user_id"))
             return None
         try:
             cache.incr(email_rate_key)

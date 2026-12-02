@@ -3790,12 +3790,13 @@ def send_rule_completion_email(
             to_email_list=recipients,
             notification_category=AUTOMATION_RULE_RUNS,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort notice, error type logged
+        # Error type only: the error text can name a recipient.
         logger.warning(
             "automation_rule_completion_email_send_failed",
             rule_id=str(rule.pk),
             recipients=len(recipients),
-            error=str(exc),
+            error_type=type(exc).__name__,
         )
 
 

@@ -6,6 +6,7 @@ processor drops them from every log line in case anything else binds them.
 
 import json
 import logging
+import smtplib
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,8 @@ from tfc.logging.processors import PERSONAL_LOG_KEYS, drop_personal_fields
 ADDRESS = "203.0.113.77"
 EMAIL = "person-7f3a@example.test"
 USER_ID = "00000000-0000-4000-8000-0000000000a1"
+SEARCHED = "someone@example.com"
+SEARCHED_ENCODED = "someone%40example.com"
 
 
 @pytest.fixture
@@ -228,6 +231,9 @@ def test_production_request_lines_have_user_id_but_no_personal_fields(
 
     with capture_security_logging() as logs:
         signed_in.get("/accounts/user-info/", **headers)
+        # A search term in the query, raw and percent-encoded.
+        signed_in.get(f"/accounts/user-info/?search={SEARCHED}", **headers)
+        signed_in.get("/accounts/user-info/", {"search": SEARCHED}, **headers)
         # Refused requests are logged too.
         anonymous.get("/accounts/user-info/", **headers)
         console = logs.rendered
@@ -236,6 +242,8 @@ def test_production_request_lines_have_user_id_but_no_personal_fields(
     for rendered in (console, file_log):
         assert user.email not in rendered
         assert ADDRESS not in rendered
+        assert SEARCHED not in rendered
+        assert SEARCHED_ENCODED not in rendered
         events = _events(rendered)
         assert any(e.get("event") == "request_started" for e in events)
         assert any(e.get("user_id") == str(user.id) for e in events)
@@ -300,4 +308,115 @@ def test_workspace_invite_user_create_failure_logs_no_email(
         assert len(failed) == 1
         assert failed[0]["error_type"] == "RuntimeError"
         assert failed[0]["organization_id"] == str(workspace.organization_id)
+        assert "exception" not in failed[0]
+
+
+@pytest.mark.unit
+def test_request_line_drops_the_query_on_every_path():
+    from tfc.logging.middleware import CallbackRequestMiddleware
+
+    raw = RequestFactory().get(f"/accounts/team/users/?search_query={SEARCHED}")
+    encoded = RequestFactory().get("/accounts/user/list/", {"search": SEARCHED})
+
+    assert CallbackRequestMiddleware.format_request(raw) == "GET /accounts/team/users/"
+    assert CallbackRequestMiddleware.format_request(encoded) == (
+        "GET /accounts/user/list/"
+    )
+    # Only the log line changes; the view still reads the query.
+    assert raw.GET["search_query"] == SEARCHED
+    assert encoded.GET["search"] == SEARCHED
+
+
+def _refused(recipient):
+    # smtplib puts the refused addresses into the error text.
+    return smtplib.SMTPRecipientsRefused({recipient: (550, b"5.1.1 unknown user")})
+
+
+@pytest.mark.unit
+def test_invite_mail_refusal_logs_error_type_without_address_or_traceback(
+    settings, monkeypatch, tmp_path, clean_context, preserve_root_logging
+):
+    import accounts.utils as accounts_utils
+    from saml2_auth.tests.log_capture import capture_security_logging
+    from tfc.logging.config import configure_structlog
+
+    invitee = "invitee-8b21@example.com"
+    users = Mock()
+    users.objects.filter.return_value.first.return_value = SimpleNamespace(
+        is_active=True
+    )
+
+    def refuse(*args, **kwargs):
+        raise _refused(invitee)
+
+    monkeypatch.setattr(accounts_utils, "User", users)
+    monkeypatch.setattr(accounts_utils, "email_helper", refuse)
+    organization = SimpleNamespace(id=USER_ID, display_name="Org", name="Org")
+    settings.BASE_DIR = tmp_path
+    monkeypatch.setenv("ENV_TYPE", "production")
+
+    with capture_security_logging() as logs:
+        configure_structlog(cache_logger_on_first_use=False)
+        accounts_utils.send_invite_email(
+            invitee, organization, SimpleNamespace(name="Inviter")
+        )
+        console = logs.rendered
+        file_log = (tmp_path / "logs" / "wsgi.log").read_text()
+
+    for rendered in (console, file_log):
+        assert invitee not in rendered
+        assert "Traceback" not in rendered
+        failed = [
+            e for e in _events(rendered) if e.get("event") == "invite_email_failed"
+        ]
+        assert len(failed) == 1
+        assert failed[0]["error_type"] == "SMTPRecipientsRefused"
+        assert "exception" not in failed[0]
+
+
+@pytest.mark.unit
+def test_alert_mail_refusal_logs_error_type_without_address_or_traceback(
+    settings, monkeypatch, tmp_path, clean_context, preserve_root_logging
+):
+    from agentcc.services import email_sender
+    from saml2_auth.tests.log_capture import capture_security_logging
+    from tfc.logging.config import configure_structlog
+
+    recipient = "alerts-4e07@example.com"
+
+    def refuse(config, recipients, subject, body):
+        raise _refused(recipients[0])
+
+    monkeypatch.setattr(email_sender, "_send_via_smtp", refuse)
+    alert = SimpleNamespace(
+        name="Spend alert",
+        provider="smtp",
+        recipients=[recipient],
+        encrypted_config=None,
+        last_triggered_at=None,
+        cooldown_minutes=5,
+    )
+    settings.BASE_DIR = tmp_path
+    monkeypatch.setenv("ENV_TYPE", "production")
+
+    with capture_security_logging() as logs:
+        # Uncached, so no later test is left with this capture's loggers.
+        configure_structlog(cache_logger_on_first_use=False)
+        result = email_sender.send_alert_email(
+            alert, "budget.exceeded", check_cooldown=False
+        )
+        console = logs.rendered
+        file_log = (tmp_path / "logs" / "wsgi.log").read_text()
+
+    assert result["success"] is False
+    for rendered in (console, file_log):
+        assert recipient not in rendered
+        assert "Traceback" not in rendered
+        failed = [
+            e
+            for e in _events(rendered)
+            if str(e.get("event", "")).startswith("Failed to send alert email")
+        ]
+        assert len(failed) == 1
+        assert failed[0]["event"].endswith("SMTPRecipientsRefused")
         assert "exception" not in failed[0]

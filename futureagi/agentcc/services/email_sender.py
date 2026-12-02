@@ -65,8 +65,9 @@ def send_alert_email(
 
         return result
 
-    except Exception as e:
-        logger.exception("Failed to send alert email")
+    except Exception as e:  # noqa: BLE001 - failure is returned, error type logged
+        # Error type only: the message and traceback can name a recipient.
+        logger.error("Failed to send alert email: %s", type(e).__name__)
         return {"success": False, "error": str(e)}
 
 
@@ -222,9 +223,5 @@ def send_alert_email_activity(alert_id, event_type, context):
         return
     result = send_alert_email(alert, event_type, context, check_cooldown=False)
     if not result.get("success"):
-        logger.warning(
-            "Alert email %s for %s not sent: %s",
-            alert_id,
-            event_type,
-            result.get("error"),
-        )
+        # The error text is not logged: it can name a recipient.
+        logger.warning("Alert email %s for %s not sent", alert_id, event_type)

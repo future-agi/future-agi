@@ -21,6 +21,7 @@ from typing import Any
 
 import structlog
 
+from tfc.utils.sql_fingerprint import error_log_fields
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
@@ -120,8 +121,8 @@ def _execute_read(query: str, params: dict) -> list:
         result = _analytics.execute_ch_query(query, params, timeout_ms=_READ_TIMEOUT_MS)
         cols = result.columns or []
         return [tuple(row[c] for c in cols) for row in result.data]
-    except Exception as e:
-        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
+        logger.warning("cluster_rca_ch_span_read_failed", **error_log_fields(e))
         return []
 
 
@@ -141,8 +142,8 @@ def spans_for_trace(project_id: str, trace_id: str) -> list[dict[str, Any]]:
             spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
         finally:
             reader.close()
-    except Exception as e:
-        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
+    except Exception as e:  # noqa: BLE001 - degrades to empty, error type logged
+        logger.warning("cluster_rca_ch_span_read_failed", **error_log_fields(e))
         return []
     return [_chspan_to_agent_dict(s) for s in spans]
 
@@ -158,8 +159,8 @@ def read_span(project_id: str, span_id: str) -> dict[str, Any] | None:
             span = reader.get(str(span_id), project_id=str(project_id))
         finally:
             reader.close()
-    except Exception as e:
-        logger.warning("cluster_rca_ch_span_read_failed", error=str(e))
+    except Exception as e:  # noqa: BLE001 - degrades to None, error type logged
+        logger.warning("cluster_rca_ch_span_read_failed", **error_log_fields(e))
         return None
     return _chspan_to_agent_dict(span) if span else None
 

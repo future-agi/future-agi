@@ -632,6 +632,9 @@ class TestRegistrationLimit:
             ("source", "warning"),
             ("total", "error"),
         ]
+        # The source hash comes from the client address and is not logged.
+        assert all("source" not in e for e in limited)
+        assert not any("source-" in str(e) for e in logs)
 
     async def test_total_limit(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "TOTAL_LIMIT", 2)

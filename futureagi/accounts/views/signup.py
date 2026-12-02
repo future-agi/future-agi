@@ -580,8 +580,10 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception("Error during signup")
+    except Exception as exc:  # noqa: BLE001 - generic reply, error type logged
+        # Error type only: database error text (for example a unique-key
+        # detail) and the traceback can repeat the address.
+        logger.error("Error during signup", error_type=type(exc).__name__)
         return _gm.bad_request("An error occurred during signup.")
 
 
@@ -1304,9 +1306,13 @@ def resend_invitation_emails(request):
                 )
         except User.DoesNotExist:
             responses.append({"user_id": user_id, "error": "User does not exist."})
-        except Exception:
-            logger.exception(
-                "Failed to resend invitation email for user_id=%s", user_id
+        except Exception as exc:  # noqa: BLE001 - per-user result, error type logged
+            # Error type only: mail error text and the traceback can name the
+            # recipient.
+            logger.error(
+                "invitation_email_resend_failed",
+                user_id=str(user_id),
+                error_type=type(exc).__name__,
             )
             responses.append(
                 {"user_id": user_id, "error": "Failed to send invitation."}

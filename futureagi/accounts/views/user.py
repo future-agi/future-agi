@@ -391,7 +391,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
         except INFRASTRUCTURE_ERRORS as exc:
             # The cache may be what is down, so don't touch the attempt counter.
-            logger.exception(
+            # Error type only: database error text (DatabaseError covers
+            # integrity and data errors) can repeat the address.
+            logger.error(
                 "login_infrastructure_unavailable",
                 error_type=type(exc).__name__,
             )
@@ -400,13 +402,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 login_service_unavailable_result(),
             )
 
-        except Exception:
-            # Log the full traceback so masked login errors are debuggable.
+        except Exception as exc:  # noqa: BLE001 - counted as a failed attempt below
+            # Log the error type so masked login errors are debuggable.
             # Previously this returned "Invalid credentials" for every
             # exception, hiding the real cause (TH-3463).
             email = request.data.get("email", "").lower()
             # Personal fields (email, client address) stay out of the log line.
-            logger.exception("login_unexpected_error")
+            # The error text and traceback can repeat the address, so only the
+            # error type is logged.
+            logger.error("login_unexpected_error", error_type=type(exc).__name__)
 
             block_key = f"user_blocked_{email}"
             attempts_key = f"login_attempts_{email}"

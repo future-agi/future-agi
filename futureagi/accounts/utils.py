@@ -591,11 +591,13 @@ def send_invite_email(email, organization, inviter):
             },
             [email],
         )
-    except Exception:
-        # The target address is a personal field and is not logged.
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - best-effort send, error type logged
+        # The target address is a personal field and is not logged. The error
+        # text and traceback can name it, so only the error type is kept.
+        logger.error(
             "invite_email_failed",
             organization_id=str(getattr(organization, "id", None)),
+            error_type=type(exc).__name__,
         )
 
 
@@ -741,8 +743,12 @@ def send_hubspot_notification(user):
         should_try_update = response is not None and response.status_code == 409
 
         if not should_try_update:
+            # Status and error type only: the error text and the response body
+            # can carry the address.
             logger.error(
-                f"Failed to Create Contact in HubSpot: {str(e)}, Response: {response_text}"
+                "Failed to Create Contact in HubSpot",
+                error_type=type(e).__name__,
+                status_code=getattr(e.response, "status_code", None),
             )
             err = f"Create failed: {str(e)}, Response: {response_text}"
             return updated, err
@@ -790,8 +796,11 @@ def send_hubspot_notification(user):
             updated = True
         except requests.exceptions.RequestException as e:
             err = f"{str(e)}, Response: {response_text}"
+            # The error text names the request URL, which holds the address.
             logger.error(
-                f"Failed to Update Contact in HubSpot: {str(e)}, Response: {response_text}"
+                "Failed to Update Contact in HubSpot",
+                error_type=type(e).__name__,
+                status_code=getattr(e.response, "status_code", None),
             )
             mixpanel_slack_notfy(
                 f"Failed to Update Contact in HubSpot: {str(e)}, Response: {response_text}"
@@ -817,7 +826,12 @@ def _send_hubspot_login_update(email, lead_type):
         response.raise_for_status()
         logger.info("hubspot_login_recorded")
     except requests.exceptions.RequestException as e:
-        logger.error("hubspot_login_update_failed", error=str(e))
+        # The error text names the request URL, which holds the address.
+        logger.error(
+            "hubspot_login_update_failed",
+            error_type=type(e).__name__,
+            status_code=getattr(e.response, "status_code", None),
+        )
 
 
 def record_hubspot_login(user):

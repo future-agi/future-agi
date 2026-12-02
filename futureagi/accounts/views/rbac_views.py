@@ -257,8 +257,14 @@ class InviteCreateAPIView(APIView):
                     "invite_integrity_error",
                     organization_id=str(organization.id),
                 )
-            except Exception:
-                logger.exception("invite_unexpected_error")
+            except Exception as exc:  # noqa: BLE001 - per-invite failure, type logged
+                # Error type only: the error text and traceback can repeat the
+                # invited address.
+                logger.error(
+                    "invite_unexpected_error",
+                    organization_id=str(organization.id),
+                    error_type=type(exc).__name__,
+                )
 
         result = {"invited": created_invites}
         if already_members:

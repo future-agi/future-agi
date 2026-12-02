@@ -62,6 +62,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.sql_fingerprint import error_log_fields
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EvalEntryStatus,
@@ -1618,9 +1619,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 project_ids=project_ids,
             )
             return self._gm.success_response(result)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - fail closed, error type logged
             # fail closed: any CH/PG error returns no data, never a partial leak
-            logger.exception("Error fetching root spans", error=str(e))
+            # Error type and code only: driver error text can repeat the values.
+            logger.error("Error fetching root spans", **error_log_fields(e))
             return self._gm.bad_request("Error fetching root spans")
 
     @action(detail=False, methods=["post"])
@@ -5088,8 +5090,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span navigation is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        except Exception as exc:
-            logger.exception("span_navigation_failed", error_type=type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - logs type and code only
+            logger.error("span_navigation_failed", **error_log_fields(exc))
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -5429,8 +5431,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "Span navigation is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        except Exception as exc:
-            logger.exception("span_navigation_failed", error_type=type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - logs type and code only
+            logger.error("span_navigation_failed", **error_log_fields(exc))
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
