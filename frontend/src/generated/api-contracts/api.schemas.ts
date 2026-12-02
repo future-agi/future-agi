@@ -24420,7 +24420,7 @@ export interface AgentDefinitionListResponseApi {
     | "vi"
     | null;
   readonly languages?:
-    | (
+    | readonly (
         | "ar"
         | "bg"
         | "zh"
