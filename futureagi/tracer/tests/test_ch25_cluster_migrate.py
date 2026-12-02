@@ -614,3 +614,163 @@ def test_a_distributed_source_without_its_physical_table_is_refused():
         migrate.inspect_table(
             client, client, "src", "dst", "end_user_id_remap", mv_sources=set()
         )
+
+
+# --- target-only columns (a later packaged additive schema on the target) ---
+
+_TRACE_COLUMNS = [
+    ("project_id", "UUID"),
+    ("id", "UUID"),
+    ("created_at", "DateTime64(6, 'UTC')"),
+    ("_version", "UInt64"),
+    ("is_deleted", "UInt8"),
+]
+
+
+def _side(columns, *, details=(), computed=(), keys="project_id, id"):
+    """A fake server for inspect_table: one traces table, by statement shape."""
+
+    def query(sql, parameters=None, settings=None):
+        if "default_kind, default_expression" in sql:
+            return SimpleNamespace(result_rows=list(details))
+        if "default_kind IN" in sql:
+            return SimpleNamespace(result_rows=[(c, "UInt8") for c in computed])
+        if "FROM system.columns" in sql:
+            return SimpleNamespace(result_rows=list(columns))
+        if "sorting_key, primary_key, partition_key" in sql:
+            return SimpleNamespace(
+                result_rows=[
+                    (keys, keys, "", "", f"ReplacingMergeTree ORDER BY ({keys})")
+                ]
+            )
+        if "FROM system.tables" in sql:
+            return SimpleNamespace(
+                result_rows=[
+                    (
+                        "ReplacingMergeTree",
+                        "ReplacingMergeTree(_version, is_deleted) ORDER BY (project_id, id)",
+                        "project_id, id",
+                    )
+                ]
+            )
+        return SimpleNamespace(result_rows=[(0,)])  # created_at never moves
+
+    return SimpleNamespace(query=query)
+
+
+def _inspect(source, target):
+    return migrate.inspect_table(
+        source, target, "src", "dst", "traces", mv_sources=set()
+    )
+
+
+def test_identical_columns_record_no_target_defaults():
+    spec = _inspect(_side(_TRACE_COLUMNS), _side(_TRACE_COLUMNS))
+    assert spec.target_defaults == ()
+    assert spec.columns == tuple(c for c, _ in _TRACE_COLUMNS)
+
+
+def test_target_only_plain_default_columns_are_accepted_and_named():
+    extra = [
+        ("payload_encoding", "LowCardinality(String)"),
+        ("item_hashes", "Array(String)"),
+    ]
+    details = [(c, "", "") for c, _ in _TRACE_COLUMNS] + [
+        ("payload_encoding", "DEFAULT", "'inline'"),
+        ("item_hashes", "DEFAULT", "[]"),
+    ]
+    spec = _inspect(
+        _side(_TRACE_COLUMNS), _side(_TRACE_COLUMNS + extra, details=details)
+    )
+    assert spec.target_defaults == ("payload_encoding", "item_hashes")
+    # The copy and its fingerprints name only the source columns.
+    assert spec.columns == tuple(c for c, _ in _TRACE_COLUMNS)
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "match"),
+    [
+        # A source-only column would be dropped by the copy.
+        (_TRACE_COLUMNS + [("note", "String")], _TRACE_COLUMNS, "note"),
+        # Types compare exactly, Nullable/LowCardinality included.
+        (
+            _TRACE_COLUMNS,
+            [*_TRACE_COLUMNS[:4], ("is_deleted", "Nullable(UInt8)")],
+            "is_deleted",
+        ),
+        # The same columns in another order keep the old refusal.
+        (_TRACE_COLUMNS, list(reversed(_TRACE_COLUMNS)), "order"),
+    ],
+)
+def test_dropped_retyped_or_reordered_columns_are_refused(source, target, match):
+    with pytest.raises(migrate.MigrationError, match=match):
+        _inspect(_side(source), _side(target))
+
+
+@pytest.mark.parametrize(
+    ("kind", "expression", "keys"),
+    [
+        ("", "", "project_id, id"),  # no default: an arbitrary zero value
+        ("DEFAULT", "lower(note_source)", "project_id, id"),  # reads an uncopied column
+        ("DEFAULT", "'x'", "project_id, id, extra"),  # inside a key
+    ],
+)
+def test_unsafe_target_only_columns_are_refused(kind, expression, keys):
+    columns = _TRACE_COLUMNS + [("extra", "String"), ("note_source", "String")]
+    details = [
+        ("extra", kind, expression),
+        ("note_source", "DEFAULT", "''"),
+    ]
+    with pytest.raises(migrate.MigrationError, match="extra"):
+        _inspect(_side(_TRACE_COLUMNS), _side(columns, details=details, keys=keys))
+
+
+@pytest.mark.parametrize("kind", ["MATERIALIZED", "ALIAS"])
+def test_target_only_computed_columns_are_refused(kind):
+    # Computed columns are not insertable, so they never reach the column list;
+    # a target-only one is refused on its own.
+    with pytest.raises(migrate.MigrationError, match="computed column"):
+        _inspect(
+            _side(_TRACE_COLUMNS),
+            _side(_TRACE_COLUMNS, computed=[f"{kind.lower()}_extra"]),
+        )
+
+
+# --- read-after-write: an acknowledged copy still replicating ---
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def test_a_partly_visible_copy_is_reread_until_it_matches():
+    clock = _Clock()
+    reads = iter([(3, 1), (7, 2), (10, 99)])
+    got = migrate._await_visible(
+        lambda: next(reads), (10, 99), clock=clock, sleep=clock.sleep
+    )
+    assert got == (10, 99) and clock.now > 0
+
+
+@pytest.mark.parametrize("after", [(11, 99), (10, 98)])
+def test_more_rows_or_another_digest_is_returned_without_waiting(after):
+    clock = _Clock()
+    got = migrate._await_visible(
+        lambda: after, (10, 99), clock=clock, sleep=clock.sleep
+    )
+    assert got == after and clock.now == 0
+
+
+def test_a_copy_that_never_becomes_visible_stops_at_the_deadline():
+    clock = _Clock()
+    got = migrate._await_visible(
+        lambda: (3, 1), (10, 99), clock=clock, sleep=clock.sleep, limit=30
+    )
+    assert got == (3, 1) and 30 <= clock.now < 40

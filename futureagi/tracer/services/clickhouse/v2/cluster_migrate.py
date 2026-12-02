@@ -40,6 +40,7 @@ import json
 import math
 import os
 import re
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -57,6 +58,12 @@ _SOURCE_SETTINGS = {
     "skip_unavailable_shards": 0,
 }
 _READ_SETTINGS = {"session_timezone": "UTC"}
+
+#: After a copy, how long a chunk may take to become visible to the
+#: verifying read. With an insert quorum below the replica count the INSERT is
+#: acknowledged by one replica per shard, and a Distributed read may pick a
+#: sibling that has not fetched the part yet.
+VISIBILITY_WAIT_S = 120.0
 
 #: Reviewed per-table windowing: (project column, time column). Both must be
 #: immutable per identity (checked against the data at plan time). ``None``
@@ -176,6 +183,10 @@ class TableSpec:
     project_column: str | None
     time_column: str | None
     mv_source: bool
+    # Target-only columns the target fills with its own DEFAULT (a later
+    # packaged additive schema the source never applied). Copied rows name the
+    # source columns explicitly, so these take the target default.
+    target_defaults: tuple[str, ...] = ()
 
     @property
     def replay_safe(self) -> bool:
@@ -238,6 +249,7 @@ class MigrationPlan:
                 "until": self.until,
                 "tables": {
                     name: [spec.columns, spec.sorting_key, spec.mode, spec.version]
+                    + ([list(spec.target_defaults)] if spec.target_defaults else [])
                     for name, spec in sorted(self.tables.items())
                 },
             },
@@ -336,6 +348,81 @@ def _columns(client, database, table):
     ]
 
 
+def _target_defaults(target, target_db, name, source_columns, target_columns):
+    """Target-only columns the copy may leave to the target's own DEFAULT.
+
+    A cluster target carries every packaged additive schema; a single-node
+    source may not have applied a later one (e.g. 040's ``ADD COLUMN ...
+    DEFAULT``). The copy names the source columns explicitly, so such columns
+    take the target default. Everything else is refused: a source-only column
+    would be dropped, a changed type converted (types compare exactly,
+    Nullable/LowCardinality included), and a target-only column without a plain
+    DEFAULT, inside a key, computed (MATERIALIZED/ALIAS/EPHEMERAL), or whose
+    DEFAULT reads a column the source does not supply would be filled with a
+    value nobody reviewed.
+    """
+    source_types = dict(source_columns)
+    target_types = dict(target_columns)
+    dropped = sorted(set(source_types) - set(target_types))
+    changed = sorted(
+        c
+        for c in source_types
+        if c in target_types and source_types[c] != target_types[c]
+    )
+    if dropped or changed:
+        raise MigrationError(
+            f"{name}: source/target insertable columns differ ({', '.join(dropped + changed)})"
+        )
+    extra = [c for c, _ in target_columns if c not in source_types]
+    if not extra:
+        # Same columns in another order: the reviewed copy keeps the old rule.
+        raise MigrationError(f"{name}: source/target insertable columns differ (order)")
+    details = {
+        column: (kind, expression)
+        for column, kind, expression in target.query(
+            "SELECT name, default_kind, default_expression FROM system.columns "
+            "WHERE database = %(db)s AND table = %(t)s",
+            parameters={"db": target_db, "t": name},
+        ).result_rows
+    }
+    keys = " ".join(
+        " ".join(str(part or "") for part in row)
+        for row in target.query(
+            "SELECT sorting_key, primary_key, partition_key, sampling_key, engine_full "
+            "FROM system.tables WHERE database = %(db)s AND name IN (%(t)s, %(local)s)",
+            parameters={"db": target_db, "t": name, "local": f"{name}_local"},
+        ).result_rows
+    )
+    key_tokens = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", keys))
+    supplied = set(source_types)
+    refused = []
+    for column in extra:
+        kind, expression = details.get(column, ("", ""))
+        reads = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]*", expression or "")) & set(
+            details
+        )
+        if kind != "DEFAULT" or column in key_tokens or reads - supplied:
+            refused.append(column)
+    if refused:
+        raise MigrationError(
+            f"{name}: source/target insertable columns differ ({', '.join(refused)}); a "
+            "target-only column needs a plain DEFAULT that reads only copied columns, "
+            "outside every key"
+        )
+    return tuple(extra)
+
+
+def _computed_columns(client, database, table):
+    return {
+        row[0]
+        for row in client.query(
+            "SELECT name, type FROM system.columns WHERE database = %(db)s AND table = %(t)s "
+            "AND default_kind IN ('MATERIALIZED', 'ALIAS', 'EPHEMERAL')",
+            parameters={"db": database, "t": table},
+        ).result_rows
+    }
+
+
 def _distributed_source(source, source_db, name, engine_full):
     """A cluster source (resharding): engine, engine_full, sorting key of the
     physical table its logical Distributed table routes to.
@@ -396,10 +483,18 @@ def inspect_table(
             f"{name}: column name(s) {', '.join(map(repr, unsafe))} are not plain identifiers"
         )
     target_columns = _columns(target, target_db, name)
+    target_defaults: tuple[str, ...] = ()
     if source_columns != target_columns:
-        missing = sorted(set(source_columns) ^ set(target_columns))
+        target_defaults = _target_defaults(
+            target, target_db, name, source_columns, target_columns
+        )
+    computed = _computed_columns(target, target_db, name) - _computed_columns(
+        source, source_db, name
+    )
+    if computed:
         raise MigrationError(
-            f"{name}: source/target insertable columns differ ({', '.join(c for c, _ in missing) or 'order'})"
+            f"{name}: target-only computed column(s) {', '.join(sorted(computed))} "
+            "(MATERIALIZED/ALIAS/EPHEMERAL) are not reviewed for migration"
         )
     family = engine.removeprefix("Replicated")
     version = None
@@ -455,6 +550,7 @@ def inspect_table(
         project_column=project_column,
         time_column=time_column,
         mv_source=name in mv_sources,
+        target_defaults=target_defaults,
     )
 
 
@@ -821,8 +917,33 @@ def reload_dictionaries(target, database, *, env=None):
     return names
 
 
+def _await_visible(read, expected, *, clock, sleep, limit=None):
+    """Re-read while the copy is only partly visible; return the last print.
+
+    Only a *smaller* row count is waited for (an acknowledged write still
+    replicating to the replica this read reached). More rows, or the same count
+    with another digest, is returned at once and refused by the caller.
+    """
+    deadline = clock() + (VISIBILITY_WAIT_S if limit is None else limit)
+    delay = 0.25
+    while True:
+        after = read()
+        if after == expected or after[0] >= expected[0] or clock() >= deadline:
+            return after
+        sleep(delay)
+        delay = min(delay * 2, 5.0)
+
+
 def backfill(
-    source, target, plan: MigrationPlan, checkpoint: Checkpoint, *, env=None, log=print
+    source,
+    target,
+    plan: MigrationPlan,
+    checkpoint: Checkpoint,
+    *,
+    env=None,
+    log=print,
+    clock=time.monotonic,
+    sleep=time.sleep,
 ):
     """Copy every pending chunk; return counters. Raises on a refused chunk."""
     stats = {"inserted_chunks": 0, "skipped_done": 0, "already_present": 0, "rows": 0}
@@ -877,7 +998,14 @@ def backfill(
             settings={"insert_deduplication_token": dedup_token(plan, chunk, expected)},
             env=env,
         )
-        after = fingerprint(target, spec, plan.target_database, plan, window, bucket)
+        after = _await_visible(
+            lambda: fingerprint(
+                target, spec, plan.target_database, plan, window, bucket
+            ),
+            expected,
+            clock=clock,
+            sleep=sleep,
+        )
         if after != expected:
             raise MigrationError(
                 f"{chunk}: target fingerprint differs after copy; stopped"

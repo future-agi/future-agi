@@ -998,3 +998,48 @@ def test_a_cluster_source_is_copied_through_its_distributed_table(tmp_path):
     # ... while every data statement read the logical (all-shard) table.
     data = [s for s in reader.statements if "system." not in s]
     assert data and all(f"{source_db}.`end_user_id_remap`" in s for s in data)
+
+
+def test_target_with_a_later_additive_schema_copies_and_defaults(databases, tmp_path):
+    """A cluster target carries every packaged schema; a single-node source may
+    not have applied 040's additive span columns. The copy names the source
+    columns, the target fills its own DEFAULTs, and reconciliation matches."""
+    from pathlib import Path
+
+    from tracer.services.clickhouse.v2.cluster_schema import split_statements
+
+    source, target, source_db, target_db = databases
+    packaged = (
+        Path(migrate.__file__).with_name("schema") / "040_trajectory_items.sql"
+    ).read_text()
+    for sql in split_statements(packaged):
+        target.command(sql)
+    added = (
+        "input_item_hashes",
+        "output_item_hashes",
+        "tool_def_hashes",
+        "item_scope_id",
+        "payload_encoding",
+        "payload_envelope",
+    )
+    reader = migrate.ReadOnlySource(source)
+    plan = _plan(source, target, source_db, target_db)
+    assert plan.tables["spans"].target_defaults == added
+    assert (
+        "trajectory_items" not in plan.tables
+    )  # absent in the source: nothing to copy
+    checkpoint = migrate.Checkpoint(tmp_path / "ckpt.jsonl", plan.identity)
+    migrate.backfill(reader, target, plan, checkpoint, log=lambda line: None)
+    results = migrate.reconcile(reader, target, plan)
+    assert results and all(equal for *_, equal in results), results
+    # Pre-040 rows read as inline payloads with no item pointers (040's defaults).
+    assert target.query(
+        f"SELECT count(), countIf(payload_encoding = 'inline' AND payload_envelope = '' "
+        f"AND item_scope_id = '' AND empty(input_item_hashes) AND empty(output_item_hashes) "
+        f"AND empty(tool_def_hashes)) FROM {target_db}.spans"
+    ).first_row == (5, 5)
+
+    # A target-only column without a DEFAULT is still refused.
+    target.command(f"ALTER TABLE {target_db}.spans ADD COLUMN unreviewed_flag UInt8")
+    with pytest.raises(migrate.MigrationError, match="unreviewed_flag"):
+        _plan(source, target, source_db, target_db)
