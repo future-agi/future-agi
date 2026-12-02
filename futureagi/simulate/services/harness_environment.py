@@ -137,6 +137,8 @@ def annotate_for_list(
     so an environment can never be visible on one surface and absent from the
     other.
     """
+    from simulate.services.harness_designs import annotate_design_phase
+
     # Count each relation separately. Joining both multiplies scenarios by runs
     # before pagination and forces the paginator to count grouped job rows.
     scenarios = (
@@ -158,7 +160,8 @@ def annotate_for_list(
         .values("n")
     )
     return (
-        queryset.annotate(
+        annotate_design_phase(queryset)
+        .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
             simulation_run_count=Coalesce(Subquery(runs), 0),
             approval_requested=Exists(
@@ -269,13 +272,14 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
 
 
 def _status_q(status: str) -> Q:
-    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED}
+    parked = HostedHarnessJob.State.PARKED
+    known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
     awaiting = Q(
         Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
         payload__metadata__adaptation__mode="review",
     )
     if status == STATUS_AWAITING_APPROVAL:
-        return ~Q(state__in=known) & awaiting
+        return Q(state=parked) | (~Q(state__in=known) & awaiting)
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
@@ -349,7 +353,11 @@ def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
 
 
 def environment_row(
-    job: HostedHarnessJob, contract: dict[str, Any] | None = None
+    job: HostedHarnessJob,
+    contract: dict[str, Any] | None = None,
+    *,
+    registered_scenarios: int | None = None,
+    runs_count: int | None = None,
 ) -> dict[str, Any]:
     """One list row. Safe to call on a job that has never finished building. ``contract``: the one the default
     version runs with, when the caller has it; a listed row reads the one its version records."""
@@ -357,7 +365,8 @@ def environment_row(
 
     if contract is None:
         contract = _listed_contract(job)
-    runs_count = getattr(job, "simulation_run_count", None)
+    if runs_count is None:
+        runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
     return {
@@ -369,7 +378,7 @@ def environment_row(
         "agent_type": agent_type(job, contract),
         "status": status_for(job),
         "stage": job.current_stage,
-        "scenario_count": scenario_count(job),
+        "scenario_count": scenario_count(job, registered_scenarios),
         "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
         "tools_count": _tools_count(contract),
         "runs_count": runs_count,
@@ -390,15 +399,49 @@ def environment_rows(
     ).select_related("agent_version", "run_test")
     last_runs = run_summaries(list(executions))
     agents = _agents_by_run_test(jobs)
+    # Count each relation on its own, after pagination: joining both would
+    # visit every pairing of a scenario and a run for each environment.
+    ids = [job.id for job in jobs if not hasattr(job, "registered_scenarios")]
+    scenario_counts = dict(
+        HostedHarnessScenario.no_workspace_objects.filter(job_id__in=ids, deleted=False)
+        .order_by()
+        .values("job_id")
+        .annotate(total=Count("pk"))
+        .values_list("job_id", "total")
+    )
+    run_counts = environment_run_counts(
+        [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
+    )
     return [
         {
-            **environment_row(job),
+            **environment_row(
+                job,
+                registered_scenarios=getattr(
+                    job, "registered_scenarios", scenario_counts.get(job.id, 0)
+                ),
+                runs_count=getattr(
+                    job, "simulation_run_count", run_counts.get(job.id, 0)
+                ),
+            ),
             "agent": agents.get(job.run_test_id),
             "last_run": last_runs.get(job.last_execution_id),
             "epoch_pickable": job.epoch_pickable,
         }
         for job in jobs
     ]
+
+
+def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """Visible child runs per environment on this page; absent groups have no runs."""
+    return dict(
+        HostedHarnessJob.no_workspace_objects.filter(
+            user_runs(), environment_id__in=ids, deleted=False
+        )
+        .order_by()
+        .values("environment_id")
+        .annotate(total=Count("pk"))
+        .values_list("environment_id", "total")
+    )
 
 
 def _agents_by_run_test(
@@ -571,7 +614,8 @@ def status_for(job: HostedHarnessJob) -> str:
 
     Everything before the calls start is "building", because from the outside
     acquiring a source and seeding a world are the same activity: the
-    environment is not ready yet.
+    environment is not ready yet. An unfinished design says instead whether it is
+    still being drafted or waiting on the person (`design_phase`).
     """
     if job.state == HostedHarnessJob.State.COMPLETED:
         return STATUS_COMPLETED
@@ -579,6 +623,15 @@ def status_for(job: HostedHarnessJob) -> str:
         return STATUS_FAILED
     if job.state in _RUN_STATES:
         return STATUS_RUNNING
+    if job.state == HostedHarnessJob.State.PARKED:
+        # A copy paused on a question: it waits for the person, as an approval does. A copy
+        # carries `metadata.design`, so this comes before the design's own phase.
+        return STATUS_AWAITING_APPROVAL
+    from simulate.services.harness_designs import design_phase
+
+    phase = design_phase(job)
+    if phase:
+        return phase
     adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
     if adaptation.get("mode") == "review":
         asked = getattr(job, "approval_requested", None)
@@ -609,20 +662,26 @@ def agent_type(job: HostedHarnessJob, contract: dict[str, Any] | None = None) ->
     return AGENT_TYPE_VOICE if modality == "voice" else AGENT_TYPE_CHAT
 
 
-def scenario_count(job: HostedHarnessJob) -> int:
+def scenario_count(job: HostedHarnessJob, registered: int | None = None) -> int:
     """How many scenarios this environment has, not how many were asked for.
 
     Before authoring registers them the only number available is the request, so
     that is what is reported; afterwards the registrations are the truth, and
     they can differ when a suite is extended.
     """
-    registered = getattr(job, "registered_scenarios", None)
+    if registered is None:
+        registered = getattr(job, "registered_scenarios", None)
     if registered is None:
         registered = job.scenario_registrations.filter(deleted=False).count()
     return int(registered or 0) or int(job.scenario_count or 0)
 
 
 def _source_kind(job: HostedHarnessJob) -> str:
+    # A design has no source; its row opens the design's own page.
+    from simulate.services.harness_designs import is_design
+
+    if is_design((job.payload or {}).get("metadata") or {}):
+        return "design"
     source = (job.payload or {}).get("source") or {}
     return str(source.get("kind") or "") or "unknown"
 

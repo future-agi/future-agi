@@ -9,6 +9,8 @@ import {
   fireEvent,
 } from "src/utils/test-utils";
 
+import { DiffArrow } from "../compareCells";
+
 vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
 vi.mock("src/api/simulate-environments/runs", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -129,6 +131,66 @@ beforeEach(() => {
     ],
     count: 3,
     isLoading: false,
+  });
+});
+
+describe("RunCompare, runs of a split", () => {
+  it("names each run's lock and split, and warns when a run's split or versions differ from the baseline's", async () => {
+    const response = compareRunsResponse();
+    const lock = { id: "lock-1", label: "2026.11.1", locked: true };
+    response.runs.forEach((run, i) => {
+      run.execution.locked_version = lock;
+      run.execution.split = i === 2 ? "train" : "test";
+    });
+    response.runs[2].comparability = {
+      comparable: false,
+      reasons: ["different_split"],
+    };
+    renderCompare({ response });
+    const pills = await loaded();
+    expect(pills[0]).toHaveTextContent("Lock 2026.11.1 · Test");
+    expect(pills[2]).toHaveTextContent("Lock 2026.11.1 · Train");
+    expect(screen.getByTestId("compare-not-comparable")).toHaveTextContent(
+      "Run 3 ran other versions or another split than the baseline, so its results don't show better or worse.",
+    );
+  });
+
+  it("says nothing about comparability when every run compares", async () => {
+    renderCompare();
+    await loaded();
+    expect(screen.queryByTestId("compare-not-comparable")).toBeNull();
+    // No run ran a split or a lock, so no pill carries a lock and split line.
+    expect(screen.queryAllByTestId("run-pill-lock")).toHaveLength(0);
+  });
+
+  it("draws a flagged run's changes without better or worse", () => {
+    renderWithRouter(
+      <>
+        <DiffArrow change={{ up: true, better: null, text: "500ms" }} />
+        <DiffArrow change={{ up: true, better: false, text: "500ms" }} />
+        <DiffArrow change={{ up: true, better: true, text: "500ms" }} />
+      </>,
+    );
+    const [flagged, worse, better] = screen.getAllByTestId("diff-arrow");
+    const colour = (el) => getComputedStyle(el).color;
+    expect(flagged).toHaveTextContent("up 500ms");
+    expect(flagged).not.toHaveTextContent(/better|worse/);
+    expect(worse).toHaveTextContent("worse");
+    // Grey: neither the worse red nor the better green.
+    expect(colour(flagged)).not.toBe(colour(worse));
+    expect(colour(flagged)).not.toBe(colour(better));
+  });
+
+  it("greys only a null verdict, never a change that leaves it out", () => {
+    renderWithRouter(
+      <>
+        <DiffArrow change={{ up: true, better: null, text: "500ms" }} />
+        <DiffArrow change={{ up: true, text: "500ms" }} />
+      </>,
+    );
+    const [flagged, unstated] = screen.getAllByTestId("diff-arrow");
+    const colour = (el) => getComputedStyle(el).color;
+    expect(colour(unstated)).not.toBe(colour(flagged));
   });
 });
 

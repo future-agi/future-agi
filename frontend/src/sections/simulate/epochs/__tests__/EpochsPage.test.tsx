@@ -228,10 +228,9 @@ describe("EpochsPage", () => {
       }),
     );
 
-    expect(window.history.state.usr.back).toEqual({
-      path: PAGE,
-      search: `?environment=${BOOKING.id}`,
-    });
+    expect(window.history.state.usr.backTo).toBe(
+      `${PAGE}?environment=${BOOKING.id}`,
+    );
   });
 
   it("hands the page back when the row, not its link, is clicked", async () => {
@@ -239,7 +238,7 @@ describe("EpochsPage", () => {
     show();
 
     await user.click(screen.getByTestId("epoch-fix-r1"));
-    expect(window.history.state.usr.back).toEqual({ path: PAGE, search: "" });
+    expect(window.history.state.usr.backTo).toBe(PAGE);
   });
 
   it("searches on the server by what is typed", async () => {

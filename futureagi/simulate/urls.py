@@ -42,6 +42,7 @@ from simulate.views.run_test import (
     CallExecutionRerunView,
     CSVExportView,
     DeleteEvalConfigView,
+    ExecutionStatusOnlyView,
     GetEvalConfigStructureView,
     PerformanceSummaryView,
     RunNewEvalsOnTestExecutionView,
@@ -128,6 +129,7 @@ from .views.agent_versions import (
     AgentVersionDiscardView,
     AgentVersionProductionView,
     AgentVersionRetryView,
+    AgentVersionValuesView,
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
@@ -136,9 +138,11 @@ from .views.harness_github_webhook import HarnessGitHubWebhookView
 from .views.harness_job import HarnessJobViewSet
 from .views.harness_release import (
     HarnessAdaptationViewSet,
+    HarnessDesignViewSet,
     HarnessHostedAgentViewSet,
     HarnessReleaseViewSet,
 )
+from .views.harness_source_review import HarnessSourceReviewViewSet
 from .views.hosted_harness import (
     HostedHarnessAttemptViewSet,
     HostedHarnessIngressProxyView,
@@ -198,6 +202,14 @@ router.register(
 )
 router.register(
     r"harness-hosted-agents", HarnessHostedAgentViewSet, basename="harness-hosted-agent"
+)
+router.register(
+    r"harness-environment-designs", HarnessDesignViewSet, basename="harness-design"
+)
+router.register(
+    r"harness-source-reviews",
+    HarnessSourceReviewViewSet,
+    basename="harness-source-review",
 )
 router.register(
     r"harness/attempts",
@@ -403,6 +415,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/compatibility/",
         AgentVersionCompatibilityView.as_view(),
         name="agent-versions-compatibility",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/values/",
+        AgentVersionValuesView.as_view(),
+        name="agent-versions-values",
     ),
     path(
         "agent-definitions/<uuid:agent_id>/build-preflight/",
@@ -659,6 +676,11 @@ urlpatterns = [
         "api/call-executions/",
         CallExecutionAPIView.as_view(),
         name="api-call-executions",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/status/",
+        ExecutionStatusOnlyView.as_view(),
+        name="test-execution-status-only",
     ),
     # New endpoints for individual details
     path(

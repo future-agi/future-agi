@@ -1257,6 +1257,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1687,6 +1692,15 @@ RECAPTCHA_HOSTNAMES = tuple(
     if host.strip()
 )
 
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
 if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
@@ -1781,7 +1795,13 @@ IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")

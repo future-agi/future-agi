@@ -26,13 +26,15 @@ from simulate.selectors.agent_fix_issue import (
     requested_issue,
     unpicked_blocker,
 )
+from simulate.selectors.agent_fix_outside import import_readable
 from simulate.selectors.evidence_import import evidence_project
+from simulate.selectors.held_back import coding_agent_reader
+from simulate.serializers.agent_fix import AgentFixIssueRunSerializer
 from simulate.serializers.agent_fix_issue import (
     AgentFixIssueCreateSerializer,
     AgentFixIssueJobDetailSerializer,
     AgentFixIssuePlanQuerySerializer,
     AgentFixIssuePlanSerializer,
-    AgentFixIssueRunSerializer,
     AgentFixIssueStatusListSerializer,
     AgentFixIssueStatusQuerySerializer,
 )
@@ -43,6 +45,7 @@ from simulate.services.agent_fix_issue import (
 )
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
+from simulate.services.harness_verify import require_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
@@ -119,10 +122,12 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if job is None:
             missing: Response = _not_found()
             return missing
-        return Response(
-            AgentFixIssueJobDetailSerializer(issue_job_view(job, detail=True)).data,
-            status=status_code,
+        view = issue_job_view(
+            job,
+            detail=True,
+            readable=import_readable(request, job.environment, job.evidence_import),
         )
+        return Response(AgentFixIssueJobDetailSerializer(view).data, status=status_code)
 
     @validated_request(
         query_serializer=AgentFixIssuePlanQuerySerializer,
@@ -232,6 +237,10 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         environment = self._environment(request, data["environment_id"], issue)
         if environment is None:
             return _not_found()
+        if coding_agent_reader(request) is not None:
+            # Its cases must join the cases shown to it (import_readable), which
+            # needs a suite version: refused before anything is imported or drafted.
+            require_held_back(environment)
         job = create_issue_job(
             issue,
             environment=environment,

@@ -480,6 +480,37 @@ membership models in particular, need the same review first.
   `bootstrap.propertyCatalog=false` and create them yourself). The bundled
   ClickHouse has only the `default` user, so `clickhouse.user` stays
   `default` with it.
+- The bundled stacks run the app and the collector as the `default` user
+  defined in the server's XML configuration. An external ClickHouse with a
+  narrower SQL user (`clickhouse.user`) must give it read access to the
+  system tables the app reads, for example:
+
+  ```sql
+  GRANT SELECT ON system.parts TO <user>;
+  GRANT SELECT ON system.query_log TO <user>;
+  GRANT SELECT ON system.processes TO <user>;
+  GRANT SELECT ON system.merges TO <user>;
+  GRANT SELECT ON system.mutations TO <user>;
+  GRANT SELECT ON system.clusters TO <user>;
+  GRANT SELECT ON system.grants TO <user>;
+  GRANT SELECT ON system.role_grants TO <user>;
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SELECT ON system.data_skipping_indices TO <user>;
+  ```
+
+  A span writer on a replicated cluster with the trajectory store on also
+  needs:
+
+  ```sql
+  GRANT SELECT(database, table, total_replicas, active_replicas) ON system.replicas TO <user>;
+  ```
+- Keep `access_control_improvements.select_from_system_db_requires_grant`
+  at its default, `true`. With it, system tables other than the few
+  ClickHouse always allows (such as `system.one` and `system.settings`),
+  including `system.query_log` and `system.processes`, need an explicit
+  grant; the SQL workbench's ClickHouse users must not read them. The bundled
+  ClickHouse sets this explicitly
+  ([`files/clickhouse/config.d/zz-access-control.xml`](files/clickhouse/config.d/zz-access-control.xml)).
 
 ### Redis
 

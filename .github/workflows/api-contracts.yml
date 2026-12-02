@@ -274,12 +274,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -293,6 +304,22 @@ jobs:
 
       - name: Check generated filter contract
         run: yarn contracts:check
+
+      # On a same-repository PR whose generated contracts are stale, publish
+      # what the generators produce here (EE checked out), so the PR can commit
+      # it. Only generated output paths are included, never EE files.
+      - name: Collect regenerated frontend contracts
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          yarn contracts:generate > /dev/null 2>&1 || true
+          git diff --binary -- 'src/generated/' ':(glob)src/**/*.generated.*' > "$RUNNER_TEMP/frontend-contracts.patch"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: frontend-contracts-patch
+          path: ${{ runner.temp }}/frontend-contracts.patch
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Run annotation/filter contract tests
         run: >
@@ -371,12 +398,23 @@ jobs:
             exit 1
           fi
 
+      - name: Derive the release pointer
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
         with:
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Start ClickHouse test service
         run: |
@@ -390,6 +428,7 @@ jobs:
             -p 19000:9000 \
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
+            -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
             clickhouse/clickhouse-server:25.3-alpine
 
           for i in {1..60}; do
@@ -435,6 +474,21 @@ jobs:
 
       - name: Check generated MCP tool manifest
         run: uv run python ../scripts/generate-mcp-tools.py --check
+
+      # The Swagger check leaves the regenerated schema in the working tree;
+      # refresh the MCP manifest from it and publish only those two files.
+      - name: Collect regenerated backend contracts
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          uv run python ../scripts/generate-mcp-tools.py > /dev/null 2>&1 || true
+          git diff --binary -- ../api_contracts/openapi/swagger.json mcp_server/catalog/tools.generated.json > "$RUNNER_TEMP/backend-contracts.patch"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: backend-contracts-patch
+          path: ${{ runner.temp }}/backend-contracts.patch
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Run annotation/filter contract tests
         env:

@@ -49,6 +49,10 @@ def sources_found():
     public = GitHubResponse("ok", {"id": 7, "private": False})
     with (
         patch(ARCHIVE_EXISTS, return_value=True),
+        # Asks storage.
+        patch(
+            "simulate.services.agent_connect.uploaded_fingerprint", return_value=None
+        ),
         patch(LOOKUP, return_value=public),
     ):
         yield

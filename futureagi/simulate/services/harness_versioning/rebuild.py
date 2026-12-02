@@ -344,13 +344,17 @@ def answer_rebuild(
     environment: HostedHarnessJob, nudge_id: Any, *, user: Any
 ) -> HarnessNudge:
     """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers."""
-    from simulate.services.harness_agent_versions import _busy
+    from simulate.services.harness_agent_versions import _busy, _side_row, values_gate
     from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.services.harness_versioning import drafts
 
     nudge = _check_answerable(environment, nudge_id)
     require_harness_authoring(str(environment.organization_id))
+    trigger = _trigger(nudge)
+    if trigger is not None:
+        _refuse_older_values(environment.id, nudge)
+        values_gate(_side_row(trigger.id))
     # Outside any transaction: it may read storage or GitHub.
     facts = _facts(environment, nudge)
     replaced = False
@@ -382,6 +386,9 @@ def answer_rebuild(
             nudge.state = State.REPLACED
             nudge.save(update_fields=["state", "updated_at"])
             replaced = True
+        elif nudges.settle_older_values(locked, nudge):
+            nudge.state = State.REPLACED
+            replaced = True
         else:
             for older in HarnessNudge.no_workspace_objects.select_for_update().filter(
                 job=locked, state__in=OPEN
@@ -399,6 +406,19 @@ def answer_rebuild(
         raise nudges._closed(nudge)
     logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
     return nudge
+
+
+def _refuse_older_values(environment_id: Any, nudge: HarnessNudge) -> None:
+    """Close, and refuse, a card whose version would bring back a value changed since
+    it was made. Asked before the version's missing values and before its facts, which
+    may read GitHub; the answer asks again under its own lock."""
+    with transaction.atomic():
+        locked = nudges._head(environment_id, lock=True)
+        current = _lock_nudge(locked, nudge.id) if locked is not None else None
+        settled = locked and current and nudges.settle_older_values(locked, current)
+    if settled:
+        nudge.state = State.REPLACED
+        raise nudges._closed(nudge)
 
 
 def _queue(
@@ -545,6 +565,9 @@ def close_nudge(
         state,
         (error or {}).get("code"),
     )
+    if state == State.FAILED and restore and nudges.settle_older_values(locked):
+        # "Rebuild again" would bring back a value changed while it ran.
+        nudge.refresh_from_db(fields=["state", "error", "updated_at"])
     transaction.on_commit(
         partial(
             _after_close,
@@ -761,8 +784,11 @@ def _agent_move_refusal(
         Status,
         _side_row,
         require_agent_pick,
+        takes_values_back,
     )
 
+    if takes_values_back(locked, trigger):
+        return nudges.VALUES_CHANGED
     answered = (nudge.draft_snapshot or {}).get("answered_default_agent_id")
     if _id(locked.agent_version_id) not in (answered, str(trigger.id)):
         return "default_moved_by_hand"
@@ -1881,6 +1907,7 @@ def _land(
     from simulate.services.harness_versioning.validation import (
         can_validate,
         gate_agent_move,
+        values_move_waiting,
     )
     from simulate.services.harness_versioning.versions import move_agent
 
@@ -1888,7 +1915,11 @@ def _land(
     reason = None
     if trigger is not None and locked.agent_version_id != trigger.id:
         reason = _agent_move_refusal(locked, nudge, trigger)
-    agent = trigger if trigger is not None and reason is None else None
+    # A move to production's values that waits is checked with what lands here: a
+    # check of the default would drop it, so that one follows only if it is not made.
+    held = trigger is not None and locked.agent_version_id == trigger.id
+    held = held and values_move_waiting(locked)
+    agent = trigger if reason is None and not held else None
     environment_before = locked.environment_version_id
     # The new pairing is validated before the agent moves; the draft lands for the
     # current agent.
@@ -2171,6 +2202,7 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
         _busy,
         _record_activation,
         production_requests,
+        quiet_requests,
     )
     from simulate.services.harness_versioning.versions import UNREADY_STATES
 
@@ -2195,7 +2227,10 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
     moved = {
         str(one)
         for one in _activate(
-            version, ready, by_production=production_requests(version_id)
+            version,
+            ready,
+            by_production=production_requests(version_id),
+            quiet=quiet_requests(version_id),
         )
     }
     return {one: "activated" if one in moved else "not_moved" for one in ready}

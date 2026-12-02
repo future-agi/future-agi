@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -409,15 +410,20 @@ LOWER_IS_BETTER = {
 
 
 def _delta(
-    after: float | None, before: float | None, lower_is_better: bool = False
+    after: float | None,
+    before: float | None,
+    lower_is_better: bool = False,
+    judged: bool = True,
 ) -> dict[str, Any] | None:
-    """A change from ``before`` to ``after``; None when a side is missing or equal."""
+    """A change from ``before`` to ``after``; None when a side is missing or equal.
+
+    ``better`` is None when the run isn't comparable with the baseline."""
     if after is None or before is None or after == before:
         return None
     up = after > before
     return {
         "up": up,
-        "better": up != lower_is_better,
+        "better": up != lower_is_better if judged else None,
         "change": round(abs(after - before), 4),
     }
 
@@ -446,7 +452,9 @@ def _met_sub_goals(call: dict[str, Any]) -> int:
     return sum(goal.get("passed") is True for goal in call["sub_goal_results"])
 
 
-def _call_diff(call: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
+def _call_diff(
+    call: dict[str, Any], base: dict[str, Any], judged: bool = True
+) -> dict[str, Any]:
     """Every change on one call against the baseline's call."""
     after, before = _eval_points(call), _eval_points(base)
     return {
@@ -454,26 +462,29 @@ def _call_diff(call: dict[str, Any], base: dict[str, Any]) -> dict[str, Any]:
             _diff_status(base) if _diff_status(call) != _diff_status(base) else None
         ),
         "sub_goals": (
-            _delta(_met_sub_goals(call), _met_sub_goals(base))
+            _delta(_met_sub_goals(call), _met_sub_goals(base), judged=judged)
             if call["sub_goal_results"] or base["sub_goal_results"]
             else None
         ),
         "measures": {
-            key: _delta(read(call), read(base), key in LOWER_IS_BETTER)
+            key: _delta(read(call), read(base), key in LOWER_IS_BETTER, judged)
             for key, read in DIFF_MEASURES.items()
         },
         "evals": {
-            eval_id: _delta(after.get(eval_id), before.get(eval_id))
+            eval_id: _delta(after.get(eval_id), before.get(eval_id), judged=judged)
             for eval_id in {**after, **before}
         },
     }
 
 
 def _with_diffs(
-    calls: dict[str, list[dict[str, Any]]], baseline_id: str
+    calls: dict[str, list[dict[str, Any]]],
+    baseline_id: str,
+    judged_ids: set[str],
 ) -> dict[str, list[dict[str, Any]]]:
     """Each run's calls with ``diff`` against the baseline's call of the same
-    trial, else its first; null on the baseline and with nothing to compare."""
+    trial, else its first; null on the baseline and with nothing to compare.
+    Runs outside ``judged_ids`` keep their changes without better or worse."""
     base_calls = calls.get(baseline_id) or []
 
     def base_for(call: dict[str, Any]) -> dict[str, Any] | None:
@@ -487,7 +498,7 @@ def _with_diffs(
                 "diff": (
                     None
                     if run_id == baseline_id or (base := base_for(call)) is None
-                    else _call_diff(call, base)
+                    else _call_diff(call, base, run_id in judged_ids)
                 ),
             }
             for call in run_calls
@@ -515,14 +526,26 @@ def _trial_outcomes(
 
 
 def build_compare_page(
-    executions: list[TestExecution], query: dict[str, Any]
+    executions: list[TestExecution],
+    query: dict[str, Any],
+    versions: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, Any]:
     """The compare page for ``executions``, the first being the baseline.
 
     Each run's ``execution_summary`` is its whole-run summary, for the caller's
-    execution payload.
+    execution payload. ``versions`` are each run's ``run_compare.run_versions``:
+    a run not comparable with the baseline keeps its calls and numbers, and
+    gives no verdict.
     """
     baseline = executions[0]
+    comparability = {
+        execution.id: run_compare.comparability(
+            versions[str(execution.id)],
+            None if execution.id == baseline.id else versions[str(baseline.id)],
+        )
+        for execution in executions
+    }
+    judged = [one for one in executions[1:] if comparability[one.id]["comparable"]]
     # Runs of one environment share its run test, so its evals are read once.
     live_evals = live_eval_specs(baseline.run_test_id)
     runnable_ids = {
@@ -626,10 +649,7 @@ def build_compare_page(
         }
         movements[row_id] = _movement(
             _counts([outcome for _, outcome in trials[baseline.id]]),
-            [
-                _counts([outcome for _, outcome in trials[one.id]])
-                for one in executions[1:]
-            ],
+            [_counts([outcome for _, outcome in trials[one.id]]) for one in judged],
         )
     for entry in kept:
         outcomes = {
@@ -768,6 +788,7 @@ def build_compare_page(
             {
                 "execution_summary": execution_summary,
                 "is_baseline": execution.id == baseline.id,
+                "comparability": comparability[execution.id],
                 "summary": {
                     **matched_summary,
                     "scoring": scoring_counts(
@@ -873,6 +894,7 @@ def build_compare_page(
                         for run_id, ids in entry["calls"].items()
                     },
                     str(baseline.id),
+                    {str(one.id) for one in judged},
                 ),
                 "movement": entry["movement"],
                 "edited_run_ids": marks[entry["id"]][0],
