@@ -1163,10 +1163,17 @@ describe("EnvironmentWorkspace route shell", () => {
       renderWorkspace("/dashboard/simulate/environments/job-build");
       expect(await screen.findByText("Review the design")).toBeInTheDocument();
       expect(await screen.findByText("Greet the caller.")).toBeInTheDocument();
-      expect(
-        await screen.findByText(SOURCED_BADGE[sourceState]),
-      ).toBeInTheDocument();
-      expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      if (sourceState === "read") {
+        expect((await screen.findAllByText("Sources")).length).toBeGreaterThan(
+          0,
+        );
+        expect(screen.queryByText(SOURCED_BADGE.read)).toBeNull();
+      } else {
+        expect(
+          await screen.findByText(SOURCED_BADGE[sourceState]),
+        ).toBeInTheDocument();
+        expect(screen.getByText("policy.pdf")).toBeInTheDocument();
+      }
       expect(screen.getAllByText("Awaiting approval").length).toBeGreaterThan(
         0,
       );
