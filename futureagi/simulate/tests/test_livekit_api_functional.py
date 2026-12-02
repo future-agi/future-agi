@@ -1,10 +1,16 @@
 """Functional tests for LiveKit listener-token and validate-credentials endpoints (SDK patched)."""
 
+import io
+import json
 import socket
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
+import jwt
 import pytest
+import urllib3
 from django.test import override_settings
+from requests.adapters import HTTPAdapter
 
 from model_hub.models.choices import StatusType
 from simulate.models import AgentDefinition, RunTest, Scenarios
@@ -37,6 +43,38 @@ def _resolve(host, *args, **kwargs):
 def fake_dns():
     with patch("tfc.utils.ssrf_guard.socket.getaddrinfo", _resolve):
         yield
+
+
+@pytest.fixture
+def livekit_server():
+    """A LiveKit server faked under requests' transport.
+
+    Every request that would go on the wire is recorded in ``sent``. A Twirp
+    method answers 200 with ``{}`` unless ``answers`` names a status and
+    headers for it; redirect handling stays with requests itself.
+    """
+    server = SimpleNamespace(sent=[], answers={})
+
+    def send(adapter, request, **kwargs):
+        server.sent.append(request)
+        method = request.url.rsplit("/", 1)[-1]
+        status, headers = server.answers.get(
+            method, (200, {"Content-Type": "application/json"})
+        )
+        raw = urllib3.HTTPResponse(
+            status=status,
+            headers=headers,
+            body=io.BytesIO(b"{}"),
+            preload_content=False,
+        )
+        return adapter.build_response(request, raw)
+
+    with patch.object(HTTPAdapter, "send", send):
+        yield server
+
+
+def _sent_methods(server):
+    return [request.url.rsplit("/", 1)[-1] for request in server.sent]
 
 
 @pytest.fixture
@@ -184,6 +222,7 @@ class TestListenerTokenHappyPath:
 @pytest.mark.django_db
 class TestValidateCredentials:
     URL = "/simulate/api/livekit/validate-credentials/"
+    CHECKED_BASE = "https://customer.example.livekit.cloud"
 
     def _payload(self, **overrides):
         base = {
@@ -194,73 +233,117 @@ class TestValidateCredentials:
         base.update(overrides)
         return base
 
-    def test_validate_credentials_valid_returns_ok(self, auth_client, fake_dns):
-        create_room = AsyncMock()
-        delete_room = AsyncMock()
-        aclose = AsyncMock()
-
-        fake_lk_api = MagicMock()
-        fake_lk_api.room.create_room = create_room
-        fake_lk_api.room.delete_room = delete_room
-        fake_lk_api.aclose = aclose
-
-        livekit_api_cls = MagicMock(return_value=fake_lk_api)
-
-        with patch("livekit.api.LiveKitAPI", livekit_api_cls):
-            response = auth_client.post(self.URL, self._payload(), format="json")
-
+    def _result(self, response):
         assert response.status_code == 200
         body = response.json()
         assert body["status"] is True
-        assert body["result"] == {"valid": True}
+        return body["result"]
 
-        # SDK constructed with the wss->https rewrite and the customer creds
-        # verbatim.
-        init_kwargs = livekit_api_cls.call_args.kwargs
-        assert init_kwargs["url"].startswith("https://")
-        assert init_kwargs["api_key"] == "APIcustomer-key"
-        assert init_kwargs["api_secret"] == "customer-plaintext-secret-32chars"
+    def test_validate_credentials_valid_returns_ok(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        response = auth_client.post(self.URL, self._payload(), format="json")
 
-        create_room.assert_awaited_once()
-        create_req = create_room.await_args.args[0]
-        probe_room_name = create_req.name
-        assert probe_room_name.startswith("_validate_creds_")
+        assert self._result(response) == {"valid": True}
+        assert _sent_methods(livekit_server) == ["CreateRoom", "DeleteRoom"]
+        create, delete = livekit_server.sent
+        # The wss URL is called over https at the same host.
+        create_url = f"{self.CHECKED_BASE}/twirp/livekit.RoomService/CreateRoom"
+        assert create.url == create_url
+        # The token carries the customer's key and is signed with their secret.
+        token = create.headers["Authorization"].removeprefix("Bearer ")
+        claims = jwt.decode(
+            token, "customer-plaintext-secret-32chars", algorithms=["HS256"]
+        )
+        assert claims["iss"] == "APIcustomer-key"
+        room_name = json.loads(create.body)["name"]
+        assert room_name.startswith("_validate_creds_")
+        # The same temporary room is deleted so no session is left behind.
+        assert json.loads(delete.body) == {"room": room_name}
 
-        delete_room.assert_awaited_once()
-        delete_req = delete_room.await_args.args[0]
-        # The same temp room the probe created must be torn down so no live
-        # session is left behind on the customer's LiveKit server.
-        assert delete_req.room == probe_room_name
+    def test_validate_credentials_invalid_returns_error(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        livekit_server.answers["CreateRoom"] = (401, {})
 
-        aclose.assert_awaited_once()
+        response = auth_client.post(self.URL, self._payload(), format="json")
 
-    def test_validate_credentials_invalid_returns_error(self, auth_client, fake_dns):
-        create_room = AsyncMock(side_effect=RuntimeError("401 unauthorized"))
-        delete_room = AsyncMock()
-        aclose = AsyncMock()
-
-        fake_lk_api = MagicMock()
-        fake_lk_api.room.create_room = create_room
-        fake_lk_api.room.delete_room = delete_room
-        fake_lk_api.aclose = aclose
-
-        livekit_api_cls = MagicMock(return_value=fake_lk_api)
-
-        with patch("livekit.api.LiveKitAPI", livekit_api_cls):
-            response = auth_client.post(self.URL, self._payload(), format="json")
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["status"] is True
-        result = body["result"]
+        result = self._result(response)
         assert result["valid"] is False
         # The client gets fixed text, not the text of the raised error.
         assert result["error"] == LIVEKIT_CHECK_FAILED_MESSAGE
-        assert "401 unauthorized" not in result["error"]
+        assert _sent_methods(livekit_server) == ["CreateRoom"]
 
-        # Even on failure the view still calls aclose so the SDK does not
-        # leak a client session.
-        aclose.assert_awaited_once()
+    @pytest.mark.parametrize(
+        ("status", "location"),
+        [
+            (301, "http://10.0.0.5:8080/any/path"),
+            (302, "http://127.0.0.1:6379/"),
+            (307, "http://10.0.0.5:8080/any/path"),
+            (308, "https://customer.example.livekit.cloud/elsewhere"),
+        ],
+    )
+    def test_validate_credentials_does_not_follow_a_redirect(
+        self, auth_client, fake_dns, livekit_server, status, location
+    ):
+        livekit_server.answers["CreateRoom"] = (status, {"Location": location})
+
+        response = auth_client.post(self.URL, self._payload(), format="json")
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_CHECK_FAILED_MESSAGE,
+        }
+        # One request, to the checked host; the redirect target is never called.
+        assert [request.url for request in livekit_server.sent] == [
+            f"{self.CHECKED_BASE}/twirp/livekit.RoomService/CreateRoom"
+        ]
+
+    def test_validate_credentials_fails_when_the_dispatch_redirects(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        livekit_server.answers["CreateDispatch"] = (
+            307,
+            {"Location": "http://10.0.0.5:8080/any/path"},
+        )
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_CHECK_FAILED_MESSAGE,
+        }
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+        # The room is still deleted on the checked host; nothing goes elsewhere.
+        assert all(
+            request.url.startswith(f"{self.CHECKED_BASE}/twirp/")
+            for request in livekit_server.sent
+        )
+
+    def test_validate_credentials_reports_an_agent_the_server_does_not_know(
+        self, auth_client, fake_dns, livekit_server
+    ):
+        livekit_server.answers["CreateDispatch"] = (404, {})
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        result = self._result(response)
+        assert result["valid"] is False
+        assert result["error"].startswith("agent_not_found:")
+        assert "support-agent" in result["error"]
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
 
     @pytest.mark.parametrize(
         "livekit_url",
@@ -274,19 +357,14 @@ class TestValidateCredentials:
         ],
     )
     def test_validate_credentials_refuses_url_without_contacting_it(
-        self, auth_client, fake_dns, livekit_url
+        self, auth_client, fake_dns, livekit_server, livekit_url
     ):
-        livekit_api_cls = MagicMock()
+        response = auth_client.post(
+            self.URL, self._payload(livekit_url=livekit_url), format="json"
+        )
 
-        with patch("livekit.api.LiveKitAPI", livekit_api_cls):
-            response = auth_client.post(
-                self.URL, self._payload(livekit_url=livekit_url), format="json"
-            )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["status"] is True
-        result = body["result"]
-        assert result["valid"] is False
-        assert result["error"] == LIVEKIT_URL_REFUSED_MESSAGE
-        livekit_api_cls.assert_not_called()
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_URL_REFUSED_MESSAGE,
+        }
+        assert livekit_server.sent == []

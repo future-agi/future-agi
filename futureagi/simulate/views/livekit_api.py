@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import inspect
 import re
+import time
 import uuid
 from datetime import UTC, datetime
 
+import requests
 import structlog
-from asgiref.sync import async_to_sync
 from django.conf import settings
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -523,6 +524,8 @@ class LiveCallListenerTokenView(APIView):
 
 LIVEKIT_URL_REFUSED_MESSAGE = "Use the https or wss URL of a public LiveKit server."
 LIVEKIT_CHECK_FAILED_MESSAGE = "Could not validate these LiveKit credentials."
+# Twirp answers not_found with HTTP 404 and unavailable with HTTP 503.
+LIVEKIT_AGENT_MISSING_STATUSES = frozenset({404, 503})
 
 
 class LiveKitAgentMissing(Exception):
@@ -563,10 +566,6 @@ class ValidateLiveKitCredentialsView(APIView):
         from tfc.utils.lazy_extras import load_extra
 
         _lk_api = load_extra("livekit.api", "voice")
-        CreateAgentDispatchRequest = _lk_api.CreateAgentDispatchRequest
-        CreateRoomRequest = _lk_api.CreateRoomRequest
-        DeleteRoomRequest = _lk_api.DeleteRoomRequest
-        LiveKitAPI = _lk_api.LiveKitAPI
 
         data = request.validated_data
         livekit_url = (data.get("livekit_url") or "").strip()
@@ -619,7 +618,13 @@ class ValidateLiveKitCredentialsView(APIView):
         if not all([livekit_url, api_key, api_secret]):
             return self.gm.bad_request("All credential fields are required.")
 
-        from simulate.services.harness_credential_probes import _livekit_base_url
+        from simulate.services.harness_credential_probes import (
+            LIVEKIT_PROBE_BUDGET_SECONDS,
+            LIVEKIT_TOKEN_TTL,
+            PROBE_TIMEOUT_SECONDS,
+            _livekit_base_url,
+            _livekit_call,
+        )
 
         # Only https:// or wss:// hosts that resolve to public addresses are
         # contacted; the API is called over https:// at that host and port.
@@ -627,58 +632,84 @@ class ValidateLiveKitCredentialsView(APIView):
             http_url = _livekit_base_url(livekit_url)
         except ValueError:
             logger.info("livekit_validate_credentials_url_refused")
-            refused: Response = self.gm.success_response(
+            url_refused: Response = self.gm.success_response(
                 {"valid": False, "error": LIVEKIT_URL_REFUSED_MESSAGE}
             )
-            return refused
+            return url_refused
 
-        async def _validate():
+        def _validate() -> None:
+            # Each call goes to the checked host only: a redirect is not
+            # followed and counts as a failed check.
             room_name = f"_validate_creds_{uuid.uuid4().hex[:8]}"
-            lkapi = LiveKitAPI(
-                url=http_url,
-                api_key=api_key,
-                api_secret=api_secret,
+            token = (
+                _lk_api.AccessToken(api_key, api_secret)
+                .with_ttl(LIVEKIT_TOKEN_TTL)
+                .with_grants(
+                    _lk_api.VideoGrants(
+                        room_create=True, room_admin=True, room=room_name
+                    )
+                )
+                .to_jwt()
+            )
+            headers = {
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            }
+            deadline = time.perf_counter() + LIVEKIT_PROBE_BUDGET_SECONDS
+            _livekit_call(
+                http_url,
+                headers,
+                "RoomService",
+                "CreateRoom",
+                {"name": room_name, "empty_timeout": 5},
+                deadline,
             )
             try:
-                await lkapi.room.create_room(
-                    CreateRoomRequest(name=room_name, empty_timeout=5)
-                )
-                # If agent name provided, verify it can be dispatched
+                # If an agent name is given, check that it can be dispatched.
                 if agent_name:
                     try:
-                        await lkapi.agent_dispatch.create_dispatch(
-                            CreateAgentDispatchRequest(
-                                agent_name=agent_name,
-                                room=room_name,
-                            )
+                        _livekit_call(
+                            http_url,
+                            headers,
+                            "AgentDispatchService",
+                            "CreateDispatch",
+                            {"agent_name": agent_name, "room": room_name},
+                            deadline,
                         )
-                    except Exception as dispatch_err:
-                        err_str = str(dispatch_err).lower()
-                        if (
-                            "not found" in err_str
-                            or "no agent" in err_str
-                            or "unavailable" in err_str
-                        ):
-                            raise LiveKitAgentMissing() from dispatch_err
-                        # Other dispatch errors — agent might still be valid,
-                        # just not available right now
+                    except requests.HTTPError as dispatch_error:
+                        answer = dispatch_error.response
+                        status_code = answer.status_code if answer is not None else 0
+                        if 300 <= status_code < 400:
+                            raise
+                        if status_code in LIVEKIT_AGENT_MISSING_STATUSES:
+                            raise LiveKitAgentMissing() from dispatch_error
+                    except (requests.RequestException, ValueError):
+                        # Other dispatch errors: the agent may still be valid,
+                        # just not available right now.
+                        pass
             finally:
-                # Always delete the room to kill any dispatched agent session
+                # Delete the room so no dispatched agent session is left behind.
                 try:
-                    await lkapi.room.delete_room(DeleteRoomRequest(room=room_name))
-                except Exception:
-                    pass  # Room may not exist if create_room failed
-                await lkapi.aclose()
+                    _livekit_call(
+                        http_url,
+                        headers,
+                        "RoomService",
+                        "DeleteRoom",
+                        {"room": room_name},
+                        time.perf_counter() + PROBE_TIMEOUT_SECONDS,
+                    )
+                except (requests.RequestException, ValueError):
+                    logger.info("livekit_validate_credentials_cleanup_failed")
 
         try:
-            async_to_sync(_validate)()
+            _validate()
         except LiveKitAgentMissing:
-            error = (
+            message = (
                 f"agent_not_found:No agent worker with name '{agent_name}' "
                 f"is registered on {http_url}"
             )
             missing: Response = self.gm.success_response(
-                {"valid": False, "error": error}
+                {"valid": False, "error": message}
             )
             return missing
         except Exception as exc:
