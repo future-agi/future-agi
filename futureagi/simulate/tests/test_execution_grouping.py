@@ -238,21 +238,16 @@ def test_dataset_grouping_follows_the_search(
     assert sum(row["count"] for row in results) == 1
 
 
-def test_dataset_grouping_with_a_filter_that_matches_nothing_is_empty(
-    auth_client, execution_with_chat_metrics, other_runs
-):
-    execution, _ = execution_with_chat_metrics
-    nothing = [
-        {
-            "column_id": "call_execution_id",
-            "filter_config": {
-                "filter_type": "categorical",
-                "filter_op": "in",
-                "filter_value": [],
-            },
-        }
-    ]
-    results = _grouped(
-        auth_client, execution, "scenario_dataset", filters=json.dumps(nothing)
+@pytest.mark.django_db
+def test_dataset_grouping_of_a_queryset_that_matches_nothing_is_empty():
+    # The API refuses an empty "in" filter; other filters can still build a
+    # queryset Django knows is empty, which groups to nothing.
+    from simulate.utils.test_execution_utils import TestExecutionUtils
+
+    results = TestExecutionUtils()._apply_scenario_dataset_grouping(
+        CallExecution.objects.filter(id__in=[]),
+        ["scenario_dataset"],
+        [],
+        [{"id": "status", "column_name": "Status"}],
     )
     assert results == []
