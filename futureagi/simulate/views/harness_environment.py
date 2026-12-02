@@ -79,6 +79,8 @@ from simulate.serializers.harness_design_review import (
     DesignImpactQuerySerializer,
     DesignImpactSerializer,
     DesignReviewSerializer,
+    DesignSourceRemoveRequestSerializer,
+    DesignSourcesSerializer,
 )
 from simulate.serializers.harness_environment import (
     HarnessAgentCredentialsResponseSerializer,
@@ -1639,8 +1641,47 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
             base_url=base_url,
             revision=request.validated_data["revision"],
+            sources=request.validated_data.get("sources"),
+            request=request,
         )
         return Response(design_document(job))
+
+    @viewer_denied("change the environment's sources")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: DesignSourcesSerializer},
+        operation_id="simulate_api_harness-environments_design_review_sources_retry",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/sources/retry")
+    def retry_design_sources(self, request, pk=None):
+        from simulate.services.harness_design_review_sources import retry_sources
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response({"source_review_id": retry_sources(request, job)})
+
+    @viewer_denied("change the environment's sources")
+    @validated_request(
+        request_serializer=DesignSourceRemoveRequestSerializer,
+        responses={200: DesignSourcesSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_review_sources_remove",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/sources/remove")
+    def remove_design_source(self, request, pk=None):
+        from simulate.services.harness_design_review_sources import remove_source
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            {
+                "source_review_id": remove_source(
+                    request, job, request.validated_data["key"]
+                )
+            }
+        )
 
     @viewer_denied("start the build again")
     @validated_request(

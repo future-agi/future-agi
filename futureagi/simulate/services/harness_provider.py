@@ -550,6 +550,12 @@ def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
                 "schema_digest": summary["basis__schema_digest"],
             }
     if isinstance(metadata, dict) and isinstance(metadata.get("design_review"), dict):
+        from simulate.services.harness_design_review import has_review_sources
+
+        if has_review_sources(job):
+            from simulate.services.harness_design_review_sources import source_items
+
+            metadata["review_sources"] = source_items(job)
         review = metadata["design_review"]
         metadata = {
             **metadata,
@@ -2355,13 +2361,10 @@ class HostedHarnessProvider:
                 "agent_source_explicit_commit": True,
             }
         review_contract = (
-            review_contract_for(connected_runtime)
-            if connected_build and not selection
-            else None
+            review_contract_for(connected_runtime) if connected_build else None
         )
         review_pending = review_contract is not None or (
-            not selection
-            and review_wanted(payload, connected_runtime)
+            review_wanted(payload, connected_runtime)
             and (connected_build or versioning_enabled())
         )
         if (
@@ -2416,7 +2419,7 @@ class HostedHarnessProvider:
         )
 
         try:
-            if not selection:
+            if not selection or review_pending:
                 require_harness_run_usage(str(organization.id), payload)
         except Exception as exc:
             response = _usage_limit_response(exc)
@@ -2433,7 +2436,7 @@ class HostedHarnessProvider:
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
         try:
-            if not selection:
+            if not selection or review_pending:
                 require_harness_source_call_usage(
                     str(organization.id),
                     payload,
@@ -2505,8 +2508,9 @@ class HostedHarnessProvider:
                     from simulate.services.harness_designs import AWAITING_REVIEW
                     from simulate.services.harness_source_reviews import create_review
 
-                    job.current_stage = AWAITING_REVIEW
-                    job.save(update_fields=["current_stage", "updated_at"])
+                    if not design_review_pending(job):
+                        job.current_stage = AWAITING_REVIEW
+                        job.save(update_fields=["current_stage", "updated_at"])
                     create_review(
                         request,
                         scope={"kind": "build_job", "id": str(job.id)},

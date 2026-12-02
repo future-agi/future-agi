@@ -75841,6 +75841,106 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/design-review/sources/remove/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_design_review_sources_remove",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DesignSourceRemoveRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DesignSources"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/design-review/sources/retry/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_design_review_sources_retry",
+                "summary": "The environments surface: list, delete, and start a simulation.",
+                "description": "An environment is the job that built it (the world itself lives in object\nstorage, addressed from the job's metadata), so these endpoints project the\nsame rows the harness-jobs API serves. They exist separately because the\nlist needs a row, not a run: the jobs list returns every event, receipt and\nstage-output payload for up to a hundred jobs, which is a detail document\nrepeated a hundred times.\n\nRunning and grading a simulation are deliberately not here. ``run`` starts\none and returns 202; progress is read from the job.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DesignSources"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/drafts/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_drafts",
@@ -202888,6 +202988,52 @@
                 }
             }
         },
+        "DesignApproveSources": {
+            "required": [
+                "expected_revision",
+                "expected_draft_digest",
+                "expected_schema_digest",
+                "decisions",
+                "idempotency_key",
+                "review_id"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_revision": {
+                    "title": "Expected revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "expected_draft_digest": {
+                    "title": "Expected draft digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "expected_schema_digest": {
+                    "title": "Expected schema digest",
+                    "type": "string",
+                    "pattern": "\\Asha256:[0-9a-f]{64}$",
+                    "minLength": 1
+                },
+                "decisions": {
+                    "title": "Decisions",
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "DesignApproveRequest": {
             "required": [
                 "revision"
@@ -202899,6 +203045,9 @@
                     "type": "string",
                     "maxLength": 64,
                     "minLength": 64
+                },
+                "sources": {
+                    "$ref": "#/definitions/DesignApproveSources"
                 }
             }
         },
@@ -203013,6 +203162,34 @@
                     "items": {
                         "$ref": "#/definitions/DesignImpactRule"
                     }
+                }
+            }
+        },
+        "DesignSourceRemoveRequest": {
+            "required": [
+                "key"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "DesignSources": {
+            "required": [
+                "source_review_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_review_id": {
+                    "title": "Source review id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },

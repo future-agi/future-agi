@@ -289,13 +289,27 @@ def _owner_basis(
     return {"revision": raw["revision"], "schema_digest": digest}, destination_schema
 
 
+def design_review_waiting(owner: HostedHarnessJob) -> bool:
+    from simulate.services.harness_design_review import design_review_pending
+
+    return owner.state == HostedHarnessJob.State.RECEIVED and design_review_pending(
+        owner
+    )
+
+
+def waiting_for_sources(owner: HostedHarnessJob) -> bool:
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    return owner.current_stage == AWAITING_REVIEW or design_review_waiting(owner)
+
+
 def _required_basis(row: HarnessSourceReview, owner: HostedHarnessJob) -> None:
     metadata = (owner.payload or {}).get("metadata") or {}
     if _build_selection(owner, row.owner_kind):
         if (
             row.state != State.READING
             and str(row.id) != metadata.get("source_review_id")
-        ) or owner.current_stage != "awaiting_source_review":
+        ) or not waiting_for_sources(owner):
             raise _conflict("The design is no longer waiting for this review.")
         return
     scope = dict(row.basis)
@@ -851,17 +865,13 @@ def create_review(
         return tuple(captured)
 
     if _build_selection(owner, kind):
-        from simulate.services.harness_designs import (
-            AWAITING_REVIEW,
-        )
-
         with transaction.atomic():
             owner = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 pk=owner.pk
             )
             metadata = owner.payload["metadata"]
             selection = _build_selection(owner, kind)
-            if owner.current_stage != AWAITING_REVIEW or (
+            if not waiting_for_sources(owner) or (
                 web_ids,
                 json.loads(selected),
                 document_purposes or {},
@@ -966,6 +976,14 @@ def _end_parked_owner(row):
         HostedHarnessJob.State.CANCELED if cancelled else HostedHarnessJob.State.FAILED
     )
     now = timezone.now()
+    failure = {
+        "code": ("source_review_cancelled" if cancelled else "source_review_expired"),
+        "message": (
+            "The source review was cancelled."
+            if cancelled
+            else "The source review expired."
+        ),
+    }
     HostedHarnessJob.no_workspace_objects.filter(
         pk=row.owner_id,
         current_stage=AWAITING_REVIEW,
@@ -975,18 +993,55 @@ def _end_parked_owner(row):
         state=state,
         current_stage=state,
         terminal_at=now,
-        failure={
-            "code": (
-                "source_review_cancelled" if cancelled else "source_review_expired"
-            ),
-            "message": (
-                "The source review was cancelled."
-                if cancelled
-                else "The source review expired."
-            ),
-        },
+        failure=failure,
         updated_at=now,
     )
+    if row.owner_kind == Owner.BUILD_JOB:
+        _end_design_reviewed_owner(row, state, failure, now)
+
+
+def _end_design_reviewed_owner(row, state, failure, now) -> None:
+    from simulate.services.harness_design_review import close_open_review
+
+    owner = (
+        HostedHarnessJob.no_workspace_objects.select_for_update()
+        .filter(
+            pk=row.owner_id,
+            state=HostedHarnessJob.State.RECEIVED,
+            payload__metadata__source_review_id=str(row.id),
+        )
+        .first()
+    )
+    if owner is None or not close_open_review(owner):
+        return
+    owner.state = state
+    owner.current_stage = state
+    owner.terminal_at = now
+    owner.failure = failure
+    owner.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "terminal_at",
+            "failure",
+            "updated_at",
+        ]
+    )
+
+
+def close_owner_review(owner: HostedHarnessJob) -> None:
+    """Close the build's open source review without ending the build; the caller ends or
+    changes the build itself."""
+    review_id = ((owner.payload or {}).get("metadata") or {}).get("source_review_id")
+    if not review_id or not _build_selection(owner, Owner.BUILD_JOB):
+        return
+    HarnessSourceReview.objects.filter(
+        pk=review_id,
+        owner=owner,
+        owner_kind=Owner.BUILD_JOB,
+        state__in=[State.READING, State.ACCEPTING, *_REVIEWABLE],
+    ).update(state=State.CANCELLED, revision=F("revision") + 1, preview={})
 
 
 def _acceptance_stale(row: HarnessSourceReview) -> bool:
@@ -1295,6 +1350,8 @@ def _accept(
         raise _conflict()
     owner = row.owner
     _required_basis(row, owner)
+    if row.owner_kind == Owner.BUILD_JOB and design_review_waiting(owner):
+        raise _conflict("Approve these sources with the design on its review page.")
     if _build_selection(owner, row.owner_kind):
         from simulate.services.harness_usage import require_harness_authoring
 

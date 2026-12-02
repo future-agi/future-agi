@@ -1,5 +1,8 @@
 from rest_framework import serializers
 
+from simulate.serializers.harness_source_review import (
+    HarnessSourceReviewAcceptSerializer,
+)
 from simulate.services.harness_design_contract import KINDS
 from simulate.services.harness_design_review import OPS, STATUSES
 
@@ -16,8 +19,21 @@ class DesignEditRequestSerializer(serializers.Serializer):
         return attrs
 
 
+class DesignApproveSourcesSerializer(HarnessSourceReviewAcceptSerializer):
+    review_id = serializers.UUIDField()
+
+
 class DesignApproveRequestSerializer(serializers.Serializer):
     revision = serializers.CharField(min_length=64, max_length=64)
+    sources = DesignApproveSourcesSerializer(required=False)
+
+
+class DesignSourceRemoveRequestSerializer(serializers.Serializer):
+    key = serializers.CharField(max_length=255)
+
+
+class DesignSourcesSerializer(serializers.Serializer):
+    source_review_id = serializers.UUIDField(allow_null=True)
 
 
 class DesignImpactQuerySerializer(serializers.Serializer):

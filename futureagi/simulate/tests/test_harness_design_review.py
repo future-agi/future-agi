@@ -658,7 +658,7 @@ def test_a_build_with_an_empty_source_choice_still_waits_for_approval(
 
 
 @pytest.mark.django_db
-def test_a_build_with_chosen_sources_reviews_its_sources_not_its_design(
+def test_a_build_with_chosen_sources_reads_its_agent_and_its_sources_at_once(
     client,
     user,
     workspace,
@@ -687,10 +687,7 @@ def test_a_build_with_chosen_sources_reviews_its_sources_not_its_design(
         patch(
             "simulate.services.harness_design_review.review_contract_for",
             return_value=CONTRACT,
-        ) as review_contract,
-        patch(
-            "simulate.services.harness_design_review.begin_design_review"
-        ) as begin_review,
+        ),
         patch("simulate.services.harness_source_reviews.create_review") as create,
     ):
         response = client.post(
@@ -704,12 +701,13 @@ def test_a_build_with_chosen_sources_reviews_its_sources_not_its_design(
     assert response.status_code == 202, response.content
     job = HostedHarnessJob.no_workspace_objects.get(id=response.json()["job"]["job_id"])
     assert (job.state, job.current_stage) == (
-        HostedHarnessJob.State.QUEUED,
-        "awaiting_source_review",
+        HostedHarnessJob.State.RECEIVED,
+        AWAITING_STAGE,
     )
-    assert stored_review(job) is None
-    review_contract.assert_not_called()
-    begin_review.assert_not_called()
+    assert stored_review(job)["status"] == AWAITING_APPROVAL
+    assert job.payload["metadata"]["build_source_selection"]["document_ids"] == [
+        document_id
+    ]
     create.assert_called_once()
     assert create.call_args.kwargs["scope"] == {"kind": "build_job", "id": str(job.id)}
     assert [str(one) for one in create.call_args.kwargs["document_ids"]] == [

@@ -946,21 +946,107 @@ def _store_approved_contract(job: HostedHarnessJob, review: dict[str, Any]) -> s
     return key
 
 
+def has_review_sources(job: HostedHarnessJob) -> bool:
+    metadata = (job.payload or {}).get("metadata") or {}
+    return bool(
+        metadata.get("build_source_selection")
+        and metadata.get("source_review_id")
+        and isinstance(metadata.get(REVIEW_KEY), dict)
+    )
+
+
+def _sources_left_to_accept(job: HostedHarnessJob, revision: str) -> bool:
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    review = stored_review(job) or {}
+    return (
+        has_review_sources(job)
+        and review.get("status") == APPROVED
+        and job.state == HostedHarnessJob.State.QUEUED
+        and job.current_stage == AWAITING_REVIEW
+        and revision
+        in (
+            review_revision(review),
+            review_revision({**review, "status": AWAITING_APPROVAL}),
+        )
+    )
+
+
+def _sources_refusal(sourced: bool, sources: dict[str, Any] | None) -> None:
+    if sourced and sources is None:
+        raise HostedHarnessError(
+            "design_sources_unreviewed",
+            "Review the sources on this page, then approve them with the design",
+            status_code=409,
+        )
+    if not sourced and sources is not None:
+        raise HostedHarnessError(
+            "design_sources_not_found",
+            "This design has no sources to approve",
+            status_code=422,
+        )
+
+
+def _accept_sources(request: Any, sources: dict[str, Any]) -> None:
+    from simulate.services.harness_source_reviews import accept_review
+
+    accept_review(
+        request,
+        sources["review_id"],
+        expected_revision=sources["expected_revision"],
+        expected_draft_digest=sources["expected_draft_digest"],
+        expected_schema_digest=sources["expected_schema_digest"],
+        decisions=sources["decisions"],
+        idempotency_key=sources["idempotency_key"],
+    )
+
+
+def _retry_source_accept(
+    job: HostedHarnessJob,
+    revision: str,
+    sources: dict[str, Any] | None,
+    request: Any,
+) -> HostedHarnessJob | None:
+    if sources is None:
+        return None
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        if not _sources_left_to_accept(locked, revision):
+            return None
+        _accept_sources(request, sources)
+    logger.info("design_review_sources_accept_retried", environment_id=str(job.id))
+    return locked
+
+
 def approve(
-    job: HostedHarnessJob, *, user: User, base_url: str, revision: str
+    job: HostedHarnessJob,
+    *,
+    user: User,
+    base_url: str,
+    revision: str,
+    sources: dict[str, Any] | None = None,
+    request: Any = None,
 ) -> HostedHarnessJob:
     """Start the build from the design as changed. A changed design is stored on the
     environment first, and an unchanged one builds from the contract it was read
     from, so the build seeds from exactly what was approved. Refused
     with 409 when the design is closed, the job is not waiting, the agent changed, or
     the design is no longer the ``revision`` the person approved, and with 503 when the
-    build could not be started."""
+    build could not be started. A design read with picked sources accepts them in the
+    same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
+    from simulate.services.harness_designs import AWAITING_REVIEW
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
+    retried = _retry_source_accept(job, revision, sources, request)
+    if retried is not None:
+        return retried
     first = review_for(job)
     _require_open_at(first, revision)
     _require_revision(first, revision)
+    _sources_refusal(has_review_sources(job), sources)
     edits = first.get("edits") or []
     contract_key = _store_approved_contract(job, first) if edits else ""
     try:
@@ -976,6 +1062,8 @@ def approve(
             _require_revision(review, revision)
             if agent_changed(review):
                 raise _agent_changed_refusal()
+            sourced = has_review_sources(locked)
+            _sources_refusal(sourced, sources)
             _write(
                 locked,
                 {
@@ -987,14 +1075,24 @@ def approve(
                 },
             )
             locked.state = HostedHarnessJob.State.QUEUED
-            locked.current_stage = "queued"
+            locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(
                 update_fields=["payload", "state", "current_stage", "updated_at"]
             )
-    except HostedHarnessError:
+            if sourced and sources is not None:
+                _accept_sources(request, sources)
+    except Exception:
         if contract_key:
             remove_contract(contract_key)
         raise
+    if sourced:
+        logger.info(
+            "design_review_approved_with_sources",
+            environment_id=str(locked.id),
+            user_id=str(user.pk or ""),
+            edits=len(edits),
+        )
+        return locked
     retry = locked.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(

@@ -57,6 +57,7 @@ from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
 from simulate.models import (
     AgentVersion,
     HarnessEnvironmentVersion,
+    HarnessSourceReview,
     HostedHarnessConversation,
     HostedHarnessJob,
     HostedHarnessReceipt,
@@ -175,6 +176,7 @@ def annotate_for_list(
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
+            sources_reading=Exists(_sources_reading()),
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -284,6 +286,28 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
     )
 
 
+def _sources_reading() -> QuerySet[HarnessSourceReview]:
+    """A build's picked sources still being read, while its design waits on the person."""
+    return HarnessSourceReview.objects.filter(
+        owner_id=OuterRef("pk"),
+        owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+        state=HarnessSourceReview.State.READING,
+    )
+
+
+def _reads_sources(job: HostedHarnessJob) -> bool:
+    if job.state != HostedHarnessJob.State.RECEIVED:
+        return False
+    reading = getattr(job, "sources_reading", None)
+    if reading is None:
+        reading = HarnessSourceReview.objects.filter(
+            owner_id=job.pk,
+            owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
+            state=HarnessSourceReview.State.READING,
+        ).exists()
+    return bool(reading)
+
+
 def _status_q(status: str) -> Q:
     parked = HostedHarnessJob.State.PARKED
     known = _TERMINAL_FAILED | _RUN_STATES | {HostedHarnessJob.State.COMPLETED, parked}
@@ -293,10 +317,12 @@ def _status_q(status: str) -> Q:
     )
     from simulate.services.harness_design_review import AWAITING_STAGE, READING
 
+    sources_reading = Q(Exists(_sources_reading())) & Q(
+        state=HostedHarnessJob.State.RECEIVED
+    )
+    waits = Q(current_stage=AWAITING_STAGE) & ~sources_reading
     if status == STATUS_AWAITING_APPROVAL:
-        return Q(state=parked) | (
-            ~Q(state__in=known) & (awaiting | Q(current_stage=AWAITING_STAGE))
-        )
+        return Q(state=parked) | (~Q(state__in=known) & (awaiting | waits))
     if status == STATUS_COMPLETED:
         return Q(state=HostedHarnessJob.State.COMPLETED)
     if status == STATUS_FAILED:
@@ -307,13 +333,16 @@ def _status_q(status: str) -> Q:
     unasked = (
         ~Q(state__in=known)
         & ~Q(Case(When(awaiting, then=True), default=False))
-        & ~Q(current_stage=AWAITING_STAGE)
+        & ~waits
     )
-    reading = Q(
-        Case(
-            When(payload__metadata__design_review__status=READING, then=True),
-            default=False,
+    reading = (
+        Q(
+            Case(
+                When(payload__metadata__design_review__status=READING, then=True),
+                default=False,
+            )
         )
+        | sources_reading
     )
     if status == STATUS_READING:
         return unasked & reading
@@ -637,10 +666,10 @@ def status_for(job: HostedHarnessJob) -> str:
         stored_review,
     )
 
+    if (stored_review(job) or {}).get("status") == READING or _reads_sources(job):
+        return STATUS_READING
     if job.current_stage == AWAITING_STAGE:
         return STATUS_AWAITING_APPROVAL
-    if (stored_review(job) or {}).get("status") == READING:
-        return STATUS_READING
     return STATUS_BUILDING
 
 

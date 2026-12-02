@@ -3088,6 +3088,12 @@ def delete_environment(
                     _soft_delete(HostedHarnessJob.no_workspace_objects.get(id=job_id))
 
 
+def _close_build_source_review(job: HostedHarnessJob) -> None:
+    from simulate.services.harness_source_reviews import close_owner_review
+
+    close_owner_review(job)
+
+
 def _never_started(job: HostedHarnessJob) -> bool:
     from simulate.services.harness_design_review import design_review_pending
 
@@ -3098,7 +3104,8 @@ def _close_unstarted(job: HostedHarnessJob, reason: str) -> None:
     from simulate.services.harness_design_review import close_open_review
 
     validate_cancellation_reason(reason)
-    close_open_review(job)
+    if close_open_review(job):
+        _close_build_source_review(job)
     now = timezone.now()
     job.state = HostedHarnessJob.State.CANCELED
     job.cancel_requested_at = now
@@ -3172,6 +3179,8 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
         from simulate.services.harness_design_review import close_open_review
 
         closed_review = close_open_review(locked)
+        if closed_review:
+            _close_build_source_review(locked)
         if locked.state == HostedHarnessJob.State.PARKED:
             # A parked copy has no sandbox or workflow left to stop: it ends here.
             now = timezone.now()
