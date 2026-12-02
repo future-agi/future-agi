@@ -145,6 +145,12 @@ def _authenticate_and_set_context(
         return None
 
     organization = org_api_key.organization
+    # Only a member can act in the organization, as for OAuth tokens below.
+    if user.get_membership_level(organization) is None:
+        logger.warning(
+            "mcp_auth_user_not_member", user_id=str(user.id), org=str(organization.id)
+        )
+        return None
     workspace = (
         org_api_key.workspace
         or Workspace.objects.all()

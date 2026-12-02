@@ -1,11 +1,12 @@
 """A key pair at the MCP entry point (``_authenticate_and_set_context``) acts as
-its user, so it stops working while that user is inactive.
+its user, so it stops working while that user is inactive or not a member of
+the key's organization.
 
 A person's key acts as its own user; the organization's system key acts as the
 earliest active member. Every refusal below sits between two successful calls
 on the same key, so the refusal comes from the user's state and not the key.
-For the system key, "member" means an active, non-deleted organization
-membership, or no membership row at all (an account from before memberships).
+For either key, "member" means an active, non-deleted organization membership,
+or no membership row at all (an account from before memberships).
 """
 
 from datetime import timedelta
@@ -90,6 +91,87 @@ def test_a_person_key_is_refused_while_its_user_is_inactive(
 
     # The same key works again once its user is active.
     _set_active(user, True)
+    context = _authenticate(key)
+    assert context is not None
+    assert context.user.id == user.id
+
+
+@pytest.mark.parametrize("key_type", ["mcp", "user"])
+def test_a_person_key_is_refused_while_its_user_is_not_a_member(
+    user, organization, workspace, key_type
+):
+    key = OrgApiKey.no_workspace_objects.create(
+        name="person-key",
+        organization=organization,
+        workspace=workspace,
+        type=key_type,
+        user=user,
+    )
+
+    context = _authenticate(key)
+    assert context is not None
+    assert context.user.id == user.id
+
+    _memberships(user, organization).update(is_active=False)
+    # The account itself is unchanged: active, and still linked to the org.
+    user.refresh_from_db()
+    assert user.is_active
+    assert user.organization_id == organization.id
+    assert _authenticate(key) is None
+
+    # The same key works again once the membership is active.
+    _memberships(user, organization).update(is_active=True)
+    context = _authenticate(key)
+    assert context is not None
+    assert context.user.id == user.id
+
+
+@pytest.mark.parametrize("key_type", ["mcp", "user"])
+def test_a_person_key_is_refused_while_its_membership_is_deleted(
+    user, organization, workspace, key_type
+):
+    key = OrgApiKey.no_workspace_objects.create(
+        name="person-key",
+        organization=organization,
+        workspace=workspace,
+        type=key_type,
+        user=user,
+    )
+
+    context = _authenticate(key)
+    assert context is not None
+    assert context.user.id == user.id
+
+    # Only the deleted flag is set; the row still reads as active.
+    _memberships(user, organization).update(deleted=True)
+    rows = _memberships(user, organization).values_list("is_active", "deleted")
+    assert list(rows) == [(True, True)]
+    user.refresh_from_db()
+    assert user.is_active
+    assert _authenticate(key) is None
+
+    # The same key works again once the membership is restored.
+    _memberships(user, organization).update(deleted=False)
+    context = _authenticate(key)
+    assert context is not None
+    assert context.user.id == user.id
+
+
+def test_a_person_key_works_for_a_user_with_no_membership_rows(
+    user, organization, workspace
+):
+    key = OrgApiKey.no_workspace_objects.create(
+        name="person-key",
+        organization=organization,
+        workspace=workspace,
+        type="mcp",
+        user=user,
+    )
+    # An account from before memberships: linked to the org, no row at all.
+    with mute_audit_signals():
+        _memberships(user, organization).delete()
+    assert not _memberships(user, organization).exists()
+
     context = _authenticate(key)
     assert context is not None
     assert context.user.id == user.id
