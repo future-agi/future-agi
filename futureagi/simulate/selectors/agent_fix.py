@@ -1414,12 +1414,14 @@ def answers_request(
     trials: int | None,
     parallelism: int,
 ) -> bool:
-    """Whether a finished check run answers a request for these scenarios (in the order
-    sent), trials and parallelism, so a fix reads it again instead of running it. A run
-    at another parallelism is not comparable (ran_at), so it runs again."""
+    """Whether a finished check run answers a request for these scenarios (in any order),
+    trials and parallelism, so a fix reads it again instead of running it. An attempt
+    may ask for the same scenarios in another order, and the hold counts that run as
+    read again (_reused_baselines). A run at another parallelism is not comparable
+    (ran_at), so it runs again."""
     metadata = (run.payload or {}).get("metadata") or {}
     return (
-        requested_scenario_keys(metadata) == list(scenario_keys)
+        sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
         and ran_at(run) == parallelism
     )
@@ -1800,13 +1802,20 @@ def launch_blocker(
         from simulate.selectors.agent_fix_issue import live_issue
 
         issue = live_issue(measuring.evidence_import.source_issue)
+        if issue is None:
+            # An import's epoch, or a gone issue's: no page to link.
+            return HostedHarnessError(
+                "issue_epoch_measuring",
+                "An epoch is starting in this environment. Wait for it to start.",
+                status_code=409,
+            )
         return HostedHarnessError(
             "issue_epoch_measuring",
             "An epoch from an Error Feed issue is starting in this environment. Wait"
             " for it, or open it.",
             status_code=409,
             # Its issue's page shows it, as the issue's own refusal links it.
-            details={"cluster_id": issue.cluster_id if issue else None},
+            details={"cluster_id": issue.cluster_id},
         )
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")

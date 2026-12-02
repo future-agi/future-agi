@@ -17,12 +17,14 @@ from simulate.models import (
     EvidenceImport,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.evidence_import import DatasetColumns
+from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
     environment_jobs,
     owned_by,
+    owned_by_any,
 )
-from simulate.selectors.agent_fix_issue import issue_scenarios
+from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
+from simulate.selectors.agent_fix_outside import cases_readable, import_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
     evidence_dataset,
@@ -30,8 +32,17 @@ from simulate.selectors.evidence_import import (
     import_bundle,
     open_evidence_imports,
 )
+from simulate.selectors.evidence_review import (
+    case_detail,
+    import_review,
+    is_agent_project,
+    linked_agent_ids,
+    peek,
+    review_import,
+)
 from simulate.selectors.held_back import (
     coding_agent_key,
+    coding_agent_reader,
     detail_without,
     members_without,
     refusal_body,
@@ -47,10 +58,17 @@ from simulate.serializers.compare_runs import (
 from simulate.serializers.evidence_import import (
     EvidenceImportAddResponseSerializer,
     EvidenceImportAddSerializer,
+    EvidenceImportCaseDetailSerializer,
     EvidenceImportCreateSerializer,
     EvidenceImportDraftSerializer,
     EvidenceImportListItemSerializer,
+    EvidenceImportMergeSerializer,
+    EvidenceImportRejectSerializer,
+    EvidenceImportReviewSerializer,
+    EvidenceImportRunEpochSerializer,
     EvidenceImportSerializer,
+    EvidencePeekQuerySerializer,
+    EvidencePeekSerializer,
 )
 from simulate.serializers.harness_actors import (
     HarnessActorChangesSerializer,
@@ -163,13 +181,19 @@ from simulate.services import (
     harness_file_roles,
 )
 from simulate.services.agent_fix_agents import with_epoch_pickable
+from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
+from simulate.services.evidence_drafts import start_drafting, stop_batches
 from simulate.services.evidence_import import (
+    ImportSettings,
     TranscriptInput,
     add_to_suite,
     create_dataset_import,
     create_evidence_import,
     create_transcript_import,
     discard_evidence_import,
+    merge_cases,
+    reject_cases,
+    selected_sources,
 )
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
@@ -190,7 +214,11 @@ from simulate.services.harness_provider import (
     request_workspace,
     scope_jobs,
 )
-from simulate.services.harness_verify import require_default_suite, start_verify
+from simulate.services.harness_verify import (
+    require_default_suite,
+    require_held_back,
+    start_verify,
+)
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
@@ -330,6 +358,16 @@ def _uuid_or_none(value):
         return None
 
 
+def _bundle(request, job, evidence_import, evidence=None):
+    """An import as its caller reads it: a coding agent's read leaves out the cases its
+    environment holds back from it, and keeps the ones it reads shown (import_readable)."""
+    return import_bundle(
+        evidence_import,
+        evidence,
+        readable=import_readable(request, job, evidence_import),
+    )
+
+
 def _editable_import(job, identifier):
     """An import this page may draft, add or discard. An Error Feed issue's import
     belongs to its epoch, whose page finishes it."""
@@ -341,6 +379,12 @@ def _editable_import(job, identifier):
             "evidence_import_of_issue",
             "This import belongs to an epoch from an Error Feed issue. Review it on"
             " that epoch's page.",
+            status_code=409,
+        )
+    if import_open_job(evidence_import) is not None:
+        raise HostedHarnessError(
+            "evidence_import_in_epoch",
+            "Run Epoch already started from this import.",
             status_code=409,
         )
     return evidence_import
@@ -1510,7 +1554,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
+        if coding_agent_reader(request) is not None:
+            # Its cases must join the cases shown to it (import_readable), which
+            # needs a suite version: refused before anything is imported.
+            require_held_back(job)
         body = request.validated_data
+        settings = ImportSettings(
+            goal=body["goal"],
+            starting_data=body["starting_data"],
+            suite=body["suite"],
+            tags=body["tags"],
+        )
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
             evidence_import = create_transcript_import(
                 environment=job,
@@ -1520,9 +1574,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ],
                 production=body.get("production", False),
                 user=request.user,
+                settings=settings,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import)).data,
+                EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
                 status=status.HTTP_201_CREATED,
             )
         if body["source_kind"] == EvidenceImport.SourceKind.DATASET:
@@ -1536,13 +1591,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             evidence_import, evidence = create_dataset_import(
                 environment=job,
                 dataset=dataset,
-                columns=DatasetColumns(**body["columns"]),
-                row_ids=[str(row_id) for row_id in body["ids"]],
+                columns=body["columns"],
+                row_ids=[str(row_id) for row_id in body.get("ids") or []],
                 production=body.get("production", False),
+                all_rows=body["selected_all_rows"],
                 user=request.user,
+                settings=settings,
             )
             return Response(
-                EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+                EvidenceImportSerializer(
+                    _bundle(request, job, evidence_import, evidence)
+                ).data,
                 status=status.HTTP_201_CREATED,
             )
         project = evidence_project(
@@ -1550,15 +1609,30 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         if project is None:
             raise NotFound("Project not found in this environment's workspace")
+        selection = body.get("selection")
         evidence_import, evidence = create_evidence_import(
             environment=job,
             project=project,
             source_kind=body["source_kind"],
-            source_ids=[str(source_id) for source_id in body["ids"]],
+            source_ids=(
+                selected_sources(
+                    project,
+                    body["source_kind"],
+                    selection,
+                    user=request.user,
+                    workspace=getattr(request, "workspace", None),
+                )
+                if selection is not None
+                else [str(source_id) for source_id in body["ids"]]
+            ),
             user=request.user,
+            settings=settings,
+            selection=selection,
         )
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import, evidence)).data,
+            EvidenceImportSerializer(
+                _bundle(request, job, evidence_import, evidence)
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -1575,7 +1649,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if job is None:
             return self._not_found()
         return Response(
-            EvidenceImportListItemSerializer(open_evidence_imports(job), many=True).data
+            EvidenceImportListItemSerializer(
+                open_evidence_imports(job, readable=cases_readable(request, job)),
+                many=True,
+            ).data
         )
 
     @validated_request(
@@ -1597,7 +1674,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(EvidenceImportSerializer(import_bundle(evidence_import)).data)
+        return Response(
+            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data
+        )
 
     @swagger_auto_schema(
         responses={204: "Discarded"},
@@ -1617,7 +1696,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=EvidenceImportDraftSerializer,
-        responses={202: EvidenceImportSerializer},
+        responses={202: EvidenceImportReviewSerializer},
         reject_unknown_fields=True,
     )
     @action(
@@ -1626,32 +1705,215 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/draft",
     )
     def draft_evidence_cases(self, request, pk=None, import_id=None):
-        """Ask the environment's builder to draft a scenario for each of an import's
-        waiting cases. The turn runs in a chat of the import's own; nothing it does
-        reaches the environment until a person adds the drafted cases."""
-        from simulate.services.evidence_drafts import start_drafting
-        from simulate.services.hosted_harness_ingress import _public_base_url
-
+        """Queue an import's waiting cases for the environment's builder, which
+        drafts them DRAFT_BATCH at a time, one batch after another. Each turn runs
+        in a chat of the import's own; nothing it does reaches the environment
+        until a person adds the drafted cases."""
         version_reads.require_versioning()
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
         evidence_import = _editable_import(job, identifier)
+        body = request.validated_data
         start_drafting(
             evidence_import,
-            [str(case_id) for case_id in request.validated_data["case_ids"]],
-            endpoint_base_url=_public_base_url(request),
+            None if body["all_pending"] else [str(one) for one in body["case_ids"]],
             user=request.user,
-            shows=request.validated_data.get("shows") or {},
+            shows=body["shows"],
         )
-        # start_drafting links the drafting job on its own locked copy; the answer
-        # must say drafting has started, or the review never asks again.
-        evidence_import.refresh_from_db()
+        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={202: EvidenceImportReviewSerializer},
+        operation_id="simulate_api_harness-environments_stop_evidence_drafting",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/draft/stop",
+    )
+    def stop_evidence_drafting(self, request, pk=None, import_id=None):
+        """Stop drafting between batches: the batch drafting now finishes and keeps
+        its drafts, and no further batch starts. Asking again changes nothing."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        stop_batches(_editable_import(job, identifier))
+        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+
+    def _review(self, job, identifier, code=status.HTTP_200_OK) -> Response:
+        evidence_import = review_import(job, identifier)
+        if evidence_import is None:
+            raise NotFound("Evidence import not found")
         return Response(
-            EvidenceImportSerializer(import_bundle(evidence_import)).data,
-            status=status.HTTP_202_ACCEPTED,
+            EvidenceImportReviewSerializer(
+                import_review(
+                    evidence_import,
+                    epoch_blocker=import_epoch_blocker(evidence_import),
+                )
+            ).data,
+            status=code,
         )
+
+    @validated_request(
+        responses={200: EvidenceImportReviewSerializer},
+        operation_id="simulate_api_harness-environments_evidence_import_review",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/review",
+    )
+    def evidence_import_review(self, request, pk=None, import_id=None):
+        """An import as its review and its drafting progress read it: from the
+        database only, with no source read, so it can be asked every few seconds."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        return self._review(job, identifier)
+
+    @validated_request(
+        responses={200: EvidenceImportCaseDetailSerializer},
+        operation_id="simulate_api_harness-environments_evidence_import_case",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=(
+            r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})"
+            r"/cases/(?P<case_id>[0-9a-fA-F-]{36})"
+        ),
+    )
+    def evidence_import_case(self, request, pk=None, import_id=None, case_id=None):
+        """One case of an import with its source read now, redacted, and the
+        scenario the builder drafted for it."""
+        job = self._job(request, pk)
+        identifier, case_identifier = _uuid_or_none(import_id), _uuid_or_none(case_id)
+        if job is None or identifier is None or case_identifier is None:
+            return self._not_found()
+        evidence_import = environment_evidence_import(job, identifier)
+        case = (
+            evidence_import.cases.filter(id=case_identifier).first()
+            if evidence_import is not None
+            else None
+        )
+        if evidence_import is None or case is None:
+            raise NotFound("Evidence case not found")
+        return Response(
+            EvidenceImportCaseDetailSerializer(
+                case_detail(job, evidence_import, case)
+            ).data
+        )
+
+    @validated_request(
+        request_serializer=EvidenceImportRejectSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_reject_evidence_cases",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/reject",
+    )
+    def reject_evidence_cases(self, request, pk=None, import_id=None):
+        """Reject drafted or blocked cases, keeping the person's reason on each."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = request.validated_data
+        reject_cases(
+            _editable_import(job, identifier),
+            [str(one) for one in body["case_ids"]],
+            reason=body["reason"],
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        request_serializer=EvidenceImportMergeSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_merge_evidence_cases",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/merge",
+    )
+    def merge_evidence_cases(self, request, pk=None, import_id=None):
+        """Merge drafted cases into one: the kept case carries every merged
+        source as its provenance once it is added."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = request.validated_data
+        merge_cases(
+            _editable_import(job, identifier),
+            [str(one) for one in body["case_ids"]],
+            keep=str(body["keep"]),
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        request_serializer=EvidenceImportRunEpochSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_run_evidence_epoch",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/run-epoch",
+    )
+    def run_evidence_epoch(self, request, pk=None, import_id=None):
+        """Run Epoch from the review: add the kept drafts, discard every other
+        case, run the current version on the kept scenarios, and start the epoch
+        from that run once it finishes."""
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = dict(request.validated_data)
+        case_ids = [str(one) for one in body.pop("case_ids")]
+        run_import_epoch(
+            _editable_import(job, identifier),
+            case_ids=case_ids,
+            launch=IssueLaunch.model_validate(body),
+            user=request.user,
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        query_serializer=EvidencePeekQuerySerializer,
+        responses={200: EvidencePeekSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_peek_evidence_source",
+    )
+    @action(detail=True, methods=["get"], url_path="evidence-sources/peek")
+    def peek_evidence_source(self, request, pk=None):
+        """One Observe session, trace or call of the environment's agent's linked
+        project at a glance, redacted as an import redacts it."""
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        project = evidence_project(
+            project_queryset_for_request(request), job, query["project_id"]
+        )
+        if project is None or not is_agent_project(job, project):
+            raise NotFound("Project not found for this environment's agent")
+        found = peek(project, query["kind"], query["id"])
+        if found is None:
+            raise NotFound("Source not found in the project")
+        return Response(EvidencePeekSerializer(found).data)
 
     @validated_request(
         request_serializer=EvidenceImportAddSerializer,
@@ -1690,7 +1952,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Evidence import not found")
         return Response(
             EvidenceImportAddResponseSerializer(
-                {"saved": saved, "evidence_import": import_bundle(evidence_import)}
+                {
+                    "saved": saved,
+                    "evidence_import": _bundle(request, job, evidence_import),
+                }
             ).data
         )
 
@@ -2076,6 +2341,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # The agent's own environments, as its count has them: a build not yet linked to a
             # test is the agent's through the version it was made from.
             jobs = jobs.filter(owned_by(agent_definition_id))
+        project_id = query.get("project_id")
+        if project_id is not None:
+            # Environments of the agents whose production traffic is the project.
+            jobs = jobs.filter(owned_by_any(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))

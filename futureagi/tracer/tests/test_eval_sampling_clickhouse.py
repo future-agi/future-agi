@@ -2535,3 +2535,488 @@ def test_large_integer_ids_never_match_their_rounded_neighbour(project, ch_seed,
     members = _rows(SamplingQuery(task, policy, version, sampling_clock()).members())
     expected = {"in": "exact", "not_in": "neighbour"}[op]
     assert {row[0] for row in members} == {sessions[expected]}
+
+
+@pytest.fixture
+def overflow_shapes(observe_project, ch_seed):
+    """Flat overflow keys, typed twins, missing, and nested-only on real rows."""
+    key = "input.value"
+    values = {
+        "empty": "",
+        "literal": "null",
+        "number": 42,
+        "zero": 0,
+        "false": False,
+        "decimal": 3.5,
+        "big": 9007199254740993,
+        "textnum": "42.0",
+        "escaped": 'a"é\\\n',
+        "null": None,
+        "object": {},
+        "array": [],
+    }
+    attrs = {label: {key: value, "twin": value} for label, value in values.items()}
+    attrs.update(absent={}, nested={"input": {"value": 42}})
+    # The backfill can attach a secondary JSON object even if a typed string
+    # with its key is already present: typed-map precedence must survive.
+    at = timezone.now() - timedelta(minutes=10)
+    ids = {label: uuid.uuid4().hex[:16] for label in attrs}
+    seed_ch_spans(
+        [
+            {
+                "project_id": str(observe_project.id),
+                "org_id": str(observe_project.organization_id),
+                "trace_id": str(uuid.uuid4()),
+                "id": ids[label],
+                "name": label,
+                "observation_type": "llm",
+                "start_time": at,
+                "created_at": at,
+                "span_attributes": {**attributes, "model_parameters": "typed"},
+                "model_parameters": {"extra": True},
+            }
+            for label, attributes in attrs.items()
+        ]
+    )
+    return observe_project, ids
+
+
+def _overflow_query(project, *, marked=True, live=False, filters=None, **policy):
+    config = make_policy(**policy)
+    if marked:
+        config["attribute_semantics"] = "overflow-v1"
+    if live:
+        config.update(mode="live", window={**config["window"], "end": None})
+    task = EvalTask(
+        project=project,
+        row_type="spans",
+        run_type="continuous" if live else "historical",
+        filters=filters or {},
+        sampling_policy=config,
+    )
+    snapshot = sampling_clock()
+    normalized, _ = task_policy(task, now=snapshot)
+    return SamplingQuery(task, normalized, "shared-test-seed", snapshot)
+
+
+@pytest.mark.parametrize(
+    "op,literals,expected",
+    [
+        ("in", [""], {"empty"}),
+        ("in", ["null"], {"literal"}),
+        ("in", ["{}", "[]"], set()),
+        ("in", [False], {"false"}),
+        ("in", [0], {"zero"}),
+        ("in", [42.0], {"number", "textnum"}),
+        ("in", [9007199254740993], {"big"}),
+        ("in", [9007199254740992], set()),
+        (
+            "not_in",
+            [""],
+            {
+                "literal",
+                "number",
+                "zero",
+                "false",
+                "decimal",
+                "big",
+                "textnum",
+                "escaped",
+                "null",
+                "object",
+                "array",
+            },
+        ),
+        (
+            "exists",
+            [],
+            {
+                "empty",
+                "literal",
+                "number",
+                "zero",
+                "false",
+                "decimal",
+                "big",
+                "textnum",
+                "escaped",
+                "null",
+                "object",
+                "array",
+            },
+        ),
+        ("missing", [], {"absent", "nested"}),
+        ("gt", [42], {"big"}),
+        ("gte", [42], {"number", "textnum", "big"}),
+        ("lt", [3.5], {"zero"}),
+        ("lte", [3.5], {"zero", "decimal"}),
+    ],
+)
+def test_flat_overflow_operator_truth_table(overflow_shapes, op, literals, expected):
+    project, ids = overflow_shapes
+
+    def query(key):
+        return _overflow_query(
+            project,
+            sampling_unit="span",
+            default={"rate": 0},
+            strata=[
+                {
+                    "name": "hit",
+                    "filters": [{"key": key, "op": op, "values": literals}],
+                    "rate": 100,
+                }
+            ],
+        )
+
+    wanted = {f"span:{ids[label]}" for label in expected}
+    assert {r[0] for r in _rows(query("input.value").members())} == wanted
+    assert {r[0] for r in _rows(query("twin").members())} == wanted
+
+
+def test_marked_group_labels_and_physical_identity_agree_across_readers(
+    overflow_shapes,
+):
+    project, ids = overflow_shapes
+    ref = {"key": "input.value"}
+    args = {
+        "sampling_unit": "attribute",
+        "unit_attribute": ref,
+        "missing_id": "row",
+        "group_by": [ref],
+        "default": {"rate": 100},
+    }
+
+    def query(**kw):
+        return _overflow_query(project, **args, **kw)
+
+    members = {
+        unit: json.loads(json.loads(label)[1][0])
+        for unit, label, _, _ in _rows(query().members())
+    }
+    scalars = {
+        "number": "42",
+        "zero": "0",
+        "false": "false",
+        "decimal": "3.5",
+        "big": "9007199254740993",
+        "textnum": "42.0",
+        "literal": "null",
+        "escaped": 'a"é\\\n',
+    }
+    expected = {f"attribute:{v}": [1, v] for v in scalars.values()}
+    expected.update({f"span:{ids[k]}": [1, None] for k in ("null", "object", "array")})
+    expected.update({f"span:{ids[k]}": [0, ""] for k in ("absent", "nested")})
+    expected[f"span:{ids['empty']}"] = [1, ""]
+    assert members == expected
+    cells = {
+        json.loads(label)[1][0]: units for label, units, *_ in _rows(query().preview())
+    }
+    assert cells["[1,null]"] == 3 and cells['[0,""]'] == 2 and cells['[1,""]'] == 1
+    units = list(members)
+    full = {(r[0], r[1]) for r in _rows(query().rows())}
+    assert {r[0] for r in full} == set(ids.values())
+    assert {(r[0], r[1]) for r in _rows(query().rows(unit_ids=units))} == full
+    # A scalar-only physical page has no span-ID fallback to conceal a bad seed.
+    assert _rows(query().rows(unit_ids=["attribute:false"]))[0][:2] == (
+        ids["false"],
+        "attribute:false",
+    )
+    assert set(_rows(query().current_rows(list(ids.values())))) == full
+    assert {r[0] for r in _rows(query(live=True).live_member_decisions(units))} == set(
+        units
+    )
+    legacy = _rows(query(marked=False).members())
+    assert {r[0] for r in legacy} == {f"span:{v}" for v in ids.values()}
+    assert all(json.loads(json.loads(r[1])[1][0]) == [0, ""] for r in legacy)
+    collisions = _overflow_query(
+        project,
+        group_by=[{"key": "model_parameters"}],
+        sampling_unit="span",
+        default={"rate": 100},
+    )
+    assert {json.loads(r[0])[1][0] for r in _rows(collisions.preview())} == {
+        '[1,"typed"]'
+    }
+
+
+def test_row_contains_does_not_adopt_the_slice_attribute_lookup(overflow_shapes):
+    project, _ = overflow_shapes
+    options = {
+        "filters": {
+            "filters": [
+                {
+                    "column_id": "input.value",
+                    "filter_config": {
+                        "col_type": "SPAN_ATTRIBUTE",
+                        "filter_type": "text",
+                        "filter_op": "contains",
+                        "filter_value": "ull",
+                    },
+                }
+            ]
+        },
+        "sampling_unit": "span",
+        "default": {"rate": 100},
+    }
+    # The shared row-filter compiler owns contains. This rollout affects only
+    # strata, grouping and unit identity, not row eligibility.
+    legacy = _rows(_overflow_query(project, marked=False, **options).members())
+    marked = _rows(_overflow_query(project, **options).members())
+    assert sorted(marked) == sorted(legacy)
+
+
+def _scalar_wire_twins():
+    """A typed value and the encoding/json token for the same Go value.
+
+    No SQL under test constructs its own expected answer. Explicit float tokens
+    cover Go's integral and exponent formats (not a second Python json.dumps).
+    Large integral doubles and -0 are separately gated by probes P6/P7.
+    """
+    strings = [
+        "",
+        "null",
+        "true",
+        "false",
+        "42",
+        "42.0",
+        "4.2e1",
+        "007",
+        "-0",
+        '"\\\n',
+        "é",
+        "<tag>&",
+        " ",
+        "\x00",
+        "😀",
+        "NaN",
+        "Inf",
+        "Ynl0ZXM=",
+        "00000000-0000-0000-0000-000000000000",
+    ]
+    for text in strings:
+        go = json.dumps(text, ensure_ascii=False)
+        for ch in "<>&  ":
+            go = go.replace(ch, f"\\u{ord(ch):04x}")
+        yield text, go
+    for integer in [*range(-12, 21), 42, 9007199254740991]:
+        yield integer, str(integer)
+    yield True, "true"
+    yield False, "false"
+    yield from [
+        (3.0, "3"),
+        (0.1, "0.1"),
+        (12.75, "12.75"),
+        (1e-6, "0.000001"),
+        (1e-7, "1e-7"),
+        (1e21, "1e+21"),
+        (5e-324, "5e-324"),
+    ]
+
+
+@pytest.fixture
+def scalar_twins(observe_project, ch_seed):
+    from tracer.services.clickhouse.v2.adapter import (
+        CH_INSERT_COLUMNS,
+        adapt,
+        row_to_tuple,
+    )
+
+    at = timezone.now() - timedelta(minutes=10)
+    records, ids = [], []
+    for value, go in _scalar_wire_twins():
+        span = uuid.uuid4().hex[:16]
+        ids.append(span)
+        row = adapt(
+            {
+                "id": span,
+                "trace_id": str(uuid.uuid4()),
+                "project_id": str(observe_project.pk),
+                "org_id": str(observe_project.organization_id),
+                "start_time": at,
+                "created_at": at,
+                "observation_type": "llm",
+                "span_attributes": {"typed_twin": value, "input.value.py": value},
+            }
+        )
+        # Same span, typed map and actual Python adapter bytes. Add the Go
+        # token without decoding/re-serializing either number or escaped text.
+        row.attributes_extra = (
+            row.attributes_extra[:-1] + ',"input.value.go":' + go + "}"
+        )
+        records.append(row_to_tuple(row))
+    client = _get_ch_client()
+    try:
+        client.insert("spans", records, column_names=list(CH_INSERT_COLUMNS))
+    finally:
+        client.close()
+    return observe_project, ids
+
+
+@pytest.mark.parametrize(
+    "op,values",
+    [
+        ("exists", []),
+        ("missing", []),
+        *(
+            (op, [v])
+            for op in ("in", "not_in")
+            for v in (
+                "",
+                "null",
+                "42",
+                "42.0",
+                True,
+                False,
+                0,
+                42,
+                3.0,
+                "<tag>&",
+                "é",
+                1e-7,
+            )
+        ),
+        *((op, [v]) for op in ("gt", "gte", "lt", "lte") for v in (-1, 0, 3, 42)),
+        ("in", [True, "007", 12.75]),
+        ("not_in", [42, "42.0"]),
+    ],
+)
+def test_python_and_go_scalar_encodings_match_legacy_typed_readers(
+    scalar_twins, op, values
+):
+    project, ids = scalar_twins
+
+    def query(key, live=False):
+        return _overflow_query(
+            project,
+            marked=key != "typed_twin",
+            live=live,
+            sampling_unit="attribute",
+            unit_attribute={"key": key},
+            missing_id="row",
+            group_by=[{"key": key}],
+            default={"rate": 37},
+            strata=[
+                {
+                    "name": "hit",
+                    "filters": [{"key": key, "op": op, "values": values}],
+                    "rate": 100,
+                }
+            ],
+        )
+
+    typed = sorted(_rows(query("typed_twin").current_rows(ids)))
+    assert len(typed) == len(ids)
+    units = sorted({unit for _, unit in typed})
+
+    def results(key):
+        return [
+            sorted(_rows(statement))
+            for statement in (
+                query(key).members(),
+                query(key).preview(),
+                query(key).rows(unit_ids=units),
+                query(key, live=True).live_member_decisions(units),
+                query(key).current_rows(ids),
+            )
+        ]
+
+    expected = results("typed_twin")
+    assert expected[-1] == typed
+    # Also require complete page expansion: all units were supplied, not just
+    # those returned by a potentially wrong overflow predicate/physical seed.
+    assert [(r[0], r[1]) for r in expected[2]] == typed
+    for key in ("input.value.py", "input.value.go"):
+        assert results(key) == expected, (key, op, values)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_scoped_edit_preview_and_save_keep_stored_filter_intersection(
+    auth_client, project, custom_eval_config, ch_seed, mixed
+):
+    from unittest.mock import patch
+
+    now = timezone.now()
+    clauses = {
+        k: {
+            "column_id": k,
+            "filter_config": {
+                "filter_op": "equals",
+                "filter_type": "text",
+                "col_type": "SPAN_ATTRIBUTE",
+                "filter_value": v,
+            },
+        }
+        for k, v in [("tier", "gold"), ("country", "US")]
+    }
+    scope = {"span_attributes_filters": [clauses["tier"]]}
+    if mixed:
+        scope["filters"] = [clauses["country"]]
+    task = EvalTask.objects.create(
+        project=project,
+        name="Existing cohort",
+        run_type="historical",
+        row_type="spans",
+        status="paused",
+        sampling_rate=100,
+        filters=scope,
+        sampling_policy=make_policy(sampling_unit="span", default={"rate": 100}),
+    )
+    task.evals.add(custom_eval_config)
+    ids = [uuid.uuid4().hex[:16] for _ in range(3)]
+    seed_ch_spans(
+        [
+            {
+                "id": span,
+                "trace_id": str(uuid.uuid4()),
+                "project_id": str(project.pk),
+                "org_id": str(project.organization_id),
+                "observation_type": "llm",
+                "created_at": now - timedelta(minutes=9),
+                "start_time": now - timedelta(minutes=10),
+                "span_attributes": {"tier": tier, "country": country},
+            }
+            for span, (tier, country) in zip(
+                ids, [("gold", "US"), ("gold", "CA"), ("silver", "US")], strict=True
+            )
+        ]
+    )
+    version = task_policy(task, now=now)[1]
+    detail = auth_client.get(
+        "/tracer/eval-task/get_eval_details/", {"eval_id": str(task.pk)}
+    ).json()["result"]
+    common = {
+        "sampling_policy": detail["sampling_policy"],
+        "evals": [str(custom_eval_config.pk)],
+        "filters": {**detail["filters_applied"], "project_id": str(project.pk)},
+    }
+    with patch("tracer.views.eval_sampling.preview_slot"):
+        reply = auth_client.post(
+            "/tracer/eval-task/sampling_preview/",
+            {
+                **common,
+                "task": str(task.pk),
+                "project": str(project.pk),
+                "row_type": "spans",
+            },
+            format="json",
+        )
+    assert reply.status_code == 200, reply.data
+    preview = reply.json()["result"]
+    expected = ids[:1] if mixed else ids[:2]
+    assert preview["policy_version"] == version
+    assert sum(cell["eligible_rows"] for cell in preview["strata"]) == len(expected)
+    reply = auth_client.patch(
+        "/tracer/eval-task/update_eval_task/",
+        {**common, "eval_task_id": str(task.pk), "edit_type": "edit_rerun"},
+        format="json",
+    )
+    assert reply.status_code == 200, reply.data
+    task.refresh_from_db()
+    assert task.filters == scope  # Preserve even the old, absent project_id wrapper.
+    policy, saved = task_policy(task, now=now)
+    assert saved == version
+    assert {
+        row[0]
+        for row in _rows(SamplingQuery(task, policy, saved, sampling_clock()).rows())
+    } == set(expected)

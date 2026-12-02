@@ -30,6 +30,7 @@ GIT_ENV = {
 }
 FAKE_CURL = """#!/bin/sh
 printf '%s\\n' "$@" >> "$FAKE_CURL_LOG"
+cat >> "$FAKE_CURL_STDIN"
 if [ -n "$FAKE_CURL_FAIL" ]; then
   echo "curl: (22) The requested URL returned error: 403" >&2
   exit 22
@@ -93,11 +94,12 @@ class CheckoutEETests(unittest.TestCase):
         curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
         self.bin = bin_dir
         self.curl_log = self.root / "curl.log"
+        self.curl_stdin = self.root / "curl.stdin"
         self.pulls_file = self.root / "pulls.json"
         self.script = self.root / "resolve.sh"
         self.script.write_text(resolution_script())
 
-    def run_step(self, ee, branch, base, pointer="", pulls=(), curl_fails=False):
+    def run_step(self, ee, branch, base, pointer="", pulls=(), curl_fails=False, path=None):
         work = self.root / "work"
         if work.exists():
             shutil.rmtree(work)
@@ -105,13 +107,13 @@ class CheckoutEETests(unittest.TestCase):
         self.pulls_file.write_text(json.dumps(list(pulls)))
         env = {
             **os.environ, **GIT_ENV,
-            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "PATH": path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "EE_REPO_BRANCH": branch, "EE_BASE_REF": base, "EE_RELEASE_POINTER": pointer,
             "EE_API_TOKEN": TOKEN, "FAKE_CURL_LOG": str(self.curl_log), "FAKE_PULLS": str(self.pulls_file),
-            "FAKE_CURL_FAIL": "1" if curl_fails else "",
+            "FAKE_CURL_FAIL": "1" if curl_fails else "", "FAKE_CURL_STDIN": str(self.curl_stdin),
         }
         result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(self.script)],
+            [shutil.which("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(self.script)],
             cwd=work, env=env, capture_output=True, text=True, check=False,
         )
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
@@ -176,7 +178,23 @@ class CheckoutEETests(unittest.TestCase):
         self.assertEqual(head, ee.released)  # not main's later tip
         calls = self.curl_calls()
         self.assertIn(f"https://api.github.com/repos/future-agi/ee/pulls?state=closed&base=main&head=future-agi:{POINTER}", calls)
-        self.assertIn(f"Authorization: Bearer {TOKEN}", calls)
+        # The token reaches curl only on stdin, never in its arguments.
+        self.assertNotIn(TOKEN, calls)
+        self.assertIn("-H\n@-\n", calls)
+        self.assertEqual(self.curl_stdin.read_text(), f"Authorization: Bearer {TOKEN}\n")
+
+    def test_missing_jq_fails_closed_before_reading_pull_requests(self):
+        ee = FakeEE(self.root, pointer=False)
+        # A PATH with only what the step needs besides jq: git, and the fake curl with sh and cat.
+        bare = self.root / "bare-bin"
+        bare.mkdir()
+        for tool in ("git", "sh", "cat"):
+            (bare / tool).symlink_to(shutil.which(tool))
+        (bare / "curl").symlink_to(self.bin / "curl")
+        result, _ = self.run_step(ee, RELEASE_HEAD, "main", POINTER, [self.pull(sha=ee.released)], path=str(bare))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("jq, which reads EE's pull requests, is not installed", result.stdout)
+        self.assertEqual(self.curl_calls(), "")
 
     def test_deleted_pointer_without_exactly_one_merged_pull_request_fails(self):
         ee = FakeEE(self.root, pointer=False)
