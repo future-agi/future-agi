@@ -499,8 +499,8 @@ def _require_sandbox_capacity(session: RlSession) -> None:
         # Refused, not queued: the trainer asks again after Retry-After (the view sets it).
         raise HostedHarnessError(
             "rl_session_limit",
-            f"At most {limit} sessions may run an episode "
-            f"at once; retry in {CAPACITY_RETRY_SECONDS} seconds or close one.",
+            f"Your organization's {limit} episode {'place is' if limit == 1 else 'places are'} "
+            f"all in use; retry in {CAPACITY_RETRY_SECONDS} seconds or close one.",
             status_code=429,
             retryable=True,
         )
