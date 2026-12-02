@@ -150,7 +150,11 @@ def save_owned_draft(
         )
 
         checkpoint_draft_locked(
-            principal=principal, skill=skill, draft=draft, reason="deletion"
+            principal=principal,
+            skill=skill,
+            draft=draft,
+            reason="deletion",
+            reuse_identical=True,
         )
     if kind == "agent_context":
         draft.context_spec = {**draft.context_spec, "description": description}

@@ -23,6 +23,7 @@ import AssistPanel from '../assist/AssistPanel';
 import ContextLinksPanel from '../contexts/ContextLinksPanel';
 import HotfixHeadReview from './HotfixHeadReview';
 import RecoverableDraftChanges from './RecoverableDraftChanges';
+import CheckpointCapPanel, { isCheckpointCapError } from './CheckpointCapPanel';
 import J1MigrationDraftRecovery from './J1MigrationDraftRecovery';
 import DraftChecksPanel from "./DraftChecksPanel";
 import DraftConflictDialog from "./DraftConflictDialog";
@@ -217,6 +218,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
 
   // One status slot at the left of the actions: the save state, or why Publish waits. It keeps its width so the buttons never move.
   const showLabel = hasEdited || session.status === 'error' || session.status === 'conflict';
+  // The 429 tells the author to save or delete a checkpoint; show their checkpoints for this draft.
+  const checkpointCap = session.status === 'error' && isCheckpointCapError(session.error);
   const waitingForChecks = !isContext && !validation.current && !validation.error && !(showLabel && saveLabel !== 'Saved');
 
   if (migrationRecovery) return <J1MigrationDraftRecovery skill={skill} session={session}
@@ -248,7 +251,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         </Menu>
       </Box>} sx={{ flexWrap: 'wrap', rowGap: 1.5, flexShrink: 0 }} />
     {operationError && <Alert severity="error">{operationError}</Alert>}
-    {stale && <Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
+    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} />}
+    {stale &&<Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
       : !detailsOpen && <Button color="inherit" disabled={locked || !contextControls.previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
       {isContext ? `The content origin remains v${session.baseVersion}. Latest is v${skill.latestVersion}; review it separately without copying its files.` : `v${skill.latestVersion} was published after you started. Compare your saved draft with the latest version before publishing.`}
     </Alert>}

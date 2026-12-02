@@ -83,6 +83,39 @@ def test_checkpoint_restore_keeps_later_draft_and_original_receipt(
     assert wrong.data["code"] == "idempotency_conflict"
 
 
+def test_checkpoint_delete_route_removes_only_the_authors_checkpoint(
+    admin, hub_skill, user
+):
+    draft = get_draft(skill=hub_skill, user=user)
+    url = f"/model-hub/skills/{hub_skill.pk}/draft/checkpoints/"
+    created = admin.post(
+        url,
+        {
+            "revision": draft.revision,
+            "expected_digest": draft_recovery_digest(draft),
+            "reason": "manual",
+            "suspend": False,
+        },
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert created.status_code == 200, created.data
+    checkpoint = created.data["result"]["checkpoint"]
+    missing = admin.delete(url + str(uuid4()) + "/")
+    assert missing.status_code == 404, missing.data
+    wrong_kind = admin.delete(
+        f"/model-hub/skills/contexts/{hub_skill.pk}/draft/checkpoints/"
+        + checkpoint["id"]
+        + "/"
+    )
+    assert wrong_kind.status_code == 404, wrong_kind.data
+    deleted = admin.delete(url + checkpoint["id"] + "/")
+    assert deleted.status_code == 204
+    listed = admin.get(url).data["result"]["results"]
+    assert listed[0]["id"] == checkpoint["id"]
+    assert listed[0]["payload_expired"] is True
+
+
 def create_binding(admin, context, version):
     response = admin.post(
         f"/model-hub/skills/contexts/{context.pk}/bindings/",
