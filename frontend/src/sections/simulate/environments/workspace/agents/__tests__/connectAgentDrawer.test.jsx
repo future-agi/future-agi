@@ -49,7 +49,7 @@ describe("ConnectAgentDrawer", () => {
     const { unmount } = render(
       <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={onPick} />,
     );
-    expect(screen.queryByPlaceholderText("Search chat agents")).toBeNull();
+    expect(screen.queryByPlaceholderText("Search")).toBeNull();
     const row = screen.getByRole("radio", { name: "Agent 2" });
     await userEvent.click(row);
     // Picking the same agent again keeps its version.
@@ -76,10 +76,7 @@ describe("ConnectAgentDrawer", () => {
         filters: { agent_type: ["text"] },
       }),
     );
-    await userEvent.type(
-      screen.getByPlaceholderText("Search chat agents"),
-      "Agent 7",
-    );
+    await userEvent.type(screen.getByPlaceholderText("Search"), "Agent 7");
     await waitFor(() =>
       expect(listAgents).toHaveBeenLastCalledWith(
         expect.objectContaining({ search: "Agent 7" }),
@@ -93,7 +90,7 @@ describe("ConnectAgentDrawer", () => {
       <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={vi.fn()} />,
     );
     await userEvent.click(
-      screen.getByRole("button", { name: "Connect a chat agent" }),
+      screen.getByRole("button", { name: /Connect a new chat agent/ }),
     );
     expect(
       screen.getByText(

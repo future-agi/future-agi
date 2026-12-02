@@ -1,13 +1,17 @@
 import PropTypes from "prop-types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import {
   Box,
   Button,
+  ButtonBase,
   Collapse,
   Fade,
+  FormControlLabel,
   IconButton,
+  Radio,
+  RadioGroup,
   Skeleton,
   Stack,
   Typography,
@@ -20,7 +24,6 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
-import { AgentRow } from "../../buildDrawer/starts/AgentPicker";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
@@ -36,13 +39,7 @@ import { FORMS_BY_PANEL } from "../../buildDrawer/forms/formsByPanel";
 import HostedForm from "../../buildDrawer/forms/HostedForm";
 import LiveKitForm from "../../buildDrawer/forms/LiveKitForm";
 import PhoneForm from "../../buildDrawer/forms/PhoneForm";
-import {
-  BTN_SX,
-  PANEL_SX,
-  T12,
-  T13,
-  T14,
-} from "../../buildDrawer/drawerStyles";
+import { BTN_SX, T12, focusRing } from "../../buildDrawer/drawerStyles";
 
 const TYPE_WORD = { voice: "voice", text: "chat" };
 // Hosted, LiveKit and phone use the forms that can finish a connect; the
@@ -54,48 +51,42 @@ const CONNECT_FORMS = {
   phone: PhoneForm,
 };
 
-function Header({ title, subtitle, onBack, onClose }) {
+function Header({ title, subtitle, onClose }) {
   return (
     <Stack
       direction="row"
-      alignItems="center"
-      spacing={1.5}
+      alignItems="flex-start"
+      spacing={2}
       sx={{
         px: 2.5,
-        py: 1.75,
+        py: 2,
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
       }}
     >
-      {onBack && (
-        <IconButton
-          aria-label="Back"
-          size="small"
-          onClick={onBack}
-          sx={{ color: "text.secondary" }}
-        >
-          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
-        </IconButton>
-      )}
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={1}>
-          <Typography noWrap sx={{ ...T14, fontWeight: 600 }}>
+          <Typography
+            noWrap
+            sx={{ typography: "m2", fontWeight: "fontWeightSemiBold" }}
+          >
             {title}
           </Typography>
           <UiOnlyFlag feature="connectAgent" />
         </Stack>
-        <Typography sx={{ ...T12, color: "text.secondary" }}>
+        <Typography
+          sx={{ typography: "s2", color: "text.secondary", mt: 0.25 }}
+        >
           {subtitle}
         </Typography>
       </Box>
-      <IconButton
-        aria-label="Close"
-        size="small"
-        onClick={onClose}
-        sx={{ color: "text.secondary" }}
-      >
-        <Iconify icon="solar:close-linear" width={18} />
+      <IconButton aria-label="Close" size="small" onClick={onClose}>
+        <Iconify
+          icon="solar:close-circle-linear"
+          width={20}
+          sx={{ color: "text.secondary" }}
+        />
       </IconButton>
     </Stack>
   );
@@ -103,7 +94,6 @@ function Header({ title, subtitle, onBack, onClose }) {
 Header.propTypes = {
   title: PropTypes.string.isRequired,
   subtitle: PropTypes.string,
-  onBack: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };
 
@@ -196,79 +186,160 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
     ...local,
     ...listed.filter((a) => !local.some((s) => s.id === a.id)),
   ];
-  const shown = agents;
+  const count = isLoading ? null : total + local.length;
   return (
     <Stack spacing={2.5}>
+      {/* A new agent comes first: most people arriving here haven't connected theirs yet. */}
+      <ButtonBase
+        onClick={onConnectNew}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          width: "100%",
+          px: 1.5,
+          py: 1.25,
+          textAlign: "left",
+          borderRadius: 1,
+          border: "1px solid",
+          borderColor: "divider",
+          "&:hover": { bgcolor: "action.hover" },
+          "&.Mui-focusVisible": focusRing,
+        }}
+      >
+        <Iconify
+          icon="solar:link-circle-linear"
+          width={20}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+        <Box flex={1} minWidth={0}>
+          <Typography
+            sx={{ typography: "s2_1", fontWeight: "fontWeightSemiBold" }}
+          >
+            {`Connect a new ${word} agent`}
+          </Typography>
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            From a repository, an endpoint, a framework or a hosted platform,
+            wherever it runs.
+          </Typography>
+        </Box>
+        <Iconify
+          icon="solar:alt-arrow-right-linear"
+          width={16}
+          sx={{ color: "text.secondary", flexShrink: 0 }}
+        />
+      </ButtonBase>
       <Box>
-        <Typography sx={{ ...T13, fontWeight: 600 }}>
-          {`Connect a new ${word} agent`}
-        </Typography>
-        <Typography sx={{ ...T12, color: "text.secondary", mt: 0.25, mb: 1 }}>
-          From a repository, an endpoint, a framework or a hosted platform,
-          wherever it runs.
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          color="inherit"
-          onClick={onConnectNew}
-          startIcon={<Iconify icon="solar:link-circle-linear" width={16} />}
-          sx={BTN_SX}
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+          sx={{ mb: 1, minHeight: 32 }}
         >
-          {`Connect a ${word} agent`}
-        </Button>
-      </Box>
-      <Box sx={{ pt: 2, borderTop: "1px solid", borderColor: "divider" }}>
-        <Typography sx={{ ...T13, fontWeight: 600, mb: 0.75 }}>
-          Or pick one you&apos;ve connected
-        </Typography>
-        {(query || total > SEARCH_FROM) && (
-          <FormSearchField
-            size="small"
-            placeholder={`Search ${word} agents`}
-            searchQuery={query}
-            onChange={(event) => setQuery(event.target.value)}
-            sx={{ mb: 1, width: "100%" }}
-          />
-        )}
+          <Typography
+            sx={{ typography: "s2", fontWeight: "fontWeightSemiBold" }}
+          >
+            {count == null
+              ? "Or pick one you've connected"
+              : `Or pick one you've connected · ${count}`}
+          </Typography>
+          {(query || total > SEARCH_FROM) && (
+            <FormSearchField
+              size="small"
+              placeholder="Search"
+              searchQuery={query}
+              onChange={(event) => setQuery(event.target.value)}
+              sx={{ width: 180 }}
+            />
+          )}
+        </Stack>
         {isLoading ? (
-          <Box sx={{ ...PANEL_SX, ...skeletonSx }}>
+          <Stack spacing={0.75} sx={skeletonSx}>
             {[0, 1, 2].map((i) => (
               <Stack
                 key={i}
-                spacing={0.5}
+                direction="row"
+                alignItems="center"
+                spacing={1.5}
                 sx={{
                   px: 1.5,
-                  py: 1,
-                  borderTop: i ? "1px solid" : "none",
+                  py: 1.25,
+                  borderRadius: 1,
+                  border: "1px solid",
                   borderColor: "divider",
                 }}
               >
-                <Skeleton width="40%" height={16} />
-                <Skeleton width="65%" height={14} />
+                <Skeleton variant="circular" width={16} height={16} />
+                <Box flex={1}>
+                  <Skeleton width="40%" height={16} />
+                  <Skeleton width="65%" height={14} />
+                </Box>
               </Stack>
             ))}
-          </Box>
-        ) : shown.length ? (
-          <Box
-            role="radiogroup"
+          </Stack>
+        ) : agents.length ? (
+          <RadioGroup
             aria-label={`Connected ${word} agents`}
-            sx={PANEL_SX}
+            value={picked?.id || ""}
+            onChange={(event) =>
+              onPick(agents.find((a) => a.id === event.target.value))
+            }
+            sx={{ gap: 0.75 }}
           >
-            {shown.map((a, i) => (
-              <AgentRow
-                key={a.id}
-                agent={a}
-                divider={i > 0}
-                selected={a.id === picked?.id}
-                onClick={() => onPick(a)}
-                meta={metaOf(a)}
-              />
-            ))}
-          </Box>
+            {agents.map((a) => {
+              const on = a.id === picked?.id;
+              return (
+                <FormControlLabel
+                  key={a.id}
+                  value={a.id}
+                  control={
+                    <Radio size="small" inputProps={{ "aria-label": a.name }} />
+                  }
+                  disableTypography
+                  label={
+                    <Box minWidth={0} sx={{ py: 0.75 }}>
+                      <Typography
+                        noWrap
+                        sx={{
+                          typography: "s2_1",
+                          fontWeight: "fontWeightMedium",
+                        }}
+                      >
+                        {a.name}
+                      </Typography>
+                      <Typography
+                        noWrap
+                        sx={{ typography: "s3", color: "text.secondary" }}
+                      >
+                        {metaOf(a)}
+                      </Typography>
+                    </Box>
+                  }
+                  sx={{
+                    m: 0,
+                    pl: 0.5,
+                    pr: 1.5,
+                    width: 1,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: on ? "text.primary" : "divider",
+                    bgcolor: on ? "action.hover" : "transparent",
+                    "& .MuiFormControlLabel-label": {
+                      overflow: "hidden",
+                      minWidth: 0,
+                      flex: 1,
+                    },
+                  }}
+                />
+              );
+            })}
+          </RadioGroup>
         ) : (
-          <Typography sx={{ ...T12, color: "text.secondary" }}>
-            {query ? "No agents match." : `No ${word} agents connected yet.`}
+          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            {query
+              ? `No ${word} agent matches "${query.trim()}".`
+              : `No ${word} agents are connected yet.`}
           </Typography>
         )}
         {total > listed.length && (
@@ -399,20 +470,34 @@ export default function ConnectAgentDrawer({
     [connecting, modality, onPick],
   );
   const Form = connecting?.item && CONNECT_FORMS[connecting.item.setup.panel];
+  // Picking a way opens its form below the list, brought into view.
+  const formRef = useRef(null);
+  const pickedWay = connecting?.item?.id;
+  useEffect(() => {
+    if (pickedWay)
+      formRef.current?.scrollIntoView({
+        behavior: reduce ? "auto" : "smooth",
+        block: "start",
+      });
+  }, [pickedWay, reduce]);
+  const closeAll = () => {
+    setConnecting(null);
+    onClose();
+  };
 
   return (
     <ConnectNewAgentContext.Provider value={connectApi}>
       {/* One drawer at a time: the picker gives way while a new agent is
-          connected, and comes back with it picked. */}
+          connected; closing either closes both. */}
       <SideDrawer
         open={open && !connecting}
         onClose={onClose}
-        width={560}
+        width={480}
         hideClose
       >
         <Stack sx={{ height: "100%", minHeight: 0 }}>
           <Header
-            title="Connect your agent"
+            title={connectTitleFor(modality)}
             subtitle={`This is a ${word} environment, so it tests a ${word} agent.`}
             onClose={onClose}
           />
@@ -442,7 +527,11 @@ export default function ConnectAgentDrawer({
               borderColor: "divider",
             }}
           >
-            <Button size="small" color="inherit" onClick={onClose} sx={BTN_SX}>
+            <Button
+              size="small"
+              onClick={onClose}
+              sx={{ ...BTN_SX, color: "text.secondary" }}
+            >
               Cancel
             </Button>
             <Button
@@ -458,47 +547,30 @@ export default function ConnectAgentDrawer({
           </Stack>
         </Stack>
       </SideDrawer>
-      <SideDrawer
-        open={!!connecting}
-        onClose={() => setConnecting(null)}
-        width={760}
-        hideClose
-      >
+      <SideDrawer open={!!connecting} onClose={closeAll} width={640} hideClose>
         <Stack sx={{ height: "100%", minHeight: 0 }}>
           <Header
-            title={connecting?.item?.name || connectTitleFor(modality)}
+            title={connectTitleFor(modality)}
             subtitle={`This is a ${word} environment, so only ${word} connections are shown.`}
-            onBack={
-              connecting?.item
-                ? () => setConnecting((c) => ({ ...c, item: null }))
-                : () => setConnecting(null)
-            }
-            onClose={() => setConnecting(null)}
+            onClose={closeAll}
           />
-          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 3, pt: 2.5 }}>
-            <Fade
-              key={connecting?.item?.id || "ways"}
-              in
-              appear
-              timeout={reduce ? 0 : undefined}
-            >
-              <Box>
-                {Form ? (
+          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+            <ConnectSection
+              items={connectItemsFor(modality, ways.items)}
+              availabilityNote={ways.note}
+              head={false}
+              selectedId={pickedWay}
+              onPick={(item) => setConnecting((c) => ({ ...c, item }))}
+            />
+            {Form && (
+              <Fade key={pickedWay} in appear timeout={reduce ? 0 : undefined}>
+                <Box ref={formRef} sx={{ mt: 2.5, scrollMarginTop: 16 }}>
                   <ConnectModeContext.Provider value={connectMode}>
                     <Form item={connecting.item} onBusyChange={() => {}} />
                   </ConnectModeContext.Provider>
-                ) : (
-                  <Box sx={{ pb: 4 }}>
-                    <ConnectSection
-                      items={connectItemsFor(modality, ways.items)}
-                      availabilityNote={ways.note}
-                      head={false}
-                      onPick={(item) => setConnecting((c) => ({ ...c, item }))}
-                    />
-                  </Box>
-                )}
-              </Box>
-            </Fade>
+                </Box>
+              </Fade>
+            )}
           </Box>
         </Stack>
       </SideDrawer>
