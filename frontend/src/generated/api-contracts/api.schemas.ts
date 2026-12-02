@@ -31903,7 +31903,7 @@ export interface HarnessCapabilitySelectionReportApi {
   workers: WorkerBoundaryApi[];
   counts: HarnessCapabilityCountsApi;
   /**
-   * Blocked rows plus blocked workers: what the run plan counts as blockers.
+   * Blocked rows plus blocked workers. A failed check that names no row is not counted.
    * @minimum 0
    */
   blockers: number;
@@ -32219,7 +32219,7 @@ export interface HarnessCapabilityReportApi {
   workers: WorkerBoundaryApi[];
   counts: HarnessCapabilityCountsApi;
   /**
-   * Blocked rows plus blocked workers: what the run plan counts as blockers.
+   * Blocked rows plus blocked workers. A failed check that names no row is not counted.
    * @minimum 0
    */
   blockers: number;
@@ -34167,6 +34167,7 @@ export interface HarnessRunReportManifestApi {
 export interface HarnessRunReportComparabilityApi {
   /** @minLength 1 */
   baseline_run_id: string;
+  baseline_trials: number;
   comparable: boolean;
   differing: string[];
 }
@@ -46171,6 +46172,16 @@ export type EvalTaskApiEvalsDetails = { [key: string]: unknown };
 
 export type EvalTaskApiFailedSpans = { [key: string]: unknown };
 
+/**
+ * Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.
+ */
+export type SamplingPolicyApiAttributeSemantics =
+  (typeof SamplingPolicyApiAttributeSemantics)[keyof typeof SamplingPolicyApiAttributeSemantics];
+
+export const SamplingPolicyApiAttributeSemantics = {
+  "overflow-v1": "overflow-v1",
+} as const;
+
 export type SamplingPolicyApiSamplingUnit =
   (typeof SamplingPolicyApiSamplingUnit)[keyof typeof SamplingPolicyApiSamplingUnit];
 
@@ -46321,6 +46332,8 @@ export const SamplingPolicyApiCoordination = {
 export type SamplingPolicyApiCellQuotas = { [key: string]: number };
 
 export interface SamplingPolicyApi {
+  /** Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release. */
+  attribute_semantics?: SamplingPolicyApiAttributeSemantics;
   /**
    * @minimum 1
    * @maximum 1
@@ -46464,6 +46477,16 @@ export interface EvalTaskDetailsEvalApi {
   outputType: string | null;
 }
 
+/**
+ * Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release.
+ */
+export type EvalTaskDetailsSamplingPolicyApiAttributeSemantics =
+  (typeof EvalTaskDetailsSamplingPolicyApiAttributeSemantics)[keyof typeof EvalTaskDetailsSamplingPolicyApiAttributeSemantics];
+
+export const EvalTaskDetailsSamplingPolicyApiAttributeSemantics = {
+  "overflow-v1": "overflow-v1",
+} as const;
+
 export type EvalTaskDetailsSamplingPolicyApiSamplingUnit =
   (typeof EvalTaskDetailsSamplingPolicyApiSamplingUnit)[keyof typeof EvalTaskDetailsSamplingPolicyApiSamplingUnit];
 
@@ -46510,6 +46533,8 @@ export type EvalTaskDetailsSamplingPolicyApiCellQuotas = {
 };
 
 export interface EvalTaskDetailsSamplingPolicyApi {
+  /** Pinned top-level span attribute lookup. Only an unchanged stored population may carry this marker in the compatibility release. */
+  attribute_semantics?: EvalTaskDetailsSamplingPolicyApiAttributeSemantics;
   /**
    * @minimum 1
    * @maximum 1
@@ -47026,7 +47051,7 @@ export interface SamplingAuditSummaryApi {
 }
 
 export interface SamplingBalanceCategoryApi {
-  /** The group value. Null when the attribute is missing (present is false); an empty string when it is present but empty. */
+  /** The scalar text, including the empty string. Null for a missing key (present is false) or a present key with no scalar text (present is true). */
   value: string;
   present: boolean;
   population_size: number;
@@ -47215,6 +47240,8 @@ export type SamplingPreviewRequestApiFilters = {
 };
 
 export interface SamplingPreviewRequestApi {
+  /** Task being edited, in this project. Omit for a new task. For a named task, omitting filters retains its stored restrictions; send an explicit empty object to preview clearing them. */
+  task?: string;
   project: string;
   row_type?: SamplingPreviewRequestApiRowType;
   filters?: SamplingPreviewRequestApiFilters;
@@ -47222,6 +47249,14 @@ export interface SamplingPreviewRequestApi {
   /** @maxItems 50 */
   evals?: string[];
 }
+
+export type SamplingPreviewResultApiAttributeSemantics =
+  (typeof SamplingPreviewResultApiAttributeSemantics)[keyof typeof SamplingPreviewResultApiAttributeSemantics];
+
+export const SamplingPreviewResultApiAttributeSemantics = {
+  legacy: "legacy",
+  "overflow-v1": "overflow-v1",
+} as const;
 
 export interface SamplingPreviewCellApi {
   /** @minLength 1 */
@@ -47247,6 +47282,7 @@ export interface SamplingPrecisionApi {
 }
 
 export interface SamplingPreviewResultApi {
+  attribute_semantics: SamplingPreviewResultApiAttributeSemantics;
   /** @minLength 1 */
   policy_version: string;
   /** @minLength 1 */

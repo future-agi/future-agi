@@ -604,6 +604,8 @@ def get_user_info(request):
         "onboarding", {}
     ).get("completed", False)
     data = user_serializer.data
+    if data["goals"] is None:
+        data["goals"] = []
     data["remember_me"] = remember_me
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed
