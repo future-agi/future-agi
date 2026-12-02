@@ -13,14 +13,14 @@ export const filterKeyOf = (row, fieldType, operatorKeys = false) => {
 };
 
 export const operatorOfKey = (key, fieldMap, operatorKeys) => {
-  const [field, keyed] = key.split("__");
-  if (operatorKeys && KEYED_TEXT_OPERATORS.includes(keyed))
-    return { field, operator: keyed };
+  const keyed =
+    operatorKeys && KEYED_TEXT_OPERATORS.find((op) => key.endsWith(`__${op}`));
+  if (keyed)
+    return { field: key.slice(0, -(keyed.length + 2)), operator: keyed };
   const isNeg = key.endsWith("_not");
   const bare = isNeg ? key.slice(0, -4) : key;
   if (fieldMap[bare]?.type === "enum")
     return { field: bare, operator: isNeg ? "is_not" : "is" };
-  if (operatorKeys)
-    return { field: bare, operator: isNeg ? "not_equals" : "equals" };
-  return { field: bare, operator: isNeg ? "is_not" : "contains" };
+  if (isNeg) return { field: bare, operator: "not_equals" };
+  return { field: bare, operator: operatorKeys ? "equals" : "contains" };
 };

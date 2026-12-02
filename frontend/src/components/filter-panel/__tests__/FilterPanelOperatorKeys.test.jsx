@@ -84,4 +84,10 @@ describe("FilterPanel operatorKeys", () => {
     await new Promise((r) => setTimeout(r, 800));
     expect(onApply).not.toHaveBeenCalled();
   });
+
+  it("reopens a negated text filter as Not equals for callers without operator keys", () => {
+    openWith({ currentFilters: { name_not: ["cancel"] } });
+
+    expect(comboboxText()).toContain("Not equals");
+  });
 });

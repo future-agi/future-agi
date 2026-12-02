@@ -46,4 +46,22 @@ describe("operatorOfKey", () => {
       operator,
     });
   });
+
+  it("reads a negated text key as Not equals without operator keys", () => {
+    expect(operatorOfKey("name_not", FIELD_MAP, false)).toEqual({
+      field: "name",
+      operator: "not_equals",
+    });
+  });
+
+  it("keeps a field name that contains a double underscore", () => {
+    expect(operatorOfKey("meta__name__contains", {}, true)).toEqual({
+      field: "meta__name",
+      operator: "contains",
+    });
+    expect(operatorOfKey("meta__name", {}, true)).toEqual({
+      field: "meta__name",
+      operator: "equals",
+    });
+  });
 });
