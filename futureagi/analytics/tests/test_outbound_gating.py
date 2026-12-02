@@ -10,6 +10,7 @@ needed.
 
 from __future__ import annotations
 
+import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -216,6 +217,25 @@ class TestPostHog:
 
         client.assert_called_once_with("phc_test", host="https://eu.i.posthog.com")
         client.return_value.capture.assert_called_once()
+
+    def test_identify_user_keys_the_person_by_user_id_not_email(self, monkeypatch):
+        """The frontend calls posthog.identify(user.id); the backend must use
+        the same distinct id or its events land on a separate person."""
+        from analytics.posthog_util import PostHogTracker
+
+        monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
+        user, org = _user_and_org()
+        user.id = uuid.uuid4()
+        with patch("analytics.posthog_util.Posthog") as client:
+            tracker = PostHogTracker()
+            tracker.identify_user(user, org=org)
+
+        client.return_value.set.assert_called_once()
+        kwargs = client.return_value.set.call_args.kwargs
+        assert kwargs["distinct_id"] == str(user.id)
+        assert kwargs["distinct_id"] != user.email
+        assert kwargs["properties"]["email"] == "lead@example.com"
+        assert kwargs["properties"]["organization_id"] == "org-1"
 
 
 class TestTrackMixpanelEvent:

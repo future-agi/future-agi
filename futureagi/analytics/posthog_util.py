@@ -51,7 +51,9 @@ class PostHogTracker:
             if workspace_id:
                 properties["workspace_id"] = str(workspace_id)
 
-            self.client.set(user.email, properties)
+            # Key the person by user id, as the frontend's posthog.identify()
+            # does; email stays a person property.
+            self.client.set(distinct_id=str(user.id), properties=properties)
         except Exception as e:
             logger.exception("PostHog identify error", error=str(e))
 

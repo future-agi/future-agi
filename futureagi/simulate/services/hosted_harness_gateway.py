@@ -1367,24 +1367,53 @@ def guest_failure_cause(tail: str) -> str:
 
 # Where git reaches GitHub repositories.
 GITHUB_GIT_URL = "https://github.com"
+GIT_COMMAND_TIMEOUT_SECONDS = 300
+# Credentials a URL in git's output may carry: https://user:secret@host.
+_URL_CREDENTIALS = re.compile(r"(?<=://)[^/@\s]+@")
+# git's words for a source no retry can reach: a missing or unreadable repository,
+# or a ref it does not have.
+_GIT_REPOSITORY_REFUSED = (
+    "repository not found",
+    "could not read username",
+    "authentication failed",
+)
+_GIT_REF_MISSING = (
+    "couldn't find remote ref",
+    "not our ref",
+    "unadvertised object",
+)
+
+
+def _redact_git_output(detail: str, token: str) -> str:
+    if token:
+        detail = detail.replace(token, "[REDACTED]")
+    return _URL_CREDENTIALS.sub("[REDACTED]@", detail)
 
 
 def run_git(
     command: list[str], environment: Mapping[str, str], token: str
 ) -> tuple[int, str]:
-    """Run one git command; on failure its output comes back with the token redacted."""
-    completed = subprocess.run(
-        command,
-        env=dict(environment),
-        capture_output=True,
-        text=True,
-        timeout=300,
-        check=False,
-    )
+    """Run one git command; on failure its output comes back with credentials redacted."""
+    try:
+        completed = subprocess.run(
+            command,
+            env=dict(environment),
+            capture_output=True,
+            text=True,
+            timeout=GIT_COMMAND_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HostedHarnessError(
+            "github_clone_timed_out",
+            f"git {command[3] if command[1] == '-C' else command[1]} did not finish in "
+            f"{GIT_COMMAND_TIMEOUT_SECONDS // 60} minutes; GitHub may be slow or "
+            "unreachable from the worker",
+            status_code=504,
+            retryable=True,
+        ) from exc
     detail = completed.stderr or completed.stdout or "git failed"
-    if token:
-        detail = detail.replace(token, "[REDACTED]")
-    return completed.returncode, detail
+    return completed.returncode, _redact_git_output(detail, token)
 
 
 def github_checkout(
@@ -1407,6 +1436,9 @@ def github_checkout(
     environment = {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
+        # A transfer stalled below 1 KB/s for a minute is dropped, not waited out.
+        "GIT_HTTP_LOW_SPEED_LIMIT": "1000",
+        "GIT_HTTP_LOW_SPEED_TIME": "60",
         "GIT_CONFIG_COUNT": "1" if token else "0",
     }
     if token:
@@ -1437,14 +1469,17 @@ def github_checkout(
         returncode, detail = run_git(command, environment, token)
         if returncode:
             lowered = detail.lower()
-            if (
-                "repository not found" in lowered
-                or "could not read username" in lowered
-            ):
+            if any(words in lowered for words in _GIT_REPOSITORY_REFUSED):
                 raise HostedHarnessError(
                     "github_repository_not_found",
                     f"repository {repository} was not found, or it is "
                     "private and the GitHub App is not installed on it",
+                    status_code=422,
+                )
+            if any(words in lowered for words in _GIT_REF_MISSING):
+                raise HostedHarnessError(
+                    "github_ref_not_found",
+                    f"{revision} is not a branch, tag or commit of {repository}",
                     status_code=422,
                 )
             raise HostedHarnessError(
@@ -2575,6 +2610,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 )
 
 
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+
+
 def _authoring_egress_domains(
     simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
 ) -> list[str]:
@@ -3161,6 +3201,7 @@ class HostedHarnessGateway:
         authoring_archive = None if reviewed else _authoring_archive_for(job)
         from simulate.services.harness_designs import design_launch_for
         from simulate.services.harness_releases import (
+            CODE_AGENT,
             adaptation_launch_for,
             adaptation_of,
             apply_frozen_simulator,
@@ -3255,6 +3296,19 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if release is not None and isinstance(
+            (payload.get("metadata") or {}).get(CODE_AGENT), dict
+        ):
+            # A code agent's run installs and starts its own code beside the world, so it
+            # reaches the package indexes and source hosts a build does.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -4315,6 +4369,18 @@ class HostedHarnessGateway:
             simulator_env,
             platform_host,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )

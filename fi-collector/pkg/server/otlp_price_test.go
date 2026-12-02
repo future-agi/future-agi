@@ -267,6 +267,17 @@ func calShapes() []calShape {
 				sp.Attributes().PutStr("metadata", meta)
 			})
 		}},
+		// Explicit doubles of the longest JSON a float64 writes (numberJSON):
+		// with a bound one byte short, the row undercounts by calN bytes, more
+		// than rowFixedJSON's slack.
+		{"a span x calN worst-case double attributes", func() ptrace.Traces {
+			f := worstJSONFloat()
+			return calTraces(1, 1, 1, func(_ ptrace.ResourceSpans, sp ptrace.Span, _ int) {
+				for k := 0; k < calN; k++ {
+					sp.Attributes().PutDouble(fmt.Sprintf("d%d", k), f)
+				}
+			})
+		}},
 		{"513 LLM spans (SDK batch)", func() ptrace.Traces { return calTraces(1, 1, 513, llmSpan(2000, 800)) }},
 		{"calN LLM spans (Collector batch)", func() ptrace.Traces { return calTraces(4, 2, calN/8, llmSpan(900, 300)) }},
 		{"events with names and attributes", func() ptrace.Traces {

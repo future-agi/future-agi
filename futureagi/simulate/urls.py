@@ -42,6 +42,7 @@ from simulate.views.run_test import (
     CallExecutionRerunView,
     CSVExportView,
     DeleteEvalConfigView,
+    ExecutionStatusOnlyView,
     GetEvalConfigStructureView,
     PerformanceSummaryView,
     RunNewEvalsOnTestExecutionView,
@@ -128,6 +129,7 @@ from .views.agent_versions import (
     AgentVersionDiscardView,
     AgentVersionProductionView,
     AgentVersionRetryView,
+    AgentVersionValuesView,
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
@@ -415,6 +417,11 @@ urlpatterns = [
         name="agent-versions-compatibility",
     ),
     path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/values/",
+        AgentVersionValuesView.as_view(),
+        name="agent-versions-values",
+    ),
+    path(
         "agent-definitions/<uuid:agent_id>/build-preflight/",
         AgentBuildPreflightView.as_view(),
         name="agent-build-preflight",
@@ -669,6 +676,11 @@ urlpatterns = [
         "api/call-executions/",
         CallExecutionAPIView.as_view(),
         name="api-call-executions",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/status/",
+        ExecutionStatusOnlyView.as_view(),
+        name="test-execution-status-only",
     ),
     # New endpoints for individual details
     path(
