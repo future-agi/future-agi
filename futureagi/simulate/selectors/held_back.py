@@ -392,7 +392,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     live = live_eval_specs(run.run_test_id) if run.run_test_id else LiveEvals()
     configs = {eval_id: one.config for eval_id, one in live.items()}
     specs = {eval_id: one.spec for eval_id, one in live.items()}
-    judged_by_required = judged_by_required_evals() and bool(live.required_ids())
+    judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
     for execution in (
         HostedHarnessExecution.no_workspace_objects.filter(job=run)

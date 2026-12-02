@@ -113,6 +113,7 @@ from simulate.services.run_results_v3_scoring import (
     judged_by_required_evals,
     live_eval_specs,
     live_eval_specs_by_run_test,
+    required_eval_rule_on,
     resolve_eval_scoring_spec,
     score_tokens,
 )
@@ -760,37 +761,37 @@ def _completed_outcome_whens(
     errored_eval: Q,
     failed_required_eval: Q,
     errored_required_eval: Q,
+    judged: Q,
 ) -> list[When]:
     harness_failed = When(
         call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
         then=Value("failed"),
     )
-    harness_inconclusive = When(
-        call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
-        then=Value("inconclusive"),
-    )
-    harness_passed = When(
-        call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
-        then=Value("passed"),
-    )
-    if not judged_by_required_evals():
-        return [
-            harness_failed,
-            When(failed_eval, then=Value("failed")),
-            When(
-                Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
-                & ~passed_eval,
-                then=Value("no_score"),
-            ),
-            When(errored_eval, then=Value("inconclusive")),
-            harness_inconclusive,
-            harness_passed,
-            When(passed_eval, then=Value("passed")),
-        ]
+    by_evals = [
+        When(failed_eval, then=Value("failed")),
+        When(
+            Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
+            & ~passed_eval,
+            then=Value("no_score"),
+        ),
+        When(errored_eval, then=Value("inconclusive")),
+        When(
+            call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
+            then=Value("inconclusive"),
+        ),
+        When(
+            call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+            then=Value("passed"),
+        ),
+        When(passed_eval, then=Value("passed")),
+    ]
+    if not required_eval_rule_on():
+        return [harness_failed, *by_evals]
     return [
         harness_failed,
         When(
-            Q(
+            judged
+            & Q(
                 call_metadata__harness_outcome_status__in=[
                     *HARNESS_NO_SCORE,
                     *HARNESS_INCONCLUSIVE,
@@ -801,23 +802,30 @@ def _completed_outcome_whens(
             then=Value("failed"),
         ),
         When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE),
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE)),
             then=Value("no_score"),
         ),
-        harness_inconclusive,
         When(
-            Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE)),
+            then=Value("inconclusive"),
+        ),
+        When(
+            judged
+            & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
             & errored_required_eval,
             then=Value("inconclusive"),
         ),
-        harness_passed,
-        When(failed_eval, then=Value("failed")),
-        When(errored_eval, then=Value("inconclusive")),
-        When(passed_eval, then=Value("passed")),
+        When(
+            judged & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED)),
+            then=Value("passed"),
+        ),
+        *by_evals,
     ]
 
 
-def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q]:
+def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q]:
     live_evals.warn_invalid_thresholds()
     failed_eval = Q(pk__in=[])
     passed_eval = Q(pk__in=[])
@@ -847,6 +855,7 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q]:
         errored_eval,
         failed_required_eval,
         errored_required_eval,
+        Q(pk__isnull=False) if judged_by_required_evals(required_ids) else Q(pk__in=[]),
     )
 
 
@@ -858,6 +867,7 @@ def _call_outcome(
     errored_eval: Q,
     failed_required_eval: Q,
     errored_required_eval: Q,
+    judged: Q,
 ) -> Case:
     return Case(
         When(status__in=list(QUEUED_CALL_STATUSES), then=Value("queued")),
@@ -887,6 +897,7 @@ def _call_outcome(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            judged,
         ),
         default=Value("inconclusive"),
         output_field=CharField(),
@@ -932,6 +943,7 @@ def run_calls_queryset(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            judged,
         ) = _eval_verdicts(live_evals)
     else:
         # Runs of several run tests: each call is graded by its own run test's evals.
@@ -940,6 +952,7 @@ def run_calls_queryset(
         errored_eval = Q(pk__in=[])
         failed_required_eval = Q(pk__in=[])
         errored_required_eval = Q(pk__in=[])
+        judged = Q(pk__in=[])
         for run_test_id, evals in live_evals_by_run_test.items():
             own = Q(test_execution__run_test_id=run_test_id)
             (
@@ -948,12 +961,14 @@ def run_calls_queryset(
                 errored_q,
                 failed_required_q,
                 errored_required_q,
+                judged_q,
             ) = _eval_verdicts(evals)
             failed_eval |= own & failed_q
             passed_eval |= own & passed_q
             errored_eval |= own & errored_q
             failed_required_eval |= own & failed_required_q
             errored_required_eval |= own & errored_required_q
+            judged |= own & judged_q
 
     # The common hosted-harness fields live in JSONB today. These annotations
     # keep filtering, grouping, ordering and aggregation inside PostgreSQL while
@@ -1135,6 +1150,12 @@ def run_calls_queryset(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            judged,
+        ),
+        result_required_rule=Case(
+            When(judged, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
         ),
         result_latency_ms=Coalesce(
             Cast("avg_agent_latency_ms", FloatField()),
@@ -1718,6 +1739,7 @@ def build_run_comparison(
                 "result_harness_status",
                 "result_unverified",
                 "result_failure_domain",
+                "result_required_rule",
             ]
         for scenario_key, scenario_label, outcome, *trial in calls.values_list(
             *fields
@@ -1729,9 +1751,14 @@ def build_run_comparison(
             elif outcome == "failed":
                 counts[key][1] += 1
             if trial:
-                eval_outcome, sub_goals, harness_status, unverified, failure_domain = (
-                    trial
-                )
+                (
+                    eval_outcome,
+                    sub_goals,
+                    harness_status,
+                    unverified,
+                    failure_domain,
+                    required_rule,
+                ) = trial
                 trials.setdefault(key, run_compare.ScenarioTrials(labels[key])).add(
                     (
                         graded_sub_goals(sub_goals, unverified or [])
@@ -1742,6 +1769,7 @@ def build_run_comparison(
                     outcome,
                     eval_outcome,
                     {"domain": failure_domain} if failure_domain else None,
+                    judged=bool(required_rule),
                 )
         return (
             {

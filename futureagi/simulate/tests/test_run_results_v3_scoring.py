@@ -141,16 +141,19 @@ def test_reversed_pass_fail_uses_stored_final_verdict(
     )
     assert call_outcome(call, {"eval-1": config}) == expected
     settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
-    assert call_outcome(call, {"eval-1": config}) == "passed"
+    assert call_outcome(call, {"eval-1": config}) == expected
     required = _config("pass_fail", required=True)
     assert call_outcome(call, {"eval-1": required}) == expected
+    other = {"status": "completed", "output_type": "Pass/Fail", "output": "Passed"}
+    call.eval_outputs = {"eval-1": result, "eval-2": other}
+    assert call_outcome(call, {"eval-1": config, "eval-2": required}) == "passed"
 
 
 @pytest.mark.parametrize(
     ("required_rule", "required", "expected"),
     [
         (False, True, "inconclusive"),
-        (True, False, "passed"),
+        (True, False, "inconclusive"),
         (True, True, "inconclusive"),
     ],
 )

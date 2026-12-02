@@ -1534,7 +1534,7 @@ class TestRunResultsV3Views:
         ]
 
     @pytest.mark.parametrize(
-        ("required_rule", "expected"), [(False, "failed"), (True, "no_score")]
+        ("required_rule", "expected"), [(False, "failed"), (True, "failed")]
     )
     def test_a_failed_harness_eval_on_a_call_with_no_scored_sub_goal(
         self,
@@ -1575,7 +1575,7 @@ class TestRunResultsV3Views:
         assert row["evaluations"][0]["passed"] is False
 
     @pytest.mark.parametrize(
-        ("required_rule", "expected"), [(False, "passed"), (True, "no_score")]
+        ("required_rule", "expected"), [(False, "passed"), (True, "passed")]
     )
     def test_a_passing_harness_eval_on_a_call_whose_sub_goals_did_not_apply(
         self,

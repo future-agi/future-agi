@@ -260,7 +260,9 @@ def call_outcome(
     if call.status != CallExecution.CallStatus.COMPLETED:
         return "inconclusive"
 
-    if judged_by_required_evals():
+    if judged_by_required_evals(
+        [eval_id for eval_id, one in live_eval_configs.items() if is_required(one)]
+    ):
         if harness_outcome in HARNESS_FAILED:
             return "failed"
         required = _required_eval_outcomes(call, live_eval_configs, specs)

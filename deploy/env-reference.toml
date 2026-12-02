@@ -784,7 +784,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` offers the build's suggested evals for review, lets each be marked required, and fails a call that passed the harness only when a required eval fails; other evals only score. Runs created while it is `false` keep their grading. `false` attaches the chosen evals as before."
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]

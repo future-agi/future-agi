@@ -863,7 +863,7 @@ def scan_call_values(
     if live_evals is None:
         live_evals = live_eval_specs(execution.run_test_id)
     live_evals.warn_invalid_thresholds()
-    by_required = judged_by_required_evals()
+    by_required = judged_by_required_evals(live_evals.required_ids())
     judge = _Judge(
         {eval_id: live.spec for eval_id, live in live_evals.items()},
         [str(column["id"]) for column in columns],

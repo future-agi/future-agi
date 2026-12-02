@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import reprlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -36,8 +36,14 @@ CANCELLED_CALL_STATUSES = ("cancelled",)
 SKIPPED_HARNESS_STATUSES = ("skipped",)
 
 
-def judged_by_required_evals() -> bool:
+def required_eval_rule_on() -> bool:
     return bool(getattr(settings, "HARNESS_EVAL_SUGGESTIONS_ENABLED", False))
+
+
+def judged_by_required_evals(required_ids: Collection[str]) -> bool:
+    """Only a run with an eval marked required is graded by the required-eval rule,
+    so turning the rule on leaves the runs made before it graded as they were."""
+    return required_eval_rule_on() and bool(required_ids)
 
 
 @dataclass(frozen=True)

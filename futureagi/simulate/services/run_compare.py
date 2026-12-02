@@ -27,7 +27,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_INCONCLUSIVE,
     HARNESS_NO_SCORE,
     HARNESS_PASSED,
-    judged_by_required_evals,
+    required_eval_rule_on,
 )
 from simulate.types import is_worker_subject
 
@@ -127,9 +127,12 @@ def verdict(
     return INCONCLUSIVE, (low, high)
 
 
-def failed_by_required_eval(harness_status: Any, call_outcome: Any) -> bool:
+def failed_by_required_eval(
+    harness_status: Any, call_outcome: Any, judged: bool = True
+) -> bool:
     return (
-        judged_by_required_evals()
+        judged
+        and required_eval_rule_on()
         and call_outcome == "failed"
         and str(harness_status or "").lower() in _FAILED_ONLY_BY_REQUIRED_EVAL
     )
@@ -192,6 +195,8 @@ class ScenarioTrials:
         call_outcome: Any,
         eval_outcome: Any,
         failure: Any = None,
+        *,
+        judged: bool = True,
     ) -> None:
         for one in sub_goals or []:
             if isinstance(one, Mapping) and one.get("name"):
@@ -210,7 +215,7 @@ class ScenarioTrials:
                 harness_status,
                 failure,
                 required_eval_failed=failed_by_required_eval(
-                    harness_status, call_outcome
+                    harness_status, call_outcome, judged
                 ),
             )
         )
