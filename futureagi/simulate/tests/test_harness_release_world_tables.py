@@ -134,6 +134,9 @@ def test_template_source_columns_reads_tables_named_like_built_ins(
     # starting with "sqlite"; a table named exactly "sqlite" is kept.
     connection.execute("CREATE TABLE SqliteX (v TEXT)")
     connection.execute("CREATE TABLE sqlite (v TEXT)")
+    # Names that only read back when quoted.
+    connection.execute('CREATE TABLE "a""b" (id INTEGER NOT NULL)')
+    connection.execute('CREATE TABLE "my table" (v TEXT)')
     connection.close()
     release = _template_release(path.read_bytes(), monkeypatch)
 
@@ -143,6 +146,8 @@ def test_template_source_columns_reads_tables_named_like_built_ins(
         "orders": [("id", "INTEGER", 1), ("note", "TEXT", 1), ("extra", "TEXT", 0)],
         lookalike: [("label", "TEXT", 0), ("weight", "REAL", 0)],
         "sqlite": [("v", "TEXT", 0)],
+        'a"b': [("id", "INTEGER", 1)],
+        "my table": [("v", "TEXT", 0)],
     }
 
 
@@ -156,6 +161,8 @@ def test_review_world_tables_reads_a_world_with_a_pragma_table_info_view(tmp_pat
     connection.execute("CREATE TABLE items (sku TEXT PRIMARY KEY, qty INTEGER)")
     connection.executemany("INSERT INTO items VALUES (?, ?)", [("A-1", 3), ("B-2", 5)])
     connection.execute("CREATE VIEW pragma_table_info AS SELECT 1 AS x")
+    connection.execute('CREATE TABLE "a""b" (code TEXT PRIMARY KEY)')
+    connection.execute('INSERT INTO "a""b" VALUES (?)', ("z",))
     connection.close()
 
     tables = review_items._world_tables("world/world.sqlite", path.read_bytes())
@@ -164,5 +171,27 @@ def test_review_world_tables_reads_a_world_with_a_pragma_table_info_view(tmp_pat
         "items": {
             "A-1": _row_digest({"sku": "A-1", "qty": 3}),
             "B-2": _row_digest({"sku": "B-2", "qty": 5}),
-        }
+        },
+        'a"b': {"z": _row_digest({"code": "z"})},
     }
+
+
+def test_review_world_tables_leaves_no_journal_files_beside_a_wal_world(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    connection = sqlite3.connect(path, isolation_level=None)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE items (sku TEXT PRIMARY KEY, qty INTEGER)")
+    connection.execute("INSERT INTO items VALUES ('A-1', 3)")
+    connection.close()
+    world = path.read_bytes()
+    assert world[18:20] == b"\x02\x02"  # the header still marks WAL
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+
+    tables = review_items._world_tables("world/world.sqlite", world)
+
+    assert tables == {"items": {"A-1": _row_digest({"sku": "A-1", "qty": 3})}}
+    assert list(scratch.iterdir()) == []
