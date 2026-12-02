@@ -20,6 +20,7 @@ import pytest
 from django.db.models import Sum
 from django.utils import timezone
 
+from accounts.models.organization import Organization
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -4396,3 +4397,121 @@ class TestChatSendMessageViewInitiateOnce:
         assert text_calls[0].amount >= self.TURNS * self.TURN_TOKENS
         assert text_calls[0].properties["outcome"] == "completed"
         _assert_attempt_event_id(text_calls, call_execution)
+# Tests for process_prompt_based_chat_simulations
+# ============================================================================
+
+
+def _prompt_calls(organization, scenario, status, count, created_at):
+    """``count`` prompt-based TEXT calls of one organization, one second apart
+    from ``created_at``; returns their ids, oldest first."""
+    run = RunTest.objects.create(
+        name="Prompt run",
+        source_type=RunTest.SourceTypes.PROMPT,
+        organization=organization,
+    )
+    execution = TestExecution.objects.create(
+        run_test=run,
+        status=TestExecution.ExecutionStatus.RUNNING,
+        total_scenarios=1,
+        total_calls=count,
+    )
+    ids = []
+    for offset in range(count):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=status,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        # created_at is auto_now_add, so the queue order is set afterwards.
+        CallExecution.objects.filter(id=call.id).update(
+            created_at=created_at + timedelta(seconds=offset)
+        )
+        ids.append(call.id)
+    return ids
+
+
+@pytest.mark.integration
+class TestProcessPromptBasedChatSimulations:
+    """One organization's prompt-simulation backlog must never stop other
+    organizations' calls from being dispatched."""
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_busy_org_backlog_does_not_block_other_org(
+        self, mock_dispatch, organization, scenario
+    ):
+        long_ago = timezone.now() - timedelta(hours=1)
+        _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.ONGOING, 10, long_ago
+        )
+        busy_queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 60, long_ago
+        )
+        other = Organization.objects.create(name="Second prompt-sim organization")
+        (other_call,) = _prompt_calls(
+            other, scenario, CallExecution.CallStatus.REGISTERED, 1, timezone.now()
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 1
+        mock_dispatch.assert_called_once_with(args=(str(other_call),))
+        assert (
+            CallExecution.objects.get(id=other_call).status
+            == CallExecution.CallStatus.ONGOING
+        )
+        still_queued = CallExecution.objects.filter(
+            id__in=busy_queue, status=CallExecution.CallStatus.REGISTERED
+        )
+        assert still_queued.count() == 60
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_batch_limit_is_shared_between_orgs(
+        self, mock_dispatch, monkeypatch, organization, scenario
+    ):
+        monkeypatch.setenv("PROMPT_SIM_MAX_CONCURRENT_PER_ORG", "100")
+        long_ago = timezone.now() - timedelta(hours=1)
+        big_queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 60, long_ago
+        )
+        other = Organization.objects.create(name="Second prompt-sim organization")
+        (other_call,) = _prompt_calls(
+            other, scenario, CallExecution.CallStatus.REGISTERED, 1, timezone.now()
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 50
+        assert mock_dispatch.call_count == 50
+        assert (
+            CallExecution.objects.get(id=other_call).status
+            == CallExecution.CallStatus.ONGOING
+        )
+        started = set(
+            CallExecution.objects.filter(
+                id__in=big_queue, status=CallExecution.CallStatus.ONGOING
+            ).values_list("id", flat=True)
+        )
+        # The big organization still gets every other slot, oldest calls first.
+        assert started == set(big_queue[:49])
+
+    @patch("simulate.tasks.chat_sim.run_single_prompt_chat.apply_async")
+    def test_per_org_cap_still_applies(self, mock_dispatch, organization, scenario):
+        long_ago = timezone.now() - timedelta(hours=1)
+        _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.ONGOING, 8, long_ago
+        )
+        queue = _prompt_calls(
+            organization, scenario, CallExecution.CallStatus.REGISTERED, 15, long_ago
+        )
+
+        dispatched = process_prompt_based_chat_simulations._original_func()
+
+        assert dispatched == 2
+        sent = {call.kwargs["args"][0] for call in mock_dispatch.call_args_list}
+        assert sent == {str(call_id) for call_id in queue[:2]}
+        still_queued = CallExecution.objects.filter(
+            id__in=queue, status=CallExecution.CallStatus.REGISTERED
+        )
+        assert still_queued.count() == 13
