@@ -1,9 +1,11 @@
 import time
 import traceback as tb_module
+import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import structlog
-from django.db import DatabaseError
+from django.db import DatabaseError, Error
 from django.db.models import F, Q
 
 from tfc.temporal.drop_in.decorator import temporal_activity
@@ -14,6 +16,46 @@ logger = structlog.get_logger(__name__)
 # Platforms that export data FROM Agentcc (push-based).
 # Contrast with pull-based platforms that import data INTO Agentcc.
 EXPORT_PLATFORMS = {"datadog", "posthog", "mixpanel", "cloud_storage", "message_queue"}
+
+# Datadog neither deduplicates logs nor count metrics, so each request log is
+# exported in exactly one half-open created_at window. The window ends this far
+# before "now" so rows whose insert is still committing are picked up next run.
+DATADOG_SETTLE_SECONDS = 60
+# Exclusive upper bound of the last exported Datadog window (ISO-8601 string),
+# stored in IntegrationConnection.sync_cursor.
+DATADOG_EXPORTED_UNTIL_KEY = "datadog_exported_until"
+# Window a failed run left unfinished: {sync_from, sync_to, after_created_at,
+# after_id}, where (after_created_at, after_id) is the last row Datadog
+# accepted. The next run resumes that window after that row.
+DATADOG_PENDING_KEY = "datadog_export_pending"
+# Coarse started_at bounds so the window scan can use the
+# (organization, started_at) index. A row whose started_at is more than this
+# far before the window start, or after the window end, is never exported.
+DATADOG_STARTED_AT_SLACK = timedelta(hours=1)
+DATADOG_BATCH_SIZE = 500
+# Only the columns the Datadog payload uses; skips the request/response bodies.
+DATADOG_LOG_FIELDS = (
+    "id",
+    "created_at",
+    "started_at",
+    "request_id",
+    "model",
+    "provider",
+    "resolved_model",
+    "latency_ms",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cost",
+    "status_code",
+    "is_stream",
+    "is_error",
+    "error_message",
+    "cache_hit",
+    "fallback_used",
+    "guardrail_triggered",
+    "routing_strategy",
+)
 
 
 @temporal_activity(time_limit=120, queue="tasks_s")
@@ -487,8 +529,193 @@ def sync_integration_connection(connection_id: str):
         sync_log.save()
 
 
+class ExportLockLost(RuntimeError):
+    """The per-connection export lock ended before the run finished."""
+
+
+class _ExportLock:
+    """Result of _export_run_lock; truthy when this worker holds the lock."""
+
+    def __init__(self, db, acquired):
+        self._db = db
+        self.acquired = acquired
+
+    def __bool__(self):
+        return self.acquired
+
+    def is_held(self):
+        """Whether the lock session is still alive and still holds the lock.
+
+        Asks pg_locks instead of running a bare query: if the session was
+        ended and Django reconnected, the new session holds no lock. The query
+        also keeps the lock transaction from sitting idle between batches.
+        """
+        if not self.acquired:
+            return False
+        try:
+            with self._db.cursor() as cursor:
+                cursor.execute(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks"
+                    " WHERE locktype = 'advisory' AND granted"
+                    " AND pid = pg_backend_pid())"
+                )
+                return bool(cursor.fetchone()[0])
+        except Error:
+            return False
+
+    def ensure_held(self):
+        if not self.is_held():
+            raise ExportLockLost(
+                "Export lock was lost; stopped without moving the export window."
+            )
+
+
+@contextmanager
+def _export_run_lock(connection):
+    """Yield an _ExportLock that is truthy when this worker is the only exporter.
+
+    The transaction-scoped advisory lock lives on a dedicated connection that
+    keeps its transaction open for the whole run, so it stays pinned even behind
+    a transaction-pooling PgBouncer. Closing that connection ends the
+    transaction and releases the lock on success, failure or cancellation.
+    """
+    from django.db import connections
+
+    lock_db = connections["default"].copy()
+    try:
+        lock_db.set_autocommit(False)
+        with lock_db.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))",
+                [f"integration_export:{connection.pk}"],
+            )
+            acquired = bool(cursor.fetchone()[0])
+        yield _ExportLock(lock_db, acquired)
+    finally:
+        lock_db.close()
+
+
+def _reload_syncable(connection):
+    """Reload the connection from the primary and report whether it may sync."""
+    from integrations.models import ConnectionStatus, IntegrationConnection
+
+    try:
+        connection.refresh_from_db(using="default")
+    except IntegrationConnection.DoesNotExist:
+        return False
+    return not connection.deleted and connection.status in (
+        ConnectionStatus.ACTIVE,
+        ConnectionStatus.SYNCING,
+        ConnectionStatus.BACKFILLING,
+    )
+
+
 def _sync_export_integration(connection):
-    """Export Agentcc request logs to a push-based integration (Datadog, PostHog, etc.)."""
+    """Export Agentcc request logs to a push-based integration (Datadog, PostHog, etc.).
+
+    Datadog runs hold a per-connection lock, so overlapping dispatches (poller,
+    sync now, activity retries) never export the same window twice.
+    """
+    if connection.platform != "datadog":
+        _run_export_integration(connection)
+        return
+
+    with _export_run_lock(connection) as lock:
+        if not lock:
+            logger.info(
+                "export_already_running",
+                connection_id=str(connection.id),
+                platform=connection.platform,
+            )
+            return
+        # The caller may hold a copy loaded before the previous run committed its
+        # watermark; only the state read under the lock decides the next window.
+        if not _reload_syncable(connection):
+            logger.info(
+                "Connection not in syncable state",
+                connection_id=str(connection.id),
+                status=connection.status,
+            )
+            return
+        _run_export_integration(connection, lock=lock)
+
+
+def _cursor_dict(connection):
+    cursor = connection.sync_cursor
+    return dict(cursor) if isinstance(cursor, dict) else {}
+
+
+def _cursor_time(value):
+    """Parse a timestamp this module wrote into sync_cursor."""
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError(f"cursor time has no timezone: {value!r}")
+    return parsed
+
+
+def _datadog_export_window(connection, now):
+    """Return (sync_from, sync_to, resume_after) for the next Datadog export.
+
+    The window is the half-open created_at range [sync_from, sync_to). When a
+    failed run left a window unfinished, that window is returned unchanged with
+    resume_after set to the (created_at, id) of the last row Datadog accepted.
+    """
+    cursor = connection.sync_cursor
+    invalid = not isinstance(cursor, dict)
+    if invalid:
+        cursor = {}
+
+    pending = cursor.get(DATADOG_PENDING_KEY)
+    if pending:
+        try:
+            return (
+                _cursor_time(pending["sync_from"]),
+                _cursor_time(pending["sync_to"]),
+                (
+                    _cursor_time(pending["after_created_at"]),
+                    uuid.UUID(pending["after_id"]),
+                ),
+            )
+        except (AttributeError, KeyError, TypeError, ValueError):
+            invalid = True
+
+    exported_until = None
+    if cursor.get(DATADOG_EXPORTED_UNTIL_KEY):
+        try:
+            exported_until = _cursor_time(cursor[DATADOG_EXPORTED_UNTIL_KEY])
+        except (TypeError, ValueError):
+            invalid = True
+
+    if invalid:
+        logger.warning(
+            "datadog_export_cursor_invalid",
+            connection_id=str(connection.id),
+        )
+
+    if exported_until:
+        sync_from = exported_until
+    elif invalid and connection.last_synced_at:
+        # Best effort: a run that starts a fresh window ends it this far before
+        # the run time it stores in last_synced_at. After a resumed window the
+        # real end can be earlier, so a few rows may be skipped.
+        sync_from = connection.last_synced_at - timedelta(
+            seconds=DATADOG_SETTLE_SECONDS
+        )
+    elif connection.last_synced_at:
+        sync_from = connection.last_synced_at
+    else:
+        sync_from = connection.backfill_from or (now - timedelta(hours=24))
+    # Never let the bound move backwards, even if the clock does.
+    sync_to = max(now - timedelta(seconds=DATADOG_SETTLE_SECONDS), sync_from)
+    return sync_from, sync_to, None
+
+
+def _run_export_integration(connection, lock=None):
+    """Run one export for a push-based integration.
+
+    lock is the _ExportLock a Datadog run holds; it is checked before anything
+    that moves the export window.
+    """
     from integrations.models import (
         ConnectionStatus,
         SyncLog,
@@ -502,19 +729,25 @@ def _sync_export_integration(connection):
 
     connection_id = str(connection.id)
 
-    connection.status = ConnectionStatus.SYNCING
-    connection.save(update_fields=["status", "updated_at"])
-
     now = datetime.now(UTC)
+    resume_after = None
 
-    # Determine time window for log export.
-    if not connection.last_synced_at:
+    # Determine time window for log export (before SYNCING is saved, so an
+    # unreadable cursor cannot leave the connection stuck in SYNCING).
+    if connection.platform == "datadog":
+        # Contiguous, non-overlapping windows: Datadog does not deduplicate.
+        sync_from, sync_to, resume_after = _datadog_export_window(connection, now)
+    elif not connection.last_synced_at:
         # First sync: export logs from the last 24 hours (or backfill_from).
         sync_from = connection.backfill_from or (now - timedelta(hours=24))
+        sync_to = now
     else:
         # Incremental: overlap by 1 minute for safety (target deduplicates).
         sync_from = connection.last_synced_at - timedelta(minutes=1)
-    sync_to = now
+        sync_to = now
+
+    connection.status = ConnectionStatus.SYNCING
+    connection.save(update_fields=["status", "updated_at"])
 
     sync_log = SyncLog.objects.create(
         connection=connection,
@@ -528,7 +761,6 @@ def _sync_export_integration(connection):
         service = get_integration_service(connection.platform)
 
         _platform_exporters = {
-            "datadog": _export_datadog,
             "posthog": _export_posthog,
             "mixpanel": _export_mixpanel,
             "cloud_storage": _export_cloud_storage,
@@ -536,7 +768,17 @@ def _sync_export_integration(connection):
         }
 
         exporter = _platform_exporters.get(connection.platform)
-        if exporter:
+        if connection.platform == "datadog":
+            exported = _export_datadog(
+                connection,
+                credentials,
+                service,
+                sync_from,
+                sync_to,
+                resume_after=resume_after,
+                lock=lock,
+            )
+        elif exporter:
             exported = exporter(connection, credentials, service, sync_from, sync_to)
         else:
             logger.warning(
@@ -549,11 +791,21 @@ def _sync_export_integration(connection):
         logs_sent = exported.get("logs_sent", 0)
         metrics_sent = exported.get("metrics_sent", 0)
 
+        if lock is not None:
+            lock.ensure_held()
+
         # Success: update connection state.
         update_fields = ["status", "last_synced_at", "status_message", "updated_at"]
         connection.status = ConnectionStatus.ACTIVE
-        connection.last_synced_at = sync_to
+        # Run time: the poller and the sync-now cooldown read last_synced_at.
+        connection.last_synced_at = now
         connection.status_message = ""
+        if connection.platform == "datadog":
+            cursor = _cursor_dict(connection)
+            cursor.pop(DATADOG_PENDING_KEY, None)
+            cursor[DATADOG_EXPORTED_UNTIL_KEY] = sync_to.isoformat()
+            connection.sync_cursor = cursor
+            update_fields.append("sync_cursor")
         if not connection.backfill_completed:
             connection.backfill_completed = True
             update_fields.append("backfill_completed")
@@ -593,7 +845,13 @@ def _sync_export_integration(connection):
         if isinstance(e, requests_lib.exceptions.HTTPError) and e.response is not None:
             http_status = e.response.status_code
 
-        if http_status in (401, 403) or (
+        if isinstance(e, ExportLockLost):
+            # Another exporter may own the window now; leave the cursor alone
+            # and stay pollable.
+            connection.status = ConnectionStatus.ACTIVE
+            connection.status_message = ""
+            sync_log.status = SyncStatus.FAILED
+        elif http_status in (401, 403) or (
             http_status is None and ("401" in error_msg or "403" in error_msg)
         ):
             connection.status = ConnectionStatus.ERROR
@@ -619,40 +877,80 @@ def _sync_export_integration(connection):
         sync_log.save()
 
 
-def _export_datadog(connection, credentials, service, sync_from, sync_to):
-    """Export AgentccRequestLog entries to Datadog as logs + metrics."""
+def _save_datadog_progress(connection, lock, sync_from, sync_to, after):
+    """Record the last row Datadog accepted, so a failed run resumes after it."""
+    if lock is not None:
+        lock.ensure_held()
+    after_created_at, after_id = after
+    cursor = _cursor_dict(connection)
+    cursor[DATADOG_PENDING_KEY] = {
+        "sync_from": sync_from.isoformat(),
+        "sync_to": sync_to.isoformat(),
+        "after_created_at": after_created_at.isoformat(),
+        "after_id": str(after_id),
+    }
+    connection.sync_cursor = cursor
+    connection.save(update_fields=["sync_cursor", "updated_at"])
+
+
+def _export_datadog(
+    connection,
+    credentials,
+    service,
+    sync_from,
+    sync_to,
+    resume_after=None,
+    lock=None,
+):
+    """Export AgentccRequestLog entries to Datadog as logs + metrics.
+
+    Logs and metrics cover the same rows: those whose created_at falls in the
+    half-open window [sync_from, sync_to). Successive windows are contiguous, so
+    each row is sent and counted once. After each accepted log batch the
+    position is saved, so a failed run resumes after it (resume_after) instead
+    of sending the accepted batches again.
+    """
     from django.db.models import Avg, Count, Sum
 
     from agentcc.models import AgentccRequestLog
 
-    BATCH_SIZE = 500
-
-    # Query request logs for this org/workspace in the sync window.
+    # Read the primary: a lagging replica could hide rows inside the window,
+    # and the next window starts after it.
     qs = (
-        AgentccRequestLog.objects.filter(
-            organization=connection.organization,
+        AgentccRequestLog.objects.using("default")
+        .filter(
+            organization_id=connection.organization_id,
             deleted=False,
+            created_at__gte=sync_from,
+            created_at__lt=sync_to,
         )
         .filter(
-            Q(started_at__gte=sync_from, started_at__lt=sync_to)
+            Q(started_at__isnull=True)
             | Q(
-                started_at__isnull=True,
-                created_at__gte=sync_from,
-                created_at__lt=sync_to,
+                started_at__gte=sync_from - DATADOG_STARTED_AT_SLACK,
+                started_at__lt=sync_to + DATADOG_STARTED_AT_SLACK,
             )
         )
-        .order_by("started_at", "created_at")
+        .order_by("created_at", "id")
     )
 
     # If workspace is set on the connection, scope to that workspace.
     if connection.workspace_id:
-        qs = qs.filter(workspace=connection.workspace)
+        qs = qs.filter(workspace_id=connection.workspace_id)
 
     total_logs_sent = 0
-    offset = 0
+    after = resume_after
 
     while True:
-        batch = list(qs[offset : offset + BATCH_SIZE])
+        # Keyset pagination: rows committed mid-run cannot shift later pages.
+        page = qs
+        if after is not None:
+            after_created_at, after_id = after
+            page = page.filter(
+                Q(created_at__gt=after_created_at)
+                | Q(created_at=after_created_at, id__gt=after_id)
+            )
+        batch = list(page.only(*DATADOG_LOG_FIELDS)[:DATADOG_BATCH_SIZE])
         if not batch:
             break
 
@@ -718,7 +1016,8 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
 
         result = service.export_logs(credentials, dd_logs)
         total_logs_sent += result.get("sent", 0)
-        offset += BATCH_SIZE
+        after = (batch[-1].created_at, batch[-1].id)
+        _save_datadog_progress(connection, lock, sync_from, sync_to, after)
 
         logger.debug(
             "datadog_batch_sent",
@@ -726,18 +1025,9 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             total_sent=total_logs_sent,
         )
 
-    # Export aggregated metrics for the window.
+    # Export aggregated metrics over the same rows as the logs above.
     metrics_sent = 0
-    agg = AgentccRequestLog.objects.filter(
-        organization=connection.organization,
-        deleted=False,
-        started_at__gte=sync_from,
-        started_at__lt=sync_to,
-    )
-    if connection.workspace_id:
-        agg = agg.filter(workspace=connection.workspace)
-
-    agg = agg.aggregate(
+    agg = qs.aggregate(
         total_requests=Count("id"),
         total_errors=Count("id", filter=Q(is_error=True)),
         avg_latency=Avg("latency_ms"),
@@ -806,6 +1096,8 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         )
 
     if series:
+        if lock is not None:
+            lock.ensure_held()
         result = service.export_metrics(credentials, series)
         metrics_sent = result.get("sent", 0)
 
