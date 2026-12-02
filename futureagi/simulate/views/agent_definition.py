@@ -33,6 +33,7 @@ from simulate.serializers.response.agent_definition import (
     AgentDefinitionDeleteResponseSerializer,
     AgentDefinitionDetailResponseSerializer,
     AgentDefinitionEditResponseSerializer,
+    AgentDefinitionListPaginatedResponseSerializer,
     AgentDefinitionListResponseSerializer,
     AgentDefinitionResponseSerializer,
     AgentRunsResponseSerializer,
@@ -277,7 +278,7 @@ class AgentDefinitionView(APIView):
     @validated_request(
         query_serializer=AgentDefinitionFilterSerializer,
         responses={
-            200: AgentDefinitionListResponseSerializer(many=True),
+            200: AgentDefinitionListPaginatedResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,

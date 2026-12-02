@@ -12,11 +12,13 @@ Tests cover:
 
 import json
 import uuid
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 from django.db import DatabaseError, connection
+from jsonschema import Draft7Validator
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -97,6 +99,18 @@ def agent_version(db, agent_definition):
 # ============================================================================
 
 
+def _json_schema(value):
+    """Convert Swagger 2 nullability to JSON Schema for response validation."""
+    if isinstance(value, list):
+        return [_json_schema(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    schema = {
+        key: _json_schema(item) for key, item in value.items() if key != "x-nullable"
+    }
+    return {"anyOf": [schema, {"type": "null"}]} if value.get("x-nullable") else schema
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestListAgentDefinitions:
@@ -112,6 +126,36 @@ class TestListAgentDefinitions:
         # Verify response contains the agent
         agent_ids = [r["id"] for r in data["results"]]
         assert str(agent_definition.id) in agent_ids
+
+    def test_list_response_matches_swagger(
+        self, auth_client, agent_definition, agent_version, agent_definition_text
+    ):
+        path = "/simulate/agent-definitions/"
+        swagger_path = (
+            Path(__file__).resolve().parents[3] / "api_contracts/openapi/swagger.json"
+        )
+        swagger = json.loads(swagger_path.read_text(encoding="utf-8"))
+        schema = swagger["paths"][path]["get"]["responses"]["200"]["schema"]
+        validator = Draft7Validator(
+            _json_schema({**schema, "definitions": swagger["definitions"]}),
+            format_checker=Draft7Validator.FORMAT_CHECKER,
+        )
+        items = {}
+        for page in (1, 2):
+            response = auth_client.get(path, {"limit": 1, "page": page})
+            assert response.status_code == status.HTTP_200_OK
+            data = response.json()
+            validator.validate(data)
+            assert (data["previous"] is None) == (page == 1)
+            assert (data["next"] is None) == (page == 2)
+            items.update((item["id"], item) for item in data["results"])
+
+        versioned = items[str(agent_definition.id)]
+        assert versioned["latest_version"] == agent_version.version_number
+        assert versioned["latest_version_id"] == str(agent_version.id)
+        unversioned = items[str(agent_definition_text.id)]
+        assert unversioned["latest_version"] is None
+        assert unversioned["latest_version_id"] is None
 
     def test_list_empty(self, auth_client):
         response = auth_client.get("/simulate/agent-definitions/")

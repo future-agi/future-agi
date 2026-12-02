@@ -78,7 +78,7 @@ test(
       ],
       backendChecks: [
         'from the Import click on, the only mutating /simulate/ request is one POST to the environment evidence-imports route, answered 201, naming the dataset, the two ticked rows, the three picked columns and production false',
-        'simulate_evidence_import has one row for the actor org and the seeded environment: source_kind dataset, no project, the seeded dataset, not declared production, with the picked column ids; its two cases are pending, store no transcript and carry a 64-character digest',
+        'simulate_evidence_import has one row for the actor org and the seeded environment: source_kind dataset, no project, the seeded dataset, not declared production, with the picked column ids and no account, persona or record column; its two cases are pending, store no transcript and carry a 64-character digest',
         'no simulate_evidence_import or simulate_evidence_import_case row holds the minted asks, email or expected text',
         'the bundle read again shows the first row as the dataset holds it now, a transcript finding that replaces the minted email with <EMAIL_ADDRESS>, the intent label on the row, the minted expected text as the expected outcome, and is not production',
         'after the cell edit the bundle says only the edited row changed since import, and shows its new expected text',
@@ -190,8 +190,10 @@ test(
               dataset_columns::text FROM simulate_evidence_import WHERE environment_id = $1`, [env]);
     expect(rows.map(({ dataset_columns: _, ...rest }) => rest)).toEqual([{ organization_id: actor.organizationId,
       project_id: null, dataset_id: datasetId, source_kind: 'dataset', declared_production: false }]);
-    expect(JSON.parse(rows[0].dataset_columns)).toEqual(
-      { conversation: column.chat, labels: [column.intent], expected: column.expected });
+    // DatasetColumns (simulate/pydantic_schemas/evidence_import.py) stores every role: the starting-fact
+    // roles the dialog does not offer yet are stored empty.
+    expect(JSON.parse(rows[0].dataset_columns)).toEqual({ conversation: column.chat, labels: [column.intent],
+      expected: column.expected, account: [], persona: [], record: [] });
     const cases = await probe.pg<{ source_id: string; status: string; stored: boolean; digest: number }>(
       `SELECT source_id, status, transcript IS NOT NULL AS stored, length(digest) AS digest
          FROM simulate_evidence_import_case WHERE evidence_import_id = $1 ORDER BY position`, [bundle.id]);

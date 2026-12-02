@@ -607,7 +607,7 @@ class TestRunResultsV3Views:
         assert body["results"][0]["outcome"] == expected
         assert body["results"][0]["execution_status"] == execution_status
         assert body["summary"]["outcomes"][expected] == 1
-        assert body["summary"]["measured"] == 0
+        assert body["summary"]["measured"] == int(execution_status == "failed")
         assert body["facets"]["status"] == [{"value": expected, "count": 1}]
         assert body["groups"][0]["label"] == label
         detail = auth_client.get(f"/simulate/v3/call-executions/{call.id}/")
@@ -2806,9 +2806,9 @@ class TestRunResultsV3Views:
             "inconclusive": 2,
             "no_score": 0,
         }
-        # An infrastructure error says nothing about the agent, so it is not in the rate.
-        assert body["summary"]["measured"] == 1
-        assert body["summary"]["pass_rate"] == 100.0
+        # The failed transport has no hosted membership: it is a graded failure.
+        assert body["summary"]["measured"] == 2
+        assert body["summary"]["pass_rate"] == 50.0
         assert body["summary"]["latency"]["measured"] == 1
         assert body["summary"]["latency"]["total"] == 4
         assert "critical_failures" not in body["summary"]
@@ -2856,8 +2856,9 @@ class TestRunResultsV3Views:
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
         assert body["summary"]["outcomes"]["error"] == 1
-        assert body["summary"]["measured"] == 5
-        assert body["summary"]["pass_rate"] == 60.0
+        # Harness metadata alone does not exempt the errored trial from grading.
+        assert body["summary"]["measured"] == 6
+        assert body["summary"]["pass_rate"] == 50.0
         assert {row["scenario"]: row["total"] for row in body["scenario_risk"]} == {
             "always-passes": 2,
             "flips": 2,
@@ -2873,7 +2874,7 @@ class TestRunResultsV3Views:
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
         assert by_key["fails-then-errors"]["error"] == 1
-        # The errored trial is out of every denominator: (1 + 1/2 + 0) / 3.
+        # Trial reliability still excludes the errored trial: (1 + 1/2 + 0) / 3.
         assert reliability["inconclusive"] == 1
         assert reliability["pass_hat_1"] == 50.0
         assert reliability["k"] == 2
@@ -2910,7 +2911,7 @@ class TestRunResultsV3Views:
         )
         assert drop_off["value"] is None
         assert drop_off["measured"] == 0
-        assert dashboard["evaluation_summary"]["pass_rate"] == 60.0
+        assert dashboard["evaluation_summary"]["pass_rate"] == 50.0
 
     def test_end_reason_categories_do_not_imply_early_caller_drop_off(
         self, auth_client, test_execution, scenario
@@ -3614,10 +3615,10 @@ class TestRunResultsV3Views:
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
-        expected = (
-            body["summary"]["outcomes"]["failed"] + body["summary"]["outcomes"]["error"]
-        )
-        assert sum(item["failures"] for item in body["failure_breakdown"]) == expected
+        # An evaluation failure and an ordinary transport failure, both gradable.
+        assert body["summary"]["outcomes"]["failed"] == 1
+        assert body["summary"]["outcomes"]["error"] == 1
+        assert sum(item["failures"] for item in body["failure_breakdown"]) == 2
 
     def test_v3_endpoints_reject_other_workspace(
         self, auth_client, organization, user, agent_definition, simulator_agent
