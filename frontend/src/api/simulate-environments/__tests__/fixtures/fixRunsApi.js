@@ -81,13 +81,26 @@ export function createFixRunsAxios(actual) {
   const get = vi.fn((url, config = {}) => {
     const params = config.params || {};
     if (url === fixRuns.list()) {
-      const all = fixtureFixRuns(params.environment_id);
+      const states = params.state ? params.state.split(",") : null;
+      const all = fixtureFixRuns(params.environment_id).filter(
+        (f) => !states || states.includes(f.state),
+      );
       const page = params.page ?? 1;
       const limit = params.limit ?? 25;
-      return ok({
-        count: all.length,
-        results: all.slice((page - 1) * limit, page * limit),
-      });
+      // A page past the end, as the paginator refuses it.
+      if (page > 1 && (page - 1) * limit >= all.length) {
+        return fail(404, { status: false, result: "Invalid page." });
+      }
+      const results = all.slice((page - 1) * limit, page * limit);
+      const counted = new Set(results.map((f) => f.environment_id));
+      const environment_counts = {};
+      all
+        .filter((f) => counted.has(f.environment_id))
+        .forEach((f) => {
+          environment_counts[f.environment_id] =
+            (environment_counts[f.environment_id] ?? 0) + 1;
+        });
+      return ok({ count: all.length, results, environment_counts });
     }
     if (url === fixRuns.launchOptions()) {
       return ok(fixtureLaunchOptions(params.source_run_id));
@@ -107,7 +120,8 @@ export function createFixRunsAxios(actual) {
     const retry = RETRY.exec(url);
     if (retry) return ok(fixtureRetry(retry[1]));
     const cand = CANDIDATE.exec(url);
-    if (cand && cand[3] === "make-default") return makeDefault(cand[1], cand[2]);
+    if (cand && cand[3] === "make-default")
+      return makeDefault(cand[1], cand[2]);
     if (cand && cand[3] === "pull-request") {
       return openPullRequest(cand[1], cand[2]);
     }

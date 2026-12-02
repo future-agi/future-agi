@@ -243,6 +243,46 @@ class TestPasswordResetAPI:
         # Should return success even if email doesn't exist (security)
         assert response.status_code == status.HTTP_200_OK
 
+    def test_reset_link_not_logged(self, api_client, user):
+        """Issuing a reset link logs no part of the link, even under DEBUG."""
+        with (
+            override_settings(DEBUG=True),
+            patch("accounts.views.signup.is_oss", return_value=False),
+            patch(
+                "accounts.views.signup.oss_reset_link_in_response",
+                return_value=False,
+            ),
+            patch("accounts.views.signup.track_mixpanel_event"),
+            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.views.signup.logger") as logger,
+        ):
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mail.assert_called_once()
+        context = mail.call_args[0][2]
+        logged = str(logger.mock_calls)
+        assert context["token"] not in logged
+        assert context["uid"] not in logged
+        assert "/auth/jwt/verify/" not in logged
+        # The issuance is still recorded, by row id only.
+        from accounts.authentication import decrypt_message
+
+        issued = [
+            call
+            for call in logger.info.call_args_list
+            if call.args and call.args[0] == "password_reset_link_issued"
+        ]
+        assert len(issued) == 1
+        assert issued[0].kwargs == {
+            "user_id": str(user.id),
+            "reset_token_id": decrypt_message(context["token"])["id"],
+        }
+
     def test_initiate_password_reset_nonexistent_email(self, api_client, db):
         """Password reset for nonexistent email still returns success (security)."""
         response = api_client.post(
@@ -1270,6 +1310,23 @@ class TestPasswordResetConfirmEdgeCases:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Invalid reset link." in response.json()["result"]
 
+    @pytest.mark.parametrize("bad_token", ["None", "not-a-fernet-token", "Z0FBQUFB"])
+    def test_password_reset_confirm_undecryptable_token_returns_bad_request(
+        self, api_client, user, bad_token
+    ):
+        """A valid uid with a token that does not decrypt returns 400, not 500."""
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        response = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{bad_token}/",
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Invalid token." in response.json()["result"]
+
     def test_inactive_auth_token_rejected(self, api_client, user):
         """Reset confirm rejects when the AuthToken is inactive."""
         from django.utils import timezone
@@ -1416,6 +1473,74 @@ class TestPasswordResetConfirmEdgeCases:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "same as the old" in response.json()["message"].lower()
+
+    def _mint_reset_link(self, user):
+        from django.utils import timezone
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        from accounts.authentication import generate_encrypted_message
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        reset_row = AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+        token = generate_encrypted_message(
+            {"user_id": str(user.id), "id": str(reset_row.id)}
+        )
+        uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+        return reset_row, f"/accounts/password-reset-confirm/{uidb64}/{token}/"
+
+    def test_inactive_user_reset_refused(self, api_client, user):
+        """A link issued before the account was deactivated sets nothing."""
+        from django.contrib.auth.hashers import check_password
+
+        reset_row, url = self._mint_reset_link(user)
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+        response = api_client.post(
+            url,
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert "invalid token" in response.json()["message"].lower()
+        user.refresh_from_db()
+        assert check_password("testpassword123", user.password)
+        assert user.is_active is False
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
+
+    def test_sso_user_reset_refused_at_confirm(self, api_client, user):
+        """A link issued before the organization turned on SSO sets nothing."""
+        from django.contrib.auth.hashers import check_password
+
+        from saml2_auth.models import SAMLMetadataModel
+
+        reset_row, url = self._mint_reset_link(user)
+        SAMLMetadataModel.objects.create(
+            organization=user.organization,
+            identity_type=SAMLMetadataModel.IDENTITY_OKTA,
+            relay_state="reset-confirm-sso-relay",
+            is_enabled=True,
+        )
+
+        response = api_client.post(
+            url,
+            {"new_password": "BrandNewPass123!", "repeat_password": "BrandNewPass123!"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        user.refresh_from_db()
+        assert check_password("testpassword123", user.password)
+        reset_row.refresh_from_db()
+        assert reset_row.is_active is False
 
     def test_nonexistent_user_rejected(self, api_client, db):
         """Reset confirm rejects when uidb64 decodes to a non-existent user."""
@@ -1609,25 +1734,39 @@ class TestAcceptInvitationEdgeCases:
 @pytest.mark.integration
 @pytest.mark.api
 class TestInitiatePasswordResetSSO:
-    """SSO guard for POST /accounts/password-reset-initiate/."""
+    """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
-    def test_sso_user_rejected(self, api_client, user, db):
-        """Password reset is rejected for SSO-enabled organization users."""
+    def test_sso_user_gets_the_standard_response(self, api_client, user, db):
+        """No reset for an SSO organization's user, but no distinct answer
+        either: the standard response, and no email."""
         from saml2_auth.models import SAMLMetadataModel
 
         SAMLMetadataModel.objects.create(
             organization=user.organization,
             identity_type=SAMLMetadataModel.IDENTITY_OKTA,
             relay_state="test-saml-relay",
+            is_enabled=True,
         )
 
-        response = api_client.post(
-            "/accounts/password-reset-initiate/",
-            {"email": user.email},
-            format="json",
-        )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "sso" in response.json()["message"].lower()
+        unknown = "reset-nobody@futureagi.com"
+        with patch("accounts.views.signup.email_helper") as mail:
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+            nobody = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": unknown},
+                format="json",
+            )
+        # Whatever the install's reset mode, the answer matches an address
+        # with no account.
+        assert response.status_code == nobody.status_code
+        assert str(response.json()).replace(user.email, "<address>") == str(
+            nobody.json()
+        ).replace(unknown, "<address>")
+        mail.assert_not_called()
 
 
 OSS_SIGNUP_PASSWORD = "Futureagi@45xyz"
@@ -2333,6 +2472,20 @@ class TestDisposableEmailDomains:
         assert not is_disposable_email_domain("futureagi.com")
         assert not is_disposable_email_domain("mail.futureagi.com")
 
+    def test_a_never_disposable_provider_wins_over_the_refreshed_list(self):
+        """A weekly refresh that lists a real provider must not start
+        rejecting its users; the exemption covers its subdomains too."""
+        from accounts import utils
+
+        listed = {"agent.qq.com", "throwaway.agent.qq.com"}
+        refreshed = utils.DISPOSABLE_EMAIL_DOMAINS | listed
+        with patch.object(utils, "DISPOSABLE_EMAIL_DOMAINS", refreshed):
+            assert not utils.is_disposable_email_domain("agent.qq.com")
+            assert not utils.is_disposable_email_domain("team.agent.qq.com")
+            # A more specific listed subdomain is still caught first.
+            assert utils.is_disposable_email_domain("throwaway.agent.qq.com")
+            assert utils.is_disposable_email_domain("mailinator.com")
+
     def test_the_bare_tld_is_never_matched(self):
         """The walk stops before the last label, so a stray `.com` in the
         blocklist could not take out every commercial domain."""
@@ -2349,6 +2502,36 @@ class TestDisposableEmailDomains:
         assert is_disposable_email_domain("insight-travel.my.id")
         assert is_disposable_email_domain("uberip.com")
         assert is_disposable_email_domain("mail.uberip.com")
+
+    @pytest.mark.parametrize(
+        "domain",
+        [
+            "acme-corp.io",
+            "euploading.com",
+            "futureagi-probe.com",
+            "securitytest.net",
+            "ethereal.email",
+            "inbox.mailtrap.io",
+            "mailosaur.net",
+            "testmail.app",
+        ],
+    )
+    def test_bulk_signup_domains_are_refused(self, db, domain):
+        """Domains seen only on bulk throwaway sign-ups are refused, and so is
+        any subdomain of them."""
+        from accounts.utils import is_disposable_email_domain, is_work_email
+
+        assert is_disposable_email_domain(domain)
+        assert is_disposable_email_domain(f"mail.{domain}")
+        assert not is_work_email(f"someone@{domain}")
+
+    def test_test_inbox_services_do_not_swallow_their_company_domains(self):
+        """Only the receive-only test inboxes are refused, not the vendors'
+        own company domains."""
+        from accounts.utils import is_disposable_email_domain
+
+        assert not is_disposable_email_domain("mailtrap.io")
+        assert not is_disposable_email_domain("mailosaur.com")
 
     def test_the_local_set_does_not_swallow_its_parent_domain(self):
         """`insight-travel.my.id` is one host under the `my.id` public suffix,

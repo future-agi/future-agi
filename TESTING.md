@@ -54,6 +54,51 @@ make test-shell          # Interactive test shell
 
 Under the hood, `make test` delegates to `bin/test`, which runs pytest with the local Python environment and starts dependencies in `docker-compose.test.yml` (Postgres, Redis, ClickHouse, and MinIO). See `bin/test --help` for lower-level options. The project name is fixed to `futureagi-test`; coordinate ownership before using it alongside another checkout.
 
+### Evaluator library (standalone pytest root)
+
+The backend shards exclude `agentic_eval`, which has its own settings bootstrap
+and pytest configuration. Run it from the **backend** working directory so that
+existing fixtures resolve their relative paths correctly:
+
+```bash
+cd futureagi
+uv sync --frozen --extra dev
+docker compose -f docker-compose.test.yml -p futureagi-test up -d --wait
+uv run --no-sync python -m pytest \
+  -c agentic_eval/pytest.ini --confcutdir=agentic_eval agentic_eval -q -ra
+```
+
+The default selection excludes `live_llm`, `live_image`, `external`, and `network`
+tests; no provider credentials are needed. To inspect discovery without running
+tests, append `--collect-only`. Database cases use the test Postgres dependency,
+not a running application database. The `agentic-eval` job in `backend-ci.yml`
+runs this command with frozen dependencies, uploads its JUnit report, and feeds
+the required **Backend Tests Pass** gate. A collection error fails that job.
+
+### Extended overlay CI calibration
+
+The internal Extended overlay job is separate from the required **Backend
+Tests Pass** check. Its report uses local receipts and publishes only aggregate
+counts and, where applicable, salted hashes. Do not copy raw overlay results,
+node IDs, or module paths into a public change or workflow log.
+
+For the one-time hosted bootstrap, the report step explicitly sets
+`OVERLAY_BOOTSTRAP=1`. Use the hosted dev-overlay report to commit the sorted
+failure hashes to `.github/ee-overlay-known-failures.txt`, the collected count
+as a positive integer to `.github/ee-overlay-collected-floor.txt`, and the
+sorted module hashes to `.github/ee-overlay-expected-modules.txt`. Commit all
+three together and remove the bootstrap flag in the same change. None of the
+files may be missing in enforcement mode; an empty failure list is valid only
+when no tests fail. Main pushes test a different overlay revision and publish
+counts in the step summary without applying the dev baseline.
+
+When an overlay test fails unexpectedly, the EE lane owns the fix or a reviewed
+addition to the failure list. When a known failure stops failing, remove its
+hash in the same change. Review disappearing module hashes even if the overall
+count is stable. To raise the collected floor, verify the larger collection in
+a complete hosted dev-overlay run, then commit the new minimum and include any
+new eligible module hashes in the reviewed module inventory.
+
 ### Collector and deployment contracts
 
 Do **not** run the full collector suite on a shared host: it includes fixed-port
@@ -99,6 +144,31 @@ python3 scripts/image_size_budget.py check --image futureagi/standalone --arch a
 ```
 
 CI runs `check` on pull requests (`standalone-ci.yml`, for the images it builds) and on every release build before any tag moves (`build-image-multiarch.yml`). It also prints the upgrade delta: the bytes an existing install downloads to move from `:latest` to the new image, which stays small only while the release build cache hits. A change that needs a bigger image raises its budget in the same pull request, with the reason. `deploy/tests/test_image_size_budget.py` tests the script against a fake registry, checks that every image the compose files and `release-images.yml` use has a budget, and that `deploy/images.toml` describes every budget entry and the rendered "Images at a glance" table states each budget.
+
+### Release image scan reports
+
+`scripts/image_scan.py check` scans one per-architecture image with the
+scanner image pinned by digest, applies the release statements pinned in
+`deploy/release-statements.lock`, and writes `scan.json`, `summary.json` and
+`summary.md`. `build-image-multiarch.yml` runs it on every release build before
+any tag moves, `base-image-publish.yml` runs it when the release publishes a new
+code-executor base tag, and `release-images.yml` collects the legs into one
+table with `scripts/image_scan.py summarize`. Every scanned image is in report
+mode, so findings never fail a release; the default-off
+`release-image-scan-enforce` switch is turned on in a later release, after the
+statement baseline is reviewed. The exact list of scanned images (and the
+error-feed worker image, which this workflow does not cover), the report, the
+lock file and the patching targets are in
+[SECURITY.md](SECURITY.md#release-image-reports).
+
+The release workflow only runs on tags, so pull request CI does not run it end
+to end. Images CI runs `deploy/tests/test_image_scan.py` on saved scanner and
+statement fixtures: per-image counts, statement matching and expiry, report
+versus enforce mode, a missing pin, a failed signature check or fetch, and a
+scanner timeout (warnings in report mode, a failure in enforce mode).
+`deploy/tests/test_image_standards.py` checks that every image job in
+`release-images.yml`, the code-executor base included, stays in report mode,
+and that every input it passes is declared by the called workflow.
 
 ### Image conventions
 
@@ -225,9 +295,17 @@ a release points the page's repository links at that tag.
 and the release workflows (both backend variants, the size budgets); CI runs it
 in `images-ci.yml`, with `test_image_size_budget.py`. Its workflow tests need
 PyYAML and are skipped without it. To check a built backend image's contents,
-`scripts/verify-image-contents.sh` takes `OSS_VARIANT=standard|slim` (a tag
-ending in `-slim` means slim). Standalone builds by `./bin/install --from-source`
-and `./bin/dev` are slim, so pass `OSS_VARIANT=slim` for them.
+pass the expected build version as the first argument to
+`scripts/verify-image-contents.sh`. For digests, local tags, or intentional
+build-arg overrides set both `OSS_VARIANT=standard|slim` and
+`EXPECTED_FFMPEG_FLAVOR=debian|minimal` from the build inputs. For example,
+standalone from source uses `slim` and `minimal` by default. Only exact release
+tags with a recorded build contract can omit both variables. Automatic lookup
+prints `MEDIA_ONLY` when the tag resolves to a commit other than checkout HEAD:
+it checks the tagged FFmpeg recipe and active tools, not the full image boundary.
+A tag at HEAD or explicit build inputs select `FULL`, including runtime version,
+optional dependencies and writable directories. For explicit inputs set
+`BUILD_SOURCE_REVISION` (`OSS_BUILD_REVISION` is also accepted) to the full build SHA if it differs from checkout HEAD.
 
 The Helm chart has its own checks (they need `helm`, `kubeconform` and Python
 with PyYAML; the kind smoke test also needs `kind`, `kubectl` and images built
@@ -315,8 +393,10 @@ refusals; real publisher verification is a separate read-only check described in
 
 ### Observed catalog integration (isolated dependencies)
 
-After confirming ports 18143, 19094 and 15543 are free and choosing a unique
-project name, start only the three-service fixture from the repository root:
+After confirming ports 18143, 19094, 15543 and 16379 are free and choosing a
+unique project name, start the ClickHouse, Kafka, PostgreSQL and Redis fixture
+from the repository root. Render the v2 schema so the live trajectory proofs
+exercise the readiness gate rather than skipping:
 
 ```bash
 OBS_TEST_PROJECT="observed-catalog-local-$$"
@@ -324,14 +404,22 @@ docker compose --env-file /dev/null \
   -f fi-collector/test/observed-catalog/compose.yml \
   -p "$OBS_TEST_PROJECT" up -d --wait --wait-timeout 180
 
-(cd fi-collector && \
+(
+  set -e
+  schema=$(mktemp)
+  trap 'rm -f -- "$schema"' EXIT
+  python3 fi-collector/test/observed-catalog/render_v2_schema.py "$schema"
+  cd fi-collector
   OBS_TEST_CH_URL=http://127.0.0.1:18143 \
   OBS_TEST_KAFKA_BROKER=127.0.0.1:19094 \
   OBS_TEST_PG_DSN=postgres://test:test@127.0.0.1:15543/observed_catalog_test \
   OBS_TEST_REPLICA_URLS='' GOMAXPROCS=2 \
+  FI_LIVE_STAGE=ci FI_LIVE_V2_SCHEMA="$schema" \
+  FI_LIVE_CH_URL=http://127.0.0.1:18143 FI_LIVE_REDIS_ADDR=127.0.0.1:16379 \
   go test -race -count=1 -p 1 -timeout 8m -v \
-    -run '^(TestClickHouse|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
-    ./cmd/fi-observed-catalog-backfill ./pkg/server)
+    -run '^(TestClickHouse|TestLiveTrajectory|TestKafka|TestPostgres|TestBackfillCLIThroughKafkaWithResume|TestObservedCatalogHTTPToLocalStack)' \
+    ./cmd/fi-observed-catalog-backfill ./pkg/server
+)
 
 # Only when finished with this disposable project you created:
 docker compose --env-file /dev/null \
@@ -339,10 +427,10 @@ docker compose --env-file /dev/null \
   -p "$OBS_TEST_PROJECT" down --volumes --remove-orphans --timeout 10
 ```
 
-For an already-running fixture owned by another task, run only the Go command
+For an already-running fixture owned by another task, run only the test subshell
 with its confirmed ports; do not start or tear down that project. Override
-`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT` and the matching
-Go endpoints together if the defaults are occupied.
+`OBS_TEST_CH_PORT`, `OBS_TEST_KAFKA_PORT`, `OBS_TEST_PG_PORT`, `OBS_TEST_REDIS_PORT`
+and the matching Go endpoints together if the defaults are occupied.
 
 CI uses the same fixture, repeats OSS bootstrap, requires every listed
 integration proof to pass (missing/skipped tests fail), captures logs, and always cleans up
@@ -368,7 +456,7 @@ bin/e2e down    # stop it (add -v to wipe volumes)
 
 End-to-end flows that drive a real browser against the production frontend image and assert both what the user sees **and** the backend state behind it (Postgres, ClickHouse, the CDC mirrors). The stack is the Distributed setup, `docker-compose.distributed.yml`, trimmed and moved onto its own ports (app 3100, API 8100, everything else 2xxxx), with separate default ports from dev and `futureagi-test`. The project name is fixed to `futureagi-e2e`; check ownership and ports before startup. The only mocked component is the LLM provider, behind the real gateway.
 
-A cold first boot takes about 8–9 minutes — most of it the backend's first-run migrations — and warm boots are far quicker. Covered flows are cataloged in [`e2e/FLOWS.md`](e2e/FLOWS.md), which is generated from the specs (`cd e2e && yarn catalog`). The authoring guide, the attach and local-code workflows, and the quarantine rules are in [`e2e/README.md`](e2e/README.md). Two agent skills ship with the repo: `writing-e2e-flows` authors a flow from the feature's ticket and design doc, and `reviewing-prs` reviews a PR against the coding standards with an E2E-coverage gate (`cd e2e && yarn coverage`).
+A cold first boot takes about 8–9 minutes — most of it the backend's first-run migrations — and warm boots are far quicker. Covered flows are cataloged in `e2e/FLOWS.md`, which `cd e2e && yarn catalog` generates from the specs; it is not committed, and CI renders it into the job summary. The authoring guide, the attach and local-code workflows, and the quarantine rules are in [`e2e/README.md`](e2e/README.md). Two agent skills ship with the repo: `writing-e2e-flows` authors a flow from the feature's ticket and design doc, and `reviewing-prs` reviews a PR against the coding standards with an E2E-coverage gate (`cd e2e && yarn coverage`).
 
 ---
 
@@ -403,22 +491,22 @@ If `--no-verify` becomes habitual, the hook is wrong — open an issue instead.
 
 CI covers frontend, sharded backend pytest, Go collector tests/builds, deployment contracts, and the end-to-end suite. Workflows in [`.github/workflows/`](.github/workflows):
 
-| Workflow                           | Trigger                                                                          | Purpose                                                                                            |
-| ---------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `frontend-feature.yml`             | push to `feat/*`, `fix/*`, `chore/*`, `docs/*`, `refactor/*`, `test/*`, `perf/*` | Branch-name validation, type check, unit tests, build verification                                 |
-| `frontend-develop.yml`             | push to `develop`/`dev` + PRs into `main`/`develop`/`dev`                        | Quality gates, integration tests, build check, Lighthouse (PRs only)                               |
-| `frontend-main.yml`                | push to `main`                                                                   | Full suite with coverage + production build                                                        |
-| `frontend-deploy-*.yaml`           | manual or on main                                                                | Environment-specific deploys (EU, GCP, prod, dev CDN)                                              |
-| `frontend-auto-approve-hotfix.yml` | hotfix PRs                                                                       | Auto-approval routing for verified hotfix branches                                                 |
-| `backend-ci.yml`                  | Backend/deployment PR changes, pushes to `dev`/`main`, merge queue               | Sharded pytest using the standard test dependency stack                                          |
-| `fi-collector-ci.yml`             | Collector/deployment PR changes, pushes to `dev`/`main`, merge queue, manual | Go race tests/builds, real observation integration, Compose/bootstrap contracts and installer syntax |
-| `images-ci.yml`                   | PR changes and pushes on `dev`/`main` to Dockerfiles, image scripts, the build and release workflows, `deploy/images.toml` or `scripts/docs_site.py`; merge queue, manual | Image conventions (`test_image_standards.py`) and size budgets (`test_image_size_budget.py`), no image built |
-| `e2e-ci.yml`                       | PRs into and pushes on `dev`/`main`, merge queue                                 | Builds the changed images from PR code, boots the `futureagi-e2e` stack, runs the Playwright flows |
-| `standalone-ci.yml`                | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack |
-| `helm-ci.yml`                      | PRs into and pushes on `dev`/`main` that touch `deploy/helm/**`, the bootstrap or `create_user` command or the release-please files | `hack/check.sh` (lint, template, kubeconform on Kubernetes 1.27 and 1.37, rendered invariants, values docs and schema) with Helm 3.22 and Helm 4.3, on the chart and on its package (`hack/package.sh`); fails on a subchart or a Bitnami image, and when the chart's `version` or `appVersion` drifts from the release manifest; then installs the chart on kind with bundled datastores and runs `hack/kind-smoke.sh`, including an in-place upgrade and a rollback |
-| `release-images.yml`               | a `vX.Y.Z` tag, after one `production` review; manual, for single components (image builds: the newest release only) | Builds every image natively for amd64 and arm64 (the backend in both variants: the default tags and `-slim`), checks each against its size budget, then tags it; publishes the pinned code-executor base when it is new; then calls `helm-release.yml` for the chart |
-| `helm-release.yml`                 | called by `release-images.yml` at a `vX.Y.Z` tag once its images exist; manual retry from the tag | Packages the chart with the images' digests, checks the package with Helm 3 and 4, installs it on kind with the published images, pushes it to GHCR (never over a published version), signs it with cosign, attests its provenance, attaches it to the GitHub Release with the images lock, the Hauler manifest and `support-bundle.sh`, and pushes the Artifact Hub metadata |
-| `base-digest-check.yml`            | weekly, manual                                                                   | Fails when a digest-pinned base image (e.g. `python:3.11-slim-bookworm`) has moved, listing the new digest |
+| Workflow                           | Trigger                                                                                                                                                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `frontend-feature.yml`             | push to `feat/*`, `fix/*`, `chore/*`, `docs/*`, `refactor/*`, `test/*`, `perf/*`                                                                                          | Branch-name validation, type check, unit tests, build verification                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `frontend-develop.yml`             | Frontend or workflow changes on pushes to `develop`/`dev` and PRs to any branch; `merge_group`, schedule, manual dispatch                                                 | Quality checks, full test suite and build; Lighthouse on PRs, coverage on pushes, schedule and dispatch. On `merge_group`, quality/tests and build run only if the diff from the landed merge base to the group head touches `frontend/**` or the workflow itself.                                                                                                                                                                                                   |
+| `frontend-main.yml`                | push to `main`                                                                                                                                                            | Full suite with coverage + production build                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `frontend-deploy-*.yaml`           | manual or on main                                                                                                                                                         | Environment-specific deploys (EU, GCP, prod, dev CDN)                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `admin-pr-approval.yml`  | admin PRs into dev; admin hotfix branches into main                                                                                                                       | Approves with the devflow approver App token (environment `devflow-approver`), never GITHUB_TOKEN                                                                                                                                                                                                                                                                                                                                                                     |
+| `backend-ci.yml`                   | Backend/deployment PR changes, pushes to `dev`/`main`, merge queue                                                                                                        | Sharded pytest using the standard test dependency stack                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `fi-collector-ci.yml`              | Collector/deployment PR changes, pushes to `dev`/`main`, merge queue, manual                                                                                              | Go race tests/builds, real observation integration, Compose/bootstrap contracts and installer syntax                                                                                                                                                                                                                                                                                                                                                                  |
+| `images-ci.yml`                    | PR changes and pushes on `dev`/`main` to Dockerfiles, image scripts, the build and release workflows, `deploy/images.toml` or `scripts/docs_site.py`; merge queue, manual | Image conventions (`test_image_standards.py`) and size budgets (`test_image_size_budget.py`), no image built                                                                                                                                                                                                                                                                                                                                                          |
+| `e2e-ci.yml`                       | PRs into and pushes on `dev`/`main`, merge queue                                                                                                                          | Builds the changed images from PR code, boots the `futureagi-e2e` stack, runs the Playwright flows                                                                                                                                                                                                                                                                                                                                                                    |
+| `standalone-ci.yml`                | PRs into and pushes on `dev`/`main` that touch the Standalone setup or the backend                                                                                        | Builds the five Standalone images, the backend as its slim variant (amd64; arm64 when dependencies or Dockerfiles change), checks their size budgets, runs `./bin/install` and smoke-tests the Standalone stack                                                                                                                                                                                                                                                       |
+| `helm-ci.yml`                      | PRs into and pushes on `dev`/`main` that touch `deploy/helm/**`, the bootstrap or `create_user` command or the release-please files                                       | `hack/check.sh` (lint, template, kubeconform on Kubernetes 1.27 and 1.37, rendered invariants, values docs and schema) with Helm 3.22 and Helm 4.3, on the chart and on its package (`hack/package.sh`); fails on a subchart or a Bitnami image, and when the chart's `version` or `appVersion` drifts from the release manifest; then installs the chart on kind with bundled datastores and runs `hack/kind-smoke.sh`, including an in-place upgrade and a rollback |
+| `release-images.yml`               | a `vX.Y.Z` tag, after one `production` review; manual, for single components (image builds: the newest release only)                                                      | Builds every image natively for amd64 and arm64 (the backend in both variants: the default tags and `-slim`), checks each against its size budget, then tags it; publishes the pinned code-executor base when it is new; then calls `helm-release.yml` for the chart                                                                                                                                                                                                  |
+| `helm-release.yml`                 | called by `release-images.yml` at a `vX.Y.Z` tag once its images exist; manual retry from the tag                                                                         | Packages the chart with the images' digests, checks the package with Helm 3 and 4, installs it on kind with the published images, pushes it to GHCR (never over a published version), signs it with cosign, attests its provenance, attaches it to the GitHub Release with the images lock, the Hauler manifest and `support-bundle.sh`, and pushes the Artifact Hub metadata                                                                                         |
+| `base-digest-check.yml`            | weekly, manual                                                                                                                                                            | Fails when a digest-pinned base image (e.g. `python:3.11-slim-bookworm`) has moved, listing the new digest                                                                                                                                                                                                                                                                                                                                                            |
 
 A push to a feature branch runs only `frontend-feature.yml`, not the main or develop pipelines. This keeps GitHub Actions minutes targeted — no overlapping workflows.
 
@@ -476,7 +564,7 @@ pytest discovers them automatically. Use `bin/test path/to/tests/test_foo.py::te
 
 ## What we're still missing
 
-- Broader E2E flow coverage — the harness and CI job ship today; [`e2e/FLOWS.md`](e2e/FLOWS.md) is the current list
+- Broader E2E flow coverage — the harness and CI job ship today; `cd e2e && yarn catalog` writes the current list to `e2e/FLOWS.md`
 - Visual regression testing (Chromatic or Percy)
 - Accessibility testing (axe-core in CI)
 - Performance budgets with automated alerts

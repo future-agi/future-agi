@@ -65,6 +65,11 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.utils.eval_metadata import (
+    EvaluationMetadataUnavailable,
+    read_evaluation_column_types,
+    read_evaluation_workspace,
+)
 from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
@@ -88,6 +93,12 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
     from ee.usage.utils.usage_entries import (
         count_tiktoken_tokens,
@@ -98,6 +109,27 @@ except ImportError:
     count_tiktoken_tokens = None
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
 
 
 def _request_organization(request):
@@ -849,6 +881,7 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        update_metric_status=True,
     ):
         self.user_eval_metric_id = user_eval_metric_id
         self.column = column
@@ -891,7 +924,7 @@ class EvaluationRunner:
         self._effective_config_cache: dict | None = None
         self._effective_config_cache_key: tuple | None = None
         if not format_output:
-            self._initialize_eval_metric()
+            self._initialize_eval_metric(update_status=update_metric_status)
 
     def get_few_shot_examples(self, mapping, required_field=None):
         """
@@ -987,8 +1020,8 @@ class EvaluationRunner:
         embedding_manager.close()
         return all_examples
 
-    def _initialize_eval_metric(self):
-        """Initialize and set status of user eval metric"""
+    def _initialize_eval_metric(self, *, update_status=True):
+        """Load metric metadata; batch row runners leave status to their task."""
         self.user_eval_metric = UserEvalMetric.objects.select_related(
             "pinned_version",
         ).get(id=self.user_eval_metric_id)
@@ -1017,8 +1050,9 @@ class EvaluationRunner:
             if self._resolved_version:
                 self.version_number = self._resolved_version.version_number
 
-        self.user_eval_metric.status = StatusType.RUNNING.value
-        self.user_eval_metric.save(update_fields=["status"])
+        if update_status:
+            self.user_eval_metric.status = StatusType.RUNNING.value
+            self.user_eval_metric.save(update_fields=["status"])
 
     def _get_effective_eval_config(self):
         """Return template config with the resolved version snapshot applied.
@@ -1359,6 +1393,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise ValueError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1368,10 +1404,9 @@ class EvaluationRunner:
                     if base_col_id:
                         base_column_ids.append(base_col_id)
 
-            cols = Column.objects.filter(
-                id__in=base_column_ids, dataset_id=row.dataset_id
-            ).values("id", "data_type")
-            col_map = {str(col["id"]): col["data_type"] for col in cols}
+            col_map = read_evaluation_column_types(
+                base_column_ids, dataset_id=row.dataset_id
+            )
             api_call_log_row = self._handle_api_call(row, mappings, config)
             (
                 eval_result,
@@ -1480,6 +1515,34 @@ class EvaluationRunner:
                     ),
                 )
 
+        except EvaluationMetadataUnavailable as error:
+            # No provider or usage call started. Terminalize the paired reason
+            # cell too, so reruns cannot retain stale reasoning or stay RUNNING.
+            # These writes are outside the metadata retry boundary.
+            logger.warning("evaluation_metadata_unavailable", error_code=error.code)
+            response = {"reason": str(error), "error_code": error.code}
+            status = value = CellStatus.ERROR.value
+            user_eval_metric = self.user_eval_metric
+            if user_eval_metric is None:
+                # Not reachable: this method reads the metric's config before
+                # the try. Without the metric there is no reason cell to close.
+                raise
+            wants_reason = bool(self.experiment_dataset) or user_eval_metric.config.get(
+                "reason_column"
+            )
+            if wants_reason and not self.optimize:
+                reason_column = self._create_reason_column(
+                    self.dataset, f"{user_eval_metric.name}-reason"
+                )
+                if reason_column is not None:
+                    self._create_reason_cell(
+                        self.dataset,
+                        reason_column,
+                        row,
+                        response,
+                        response["reason"],
+                        status,
+                    )
         except Exception as e:
             # Expected, handled validation failures (a required input was not
             # mapped/provided, or the eval targets a cell that already errored)
@@ -1562,6 +1625,11 @@ class EvaluationRunner:
 
         is_futureagi_eval = self.futureagi_eval
 
+        # Resolve the lazy relations before mapping checks read them and before
+        # logging/billing. Only this read is replayable; the logger and provider
+        # must run at most once.
+        workspace = read_evaluation_workspace(row)
+
         if not config.get("preview", False):
             input_token_count = self._get_input_token_count(row, mappings, config)
         else:
@@ -1621,7 +1689,7 @@ class EvaluationRunner:
                     else None
                 )
             ),
-            workspace=row.dataset.workspace,
+            workspace=workspace,
         )
 
         if not api_call_log_row:
@@ -1689,6 +1757,10 @@ class EvaluationRunner:
             )
         except Exception as e:
             logger.exception(f"Error updating or creating cell: {str(e)}")
+            # The result was not stored, so the cell keeps its RUNNING state.
+            # Fail the row so the caller finishes it instead of counting it as
+            # a success.
+            raise
 
     def _get_required_fields_and_mappings(
         self, user_eval_metric=None, mapping=None, config=None, required_field=None
@@ -2448,8 +2520,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if _evaluator_returned_no_result(eval_result):
+            raise ValueError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,

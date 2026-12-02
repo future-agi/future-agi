@@ -28,6 +28,25 @@ describe("listHarnessEnvironments", () => {
     axios.get.mockClear();
   });
 
+  it("sends search, status and agent type as snake_case params", async () => {
+    await listHarnessEnvironments({
+      page: 1,
+      limit: 25,
+      search: "refund",
+      status: "failed",
+      agentType: "voice",
+    });
+    expect(axios.get).toHaveBeenCalledWith(BASE, {
+      params: {
+        page: 1,
+        limit: 25,
+        search: "refund",
+        status: "failed",
+        agent_type: "voice",
+      },
+    });
+  });
+
   it("filters to one agent's environments when asked", async () => {
     await listHarnessEnvironments({
       page: 1,
@@ -95,6 +114,11 @@ describe("runHarnessEnvironment", () => {
     );
   });
 
+  it("names no scenarios for a run of them all, which the server resolves", async () => {
+    await runHarnessEnvironment("env-6", undefined, 1, "request-1");
+    expect(axios.post.mock.calls[0][1]).toStrictEqual({ trials: 1 });
+  });
+
   it("adds only the version picks that are set", async () => {
     await runHarnessEnvironment("env-6", ["scenario-a"], 1, "request-2", {
       environment: "e1",
@@ -111,6 +135,38 @@ describe("runHarnessEnvironment", () => {
       },
       { headers: { "Idempotency-Key": "request-2" } },
     );
+  });
+
+  it("runs a split with no scenario list, so the server takes the split's", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      undefined,
+      2,
+      "request-3",
+      {},
+      null,
+      "test",
+    );
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).toEqual({ trials: 2, split: "test" });
+    expect(body).not.toHaveProperty("scenario_ids");
+  });
+
+  it("sends the selected scenarios with their split", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      ["scenario-a"],
+      1,
+      "request-4",
+      {},
+      null,
+      "train",
+    );
+    expect(axios.post.mock.calls.at(-1)[1]).toEqual({
+      scenario_ids: ["scenario-a"],
+      trials: 1,
+      split: "train",
+    });
   });
 });
 
