@@ -8,7 +8,11 @@ import pytest
 
 from simulate.models import HostedHarnessJob
 from simulate.services import harness_usage
-from simulate.services.hosted_harness import create_hosted_job, register_attempt
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    register_attempt,
+)
 from simulate.services.hosted_harness_gateway import _record_harness_spend
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
 from simulate.tests.test_hosted_harness_channels import _payload
@@ -594,3 +598,136 @@ def test_a_builder_ledger_whose_stages_merge_with_the_clis_is_not_kept(
     assert sorted(event.amount for event in billed) == sorted(
         one["credits"] for one in expected
     )
+
+
+_GROWN_STAGE = {**_PRICED_STAGE, "tokens_in": 2000, "tokens_out": 2000}
+
+
+@pytest.mark.django_db
+def test_readings_are_compared_without_the_billing_configuration(
+    organization, monkeypatch
+):
+    """The sandbox runner has no billing configuration; keeping a reading never
+    needs it."""
+    from simulate.tests.test_hosted_harness_runner_billing_guard import (
+        block_ee_usage,
+    )
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    with block_ee_usage():
+        _record_harness_spend(job, 1, cli=_ledger(0.5, _PRICED_STAGE))
+        # Bills more, so it is kept although it states a lower total.
+        _record_harness_spend(job, 1, cli=_ledger(0.01, _GROWN_STAGE))
+        # States a larger total but bills less, so it is not kept.
+        _record_harness_spend(job, 1, cli=_ledger(1e12))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_GROWN_STAGE]
+    assert kept["total_usd"] == 0.01
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_reading_billing_more_replaces_the_kept_one_whatever_its_total(
+    organization, billed, django_capture_on_commit_callbacks
+):
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.5, _PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _GROWN_STAGE))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_GROWN_STAGE]
+    assert kept["total_usd"] == 0.01
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_GROWN_STAGE)
+    assert expected["credits"] > 0
+    assert report["records"] == [expected]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_reading_not_kept_is_logged_and_its_unbilled_stages_reach_the_report(
+    organization, billed, django_capture_on_commit_callbacks, caplog
+):
+    """A later reading whose stage can no longer be priced bills less, so the earlier
+    reading stays; the stage it could not price is still listed on the report."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    honest = {**_PRICED_STAGE, "stage": "builder"}
+    two_models = {
+        **honest,
+        "models": ["gemini-3.7-flash", "gemini-3.1-flash-lite"],
+        "tokens_in": 900000,
+        "tokens_out": 90000,
+    }
+    _record_harness_spend(job, 1, builder=_ledger(0.02, honest))
+    with caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"):
+        _record_harness_spend(job, 1, builder=_ledger(3.1, two_models))
+
+    refused = [r.getMessage() for r in caplog.records if "not kept" in r.getMessage()]
+    assert len(refused) == 1
+    assert "source=builder" in refused[0]
+    unbilled = [{"stage": "builder", "code": "authoring_usage_invalid"}]
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["sources"]["builder"]["stages"] == [honest]
+    assert kept["unpriced_stages"] == unbilled
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(honest)
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == unbilled
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+def test_a_token_count_past_the_limit_is_not_priced():
+    item = {
+        **_PRICED_STAGE,
+        "tokens_out": harness_usage._MAX_AUTHORING_TOKENS + 1,
+    }
+
+    with pytest.raises(HostedHarnessError) as raised:
+        harness_usage._authoring_stage_cost(item)
+
+    assert raised.value.code == "authoring_usage_invalid"
+
+
+# Priced alone, this stage's credits would not be a finite number.
+_UNBOUNDED_STAGE = {
+    **_PRICED_STAGE,
+    "stage": "s",
+    "tokens_in": 0,
+    "tokens_out": 10**312,
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_stage_with_an_unbounded_token_count_is_set_aside(
+    organization, billed, django_capture_on_commit_callbacks
+):
+    """Such a stage neither displaces a kept reading nor stops the others billing."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=_ledger(1e12, _UNBOUNDED_STAGE))
+
+    assert _spend(job)["attempts"]["1"]["stages"] == [_PRICED_STAGE]
+
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE, _UNBOUNDED_STAGE))
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_PRICED_STAGE)
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == [
+        {"stage": "s", "code": "authoring_usage_invalid"}
+    ]
+    assert [event.amount for event in billed] == [expected["credits"]]

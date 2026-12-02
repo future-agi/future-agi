@@ -9,6 +9,7 @@ import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -7186,7 +7187,9 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     try:
         total = float(ledger.get("total_usd") or 0.0)
         unpriced = int(ledger.get("unpriced_turns") or 0)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(total):
         return None
     stages = ledger.get("stages") or []
     # _combined_spend reads every stage's name, so a stage it cannot read must not be kept.
@@ -7198,20 +7201,84 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
-def _ledger_rank(ledger: Any) -> tuple[float, float]:
-    """Orders two readings of one ledger: first by the credits billing charges for its
-    priced stages (``authoring_billed_credits``), then by the ledger's own total.
+# The most unbilled stages carried onto an attempt from readings that were not kept.
+_MAX_CARRIED_UNBILLED = 32
 
-    Billing prices stage tokens, never the total, so a later reading that bills less
-    cannot replace a kept one however large a total it states.
-    """
-    from simulate.services.harness_usage import authoring_billed_credits
 
+class _LedgerMeasure(NamedTuple):
+    """What a ledger reading bills (``authoring_bill_measure``), the total it states,
+    and the stages it leaves unbilled."""
+
+    zero_priced: int
+    cost_usd: float
+    total_usd: float
+    unbilled: list[dict]
+
+
+def _ledger_measure(ledger: Any) -> _LedgerMeasure:
+    """Measure one ledger reading without the billing configuration, which the
+    sandbox runner does not have."""
+    from simulate.services.harness_usage import authoring_bill_measure
+
+    (zero_priced, cost_usd), unbilled = authoring_bill_measure(ledger)
     try:
         total = float(ledger.get("total_usd") or 0.0)
     except (AttributeError, TypeError, ValueError):
         total = 0.0
-    return authoring_billed_credits(ledger), total
+    return _LedgerMeasure(zero_priced, cost_usd, total, unbilled)
+
+
+def _bills_at_least(reading: _LedgerMeasure, kept: _LedgerMeasure) -> bool:
+    """Whether a later reading may replace a kept one: it never bills less.
+
+    Billing charges a priced stage costing zero one credit and any other stage its
+    cost times a markup the runner cannot read. So neither the number of the first
+    nor the summed cost of the others may fall: a reading lower in either could bill
+    less under some markup. A reading higher in one and no lower in the other bills
+    more and is kept whatever total it states. Where both are equal the two bill the
+    same, and the larger stated total wins.
+    """
+    if reading.zero_priced < kept.zero_priced or reading.cost_usd < kept.cost_usd:
+        return False
+    if reading.zero_priced > kept.zero_priced or reading.cost_usd > kept.cost_usd:
+        return True
+    return reading.total_usd >= kept.total_usd
+
+
+def _log_refused_reading(
+    job: HostedHarnessJob,
+    key: str,
+    source: str,
+    reading: _LedgerMeasure,
+    kept: _LedgerMeasure,
+) -> None:
+    logger.warning(
+        "harness ledger reading not kept job=%s attempt_number=%s source=%s "
+        "reading=(zero_priced=%s cost_usd=%s total_usd=%s unbilled=%s) "
+        "kept=(zero_priced=%s cost_usd=%s total_usd=%s)",
+        job.id,
+        key,
+        source,
+        reading.zero_priced,
+        reading.cost_usd,
+        reading.total_usd,
+        len(reading.unbilled),
+        kept.zero_priced,
+        kept.cost_usd,
+        kept.total_usd,
+    )
+
+
+def _carry_unbilled(carried: list[dict], unbilled: list[dict]) -> list[dict]:
+    """The unbilled stages kept on the attempt, with those of a reading that was not
+    kept, so the seal still lists them on the usage report."""
+    carried = list(carried)
+    for stage in unbilled:
+        if len(carried) >= _MAX_CARRIED_UNBILLED:
+            break
+        if stage not in carried:
+            carried.append(stage)
+    return carried
 
 
 def _record_harness_spend(
@@ -7227,9 +7294,11 @@ def _record_harness_spend(
     maxed. The build CLI's ledger and the builder chat's are kept apart (``sources``): a read
     that fails or finds no ledger leaves that ledger's last good snapshot, and within an
     attempt each ledger only grows, so a reset ledger cannot erase an earlier read.
-    Growth is measured as billing measures it (``_ledger_rank``): a reading whose
-    priced stages bill less is never kept, whatever total it states, nor is one that
-    lowers what the two snapshots bill together. The attempt's figure combines the two
+    Growth is measured on what billing charges (``_bills_at_least``): a reading whose
+    priced stages could bill less is never kept, whatever total it states, nor is one
+    that could lower what the two snapshots bill together. A reading not kept is
+    logged, and the stages it leaves unbilled are kept on the attempt
+    (``unpriced_stages``) for the seal to list. The attempt's figure combines the two
     snapshots.
     """
     fresh = {
@@ -7257,27 +7326,47 @@ def _record_harness_spend(
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
         sources = dict(held) if isinstance(held, dict) else {}
+        set_aside = mine.get("unpriced_stages")
+        carried = list(set_aside) if isinstance(set_aside, list) else []
+        # Measured once and carried forward as readings are kept, so no ledger is
+        # priced twice in one call.
+        current = _ledger_measure(_spend_of(sources))
         for name, snapshot in fresh.items():
+            reading = _ledger_measure(snapshot)
             kept = _ledger_snapshot(sources.get(name))
-            if kept is not None and _ledger_rank(snapshot) < _ledger_rank(kept):
-                continue
+            if kept is not None:
+                before = _ledger_measure(kept)
+                if not _bills_at_least(reading, before):
+                    _log_refused_reading(job, key, name, reading, before)
+                    carried = _carry_unbilled(carried, reading.unbilled)
+                    continue
             # Billing prices the two ledgers together, so check the combination too.
             trial = {**sources, name: snapshot}
-            if _ledger_rank(_spend_of(trial)) >= _ledger_rank(_spend_of(sources)):
-                sources = trial
+            combined = _ledger_measure(_spend_of(trial))
+            if not _bills_at_least(combined, current):
+                _log_refused_reading(job, key, f"{name}+combined", combined, current)
+                carried = _carry_unbilled(carried, reading.unbilled)
+                continue
+            sources, current = trial, combined
         spend = _spend_of(sources)
         if spend is None:
             return
         total = float(spend.get("total_usd") or 0.0)
-        # Recorded before the ledgers were kept apart: only a combined figure to beat.
-        if not isinstance(held, dict) and _ledger_rank(mine) > _ledger_rank(spend):
-            return
+        if not isinstance(held, dict):
+            # Recorded before the ledgers were kept apart: only a combined figure to
+            # beat.
+            legacy = _ledger_measure(mine)
+            if not _bills_at_least(current, legacy):
+                _log_refused_reading(job, key, "combined", current, legacy)
+                return
         attempts[key] = {
             "total_usd": round(total, 6),
             "unpriced_turns": int(spend.get("unpriced_turns") or 0),
             "stages": spend.get("stages") or [],
             "sources": sources,
         }
+        if carried:
+            attempts[key]["unpriced_stages"] = carried
         metadata["harness_spend"] = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
