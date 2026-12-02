@@ -87142,13 +87142,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         expected_draft_digest: {
           title: "Expected draft digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
         },
         expected_schema_digest: {
           title: "Expected schema digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
         },
         decisions: {
@@ -87176,7 +87178,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         expected_draft_digest: {
           title: "Expected draft digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
           "x-nullable": true,
         },
@@ -126254,13 +126257,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         expected_draft_digest: {
           title: "Expected draft digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
         },
         expected_schema_digest: {
           title: "Expected schema digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
         },
         decisions: {
@@ -137402,7 +137407,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         schema_digest: {
           title: "Schema digest",
           type: "string",
-          pattern: "\\Asha256:[0-9a-f]{64}$",
+          pattern: "^sha256:[0-9a-f]{64}$",
+          maxLength: 71,
           minLength: 1,
         },
         environment_version_id: {

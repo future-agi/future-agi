@@ -73393,11 +73393,14 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveParams =
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMin = 64;
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMax = 64;
 
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestMax = 71;
+
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestMax = 71;
 
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesIdempotencyKeyMax = 128;
 
 export const SimulateApiHarnessEnvironmentsDesignReviewApproveBody = zod.object(
@@ -73412,12 +73415,18 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveBody = zod.object(
         expected_draft_digest: zod
           .string()
           .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestMax,
+          )
           .regex(
             simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp,
           ),
         expected_schema_digest: zod
           .string()
           .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestMax,
+          )
           .regex(
             simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp,
           ),
@@ -87010,9 +87019,10 @@ export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseItemFileIdsMa
 export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseItemWholeCollectionDefault =
   false;
 export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseDefault = [];
+export const simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestMax = 71;
 
 export const simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessSourceReviewsCreateBodyScopeExpectedDraftRevisionMin = 0;
 
 export const simulateApiHarnessSourceReviewsCreateBodyScopeTargetTableMax = 255;
@@ -87063,6 +87073,7 @@ export const SimulateApiHarnessSourceReviewsCreateBody = zod.object({
     schema_digest: zod
       .string()
       .min(1)
+      .max(simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestMax)
       .regex(simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestRegExp)
       .optional(),
     environment_version_id: zod.string().uuid().optional(),
@@ -87179,11 +87190,14 @@ export const SimulateApiHarnessSourceReviewsAcceptParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestMax = 71;
+
 export const simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestMax = 71;
 
 export const simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessSourceReviewsAcceptBodyIdempotencyKeyMax = 128;
 
 export const SimulateApiHarnessSourceReviewsAcceptBody = zod.object({
@@ -87191,10 +87205,12 @@ export const SimulateApiHarnessSourceReviewsAcceptBody = zod.object({
   expected_draft_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestMax)
     .regex(simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestRegExp),
   expected_schema_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestMax)
     .regex(simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestRegExp),
   decisions: zod.record(zod.string(), zod.unknown()),
   idempotency_key: zod
@@ -87250,14 +87266,17 @@ export const SimulateApiHarnessSourceReviewsCancelParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestMax = 71;
+
 export const simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 
 export const SimulateApiHarnessSourceReviewsCancelBody = zod.object({
   expected_revision: zod.number().min(1),
   expected_draft_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestMax)
     .regex(simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestRegExp),
 });
 
