@@ -12,6 +12,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from simulate.models import HarnessLockedVersion, RlSession
 from simulate.services import rl_sessions
+from simulate.services.harness_environment import environment_name
 from simulate.tests.test_rl_front_door import (  # noqa: F401 - fixtures
     BASE,
     ENV,
@@ -232,6 +233,8 @@ class TestRlAccessScreen:
         assert body["lock"]["train_tasks"] == roster.count("train")
         assert body["lock"]["test_tasks"] == roster.count("test")
         assert body["lock"]["served_to_trainers"] is True
+        # The name "train my model" asks for, which is the environment's own name.
+        assert body["lock"]["model_env_name"] == environment_name(lock.environment)
         assert body["sessions"][0]["session_id"] == sid
         assert SENTINEL not in json.dumps(body)
 

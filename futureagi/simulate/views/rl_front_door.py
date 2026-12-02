@@ -25,6 +25,7 @@ from simulate.serializers.rl_runs import (
     RlRunSerializer,
 )
 from simulate.services import rl_runs, rl_sessions
+from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
@@ -308,6 +309,8 @@ class RlAccessView(APIView):
             # "train my model" can run this environment.
             "served_to_trainers": playable.environment_release is not None,
             "env_name": playable.environment_release.name if playable.environment_release else None,
+            # "Train my model" names the environment itself, released or not.
+            "model_env_name": environment_name(environment),
             "base_url": request.build_absolute_uri(f"/simulate/api/rl/v1"),
             "reward_version": rl_sessions.REWARD_VERSION,
         }
