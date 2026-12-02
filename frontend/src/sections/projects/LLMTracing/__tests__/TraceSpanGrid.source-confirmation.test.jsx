@@ -501,10 +501,18 @@ describe("trace/span list read before the project source is confirmed", () => {
         oldConfigId,
       );
       expect(props.canonicalOrderRef.current).toEqual(["fresh_name"]);
-      expect(props.onSkillLinksExist).toHaveBeenCalledOnce();
-      expect(
-        storageWrites.mock.calls.filter(([key]) => key === SKILLS_OFFERED_KEY),
-      ).toHaveLength(1);
+      if (kind === "trace") {
+        // Only the trace grid runs the Skills probe; it fires once, for the
+        // new read.
+        expect(props.onSkillLinksExist).toHaveBeenCalledOnce();
+        expect(
+          storageWrites.mock.calls.filter(
+            ([key]) => key === SKILLS_OFFERED_KEY,
+          ),
+        ).toHaveLength(1);
+      } else {
+        expect(props.onSkillLinksExist).not.toHaveBeenCalled();
+      }
       expect(totalsWrites(KINDS[kind].storeSetState)).toHaveLength(1);
       expect(getMock).toHaveBeenCalledTimes(2);
     });
