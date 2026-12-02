@@ -8,6 +8,8 @@ reserved names, and auth_bridge only ever sends the key's own ``org_id`` and
 no reserved name to the gateway, whatever the caller or the stored row holds.
 """
 
+import hashlib
+import hmac
 import uuid
 from unittest.mock import MagicMock, patch
 
@@ -619,3 +621,16 @@ class TestPlatformSpeechRelayCheck:
         assert platform_speech_relay({"auth_platform_speech": marker}, "gw") is True
         assert platform_speech_relay({"auth_platform_speech": marker}, "gw2") is False
         assert platform_speech_relay({"auth_platform_speech": marker}, "") is False
+
+    def test_the_marker_is_keyed_by_the_deployment_secret(self, settings):
+        # Computed here, not with platform_speech_marker, so an unkeyed digest
+        # (which anyone could compute) would fail this test.
+        settings.SECRET_KEY = "fixed-test-secret"
+        key_id = "gw-key-speech"
+        message = b"platform-speech:gw-key-speech"
+        keyed = hmac.new(b"fixed-test-secret", message, hashlib.sha256).hexdigest()
+        unkeyed = hashlib.sha256(message).hexdigest()
+
+        assert platform_speech_marker(key_id) == keyed
+        assert platform_speech_relay({"auth_platform_speech": keyed}, key_id) is True
+        assert platform_speech_relay({"auth_platform_speech": unkeyed}, key_id) is False
