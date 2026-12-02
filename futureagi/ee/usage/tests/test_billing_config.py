@@ -47,6 +47,17 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 VALID_PLAN_KEYS = {c.value for c in PlanChoices}
+# The metered dimensions billing.yaml declares (sandbox_minutes since ee#254).
+DIMENSIONS = {
+    "storage",
+    "ai_credits",
+    "gateway_requests",
+    "gateway_cache_hits",
+    "text_sim_tokens",
+    "voice_sim_minutes",
+    "tracing_events",
+    "sandbox_minutes",
+}
 
 
 def get_billing_yaml_path():
@@ -144,22 +155,13 @@ class TestPlansSection:
 
 
 class TestDimensionsSection:
-    def test_has_seven_dimensions(self):
+    def test_has_eight_dimensions(self):
         raw = load_raw_yaml()
-        assert len(raw["dimensions"]) == 7
+        assert len(raw["dimensions"]) == len(DIMENSIONS) == 8
 
     def test_expected_dimensions(self):
         raw = load_raw_yaml()
-        expected = {
-            "storage",
-            "ai_credits",
-            "gateway_requests",
-            "gateway_cache_hits",
-            "text_sim_tokens",
-            "voice_sim_minutes",
-            "tracing_events",
-        }
-        assert set(raw["dimensions"].keys()) == expected
+        assert set(raw["dimensions"].keys()) == DIMENSIONS
 
     def test_every_dimension_has_required_fields(self):
         raw = load_raw_yaml()
@@ -327,7 +329,7 @@ class TestCrossSectionConsistency:
         raw = load_raw_yaml()
         schema = BillingConfigSchema(**raw)
         assert len(schema.plans) == len(PlanChoices)
-        assert len(schema.dimensions) == 7
+        assert set(schema.dimensions) == DIMENSIONS
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +469,7 @@ class TestBillingConfigService:
     def test_get_all_dimensions(self):
         config = BillingConfig.get()
         dims = config.get_all_dimensions()
-        assert len(dims) == 7
+        assert set(dims) == DIMENSIONS
 
     def test_get_pricing_tiers(self):
         config = BillingConfig.get()
