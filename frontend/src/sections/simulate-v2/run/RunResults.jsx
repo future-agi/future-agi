@@ -807,7 +807,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
      records the charge on the run; opening it again reads the same one. */
   const analysisCharge =
     (envState.runs || []).find((r) => r.id === runId)?.analysis || null;
-  const [debugConfirm, setDebugConfirm] = useState(null);
   const analysisCredits =
     failingScenarioIds.length * RATE_PLAN.rates.analysis_calls.credits;
   /* Debug selected: only the failures picked in the table go to the
@@ -2319,7 +2318,7 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 analysisCharge
                   ? `Already analysed (${analysisCharge.credits.toLocaleString()} credits) — opening it again isn't charged.`
                   : failingScenarioIds.length
-                    ? `About ${analysisCredits.toLocaleString()} credits for ${failingScenarioIds.length} failing scenario${failingScenarioIds.length === 1 ? "" : "s"}. You confirm first.`
+                    ? `About ${analysisCredits.toLocaleString()} credits for ${failingScenarioIds.length} failing scenario${failingScenarioIds.length === 1 ? "" : "s"}, charged once.`
                     : "Nothing failed — nothing to analyse or charge."
               }
             >
@@ -2328,13 +2327,8 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
                 color="primary"
                 size="small"
                 startIcon={<Iconify icon="solar:magnifer-linear" width={16} />}
-                onClick={(e) =>
-                  /* The first open spends credits, so it asks first; opening
-                   it again is free and goes straight in. */
-                  !analysisCharge && failingScenarioIds.length
-                    ? setDebugConfirm(e.currentTarget)
-                    : openDebug()
-                }
+                /* No confirm step: the tooltip already says what it costs (user, 2 Dec). */
+                onClick={() => openDebug()}
               >
                 Debug failures
               </Button>
@@ -3341,57 +3335,6 @@ export default function RunResults({ env, runId, tasks, stats, evals }) {
       />
 
       {/* ── re-run chooser ── */}
-      {/* Debug failures, first open: what it reads and what it costs, then Start. */}
-      <Popover
-        open={!!debugConfirm}
-        anchorEl={debugConfirm}
-        onClose={() => setDebugConfirm(null)}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-        transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{
-          paper: { sx: { mt: 0.75, width: 320, borderRadius: "8px" } },
-        }}
-      >
-        <Box sx={{ p: 1.5 }}>
-          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
-            {`Debug ${failingScenarioIds.length} failing scenario${failingScenarioIds.length === 1 ? "" : "s"}`}
-          </Typography>
-          <Typography
-            sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
-          >
-            Reads each failure step by step, finds where it went wrong and
-            proposes the change to try.
-          </Typography>
-          <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}>
-            {`About ${analysisCredits.toLocaleString()} credits · ${RATE_PLAN.rates.analysis_calls.credits} per scenario, charged once.`}
-          </Typography>
-          <Stack
-            direction="row"
-            justifyContent="flex-end"
-            spacing={1}
-            sx={{ mt: 1.5 }}
-          >
-            <Button
-              size="small"
-              onClick={() => setDebugConfirm(null)}
-              sx={{ color: "text.secondary" }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              onClick={() => {
-                setDebugConfirm(null);
-                openDebug();
-              }}
-            >
-              Start
-            </Button>
-          </Stack>
-        </Box>
-      </Popover>
       <Popover
         open={!!rerunAnchor}
         anchorEl={rerunAnchor}

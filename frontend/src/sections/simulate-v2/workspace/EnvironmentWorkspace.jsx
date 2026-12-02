@@ -163,7 +163,6 @@ import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   defaultRunCap,
   estimateRunPlan,
-  rangeLabel,
   versionOptionsOf,
 } from "../_mock/pricing";
 import RunPlanDialog from "./RunPlanDialog";
@@ -3410,17 +3409,6 @@ export default function EnvironmentWorkspace() {
              selection is its own run. */
           const groupable = runGroup.candidates.length > 0;
           const showRunMenu = !selectedCount && groupable;
-          /* Over 200 conversations a run takes the full "Conversations at
-             once" — the same run; the tooltip says so. */
-          const runSize = runSizeOf({
-            scenarios: selectedCount || meteredScenarios,
-            repeats: headerTrials,
-            surface: env.surface,
-            parallel: parallelOf(envState),
-          });
-          const batchAtOnce = atOnceOf(envState);
-          /* Short and steady — counts and who sits out live in the tooltip,
-             so the button never grows with the numbers. */
           const runLabel =
             selectedCount > 0
               ? "Run selected"
@@ -3434,49 +3422,9 @@ export default function EnvironmentWorkspace() {
             : partial && !selectedCount && !groupWith.length
               ? `${sitOut} of the ${runnable} scenarios that can run sit out — they wait on ${sitOutGaps === 1 ? "1 open question" : `${sitOutGaps} open questions`} in Needs input. Answer or accept the defaults to run them all.`
               : "";
-          /* The estimate rides on the tooltip; a refusal replaces it. */
-          /* Credits, as the run plan says it — opening Run shows the breakdown. */
-          const planEstimate = estimateRunPlan({
-            env,
-            envState,
-            scenarios: selectedCount || meteredScenarios,
-            attempts: Number(headerTrials) || 3,
-            versions: [currentAgentVersion(envState)?.label].filter(Boolean),
-            evals: (envState.evals || []).map(resolveEval).filter(Boolean),
-            runLocation: envState?.agent?.values?.runLocation || null,
-            missingRate,
-          });
-          const estimateLine = `${
-            planEstimate.platform.unknown
-              ? "Can't estimate — a rate is missing"
-              : `≈ ${rangeLabel(planEstimate.platform.low, planEstimate.platform.high)}`
-          }${groupWith.length ? " here, plus each other environment" : ""}`;
-          const runTip = !runEnabled ? (
-            gapTip
-          ) : (
-            <Stack spacing={0.25} sx={{ py: 0.25 }}>
-              <Typography
-                sx={{ typography: "s3", fontWeight: 600, color: "inherit" }}
-              >
-                {estimateLine}
-              </Typography>
-              {(() => {
-                const sz = runSize;
-                return (
-                  <Typography sx={{ typography: "s3", color: "inherit" }}>
-                    {sz.over
-                      ? `${selectedCount || meteredScenarios} scenarios × ${sz.repeats} repeats = ${sz.conversations} trials — over ${sz.cap}, so it runs ${batchAtOnce} at once (Settings → Conversations at once). You can leave the page while it runs.`
-                      : `${sz.conversations} of ${sz.cap} trials a run allows · up to ${sz.parallel} at once${sz.voice ? ` · voice runs in real time: ${sz.voice.line}` : ""}`}
-                  </Typography>
-                );
-              })()}
-              {gapTip && (
-                <Typography sx={{ typography: "s3", color: "inherit" }}>
-                  {gapTip}
-                </Typography>
-              )}
-            </Stack>
-          );
+          /* No cost tooltip on Run (user, 2 Dec): opening Run shows the
+             plan and its estimate. Only why it can't run, or who sits out. */
+          const runTip = gapTip;
           /* Before approval nothing exists to run or to fill in — the
              design is the whole page, so the header has no run controls. */
           if (awaitingApproval) return null;
