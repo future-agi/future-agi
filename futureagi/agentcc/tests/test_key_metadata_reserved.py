@@ -461,6 +461,7 @@ class TestPlaygroundKeyMetadata:
         assert metadata["allow_policy_override"] == "true"
         assert metadata["org_id"] == org_id
 
+
 @pytest.mark.integration
 class TestPlatformSpeechRelayMarker:
     """The platform's speech marker, auth_platform_speech: callers cannot set

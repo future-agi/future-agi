@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -181,7 +182,7 @@ func TestSpeechRelayPlatformCredentialNeedsThePlatformMarker(t *testing.T) {
 	defer gateway.Close()
 
 	paths := map[string]string{
-		"deepgram transcription": "/deepgram/v1/listen?model=nova-3",
+		"deepgram transcription": "/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000",
 		"cartesia synthesis":     "/cartesia/tts/websocket",
 	}
 	keys := []struct {
@@ -217,6 +218,10 @@ func TestSpeechRelayPlatformCredentialNeedsThePlatformMarker(t *testing.T) {
 						status = resp.StatusCode
 					}
 					t.Fatalf("dial = %v (HTTP %d), want 403 for the platform's credential", err, status)
+				}
+				body, _ := io.ReadAll(resp.Body)
+				if !strings.Contains(string(body), "platform's credentials") {
+					t.Fatalf("403 body = %s, want the platform-credential refusal", body)
 				}
 			})
 		}
