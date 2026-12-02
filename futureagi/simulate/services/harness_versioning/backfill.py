@@ -730,6 +730,8 @@ def effective_runtime(environment: Any, runtime: Any, *, version: Any = None) ->
     own = copy.copy(runtime)
     for name, value in _legacy_facts(environment.payload or {}).items():
         setattr(own, name, value)
+    if (own.source_kind, own.source) != (runtime.source_kind, runtime.source):
+        own.source_fingerprint = None
     own.hash = hashing.agent_hash(runtime_identity(own))
     return own
 

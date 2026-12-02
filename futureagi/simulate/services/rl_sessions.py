@@ -755,7 +755,7 @@ def _upstream(
         raise _refuse("request_too_large", "request body is too large", 413)
     try:
         preview = _preview(session.provider_ref)
-        return requests.request(
+        upstream = requests.request(
             method,
             target_url(preview.url, path, ""),
             headers={
@@ -779,22 +779,32 @@ def _upstream(
         )
         _PREVIEWS.pop(session.provider_ref, None)
         if _sandbox_gone(session):
-            # The episode cannot be recovered on another sandbox: it ends with no reward, and
-            # the trainer drops the sample and opens a new session. The sweep deletes the sandbox.
-            RlSession.no_workspace_objects.filter(
-                id=session.id, state__in=_LIVE
-            ).update(
-                state=RlSession.State.FAILED,
-                failure=_SANDBOX_LOST,
-                ended_at=timezone.now(),
-            )
-            raise _refuse(_SANDBOX_LOST["code"], _SANDBOX_LOST["message"], 410) from exc
+            raise _sandbox_lost(session) from exc
         raise HostedHarnessError(
             "sandbox_unavailable",
             "the session's sandbox could not be reached",
             status_code=502,
             retryable=True,
         ) from exc
+    if upstream.status_code == 502:
+        # A provider's edge answers for a sandbox that is gone with a 502 of its own; a live
+        # sandbox's 502 is its answer and is relayed as it came.
+        _PREVIEWS.pop(session.provider_ref, None)
+        if _sandbox_gone(session):
+            upstream.close()
+            raise _sandbox_lost(session)
+    return upstream
+
+
+def _sandbox_lost(session: RlSession) -> HostedHarnessError:
+    """End the session: its episode cannot be recovered on another sandbox, so it ends with
+    no reward and the trainer opens a new session. The sweep deletes the sandbox."""
+    RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
+        state=RlSession.State.FAILED,
+        failure=_SANDBOX_LOST,
+        ended_at=timezone.now(),
+    )
+    return _refuse(_SANDBOX_LOST["code"], _SANDBOX_LOST["message"], 410)
 
 
 # A sandbox's address by provider ref, with when it was looked up: one lookup on the provider's

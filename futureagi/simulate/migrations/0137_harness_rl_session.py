@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
-        ("simulate", "0135_merge_parked_jobs_and_source_review_accepting"),
+        ("simulate", "0136_merge_call_snapshot_costs_and_source_review"),
         # A lock's releases are the ones its release-backed versions index.
         ("simulate", "0133_release_backed_versions"),
     ]
