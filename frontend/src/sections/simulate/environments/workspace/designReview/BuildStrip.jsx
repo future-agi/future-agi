@@ -5,7 +5,7 @@ import BuildPhaseTable from "../BuildPhaseTable";
 import { BUILD_STEP_TOTAL, phaseOfStep, phaseRows } from "../buildSteps";
 import { BUILD_COPY, elapsedWords } from "./designReview.constants";
 
-function Spinner() {
+export function Spinner() {
   return (
     <Box
       sx={{

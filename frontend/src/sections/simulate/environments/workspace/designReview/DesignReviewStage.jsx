@@ -39,6 +39,7 @@ import ReviewSection from "./ReviewSection";
 import ReviewLine from "./ReviewLine";
 import ReviewBrief, { ReviewBanner } from "./ReviewBrief";
 import ReviewSources from "./ReviewSources";
+import ReadingDesign from "./ReadingDesign";
 import ToolChip from "./ToolChip";
 import {
   AGENT_TOOL_SOURCES,
@@ -189,6 +190,8 @@ export default function DesignReviewStage({
   envId,
   sources = null,
   designReading = false,
+  readingBrief = null,
+  readingSince = null,
 }) {
   const { canEdit } = useSimulationAccess();
   const {
@@ -249,7 +252,13 @@ export default function DesignReviewStage({
             />
           </Box>
         </Stack>
+        <ReviewBrief
+          reading
+          brief={readingBrief}
+          sources={sources?.items?.map((item) => item.name)}
+        />
         {sourcesSection(true, canEdit)}
+        <ReadingDesign since={readingSince} />
       </Box>
     );
   }
@@ -942,4 +951,12 @@ DesignReviewStage.propTypes = {
     ).isRequired,
   }),
   designReading: PropTypes.bool,
+  readingBrief: PropTypes.shape({
+    channel: PropTypes.string,
+    agent: PropTypes.shape({
+      name: PropTypes.string,
+      version: PropTypes.string,
+    }),
+  }),
+  readingSince: PropTypes.string,
 };

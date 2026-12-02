@@ -125,7 +125,45 @@ describe("DesignReviewStage with sources", () => {
     render(<DesignReviewStage envId="e1" sources={sources} designReading />);
     expect(designEnabled).toBe(false);
     expect(screen.getByText(REVIEW_COPY.readingAgent)).toBeInTheDocument();
-    expect(screen.getByText("guest-policy.pdf")).toBeInTheDocument();
+    expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(2);
+    expect(screen.getByText(REVIEW_COPY.brief)).toBeInTheDocument();
+    expect(screen.getByTestId("design-reading")).toBeInTheDocument();
+    expect(approveButton()).toBeDisabled();
+  });
+
+  it("shows the brief with what is known and a loading Design section while the agent is read", () => {
+    render(
+      <DesignReviewStage
+        envId="e1"
+        sources={sources}
+        designReading
+        readingBrief={{
+          channel: "voice",
+          agent: { name: "Concierge", version: "v3" },
+        }}
+      />,
+    );
+    expect(screen.getByText("Concierge · v3")).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.channel.voice)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.briefRows.description)).toBeNull();
+    expect(screen.getByText(REVIEW_COPY.design)).toBeInTheDocument();
+    expect(
+      screen.getByText(REVIEW_COPY.readingDesignFor("0s")),
+    ).toBeInTheDocument();
+    [
+      REVIEW_COPY.recordsAndTools,
+      REVIEW_COPY.rules,
+      REVIEW_COPY.useCases,
+    ].forEach((label) =>
+      expect(screen.getByLabelText(`${label} loading`)).toBeInTheDocument(),
+    );
+  });
+
+  it("shows the same reading state without sources", () => {
+    render(<DesignReviewStage envId="e1" designReading />);
+    expect(screen.getByText(REVIEW_COPY.brief)).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.sourcesValue)).toBeInTheDocument();
+    expect(screen.getByTestId("design-reading")).toBeInTheDocument();
     expect(approveButton()).toBeDisabled();
   });
 

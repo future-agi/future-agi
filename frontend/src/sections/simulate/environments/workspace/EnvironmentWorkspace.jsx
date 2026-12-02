@@ -646,6 +646,7 @@ export default function EnvironmentWorkspace() {
                 canStop={false}
                 frozen
                 frozenReason={REVIEW_COPY.chatBlocked}
+                emptyMessage={REVIEW_COPY.chatBlocked}
                 answerWithOptions={chat.answerWithOptions}
                 onCollapse={collapse}
                 collapseRef={collapseRef}
@@ -657,6 +658,14 @@ export default function EnvironmentWorkspace() {
               key={env.id}
               envId={env.id}
               designReading={designReviewStatus === "reading"}
+              readingSince={metadata.design_review?.created_at}
+              readingBrief={{
+                channel: metadata.channel,
+                agent: {
+                  name: metadata.agent_name || metadata.name || env.name,
+                  version: metadata.agent_version,
+                },
+              }}
               sources={
                 sourcedReview
                   ? { reviewId, items: metadata.review_sources || [] }

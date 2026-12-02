@@ -157,6 +157,9 @@ export const REVIEW_COPY = {
   removeAnyway: "Remove anyway",
   readingAgent:
     "Reading the agent. Its tables, tools and rules show here once it's read.",
+  design: "Design",
+  readingDesign: "Reading the agent…",
+  readingDesignFor: (elapsed) => `Reading the agent… ${elapsed}`,
   approvedAddingSources:
     "Approved. The sources are being added, then the build starts.",
   sources: {
@@ -216,11 +219,7 @@ export const BUILD_COPY = {
       .filter(Boolean)
       .join(" · "),
   stoppingLine: (name, phase, step) =>
-    [
-      name ? `Stopping the build of ${name}` : "Stopping the build",
-      phase,
-      step,
-    ]
+    [name ? `Stopping the build of ${name}` : "Stopping the build", phase, step]
       .filter(Boolean)
       .join(" · "),
   stoppingAfter: "Stopping takes a moment",
