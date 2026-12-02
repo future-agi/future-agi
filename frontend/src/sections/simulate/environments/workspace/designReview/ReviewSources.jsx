@@ -145,15 +145,15 @@ export default function ReviewSources({
     !listOnly &&
     Boolean(review) &&
     !["reading", "cancelled"].includes(review.state);
+  const listed = panelShown
+    ? rows.filter((row) => !["read", "added"].includes(row.status))
+    : rows;
 
   return (
-    <Box sx={{ mt: 2 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ py: 1.25 }}>
-        <Typography sx={{ typography: "m3", fontWeight: 500 }}>
+    <Box sx={{ mt: 3 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+        <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
           {COPY.label}
-        </Typography>
-        <Typography sx={{ typography: "s3", color: "text.tertiary", flex: 1 }}>
-          {`${COPY.count(rows.length)} · ${COPY.subtitle}`}
         </Typography>
         {editable && nothingPrepared(review) && (
           <Button
@@ -167,39 +167,41 @@ export default function ReviewSources({
           </Button>
         )}
       </Stack>
-      <Box
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: 1,
-          bgcolor: "background.paper",
-          "& > *": { borderBottom: "1px solid", borderColor: "divider" },
-          "& > *:last-child": { borderBottom: 0 },
-        }}
-      >
-        {rows.map((row) => (
-          <SourceRow
-            key={row.key}
-            row={row}
-            editable={editable}
-            busy={busy}
-            onRemove={setConfirmRemove}
-          />
-        ))}
-        {panelShown && (
-          <Box sx={{ px: 1.5, py: 1.5 }}>
-            <SourceReviewPanel
-              compact
-              inlineActions
-              reviewId={reviewId}
-              ownerId={envId}
-              canEdit={Boolean(choosable)}
-              acceptLabel={REVIEW_COPY.approve}
-              onAcceptable={onAcceptable}
+      {listed.length > 0 && (
+        <Box
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            bgcolor: "background.paper",
+            "& > *": { borderBottom: "1px solid", borderColor: "divider" },
+            "& > *:last-child": { borderBottom: 0 },
+          }}
+        >
+          {listed.map((row) => (
+            <SourceRow
+              key={row.key}
+              row={row}
+              editable={editable}
+              busy={busy}
+              onRemove={setConfirmRemove}
             />
-          </Box>
-        )}
-      </Box>
+          ))}
+        </Box>
+      )}
+      {panelShown && (
+        <Box sx={{ px: 1.5, py: 1.5 }}>
+          <SourceReviewPanel
+            compact
+            inlineActions
+            reviewId={reviewId}
+            ownerId={envId}
+            canEdit={Boolean(choosable)}
+            acceptLabel={REVIEW_COPY.approve}
+            onAcceptable={onAcceptable}
+          />
+        </Box>
+      )}
       <ConfirmDialog
         open={Boolean(confirmRemove)}
         onClose={() => setConfirmRemove(null)}

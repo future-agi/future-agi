@@ -107,10 +107,9 @@ beforeEach(() => {
 describe("DesignReviewStage with sources", () => {
   it("lists the files under Sources, below the Brief", () => {
     render(<DesignReviewStage envId="e1" sources={sources} />);
-    expect(screen.getAllByText("guest-policy.pdf")).toHaveLength(1);
     expect(screen.getByText(REVIEW_COPY.sourcesValue)).toBeInTheDocument();
-    expect(screen.getByText("Read")).toBeInTheDocument();
-    expect(screen.getAllByText("Rules")).toHaveLength(2);
+    expect(screen.getByText(REVIEW_COPY.sources.label)).toBeInTheDocument();
+    expect(screen.queryByText(REVIEW_COPY.sources.read)).toBeNull();
     expect(screen.getByText("Source details")).toBeInTheDocument();
   });
 
@@ -254,7 +253,7 @@ describe("DesignReviewStage never renders a blank review", () => {
   const cases = ["reading", "read", "failed"];
   const badge = {
     reading: REVIEW_COPY.sources.reading,
-    read: REVIEW_COPY.sources.read,
+    read: null,
     failed: REVIEW_COPY.sources.failed,
   };
   const block = {
@@ -273,12 +272,10 @@ describe("DesignReviewStage never renders a blank review", () => {
       acceptable = { state: "needs_repair", ready: false, body: null };
     render(<DesignReviewStage envId="e1" sources={sources} />);
     expect(screen.getByText(REVIEW_COPY.title)).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        `${REVIEW_COPY.sources.count(1)} · ${REVIEW_COPY.sources.subtitle}`,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(badge[sourceState]).length).toBeGreaterThan(0);
+    expect(screen.getByText(REVIEW_COPY.sources.label)).toBeInTheDocument();
+    if (badge[sourceState])
+      expect(screen.getAllByText(badge[sourceState]).length).toBeGreaterThan(0);
+    else expect(screen.getByText("Source details")).toBeInTheDocument();
     expect(screen.getByText("Greet the caller.")).toBeInTheDocument();
     expectNoStrip();
     const expected = block[sourceState];
