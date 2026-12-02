@@ -1,3 +1,4 @@
+import { BUILD_FILES_KINDS } from "../../buildDrawer/forms/shared/buildFiles";
 import { plural } from "./sources.constants";
 
 // Files attached in the builder chat. The conversation API doesn't know them,
@@ -37,8 +38,7 @@ export const CHAT_FILES_COPY = {
   propose: (text) =>
     `Here's what I'd change${text ? ` for “${text}”` : ""}. Expected answers stay with the grader; everything else cites where it came from.`,
   nothingNew: "These files are already in Sources, so nothing changes.",
-  nothingToAdd:
-    "None of those can be read here, so nothing changes. Attach a PDF, text, Markdown, CSV or JSON file.",
+  nothingToAdd: `None of those can be read here, so nothing changes. Attach a ${BUILD_FILES_KINDS} file.`,
   status: {
     uploading: "Uploading",
     reading: "Reading",

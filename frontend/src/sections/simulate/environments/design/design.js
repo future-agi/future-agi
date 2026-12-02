@@ -1,5 +1,6 @@
 import {
   BUILD_FILES_ACCEPT,
+  BUILD_FILES_KINDS,
   extOf,
   readAsOf,
 } from "../buildDrawer/forms/shared/buildFiles";
@@ -153,7 +154,7 @@ function readFile(f) {
     return {
       ...f,
       unsupported: true,
-      note: `Can't read .${extOf(f.name)} files. Use PDF, Excel, CSV, JSON or text.`,
+      note: `Can't read .${extOf(f.name)} files. Use ${BUILD_FILES_KINDS}.`,
     };
   if (/scan/i.test(f.name))
     return {
