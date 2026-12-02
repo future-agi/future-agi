@@ -175,7 +175,9 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
     except Exception as e:  # noqa: BLE001 - best-effort alert, error type logged
         # Error type only: the error text can name a recipient.
         logger.error(
-            f"Failed to send {alert_type} alert email for monitor {monitor.id}",
+            "monitor_alert_email_failed",
+            alert_type=alert_type,
+            monitor_id=str(monitor.id),
             error_type=type(e).__name__,
         )
 
