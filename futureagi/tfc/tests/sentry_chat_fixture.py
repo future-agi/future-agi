@@ -118,7 +118,8 @@ def claimed_prompt_chat(monkeypatch):
     # catalog sees no custom rows and one synthetic workspace credential.
     no_custom_models = CustomAIModel.objects.none()
     monkeypatch.setattr(CustomAIModel.objects, "get_queryset", lambda: no_custom_models)
-    key = SimpleNamespace(key="fixture", actual_key="fixture")
+    # Shaped like a saved ApiKey row, including the provider it was saved for.
+    key = SimpleNamespace(provider="openai", key="fixture", actual_key="fixture")
 
     def workspace_key(*, organization_id, workspace_id, provider):
         assert organization_id == str(organization.id)

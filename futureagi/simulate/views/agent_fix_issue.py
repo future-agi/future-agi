@@ -29,12 +29,12 @@ from simulate.selectors.agent_fix_issue import (
 from simulate.selectors.agent_fix_outside import import_readable
 from simulate.selectors.evidence_import import evidence_project
 from simulate.selectors.held_back import coding_agent_reader
+from simulate.serializers.agent_fix import AgentFixIssueRunSerializer
 from simulate.serializers.agent_fix_issue import (
     AgentFixIssueCreateSerializer,
     AgentFixIssueJobDetailSerializer,
     AgentFixIssuePlanQuerySerializer,
     AgentFixIssuePlanSerializer,
-    AgentFixIssueRunSerializer,
     AgentFixIssueStatusListSerializer,
     AgentFixIssueStatusQuerySerializer,
 )

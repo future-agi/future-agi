@@ -121,6 +121,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const options = listed || !version ? versions : [version, ...versions];
   const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
   const blocked = !preflight.data?.ok;
+  // Nothing stops the build, so the person chooses: the button says so.
+  const warned =
+    !blocked &&
+    preflight.data.checks.some((check) => check.status === "warning");
   const reason = !name.trim()
     ? "Name it first"
     : !scenarioCount
@@ -167,7 +171,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       isLoading={building}
       title="Build environment"
       subTitle={`We read ${agent.name} and build its environment: simulated tools, seeded data, rules and scenarios.`}
-      actionBtnTitle="Build environment"
+      actionBtnTitle={warned ? "Build anyway" : "Build environment"}
       isValid={
         !!version &&
         !!name.trim() &&

@@ -33,8 +33,21 @@ import "@xyflow/react/dist/style.css";
 import Dagre from "@dagrejs/dagre";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
-import { error as errorPalette, success } from "src/theme/palette";
+import {
+  action as actionPalette,
+  error as errorPalette,
+  success,
+} from "src/theme/palette";
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
+import ObservedOrderEdge from "./ObservedOrderEdge";
+import {
+  AGENT_NODE_HEIGHT,
+  AGENT_NODE_WIDTH,
+  LAYOUT_NODESEP,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  layoutRanksep,
+} from "./agentGraphLayout";
 import {
   AGGREGATION_POLLING_PAUSED_MESSAGE,
   GRAPH_LOADING_MESSAGE,
@@ -568,6 +581,10 @@ AgentNode.propTypes = { data: PropTypes.object };
 
 const nodeTypes = { agentNode: AgentNode };
 
+// "As it ran" layer (TH-11549): observed sibling order drawn above the
+// topology edges. Topology edges keep the built-in "default" type.
+const edgeTypes = { observedOrder: ObservedOrderEdge };
+
 // ---------------------------------------------------------------------------
 // Dagre layout — direction-aware (LR for trace list, TB for trace detail)
 // ---------------------------------------------------------------------------
@@ -578,9 +595,8 @@ const nodeTypes = { agentNode: AgentNode };
 // while siblings with nested work stayed one level below the parent:
 // parallel steps landed on different levels and read as a sequence
 // (TH-4321). Lay out the recorded graph alone, then put Stop one level past
-// its deepest node.
-const SENTINEL_WIDTH = 50;
-const SENTINEL_HEIGHT = 32;
+// its deepest node. Node and sentinel sizes and the rank spacing live in
+// agentGraphLayout.ts, which the observed-order arcs are sized against.
 
 const isStopNode = (node) => node.data?.type === "end";
 
@@ -633,12 +649,12 @@ const rankAtEarliestLevel = (g) => {
 };
 
 const layoutGraph = (nodes, edges, direction = "LR") => {
-  const ranksep = direction === "LR" ? 80 : 50;
+  const ranksep = layoutRanksep(direction);
   const g = new Dagre.graphlib.Graph().setDefaultEdgeLabel(() => ({}));
   g.setGraph({
     rankdir: direction,
     ranksep,
-    nodesep: 25,
+    nodesep: LAYOUT_NODESEP,
     ranker: rankAtEarliestLevel,
   });
 
@@ -648,8 +664,8 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
     if (stopIds.has(node.id)) return;
     const isSentinel = node.data?.type === "start";
     g.setNode(node.id, {
-      width: isSentinel ? SENTINEL_WIDTH : 140,
-      height: isSentinel ? SENTINEL_HEIGHT : 44,
+      width: isSentinel ? SENTINEL_WIDTH : AGENT_NODE_WIDTH,
+      height: isSentinel ? SENTINEL_HEIGHT : AGENT_NODE_HEIGHT,
     });
     laidOutIds.push(node.id);
   });
@@ -663,7 +679,13 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
 
   return nodes.map((node) => {
     const pos = stopIds.has(node.id) ? stop : g.node(node.id);
-    return { ...node, position: { x: pos.x - 70, y: pos.y - 22 } };
+    return {
+      ...node,
+      position: {
+        x: pos.x - AGENT_NODE_WIDTH / 2,
+        y: pos.y - AGENT_NODE_HEIGHT / 2,
+      },
+    };
   });
 };
 
@@ -747,7 +769,39 @@ const assertCanonicalGraph = (graphData) => {
   });
 };
 
-export const buildFlowData = (graphData, direction = "LR", theme = null) => {
+// Observed-order edges (TH-11549) carry no latency, token or cost metrics, so
+// they are validated here rather than through assertCanonicalGraph.
+const assertObservedOrderEdges = (observedOrderEdges, nodeIdSet) => {
+  if (!Array.isArray(observedOrderEdges)) {
+    throw new Error("Agent Graph observed-order edges must be an array");
+  }
+  observedOrderEdges.forEach((edge, index) => {
+    if (
+      typeof edge?.source !== "string" ||
+      !edge.source ||
+      typeof edge.target !== "string" ||
+      !edge.target ||
+      typeof edge.is_self_loop !== "boolean" ||
+      edge.is_self_loop !== (edge.source === edge.target) ||
+      !Number.isInteger(edge.transition_count) ||
+      edge.transition_count < 1
+    ) {
+      throw new Error(`Agent Graph observed-order edge #${index} is malformed`);
+    }
+    if (!nodeIdSet.has(edge.source) || !nodeIdSet.has(edge.target)) {
+      throw new Error(
+        `Agent Graph observed-order edge references an unknown node: ${edge.source}->${edge.target}`,
+      );
+    }
+  });
+};
+
+export const buildFlowData = (
+  graphData,
+  direction = "LR",
+  theme = null,
+  observedOrderEdges = undefined,
+) => {
   assertCanonicalGraph(graphData);
   if (!graphData.nodes.length) return { nodes: [], edges: [] };
 
@@ -767,6 +821,13 @@ export const buildFlowData = (graphData, direction = "LR", theme = null) => {
       );
     }
   });
+
+  if (observedOrderEdges !== undefined) {
+    assertObservedOrderEdges(observedOrderEdges, nodeIdSet);
+  }
+  const showObserved = Array.isArray(observedOrderEdges);
+  const dimOpacity =
+    theme?.palette?.action?.disabledOpacity ?? actionPalette.disabledOpacity;
 
   const flowNodes = graphData.nodes.map((node) => ({
     id: node.id,
@@ -845,21 +906,57 @@ export const buildFlowData = (graphData, direction = "LR", theme = null) => {
       style: {
         stroke: strokeColor,
         strokeWidth: Math.round(thickness * 10) / 10,
+        ...(showObserved && { opacity: dimOpacity }),
       },
       // Show transition count on edges with > 1 transition
       ...((count > 1 || isIncompleteCost(edge.cost_coverage)) && {
         label: isIncompleteCost(edge.cost_coverage)
           ? `×${count} · ${monetaryCostLabel(null, edge.cost_coverage)}`
           : `×${count}`,
-        labelStyle: { fontSize: 12, fill: edgeColor, fontWeight: 500 },
-        labelBgStyle: { fill: labelBgColor, fillOpacity: 0.9 },
+        labelStyle: {
+          fontSize: 12,
+          fill: edgeColor,
+          fontWeight: 500,
+          ...(showObserved && { opacity: dimOpacity }),
+        },
+        labelBgStyle: {
+          fill: labelBgColor,
+          fillOpacity: 0.9,
+          ...(showObserved && { opacity: dimOpacity }),
+        },
         labelBgPadding: [3, 2],
       }),
     };
   });
 
+  // dagre lays out the topology edges only; the observed layer is appended
+  // afterwards so node positions are identical in both views.
   const layoutNodes = layoutGraph(flowNodes, flowEdges, direction);
-  return { nodes: layoutNodes, edges: flowEdges };
+
+  const observedColor = theme ? theme.palette.text.primary : undefined;
+  const observedFlowEdges = showObserved
+    ? observedOrderEdges.map((edge, idx) => ({
+        id: `oe-${idx}`,
+        source: edge.source,
+        target: edge.target,
+        type: "observedOrder",
+        animated: false,
+        zIndex: 4,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: observedColor,
+          width: 10,
+          height: 10,
+        },
+        style: { stroke: observedColor, strokeWidth: 1.5 },
+        data: {
+          transition_count: edge.transition_count,
+          is_self_loop: edge.is_self_loop,
+        },
+      }))
+    : [];
+
+  return { nodes: layoutNodes, edges: [...flowEdges, ...observedFlowEdges] };
 };
 
 // ---------------------------------------------------------------------------
@@ -938,6 +1035,19 @@ ZoomControls.propTypes = {
 // ---------------------------------------------------------------------------
 // AgentGraph component
 // ---------------------------------------------------------------------------
+// Optional "As it ran" layer (TH-11549). An array (even an empty one) dims
+// the topology edges and draws these on top; undefined renders as before.
+const observedOrderEdgesPropType = PropTypes.arrayOf(
+  PropTypes.shape({
+    source: PropTypes.string.isRequired,
+    target: PropTypes.string.isRequired,
+    transition_count: PropTypes.number.isRequired,
+    trace_count: PropTypes.number,
+    is_self_loop: PropTypes.bool.isRequired,
+    ordering_basis: PropTypes.string,
+  }),
+);
+
 const AgentGraphInner = ({
   data,
   isLoading,
@@ -947,6 +1057,7 @@ const AgentGraphInner = ({
   onNodeClick,
   isFullscreen = false,
   onToggleFullscreen,
+  observedOrderEdges,
 }) => {
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
@@ -954,8 +1065,8 @@ const AgentGraphInner = ({
     () =>
       isLoading || isError || !data
         ? { nodes: [], edges: [] }
-        : buildFlowData(data, direction, theme),
-    [data, direction, isError, isLoading, theme],
+        : buildFlowData(data, direction, theme, observedOrderEdges),
+    [data, direction, isError, isLoading, theme, observedOrderEdges],
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(layoutNodes);
@@ -1082,6 +1193,7 @@ const AgentGraphInner = ({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         nodesConnectable={false}
         elementsSelectable={false}
         zoomOnScroll={false}
@@ -1120,6 +1232,7 @@ AgentGraphInner.propTypes = {
   onNodeClick: PropTypes.func,
   isFullscreen: PropTypes.bool,
   onToggleFullscreen: PropTypes.func,
+  observedOrderEdges: observedOrderEdgesPropType,
 };
 
 const AgentGraph = (props) => (
@@ -1145,6 +1258,7 @@ AgentGraph.propTypes = {
   pollingPaused: PropTypes.bool,
   direction: PropTypes.oneOf(["LR", "TB"]),
   onNodeClick: PropTypes.func,
+  observedOrderEdges: observedOrderEdgesPropType,
 };
 
 export default AgentGraph;

@@ -9,6 +9,8 @@ import {
   simulateV3CallExecutionWorkers,
   simulateV3TestExecutionTrialRoutes,
 } from "src/generated/api-contracts/api";
+import { MIN_CONNECTED_CALLS } from "src/sections/test-detail/debugFailuresRule";
+import useKpis from "src/hooks/useKpis";
 import { extractKpis } from "src/sections/test-detail/common";
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import {
@@ -202,6 +204,12 @@ export function useRunDetail(
   });
   const execution = query.data?.execution;
   const summary = execution?.summary;
+  const { data: kpis } = useKpis(executionId, {
+    enabled:
+      !!execution &&
+      !ACTIVE_EXECUTION_STATUSES.has(execution.status) &&
+      execution.connected_calls >= MIN_CONNECTED_CALLS,
+  });
   const scoringPending = query.data?.summary?.scoring?.pending > 0;
   const identity = useMemo(() => {
     if (!execution) return null;
@@ -284,6 +292,7 @@ export function useRunDetail(
       avgTurnCount: null,
       connectedPct: null,
       connected: execution?.connected_calls ?? null,
+      failingCalls: kpis?.failing_calls ?? null,
       agentType: execution?.agent_type ?? null,
       tokens: summary?.tokens?.total_value ?? null,
       cost:
@@ -297,7 +306,7 @@ export function useRunDetail(
       dropped: 0,
       failedCritical: 0,
     }),
-    [execution, summary],
+    [execution, summary, kpis],
   );
 
   const isLoading = !!executionId && query.isPending;
