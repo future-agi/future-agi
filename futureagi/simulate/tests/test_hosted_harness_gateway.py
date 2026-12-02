@@ -5964,8 +5964,10 @@ def _authoring_document(monkeypatch, events=None):
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
 
 
-def _chat_document(monkeypatch, events=None):
+def _chat_document(monkeypatch, events=None, source=None):
     job = _unbound_job()
+    if source is not None:
+        job.payload["source"] = source
     client = _Daytona() if events is None else _OrderedDaytona(events)
     client.sandbox.fs = _StoppingFilesystem()
     gateway = object.__new__(HostedHarnessGateway)
@@ -5989,15 +5991,36 @@ def _chat_document(monkeypatch, events=None):
     return json.loads(client.sandbox.fs.uploads["/work/job.json"]), job
 
 
-def test_a_chat_sandbox_reaches_the_package_indexes_the_builder_installs_from(
-    monkeypatch,
+@pytest.mark.parametrize(
+    "source, reaches",
+    [
+        ({"kind": "archive", "archive_artifact_id": "a", "visibility": "public"}, True),
+        (
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "ref": "main",
+                "visibility": "public",
+            },
+            True,
+        ),
+        (None, False),  # a remote agent
+        ({"kind": "provider", "visibility": "public"}, False),
+    ],
+)
+def test_a_chat_sandbox_with_code_reaches_the_package_indexes_the_builder_installs_from(
+    monkeypatch, source, reaches
 ):
     """The builder installs and starts the agent's own code in its chat sandbox to check the
-    environment, so the sandbox reaches PyPI and GitHub as the build does: without them an
-    agent's `pip install` fails when the sandbox drops the connection."""
-    document, _job = _chat_document(monkeypatch)
-    assert {"pypi.org", "files.pythonhosted.org", "github.com"} <= set(
+    environment, so a job with code reaches PyPI and GitHub as the build does: without them an
+    agent's `pip install` fails when the sandbox drops the connection. A provider or remote
+    agent's chat keeps its own list."""
+    document, _job = _chat_document(monkeypatch, source=source)
+    reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
         document["metadata"]["egress_allowed_hosts"]
+    )
+    assert reached == (
+        {"pypi.org", "files.pythonhosted.org", "github.com"} if reaches else set()
     )
 
 

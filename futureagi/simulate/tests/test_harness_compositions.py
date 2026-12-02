@@ -592,7 +592,6 @@ class TestRuns:
         dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
         assert dispatched["scenario_count"] == 1
 
-
     @pytest.mark.parametrize("code_agent", [True, False])
     def test_a_code_agents_run_reaches_the_package_indexes_it_installs_from(
         self, organization, monkeypatch, settings, code_agent
@@ -637,8 +636,11 @@ class TestRuns:
             gateway.client.params.allowed_domains
         )
         assert reached == (
-            {"pypi.org", "files.pythonhosted.org", "github.com"} if code_agent else set()
+            {"pypi.org", "files.pythonhosted.org", "github.com"}
+            if code_agent
+            else set()
         )
+
 
 # --- the catalogue ------------------------------------------------------------------------------
 

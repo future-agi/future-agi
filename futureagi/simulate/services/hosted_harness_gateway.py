@@ -2534,6 +2534,11 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 )
 
 
+# Sources that are code the sandbox installs and starts, as opposed to a provider, phone or remote
+# agent reached where it already runs.
+_CODE_SOURCE_KINDS = frozenset({"archive", "github"})
+
+
 def _authoring_egress_domains(
     simulator_env: Mapping[str, str], connector: str, *, provider_profile: bool
 ) -> list[str]:
@@ -4236,19 +4241,24 @@ class HostedHarnessGateway:
         source_archive, _commit_sha = HostedSourceAcquirer().acquire(job)
         simulator_env = _platform_simulator_material()
         platform_host = _hostname_from_url(endpoint_base_url)
-        # The builder installs and starts the agent's own code here to check the environment it
-        # builds, so the sandbox also reaches the package indexes and source hosts authoring does.
-        allowed_domains = _normalize_egress_domains(
-            [
-                *_resolved_egress_domains(
-                    job.payload,
-                    {},
-                    simulator_env,
-                    platform_host,
-                ),
-                *_authoring_egress_domains(simulator_env, "", provider_profile=False),
-            ]
+        allowed_domains = _resolved_egress_domains(
+            job.payload,
+            {},
+            simulator_env,
+            platform_host,
         )
+        if (job.payload.get("source") or {}).get("kind") in _CODE_SOURCE_KINDS:
+            # The builder installs and starts the agent's own code here to check the environment
+            # it builds, so a job with code reaches the package indexes and source hosts authoring
+            # does. A provider, phone or remote agent's chat keeps its own list.
+            allowed_domains = _normalize_egress_domains(
+                [
+                    *allowed_domains,
+                    *_authoring_egress_domains(
+                        simulator_env, "", provider_profile=False
+                    ),
+                ]
+            )
         _validate_resolved_egress_domains(
             allowed_domains, max_domains=self.client.max_egress_domains
         )
