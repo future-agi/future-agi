@@ -158,6 +158,35 @@ class UserAlertMonitor(BaseModel):
     pagerduty_incident_open = models.BooleanField(
         default=False, db_default=False, editable=False
     )
+    # The connection that open incident was triggered on; the resolve goes
+    # there even after the monitor is pointed elsewhere, muted or deleted.
+    # Server-owned.
+    pagerduty_incident_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
+    # When that incident was last triggered; a resolve clears the marker only
+    # if no trigger came in while it was being sent. Server-owned.
+    pagerduty_incident_triggered_at = models.DateTimeField(
+        null=True, blank=True, editable=False
+    )
+    # Connections still holding an incident of this monitor that was opened
+    # before the monitor paged another connection, kept until each one's
+    # resolve is accepted. Server-owned.
+    pagerduty_stale_incident_connections: ArrayField = ArrayField(
+        models.UUIDField(), null=True, blank=True, editable=False
+    )
+    # Backoff of the stranded-incident sweep for this monitor. Server-owned.
+    pagerduty_resolve_attempts = models.PositiveIntegerField(
+        default=0, db_default=0, editable=False
+    )
+    pagerduty_resolve_next_at = models.DateTimeField(
+        null=True, blank=True, editable=False
+    )
 
     # Monitor state and configuration
     is_mute = models.BooleanField(default=False)

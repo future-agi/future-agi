@@ -1,6 +1,7 @@
 """Unified alert API; each alert kind retains its own persistence and evaluator."""
 
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -22,6 +23,7 @@ from tracer.services.feed_alerts.rules import (
     test_rule,
     update_rule,
 )
+from tracer.utils.monitor import schedule_stranded_incident_resolve
 
 
 def _scope(request):
@@ -117,6 +119,9 @@ def _metric_write(request, organization, workspace, monitor=None):
             workspace=workspace,
             **({"created_by": request.user} if monitor is None else {}),
         )
+        if monitor is not None:
+            # Muted, or the PagerDuty connection cleared or changed.
+            schedule_stranded_incident_resolve([saved.pk])
     return _metric_data(saved)
 
 
@@ -204,6 +209,11 @@ class AlertItemSerializer(serializers.Serializer):
     pagerduty_connection_id = serializers.UUIDField(required=False, allow_null=True)
     pagerduty_connection = serializers.UUIDField(required=False, allow_null=True)
     pagerduty_incident_open = serializers.BooleanField(required=False)
+    pagerduty_incident_connection = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Metric alerts: the connection holding the open incident.",
+    )
     cooldown_seconds = serializers.IntegerField(required=False)
     last_triggered_at = serializers.DateTimeField(required=False, allow_null=True)
     health = serializers.CharField(required=False)
@@ -472,7 +482,15 @@ class AlertDetailView(APIView):
                 )
             elif kind == "metric":
                 monitor = self._get_metric(alert_id, organization, workspace)
-                monitor.delete()
+                with transaction.atomic():
+                    # Only the delete columns: saving the instance read
+                    # without a lock would put back an incident marker an
+                    # alert check set meanwhile.
+                    now = timezone.now()
+                    UserAlertMonitor.no_workspace_objects.filter(
+                        pk=monitor.pk
+                    ).update(deleted=True, deleted_at=now, updated_at=now)
+                    schedule_stranded_incident_resolve([monitor.pk])
                 result = {"id": str(alert_id), "deleted": True}
             else:
                 raise FeedAlertError("Unknown alert kind.", 404)

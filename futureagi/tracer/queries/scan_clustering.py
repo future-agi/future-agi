@@ -999,6 +999,7 @@ def _merge_pg(keep_id: str, absorb_id: str, project_id: str):
     from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
 
     alert_before = issue_snapshot(keep)
+    absorbed_before = issue_snapshot(absorb)
 
     TraceScanIssue.objects.filter(cluster=absorb).update(cluster=keep)
 
@@ -1047,6 +1048,13 @@ def _merge_pg(keep_id: str, absorb_id: str, project_id: str):
     )
 
     absorb.delete()
+    # The absorbed issue disappears from the feed: its own event closes any
+    # PagerDuty incident it had open, like any other deleted issue.
+    record_issue_event(
+        cluster=absorb,
+        before=absorbed_before,
+        source_key=f"scanner-merge-absorbed:{absorb.pk}:{keep.pk}",
+    )
     from tracer.services.feed_escalation import request_evaluation
 
     request_evaluation(keep.pk, structural=True)

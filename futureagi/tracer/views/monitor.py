@@ -52,7 +52,11 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
 )
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    MonitorConfigError,
+    schedule_stranded_incident_resolve,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -309,6 +313,17 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 get_error_message("FAILED_TO_GET_MONITOR")
             )
 
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            # Only the delete columns: a save of the whole instance read
+            # without a lock would put back an incident marker an alert check
+            # set meanwhile, and the incident would never be resolved.
+            now = timezone.now()
+            UserAlertMonitor.no_workspace_objects.filter(pk=instance.pk).update(
+                deleted=True, deleted_at=now, updated_at=now
+            )
+            schedule_stranded_incident_resolve([instance.pk])
+
     def delete(self, request, *args, **kwargs):
         try:
             select_all = request.data.get("select_all", False)
@@ -338,9 +353,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "No User Alerts found for the provided criteria"
                 )
 
+            # Read before the update: deleted rows leave this queryset.
+            paged_ids = list(
+                user_alert_objects.filter(pagerduty_incident_open=True).values_list(
+                    "id", flat=True
+                )
+            )
             deleted_count = user_alert_objects.update(
                 deleted=True, deleted_at=timezone.now()
             )
+            schedule_stranded_incident_resolve(paged_ids)
 
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
@@ -392,6 +414,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     }
                 )
                 updated_instance.save(update_fields=["logs"])
+                # Muted, or the PagerDuty connection cleared or changed.
+                schedule_stranded_incident_resolve([updated_instance.pk])
                 return self._gm.success_response(serializer.data)
         except Exception as e:
             traceback.print_exc()
@@ -473,7 +497,17 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "No User Alerts found for the provided criteria."
                 )
 
+            paged_ids = (
+                list(
+                    user_alert_objects.filter(
+                        pagerduty_incident_open=True
+                    ).values_list("id", flat=True)
+                )
+                if is_mute
+                else []
+            )
             updated_count = user_alert_objects.update(is_mute=is_mute)
+            schedule_stranded_incident_resolve(paged_ids)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
@@ -582,6 +616,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["organization"] = (
                 getattr(request, "organization", None) or request.user.organization
             ).id
+            # The workspace is the request's, never the client's: the
+            # PagerDuty connection and derived metric are scoped by it.
+            data.pop("workspace", None)
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
             data["created_by"] = request.user.id
@@ -790,6 +827,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["organization"] = (
                 getattr(request, "organization", None) or request.user.organization
             ).id
+            # The request's workspace only, as on create.
+            data.pop("workspace", None)
             if getattr(request, "workspace", None):
                 data["workspace"] = request.workspace.id
 

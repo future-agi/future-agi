@@ -9,6 +9,7 @@ if TYPE_CHECKING:
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import DurationField, ExpressionWrapper, F, Q
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -282,12 +283,200 @@ def _monitor_pagerduty_dedup_key(monitor: UserAlertMonitor) -> str:
     return f"futureagi-monitor:{monitor.id}"
 
 
-def _monitor_pagerduty_credentials(monitor: UserAlertMonitor) -> dict | None:
+def _monitor_pagerduty_credentials(
+    monitor: UserAlertMonitor, connection_id
+) -> dict | None:
     return load_alert_credentials(
-        monitor.pagerduty_connection_id,
+        connection_id,
         organization_id=monitor.organization_id,
         workspace_id=monitor.workspace_id,
     )
+
+
+_CONNECTION_UNAVAILABLE = "pagerduty_connection_unavailable"
+
+
+def _send_monitor_resolve(monitor: UserAlertMonitor, connection_id) -> str | None:
+    """Sends the resolve of the monitor's incident on this connection.
+
+    Returns None once PagerDuty accepted it, else an error code. Never raises:
+    a recovery must not fail the check.
+    """
+    try:
+        credentials = (
+            _monitor_pagerduty_credentials(monitor, connection_id)
+            if connection_id
+            else None
+        )
+        if credentials is None:
+            logger.warning(
+                "monitor_pagerduty_unavailable",
+                monitor_id=str(monitor.id),
+                action="resolve",
+                error_code=_CONNECTION_UNAVAILABLE,
+            )
+            return _CONNECTION_UNAVAILABLE
+        PagerDutyService().resolve_alert(
+            credentials, dedup_key=_monitor_pagerduty_dedup_key(monitor)
+        )
+    except Exception as e:  # noqa: BLE001 - a recovery must not fail the check
+        # Only the exception type: the request carries the routing key.
+        logger.error(
+            "monitor_pagerduty_failed",
+            monitor_id=str(monitor.id),
+            action="resolve",
+            error_type=type(e).__name__,
+        )
+        status_code = getattr(getattr(e, "response", None), "status_code", None)
+        return f"http_{status_code}" if isinstance(status_code, int) else "send_failed"
+    return None
+
+
+def _is_permanent_failure(error_code: str) -> bool:
+    """Resending cannot help: the connection is gone or PagerDuty rejected it."""
+    if error_code == _CONNECTION_UNAVAILABLE:
+        return True
+    return error_code.startswith("http_4") and error_code != "http_429"
+
+
+def _resolve_current_incident(monitor: UserAlertMonitor) -> str | None:
+    """Resolves the incident the marker records; None on success, else a code.
+
+    The marker is read from the row, not the possibly stale instance, and
+    cleared only if it still records the incident just resolved: not one
+    opened on another connection, or triggered again on this one, while the
+    resolve was being sent.
+    """
+    # The base manager: a deleted monitor's incident is resolved too.
+    row = (
+        UserAlertMonitor._base_manager.filter(pk=monitor.pk)
+        .values(
+            "pagerduty_incident_open",
+            "pagerduty_incident_connection_id",
+            "pagerduty_incident_triggered_at",
+        )
+        .first()
+    )
+    if row is None or not row["pagerduty_incident_open"]:
+        return None
+    connection_id = row["pagerduty_incident_connection_id"]
+    error = _send_monitor_resolve(monitor, connection_id)
+    if error is not None:
+        return error
+    cleared = UserAlertMonitor._base_manager.filter(
+        pk=monitor.pk,
+        pagerduty_incident_open=True,
+        pagerduty_incident_connection_id=connection_id,
+        pagerduty_incident_triggered_at=row["pagerduty_incident_triggered_at"],
+    ).update(
+        pagerduty_incident_open=False,
+        pagerduty_incident_connection=None,
+        pagerduty_incident_triggered_at=None,
+    )
+    if cleared:
+        monitor.pagerduty_incident_open = False
+        monitor.pagerduty_incident_connection_id = None
+    logger.info("monitor_pagerduty_resolved", monitor_id=str(monitor.id))
+    return None
+
+
+def resolve_monitor_pagerduty_incident(monitor: UserAlertMonitor) -> bool:
+    """Resolves the monitor's open incident on the connection it was opened on.
+
+    That connection, not the monitor's current one: the monitor may have been
+    pointed elsewhere, cleared, muted or deleted since. The open marker is
+    cleared only after PagerDuty accepted the resolve; when the connection is
+    gone the marker stays, so the incident remains visible as open. Returns
+    whether the incident was resolved.
+    """
+    return _resolve_current_incident(monitor) is None
+
+
+def _resolve_stale_incidents(monitor: UserAlertMonitor) -> tuple[int, list[str]]:
+    """Resolves the incidents left open on connections the monitor moved off.
+
+    Each connection is dropped from the list once its resolve is accepted.
+    Returns how many were resolved and the error codes of the rest.
+    """
+    resolved = 0
+    errors: list[str] = []
+    for connection_id in list(monitor.pagerduty_stale_incident_connections or []):
+        error = _send_monitor_resolve(monitor, connection_id)
+        if error is not None:
+            errors.append(error)
+            continue
+        with transaction.atomic():
+            stale = (
+                UserAlertMonitor._base_manager.select_for_update()
+                .filter(pk=monitor.pk)
+                .values_list("pagerduty_stale_incident_connections", flat=True)
+                .first()
+            )
+            UserAlertMonitor._base_manager.filter(pk=monitor.pk).update(
+                pagerduty_stale_incident_connections=[
+                    item for item in (stale or []) if item != connection_id
+                ]
+            )
+        resolved += 1
+        logger.info(
+            "monitor_pagerduty_resolved", monitor_id=str(monitor.id), stale=True
+        )
+    return resolved, errors
+
+
+def _record_pagerduty_trigger(monitor: UserAlertMonitor, connection_id) -> None:
+    """Records that the monitor's incident is open on this connection.
+
+    Written after every accepted trigger and decided from the row under a
+    lock, not from the instance the check loaded: a sweep may have resolved
+    and cleared the incident while the check ran. An incident still open on
+    another connection is kept on the stale list until its resolve is
+    accepted, so it is never forgotten.
+    """
+    now = timezone.now()
+    with transaction.atomic():
+        row = (
+            UserAlertMonitor._base_manager.select_for_update()
+            .filter(pk=monitor.pk)
+            .values(
+                "pagerduty_incident_open",
+                "pagerduty_incident_connection_id",
+                "pagerduty_stale_incident_connections",
+            )
+            .first()
+        )
+        if row is None:
+            return
+        previous = (
+            row["pagerduty_incident_connection_id"]
+            if row["pagerduty_incident_open"]
+            else None
+        )
+        # A trigger on a connection with a stale incident makes it current.
+        stale = [
+            item
+            for item in (row["pagerduty_stale_incident_connections"] or [])
+            if item != connection_id
+        ]
+        fields: dict[str, object] = {
+            "pagerduty_incident_open": True,
+            "pagerduty_incident_connection_id": connection_id,
+            "pagerduty_incident_triggered_at": now,
+        }
+        if (
+            previous is not None
+            and previous != connection_id
+            and previous not in stale
+        ):
+            stale.append(previous)
+            # The next sweep resolves it, whatever backoff was running.
+            fields["pagerduty_resolve_next_at"] = None
+        fields["pagerduty_stale_incident_connections"] = stale
+        UserAlertMonitor._base_manager.filter(pk=monitor.pk).update(**fields)
+    monitor.pagerduty_incident_open = True
+    monitor.pagerduty_incident_connection_id = connection_id
+    monitor.pagerduty_incident_triggered_at = now
+    monitor.pagerduty_stale_incident_connections = stale
 
 
 def _send_pagerduty_trigger(
@@ -298,10 +487,26 @@ def _send_pagerduty_trigger(
     threshold_value: float | None = None,
 ) -> None:
     """Opens the monitor's PagerDuty incident, or adds this alert to it."""
-    if not monitor.pagerduty_connection_id:
+    connection_id = getattr(monitor, "pagerduty_connection_id", None)
+    if not connection_id:
         return
+    previous = getattr(monitor, "pagerduty_incident_connection_id", None)
+    if (
+        getattr(monitor, "pagerduty_incident_open", False) is True
+        and previous is not None
+        and previous != connection_id
+    ):
+        # Pointed at another connection while an incident was open there (the
+        # stranded-incident sweep normally closes it first). If this resolve
+        # fails, recording the new incident keeps the old one on the stale
+        # list for the sweep.
+        if not resolve_monitor_pagerduty_incident(monitor):
+            logger.error(
+                "monitor_pagerduty_previous_incident_unresolved",
+                monitor_id=str(monitor.id),
+            )
     try:
-        credentials = _monitor_pagerduty_credentials(monitor)
+        credentials = _monitor_pagerduty_credentials(monitor, connection_id)
         if credentials is None:
             logger.warning("monitor_pagerduty_unavailable", monitor_id=str(monitor.id))
             return
@@ -323,11 +528,7 @@ def _send_pagerduty_trigger(
             dedup_key=_monitor_pagerduty_dedup_key(monitor),
             source=_PAGERDUTY_SOURCE,
         )
-        if not monitor.pagerduty_incident_open:
-            UserAlertMonitor.objects.filter(pk=monitor.pk).update(
-                pagerduty_incident_open=True
-            )
-            monitor.pagerduty_incident_open = True
+        _record_pagerduty_trigger(monitor, connection_id)
         logger.info("monitor_pagerduty_triggered", monitor_id=str(monitor.id))
     except Exception as e:  # noqa: BLE001 - best-effort delivery, like the other senders
         # Only the exception type: the request carries the routing key, so
@@ -345,33 +546,164 @@ def _handle_alert_recovery(monitor: UserAlertMonitor) -> None:
 
     Called only after a check evaluated the metric, never when data or the
     historical baseline is missing. A failed resolve keeps the incident marked
-    open, so the next healthy check retries it.
+    open, so the next healthy check retries it. The resolve goes to the
+    connection the incident was opened on, even if the monitor's connection
+    was cleared or changed since.
     """
     # `is True`: the confidence simulation passes a plain namespace monitor.
     if getattr(monitor, "pagerduty_incident_open", False) is not True:
         return
-    if not monitor.pagerduty_connection_id:
+    resolve_monitor_pagerduty_incident(monitor)
+
+
+# Bounded per run: each resolve can wait up to PagerDutyService.TIMEOUT.
+_STRANDED_INCIDENT_BATCH = 50
+# A monitor whose resolve failed waits 2, 4, 8... minutes, at most the cap;
+# one PagerDuty refused for good, or whose connection is gone, waits the cap.
+_SWEEP_BACKOFF_BASE_SECONDS = 60
+_SWEEP_BACKOFF_CAP = timedelta(hours=6)
+# How long a sweep owns the monitors it claimed: an overlapping sweep skips
+# them meanwhile. Covers a whole batch of resolves at the request timeout.
+_SWEEP_CLAIM = timedelta(minutes=15)
+
+
+def _stranded_incidents(now: datetime | None = None):
+    """Monitors with an open incident no check will resolve.
+
+    Checks skip muted and deleted monitors, and a check's recovery only runs
+    for the monitor as configured now; so an incident left open by a mute, a
+    delete or a cleared or changed connection needs resolving separately, as
+    does one on the stale list. A current incident whose connection is gone is
+    left marked open and not retried. Given ``now``, only monitors whose
+    backoff has run out.
+    """
+    current = Q(
+        pagerduty_incident_open=True,
+        pagerduty_incident_connection__isnull=False,
+        pagerduty_incident_connection__deleted=False,
+    ) & (
+        Q(is_mute=True)
+        | Q(deleted=True)
+        | Q(pagerduty_connection__isnull=True)
+        | ~Q(pagerduty_connection=F("pagerduty_incident_connection"))
+    )
+    stranded = UserAlertMonitor._base_manager.filter(
+        current | Q(pagerduty_stale_incident_connections__len__gt=0)
+    )
+    if now is not None:
+        stranded = stranded.filter(
+            Q(pagerduty_resolve_next_at__isnull=True)
+            | Q(pagerduty_resolve_next_at__lte=now)
+        )
+    return stranded
+
+
+def _current_incident_stranded(monitor: UserAlertMonitor) -> bool:
+    return (
+        monitor.pagerduty_incident_open
+        and monitor.pagerduty_incident_connection_id is not None
+        and (
+            monitor.is_mute
+            or monitor.deleted
+            or monitor.pagerduty_connection_id
+            != monitor.pagerduty_incident_connection_id
+        )
+    )
+
+
+def _sweep_backoff(attempts: int, errors: list[str]) -> timedelta:
+    if all(_is_permanent_failure(code) for code in errors):
+        return _SWEEP_BACKOFF_CAP
+    return min(
+        _SWEEP_BACKOFF_CAP,
+        timedelta(seconds=_SWEEP_BACKOFF_BASE_SECONDS * 2 ** min(attempts, 20)),
+    )
+
+
+def resolve_stranded_incidents(monitor_ids: list[str] | None = None) -> int:
+    """Resolves stranded incidents, optionally only for these monitors.
+
+    Takes the monitors whose backoff has run out, longest waiting first, and
+    claims each one before sending so an overlapping sweep skips it. A monitor
+    whose resolves all went through has its backoff reset; otherwise it waits
+    longer before the next try and its incident stays marked open. Returns
+    how many incidents were resolved.
+    """
+    now = timezone.now()
+    monitors = _stranded_incidents(now)
+    if monitor_ids is not None:
+        monitors = monitors.filter(pk__in=monitor_ids)
+    batch = list(
+        monitors.order_by(
+            F("pagerduty_resolve_next_at").asc(nulls_first=True), "pk"
+        )[:_STRANDED_INCIDENT_BATCH]
+    )
+    resolved = 0
+    for monitor in batch:
+        claimed = UserAlertMonitor._base_manager.filter(
+            pk=monitor.pk,
+            pagerduty_resolve_next_at=monitor.pagerduty_resolve_next_at,
+        ).update(pagerduty_resolve_next_at=now + _SWEEP_CLAIM)
+        if not claimed:
+            continue
+        errors: list[str] = []
+        if _current_incident_stranded(monitor):
+            error = _resolve_current_incident(monitor)
+            if error is None:
+                resolved += 1
+            else:
+                errors.append(error)
+        stale_resolved, stale_errors = _resolve_stale_incidents(monitor)
+        resolved += stale_resolved
+        errors += stale_errors
+        if errors:
+            attempts = monitor.pagerduty_resolve_attempts + 1
+            UserAlertMonitor._base_manager.filter(pk=monitor.pk).update(
+                pagerduty_resolve_attempts=attempts,
+                pagerduty_resolve_next_at=timezone.now()
+                + _sweep_backoff(attempts, errors),
+            )
+        else:
+            UserAlertMonitor._base_manager.filter(pk=monitor.pk).update(
+                pagerduty_resolve_attempts=0, pagerduty_resolve_next_at=None
+            )
+    return resolved
+
+
+@temporal_activity(max_retries=0, time_limit=900, queue="tasks_s")
+def resolve_stranded_monitor_incidents(monitor_ids: list[str] | None = None) -> None:
+    """Resolves the PagerDuty incidents that muted, deleted or re-pointed
+    monitors left open."""
+    resolve_stranded_incidents(monitor_ids)
+
+
+def schedule_stranded_incident_resolve(monitor_ids) -> None:
+    """After the current transaction commits, resolve what the write stranded.
+
+    Call after muting, deleting or editing monitors. Only monitors with an
+    open incident are dispatched, and their sweep backoff is lifted so the
+    change is acted on now; the activity re-checks which are stranded. Best
+    effort: a failed dispatch is logged, never raised into the request, and
+    the sweep in ``check_alerts`` resolves whatever this misses.
+    """
+    paged = UserAlertMonitor._base_manager.filter(pk__in=list(monitor_ids)).filter(
+        Q(pagerduty_incident_open=True)
+        | Q(pagerduty_stale_incident_connections__len__gt=0)
+    )
+    ids = [str(pk) for pk in paged.values_list("pk", flat=True)]
+    if not ids:
         return
-    try:
-        credentials = _monitor_pagerduty_credentials(monitor)
-        if credentials is None:
-            logger.warning("monitor_pagerduty_unavailable", monitor_id=str(monitor.id))
-            return
-        PagerDutyService().resolve_alert(
-            credentials, dedup_key=_monitor_pagerduty_dedup_key(monitor)
-        )
-        UserAlertMonitor.objects.filter(pk=monitor.pk).update(
-            pagerduty_incident_open=False
-        )
-        monitor.pagerduty_incident_open = False
-        logger.info("monitor_pagerduty_resolved", monitor_id=str(monitor.id))
-    except Exception as e:  # noqa: BLE001 - a recovery must not fail the check
-        logger.error(
-            "monitor_pagerduty_failed",
-            monitor_id=str(monitor.id),
-            action="resolve",
-            error_type=type(e).__name__,
-        )
+    UserAlertMonitor._base_manager.filter(
+        pk__in=ids, pagerduty_resolve_next_at__isnull=False
+    ).update(pagerduty_resolve_next_at=None)
+
+    def dispatch() -> None:
+        try:
+            resolve_stranded_monitor_incidents.delay(ids)
+        except Exception:  # noqa: BLE001 - the check_alerts sweep retries
+            logger.exception("monitor_pagerduty_resolve_dispatch_failed")
+
+    transaction.on_commit(dispatch)
 
 
 def _handle_alert_trigger(
@@ -442,6 +774,15 @@ def check_alerts() -> None:
             logger.error(
                 "monitor_dispatch_failed", monitor_id=str(monitor_id), error=str(e)
             )
+
+    # Incidents muted, deleted or re-pointed monitors left open, including
+    # any whose resolve failed (once its backoff runs out) or whose dispatch
+    # from the write was lost.
+    try:
+        if _stranded_incidents(timezone.now()).exists():
+            resolve_stranded_monitor_incidents.delay()
+    except Exception:  # noqa: BLE001 - must not stop the monitor checks
+        logger.exception("monitor_pagerduty_sweep_dispatch_failed")
 
     logger.info("Alert check job finished.")
 

@@ -1,5 +1,7 @@
 import json
+import uuid
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
@@ -30,6 +32,73 @@ from tracer.serializers.filters import (
 from tracer.utils.monitor import uses_choice_threshold
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
+
+PAGERDUTY_CONNECTION_UNAVAILABLE = (
+    "This PagerDuty connection is not available in this workspace."
+)
+
+
+def _scope_id(value):
+    """The primary key of a scope given as an instance or an id, if valid."""
+    value = getattr(value, "pk", value)
+    try:
+        return uuid.UUID(str(value)) if value not in (None, "") else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+class ScopedPagerDutyConnectionField(serializers.PrimaryKeyRelatedField):
+    """A PagerDuty connection looked up only within the monitor's scope.
+
+    The organization and workspace come from the monitor being edited, or
+    from the server-set ``organization``/``workspace`` of a create. A missing
+    id, another workspace's id and a malformed one get the same message, so
+    the response does not reveal which ids exist elsewhere.
+    """
+
+    default_error_messages = {
+        "does_not_exist": PAGERDUTY_CONNECTION_UNAVAILABLE,
+        "incorrect_type": PAGERDUTY_CONNECTION_UNAVAILABLE,
+    }
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault(
+            "queryset",
+            IntegrationConnection.no_workspace_objects.filter(
+                platform=IntegrationPlatform.PAGERDUTY, deleted=False
+            ),
+        )
+        super().__init__(**kwargs)
+
+    def _scope(self):
+        parent = getattr(self, "parent", None)
+        instance = getattr(parent, "instance", None)
+        if instance is not None and not isinstance(instance, (list, tuple)):
+            return (
+                getattr(instance, "organization_id", None),
+                getattr(instance, "workspace_id", None),
+            )
+        data = getattr(parent, "initial_data", None)
+        if not hasattr(data, "get"):
+            return None, None
+        return _scope_id(data.get("organization")), _scope_id(data.get("workspace"))
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        organization_id, workspace_id = self._scope()
+        # Every connection belongs to a workspace, so a monitor without one
+        # matches none.
+        if organization_id is None or workspace_id is None:
+            return queryset.none()
+        return queryset.filter(
+            organization_id=organization_id, workspace_id=workspace_id
+        )
+
+    def to_internal_value(self, data):
+        try:
+            return super().to_internal_value(data)
+        except (TypeError, ValueError, DjangoValidationError):
+            self.fail("does_not_exist", pk_value=data)
 
 
 class UserAlertMonitorCreateResponseSerializer(serializers.Serializer):
@@ -113,13 +182,10 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     notification_emails = serializers.ListField(
         child=serializers.EmailField(), required=False, allow_empty=True
     )
-    # Scoped to the monitor's organization and workspace in `validate`.
-    pagerduty_connection = serializers.PrimaryKeyRelatedField(
-        queryset=IntegrationConnection.no_workspace_objects.filter(
-            platform=IntegrationPlatform.PAGERDUTY, deleted=False
-        ),
-        required=False,
-        allow_null=True,
+    # Looked up within the monitor's organization and workspace only; `validate`
+    # re-checks the scope the monitor is saved with.
+    pagerduty_connection = ScopedPagerDutyConnectionField(
+        required=False, allow_null=True
     )
 
     class Meta:
@@ -132,7 +198,22 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
             "deleted",
             "deleted_at",
             "pagerduty_incident_open",
+            "pagerduty_incident_connection",
         )
+
+    # Bookkeeping of the PagerDuty resolve sweep; not part of the API.
+    _INTERNAL_FIELDS = (
+        "pagerduty_incident_triggered_at",
+        "pagerduty_stale_incident_connections",
+        "pagerduty_resolve_attempts",
+        "pagerduty_resolve_next_at",
+    )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        for name in self._INTERNAL_FIELDS:
+            fields.pop(name, None)
+        return fields
 
     def get_metric_name(self, obj):
         if obj.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:
@@ -189,9 +270,7 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
             or connection.workspace_id != workspace.id
         ):
             raise serializers.ValidationError(
-                {
-                    "pagerduty_connection": "This PagerDuty connection is not available in this workspace."
-                }
+                {"pagerduty_connection": PAGERDUTY_CONNECTION_UNAVAILABLE}
             )
 
     def _validate_unique_name(self, project, name):

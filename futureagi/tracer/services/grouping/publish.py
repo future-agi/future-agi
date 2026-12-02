@@ -1695,6 +1695,8 @@ def publish_grouping(
                     source_key=f"grouping:{attempt.id}:{key}",
                 )
         now = timezone.now()
+        from tracer.services.feed_alerts.events import record_issue_event
+
         for source_id, target_id in redirects.items():
             TraceErrorGroup.no_workspace_objects.filter(pk=source_id).update(
                 redirect_to_id=target_id,
@@ -1705,6 +1707,17 @@ def publish_grouping(
             TraceGroupingIssueState.no_workspace_objects.filter(
                 cluster_id=source_id
             ).update(deleted=True, deleted_at=now, updated_at=now)
+            # The redirected issue leaves the feed: its own event closes any
+            # PagerDuty incident it had open, like any other deleted issue.
+            source_before = alert_before.get(str(source_id))
+            if source_before is not None:
+                record_issue_event(
+                    cluster=TraceErrorGroup._base_manager.select_related(
+                        "project"
+                    ).get(pk=source_id),
+                    before=source_before,
+                    source_key=f"grouping-redirect:{attempt.id}:{source_id}",
+                )
         waiting_reports = set(
             TraceGroupingFindingState.no_workspace_objects.filter(
                 scope=scope,

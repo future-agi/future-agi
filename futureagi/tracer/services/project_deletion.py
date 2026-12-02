@@ -91,6 +91,12 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .values_list("pk", flat=True)
         )
         now = timezone.now()
+        # Their issues get no further events, so the Error Feed incidents
+        # open on them are resolved now; the drain sends the resolves after
+        # this commits.
+        from tracer.services.feed_alerts.events import resolve_project_incidents
+
+        resolve_project_incidents(project_ids)
         if project_type == "experiment":
             ProjectVersion.objects.filter(project__in=projects).update(
                 deleted=True, deleted_at=now

@@ -126,6 +126,15 @@ class ErrorFeedAlertDelivery(BaseModel):
     slack_ts = models.CharField(max_length=80, blank=True)
     error_code = models.CharField(max_length=100, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    # PagerDuty deliveries only: the connection the event goes to, fixed when
+    # it is queued, so a rule pointed elsewhere later cannot redirect it.
+    pagerduty_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "tracer_error_feed_alert_delivery"
@@ -159,6 +168,17 @@ class ErrorFeedAlertIssueState(BaseModel):
     # Highest occurrence count an occurrences rule has alerted at. Counts can
     # fall (a deleted eval retires its member), so a threshold fires once.
     occurrences_high_water = models.PositiveIntegerField(default=0)
+    # The PagerDuty connection holding this rule's open incident for the issue.
+    # Set when a page is queued and cleared once the resolve is sent, so the
+    # resolve reaches that connection even after the rule is changed,
+    # disabled or deleted.
+    pagerduty_connection = models.ForeignKey(
+        "integrations.IntegrationConnection",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "tracer_error_feed_alert_issue_state"

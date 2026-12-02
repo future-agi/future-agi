@@ -295,6 +295,41 @@ def test_large_issues_are_offered_with_eight_examples_and_merge_all_members(
 
 
 @pytest.mark.django_db
+def test_a_redirected_issue_records_that_it_left_the_feed(
+    sampled_claim, observe_project
+):
+    from tracer.models.feed_alert import (
+        ErrorFeedAlertRule,
+        ErrorFeedIssueEvent,
+        FeedAlertTrigger,
+    )
+
+    scope, sources, reports, claim, mechanism = sampled_claim
+    # Any rule in scope makes issue changes recorded for alerting.
+    ErrorFeedAlertRule.no_workspace_objects.create(
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        project=observe_project,
+        name="Feed alert",
+        trigger_type=FeedAlertTrigger.NEW_ISSUE,
+        slack_channel_id="C0123456789",
+        slack_channel_name="alerts",
+    )
+    payload = _merge_payload(scope, sources, claim, mechanism)
+    publish_grouping(**payload)
+
+    survivor = uuid.UUID(payload["commands"][0]["survivor_issue_id"])
+    (redirected,) = [item for item in sources if item.cluster_id != survivor]
+    event = ErrorFeedIssueEvent.no_workspace_objects.get(
+        source_key=f"grouping-redirect:{payload['attempt_id']}:{redirected.cluster_id}"
+    )
+    assert event.cluster_id == redirected.cluster_id
+    assert event.event_kind == "issue_changed"
+    assert event.before["visible"] is True
+    assert event.after["visible"] is False
+
+
+@pytest.mark.django_db
 def test_legacy_merge_creates_target_and_redirects_both_sources(sampled_claim):
     scope, sources, reports, claim, mechanism = sampled_claim
     payload = _merge_payload(scope, sources, claim, mechanism)

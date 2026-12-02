@@ -22,6 +22,7 @@ from tracer.models.feed_alert import (
     FeedAlertTrigger,
 )
 from tracer.models.project import Project
+from tracer.services.feed_alerts.events import resolve_uncovered_incidents
 
 
 class FeedAlertError(Exception):
@@ -451,20 +452,32 @@ def update_rule(*, rule_id, data, organization, workspace, user) -> dict:
         for field, value in values.items():
             setattr(rule, field, value)
         rule.save(update_fields=[*values, "updated_at"])
+        # Disabled, switched to Slack, pointed at another connection or
+        # project: resolve what it no longer covers, on the original connection.
+        resolve_uncovered_incidents(rule)
     return serialize_rule(rule)
 
 
 def delete_rule(*, rule_id, organization, workspace, user) -> dict:
     _entitled(organization)
     _can_write(user, workspace)
-    rule = ErrorFeedAlertRule.no_workspace_objects.filter(
-        pk=rule_id, organization=organization, workspace=workspace, deleted=False
-    ).first()
-    if rule is None:
-        raise FeedAlertError("Alert rule not found.", 404)
-    rule.enabled = False
-    rule.save(update_fields=["enabled", "updated_at"])
-    rule.delete()
+    with transaction.atomic():
+        rule = (
+            ErrorFeedAlertRule.no_workspace_objects.select_for_update()
+            .filter(
+                pk=rule_id,
+                organization=organization,
+                workspace=workspace,
+                deleted=False,
+            )
+            .first()
+        )
+        if rule is None:
+            raise FeedAlertError("Alert rule not found.", 404)
+        rule.enabled = False
+        rule.save(update_fields=["enabled", "updated_at"])
+        rule.delete()
+        resolve_uncovered_incidents(rule)
     return {"id": str(rule.id), "deleted": True}
 
 
