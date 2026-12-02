@@ -1005,17 +1005,23 @@ def stop_ask(ask_id) -> bool:
             raise AskAlreadyFinished
         if ask.status == SimulateAsk.Status.STOPPED:
             return False
-        if not _results().filter(ask_id=ask_id, state=RESULT.PENDING).exists():
+        # Nothing left to grade: the ask is closed as finished, committed, and
+        # the stop is refused after the transaction (a raise inside it would
+        # undo the close).
+        emptied = not _results().filter(ask_id=ask_id, state=RESULT.PENDING).exists()
+        if emptied:
             _finish(ask_id)
-            raise AskAlreadyFinished
-        _stop_ask(ask_id, STOPPED_BY_PERSON)
-        _results().filter(
-            ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
-        ).update(
-            state=RESULT.CANCELLED,
-            cause=STOPPED_BY_PERSON,
-            finished_at=timezone.now(),
-        )
+        else:
+            _stop_ask(ask_id, STOPPED_BY_PERSON)
+            _results().filter(
+                ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True
+            ).update(
+                state=RESULT.CANCELLED,
+                cause=STOPPED_BY_PERSON,
+                finished_at=timezone.now(),
+            )
+    if emptied:
+        raise AskAlreadyFinished
     return True
 
 
