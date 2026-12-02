@@ -764,7 +764,7 @@ def build_trace_context(
                 }
                 for s in _ch_spans[:200]
             ]
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - ClickHouse span read; the digest path logs and returns None
         _agg, _spans, _ch_spans = {}, [], []
         _read_failed = True
         _read_error = type(e).__name__
