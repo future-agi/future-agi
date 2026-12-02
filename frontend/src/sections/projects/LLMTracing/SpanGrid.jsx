@@ -92,6 +92,7 @@ import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -328,6 +329,9 @@ const SpanGrid = React.forwardRef(
       canonicalOrderRef,
       canonicalColumnsRef,
       enabled = true,
+      // False while the list runs on a remembered project source that project
+      // detail has not confirmed yet: responses are held until it is.
+      sourceConfirmed = true,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
@@ -410,6 +414,10 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Read through refs only: confirming the source must not rebuild the
+    // datasource, which would send the list request again.
+    const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
+      useSourceConfirmationHold(sourceConfirmed);
     // Gate the boundary on whether its cursor is still remembered — reset(),
     // an LRU eviction, or a filter/date/page-size change can all make a page
     // that was genuinely visited unreachable again. `frontierPage` is
@@ -502,7 +510,8 @@ const SpanGrid = React.forwardRef(
           dispatchObservePageChanged(page);
           return;
         }
-        if (inFlightPageLoads.current.size > 0) return;
+        // A held read has already left the in-flight map; it is still active.
+        if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
       window.addEventListener("observe-refresh", manualRefresh);
@@ -511,7 +520,7 @@ const SpanGrid = React.forwardRef(
         window.removeEventListener("observe-refresh", manualRefresh);
         window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
       };
-    }, [enabled, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -651,6 +660,8 @@ const SpanGrid = React.forwardRef(
       () => {
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        // Reads held for the previous datasource are stale: drop them.
+        releaseHeldRequests();
         return {
           getRows: async (params) => {
             if (!enabled) {
@@ -734,6 +745,11 @@ const SpanGrid = React.forwardRef(
                       loadSpanObservePage(buildParams(pageNumber), signal),
                   }),
               });
+              // A read started from a remembered source changes nothing
+              // (rows, columns, stores) until project detail confirms that
+              // source. A released hold drops the response.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 // A newer filter/range owns the grid now. Do not let this stale
@@ -852,6 +868,9 @@ const SpanGrid = React.forwardRef(
               if (isExpectedRequestCancellation(error)) {
                 return;
               }
+              // An unconfirmed read shows no error state either.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (
                 requestGeneration !== null &&
@@ -1202,6 +1221,7 @@ SpanGrid.propTypes = {
   cellHeight: PropTypes.string,
   metricFilters: PropTypes.array,
   enabled: PropTypes.bool,
+  sourceConfirmed: PropTypes.bool,
 };
 
 export default SpanGrid;

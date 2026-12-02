@@ -151,7 +151,10 @@ import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
-import { isTraceListProjectReady } from "./projectSourceMode";
+import {
+  isTraceListProjectReady,
+  resolveTraceListSources,
+} from "./projectSourceMode";
 import {
   readRememberedProjectSource,
   rememberProjectSource,
@@ -260,6 +263,7 @@ import {
 } from "../SessionsView/ReplaySessions/constants";
 import { withoutReplayForRestrictedOrgs } from "../SessionsView/ReplaySessions/replayAccess";
 import lazyWithRetry from "src/utils/lazyWithRetry";
+import loadCallLogsGrid from "./loadCallLogsGrid";
 import {
   EVIDENCE_ACTION_ID,
   EVIDENCE_COPY,
@@ -384,9 +388,7 @@ const CreateEnvironmentTestDialog = lazyWithRetry(
       "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog"
     ),
 );
-const CallLogsGrid = lazy(
-  () => import("src/sections/agents/CallLogs/CallLogsGrid"),
-);
+const CallLogsGrid = lazy(loadCallLogsGrid);
 const AddDataset = lazy(
   () => import("src/components/traceDetailDrawer/addToDataset/add-dataset"),
 );
@@ -1238,8 +1240,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   // keepPrevious: hold `source` across refetch so projectSource doesn't flicker
   // undefined mid-switch (would drop the voice saved-view custom columns).
-  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
-    useGetProjectDetails(observeId, !isUserMode, true);
+  const {
+    data: projectDetail,
+    isPlaceholderData: projectDetailIsPlaceholder,
+    isSuccess: projectDetailIsSuccess,
+    isError: projectDetailIsError,
+  } = useGetProjectDetails(observeId, !isUserMode, true);
   // User mode: behave like an OBSERVE project so the many projectSource
   // checks stay on the happy path.
   const projectSource = isUserMode
@@ -1260,6 +1266,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     projectDetail?.source,
     projectDetailIsPlaceholder,
   ]);
+  // A remembered simulator project will list voice calls: fetch that grid's
+  // code alongside project detail instead of after it. Same loader as the
+  // lazy CallLogsGrid, so it is the same chunk.
+  useEffect(() => {
+    if (rememberedProjectSource !== PROJECT_SOURCE.SIMULATOR) return;
+    loadCallLogsGrid().catch(() => {});
+  }, [rememberedProjectSource]);
 
   // The voice-call grids only show for simulator projects. Mount them once the
   // source resolves as simulator, then keep them mounted as before.
@@ -1289,6 +1302,10 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       );
   }, [projectSource, selectedGraph]);
 
+  // Keyed on simulator-or-not only: when project detail confirms a
+  // non-simulator source, the restore effects must not re-run and give the
+  // saved extra filters new ids, which would rebuild the early list request.
+  const isSimulatorProject = projectSource === PROJECT_SOURCE.SIMULATOR;
   const hydrateProjectFilterList = useCallback(
     (filters, createId) => {
       // SKILL items (SKILL-TRACES §6.3) are validated by skillFilters: the
@@ -1298,28 +1315,42 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         hydrateOthers: hydrateStoredFilterList,
         grain: "span",
       });
-      return projectSource === PROJECT_SOURCE.SIMULATOR
+      return isSimulatorProject
         ? normalizeVoiceCallSavedFilters(hydrated)
         : hydrated;
     },
-    [projectSource],
+    [isSimulatorProject],
   );
-  // The trace/span grids only show once project detail confirms a
-  // non-simulator source, so a stale remembered source never shows the wrong
-  // list. Their requests may start earlier from the remembered source.
+  // Confirmed: this project's own detail (never the previous project's
+  // placeholder) has a non-simulator source. Only then do the trace/span
+  // grids show, and only then do they publish what they read: rows, columns,
+  // totals and the Skills offer (see sourceConfirmationHold). Their requests
+  // may start earlier from the remembered source; a project detail error, or
+  // a response without a source, stops them.
+  const { confirmedSource, requestSource } = resolveTraceListSources({
+    isUserMode,
+    projectDetail,
+    isPlaceholderData: projectDetailIsPlaceholder,
+    isSuccess: projectDetailIsSuccess,
+    isError: projectDetailIsError,
+    rememberedSource: rememberedProjectSource,
+  });
+  // The voice-call grids likewise run, show and write columns only on this
+  // project's own detail, never on the previous project's placeholder.
+  const voiceSourceConfirmed = confirmedSource === PROJECT_SOURCE.SIMULATOR;
   const traceListProjectReady = isTraceListProjectReady({
     projectId: observeId,
-    projectSource,
+    projectSource: confirmedSource,
     allowOrgScope: isUserMode,
   });
   const traceListRequestReady = isTraceListProjectReady({
     projectId: observeId,
-    projectSource: projectSource ?? rememberedProjectSource,
+    projectSource: requestSource,
     allowOrgScope: isUserMode,
   });
-  // A grid started from the remembered source stays laid out but invisible
-  // (the grid requests no rows while display is none) until project detail
-  // confirms the source; a confirmed simulator source removes it.
+  // An unconfirmed grid stays laid out but invisible (a grid inside
+  // display: none requests no rows) and holds its responses until the source
+  // is confirmed; a confirmed simulator source removes it.
   const traceListBoxSx = (selected) => ({
     display: selected && traceListRequestReady ? "block" : "none",
     visibility: traceListProjectReady ? "visible" : "hidden",
@@ -1691,7 +1722,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
 
   const handleSimulatorConfigLoaded = useCallback(
     (config) => {
-      if (projectSource === PROJECT_SOURCE.SIMULATOR && config?.length > 0) {
+      if (voiceSourceConfirmed && config?.length > 0) {
         // CallLogsGrid reports its pristine definitions before external saved-
         // view visibility/order is applied. Capture them even on a cold saved-
         // view entry so leaving the view restores hidden voice ids and order.
@@ -1741,7 +1772,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         });
       }
     },
-    [observeId, projectSource],
+    [observeId, voiceSourceConfirmed],
   );
 
   const queryClient = useQueryClient();
@@ -5519,6 +5550,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       selectedTab === "trace" &&
                       selectedGraph === "primary"
                     }
+                    sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
                   />
                 </Suspense>
@@ -5556,6 +5588,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       selectedTab === "trace" &&
                       selectedGraph === "compare"
                     }
+                    sourceConfirmed={traceListProjectReady}
                   />
                 </Suspense>
               </Box>
@@ -5620,6 +5653,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       selectedTab === "spans" &&
                       selectedGraph === "primary"
                     }
+                    sourceConfirmed={traceListProjectReady}
                   />
                 </Suspense>
               </Box>
@@ -5654,6 +5688,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                       selectedTab === "spans" &&
                       selectedGraph === "compare"
                     }
+                    sourceConfirmed={traceListProjectReady}
                   />
                 </Suspense>
               </Box>
@@ -5662,8 +5697,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           <Box
             sx={{
               display:
-                projectSource === PROJECT_SOURCE.SIMULATOR &&
-                selectedGraph === "primary"
+                voiceSourceConfirmed && selectedGraph === "primary"
                   ? "block"
                   : "none",
             }}
@@ -5693,10 +5727,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   ref={primaryCallLogsGridRef}
                   module="project"
                   id={observeId}
-                  enabled={
-                    projectSource === PROJECT_SOURCE.SIMULATOR &&
-                    selectedGraph === "primary"
-                  }
+                  enabled={voiceSourceConfirmed && selectedGraph === "primary"}
                   cellHeight={cellHeight}
                   setExtraFilters={setExtraFilters}
                   columnVisibility={columns["primary-trace"]}
@@ -5727,8 +5758,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           <Box
             sx={{
               display:
-                projectSource === PROJECT_SOURCE.SIMULATOR &&
-                selectedGraph === "compare"
+                voiceSourceConfirmed && selectedGraph === "compare"
                   ? "block"
                   : "none",
             }}
@@ -5739,10 +5769,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   ref={compareCallLogsGridRef}
                   module="project"
                   id={observeId}
-                  enabled={
-                    projectSource === PROJECT_SOURCE.SIMULATOR &&
-                    selectedGraph === "compare"
-                  }
+                  enabled={voiceSourceConfirmed && selectedGraph === "compare"}
                   setExtraFilters={setCompareExtraFilters}
                   cellHeight={cellHeight}
                   columnVisibility={columns["compare-trace"]}

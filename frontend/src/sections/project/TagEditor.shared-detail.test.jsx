@@ -179,6 +179,32 @@ describe("TagEditor shares the project detail request", () => {
     expect(detailGets()).toHaveLength(2);
   });
 
+  it("keeps the page's first project detail read when tags change before it lands", async () => {
+    const pending = deferred();
+    detailAnswers.push(() => pending.promise);
+    axiosMock.patch.mockImplementation(() => deferred().promise);
+    const { container } = renderHeader();
+    await waitFor(() => expect(detailGets()).toHaveLength(1));
+
+    // The editor's clickable area is its first Box; the probe is a plain div.
+    fireEvent.click(container.querySelector(".MuiBox-root"));
+    const input = await screen.findByPlaceholderText(
+      "Type new tag and press Enter",
+    );
+    fireEvent.change(input, { target: { value: "beta" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(axiosMock.patch).toHaveBeenCalledTimes(1));
+
+    // The save is still in flight; the first read must not be cancelled.
+    pending.resolve(detailResponse(["prod"]));
+    await waitFor(() =>
+      expect(screen.getByTestId("probe")).toHaveTextContent(
+        "Checkout agent|observe|prod",
+      ),
+    );
+    expect(detailGets()).toHaveLength(1);
+  });
+
   it("restores the project detail when saving tags fails", async () => {
     detailAnswers.push(
       async () => detailResponse(["prod"]),

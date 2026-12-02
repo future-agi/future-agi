@@ -1,8 +1,9 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
+import loadCallLogsGrid from "../loadCallLogsGrid";
 
 // The trace list waits for the project's source because simulator projects
 // list voice calls instead. A source this browser read for the project before
@@ -21,6 +22,10 @@ const harness = vi.hoisted(() => ({
   },
   params: { observeId: "project-1" } as Record<string, string>,
   projectDetail: undefined as { source?: string } | undefined,
+  // react-query v5: a failed read drops placeholder data; placeholder data
+  // (the previous project's) reports isSuccess with isPlaceholderData.
+  projectDetailError: false,
+  projectDetailPlaceholder: false,
   traceGridProps: [] as Record<string, any>[],
   spanGridProps: [] as Record<string, any>[],
   callLogsGridProps: [] as Record<string, any>[],
@@ -61,7 +66,10 @@ vi.mock("src/sections/project/context/ObserveHeaderContext", () => ({
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: () => ({
     data: harness.projectDetail,
-    isPlaceholderData: false,
+    isPlaceholderData: harness.projectDetailPlaceholder,
+    isSuccess:
+      harness.projectDetail !== undefined && !harness.projectDetailError,
+    isError: harness.projectDetailError,
   }),
 }));
 
@@ -145,6 +153,12 @@ vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
     }),
   };
 });
+
+// Counts every load of the voice grid chunk, per test: a module factory runs
+// only once per file, so it cannot.
+vi.mock("../loadCallLogsGrid", () => ({
+  default: vi.fn(() => import("src/sections/agents/CallLogs/CallLogsGrid")),
+}));
 
 vi.mock("../ObserveToolbar", () => ({ default: () => null }));
 
@@ -246,12 +260,10 @@ vi.mock(
 );
 
 const STORAGE_KEY = "observe-project-source-v1";
-const NON_SIMULATOR_SOURCES = [
-  "observe",
-  "prototype",
-  "demo",
-  "future-direct-write",
-];
+// Only known sources are remembered; any other confirmed non-simulator
+// source still lists traces, after project detail.
+const REMEMBERED_SOURCES = ["observe", "prototype", "demo"];
+const NON_SIMULATOR_SOURCES = [...REMEMBERED_SOURCES, "future-direct-write"];
 
 let queryClient: QueryClient;
 // A new element on every call, so a rerender re-reads the mocked project detail.
@@ -287,20 +299,63 @@ const requestInputs = (props: Props | undefined) =>
 const remember = (sources: Record<string, string>) =>
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sources));
 
-describe("LLMTracingView trace list gate", () => {
-  beforeEach(() => {
-    window.localStorage.clear();
-    harness.params = { observeId: "project-1" };
-    harness.projectDetail = undefined;
-    harness.traceGridProps = [];
-    harness.spanGridProps = [];
-    harness.callLogsGridProps = [];
-    queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+const resetHarness = () => {
+  window.localStorage.clear();
+  harness.params = { observeId: "project-1" };
+  harness.projectDetail = undefined;
+  harness.projectDetailError = false;
+  harness.projectDetailPlaceholder = false;
+  harness.traceGridProps = [];
+  harness.spanGridProps = [];
+  harness.callLogsGridProps = [];
+  vi.mocked(loadCallLogsGrid).mockClear();
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+};
+
+const lastGridProps = (props: Props[], compareType: string) =>
+  props.filter((gridProps) => gridProps.compareType === compareType).at(-1);
+
+const lastListGrids = () => [
+  lastGridProps(harness.traceGridProps, "primary"),
+  lastGridProps(harness.traceGridProps, "compare"),
+  lastGridProps(harness.spanGridProps, "primary"),
+  lastGridProps(harness.spanGridProps, "compare"),
+];
+
+const traceListBox = () =>
+  window.getComputedStyle(
+    screen.getByTestId("trace-grid-primary").parentElement!,
+  );
+
+describe("LLMTracingView voice grid preload", () => {
+  beforeEach(resetHarness);
+
+  it("does not load the voice grid code for a remembered trace project", async () => {
+    remember({ "project-1": "observe" });
+    render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
+    expect(loadCallLogsGrid).not.toHaveBeenCalled();
   });
 
-  it.each(NON_SIMULATOR_SOURCES)(
+  it("loads the voice grid code before project detail for a remembered simulator project", async () => {
+    // Project detail never resolves in this test.
+    remember({ "project-1": "simulator" });
+    render(view());
+    await waitFor(() => expect(loadCallLogsGrid).toHaveBeenCalled());
+    // Loaded only: nothing mounts until project detail confirms the source.
+    expect(harness.callLogsGridProps).toHaveLength(0);
+  });
+});
+
+describe("LLMTracingView trace list gate", () => {
+  beforeEach(resetHarness);
+
+  it.each(REMEMBERED_SOURCES)(
     "starts the %s list before project detail with the same request inputs",
     async (source) => {
       remember({ "project-1": source });
@@ -428,8 +483,151 @@ describe("LLMTracingView trace list gate", () => {
     render(view({ mode: "user", userIdForUserMode: "user-1" }));
     await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
     expect(lastPrimaryTraceGrid()?.projectId).toBeNull();
+    expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true);
     expect(
       JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}"),
     ).toEqual({ "user-1": "simulator" });
+  });
+
+  it("holds all four list grids until project detail confirms the source", async () => {
+    remember({ "project-1": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(lastListGrids().map((props) => props?.sourceConfirmed)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+
+    harness.projectDetail = { source: "observe" };
+    rerender(view());
+    await waitFor(() =>
+      expect(lastListGrids().map((props) => props?.sourceConfirmed)).toEqual([
+        true,
+        true,
+        true,
+        true,
+      ]),
+    );
+  });
+
+  it("waits for project detail when the remembered source is unknown", async () => {
+    remember({ "project-1": "future-direct-write" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()).toBeDefined());
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+
+    harness.projectDetail = { source: "future-direct-write" };
+    rerender(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true);
+  });
+
+  it("stops a hinted list when project detail fails", async () => {
+    remember({ "project-1": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+
+    harness.projectDetailError = true;
+    rerender(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(false));
+    expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(false);
+    expect(lastListGrids().some((props) => props?.enabled)).toBe(false);
+  });
+
+  it("stops a hinted list when project detail has no source", async () => {
+    remember({ "project-1": "observe" });
+    const { rerender } = render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+
+    harness.projectDetail = {};
+    rerender(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(false));
+    expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(false);
+  });
+
+  it("never confirms from the previous project's placeholder detail", async () => {
+    harness.projectDetail = { source: "observe" };
+    harness.projectDetailPlaceholder = true;
+    const { rerender } = render(view());
+    // With nothing remembered, the placeholder may start a hidden request.
+    await waitFor(() => expect(lastPrimaryTraceGrid()?.enabled).toBe(true));
+    expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(false);
+    expect(traceListBox().visibility).toBe("hidden");
+
+    harness.projectDetailPlaceholder = false;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(traceListBox().visibility).toBe("visible");
+  });
+
+  it("keeps the voice grids off on the previous project's simulator placeholder", async () => {
+    harness.projectDetail = { source: "simulator" };
+    harness.projectDetailPlaceholder = true;
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(harness.callLogsGridProps.length).toBeGreaterThan(0),
+    );
+    expect(harness.callLogsGridProps.some((props) => props.enabled)).toBe(
+      false,
+    );
+
+    harness.projectDetailPlaceholder = false;
+    rerender(view());
+    await waitFor(() =>
+      expect(harness.callLogsGridProps.some((props) => props.enabled)).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("keeps the early request's saved extra filters when project detail confirms the source", async () => {
+    remember({ "project-1": "observe" });
+    window.localStorage.setItem(
+      "observe-filters-project-1",
+      JSON.stringify({
+        tabType: "trace",
+        extra_filters: [
+          {
+            column_id: "customer.tier",
+            property_id: "custom_attribute:customer.tier",
+            filter_config: {
+              col_type: "SPAN_ATTRIBUTE",
+              filter_type: "text",
+              filter_op: "equals",
+              filter_value: "gold",
+            },
+          },
+        ],
+      }),
+    );
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.extraFilters).toHaveLength(1),
+    );
+    const early = requestInputs(lastPrimaryTraceGrid());
+    expect(early.enabled).toBe(true);
+
+    // Restoring again would give the rows new ids, a new request key, and
+    // abort the early request.
+    harness.projectDetail = { source: "observe" };
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(requestInputs(lastPrimaryTraceGrid())).toEqual(early);
+  });
+
+  it("lets a remembered simulator source win over placeholder detail", async () => {
+    remember({ "project-1": "simulator" });
+    harness.projectDetail = { source: "observe" };
+    harness.projectDetailPlaceholder = true;
+    render(view());
+    await waitFor(() => expect(lastPrimaryTraceGrid()).toBeDefined());
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+    expect(harness.spanGridProps.some((props) => props.enabled)).toBe(false);
   });
 });

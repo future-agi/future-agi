@@ -1,3 +1,5 @@
+import { PROJECT_SOURCE } from "src/utils/constants";
+
 // The trace and span lists wait for the project's source, because simulator
 // projects list voice calls instead. Every other source sends the same list
 // request. Remembering the source this browser last read for a project lets a
@@ -5,8 +7,20 @@
 // after it. The project detail response always replaces the remembered value.
 const STORAGE_KEY = "observe-project-source-v1";
 const MAX_PROJECTS = 50;
+// Only sources known today are remembered or read back, including the
+// backend's legacy `demo`. Anything else (a corrupted entry, a future source)
+// reads as nothing remembered, so the list waits for project detail.
+const KNOWN_SOURCES = new Set<string>([
+  PROJECT_SOURCE.SIMULATOR,
+  PROJECT_SOURCE.PROTOTYPE,
+  PROJECT_SOURCE.OBSERVE,
+  "demo",
+]);
 
 type SourceMap = Record<string, string>;
+
+const isKnownSource = (source: unknown): source is string =>
+  typeof source === "string" && KNOWN_SOURCES.has(source);
 
 const readSources = (): SourceMap => {
   try {
@@ -25,15 +39,15 @@ export const readRememberedProjectSource = (
   projectId: string | null | undefined,
 ): string | null => {
   if (!projectId) return null;
-  const source = readSources()[projectId];
-  return typeof source === "string" && source ? source : null;
+  const source: unknown = readSources()[projectId];
+  return isKnownSource(source) ? source : null;
 };
 
 export const rememberProjectSource = (
   projectId: string | null | undefined,
   source: unknown,
 ): void => {
-  if (!projectId || typeof source !== "string" || !source) return;
+  if (!projectId || !isKnownSource(source)) return;
   try {
     const sources = readSources();
     const ids = Object.keys(sources);

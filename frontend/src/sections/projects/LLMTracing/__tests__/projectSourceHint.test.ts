@@ -10,7 +10,7 @@ describe("projectSourceHint", () => {
   beforeEach(() => window.localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
-  it.each(["observe", "prototype", "demo", "simulator", "future-direct-write"])(
+  it.each(["observe", "prototype", "demo", "simulator"])(
     "returns the source last read for the project (%s)",
     (source) => {
       rememberProjectSource("project-1", source);
@@ -18,6 +18,25 @@ describe("projectSourceHint", () => {
       expect(readRememberedProjectSource("project-2")).toBeNull();
     },
   );
+
+  it.each(["Simulator", "x", "", 42, "future-direct-write"])(
+    "reads an unknown stored source as nothing remembered (%s)",
+    (source) => {
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ "project-1": source }),
+      );
+      expect(readRememberedProjectSource("project-1")).toBeNull();
+    },
+  );
+
+  it("does not remember an unknown source", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    rememberProjectSource("project-1", "x");
+    rememberProjectSource("project-1", "Simulator");
+    expect(setItem).not.toHaveBeenCalled();
+    expect(readRememberedProjectSource("project-1")).toBeNull();
+  });
 
   it("replaces the remembered source with the newest read", () => {
     rememberProjectSource("project-1", "observe");

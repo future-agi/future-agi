@@ -119,11 +119,16 @@ const TagEditor = ({ projectId, variant = "grid" }) => {
   const mutation = useMutation({
     mutationFn: (newTags) => updateProjectTags(projectId, newTags),
     onMutate: async (newTags) => {
-      // Cancel outgoing refetches
-      await queryClient.cancelQueries({
-        queryKey: projectQueryKey,
-        exact: true,
-      });
+      // Cancel outgoing refetches so they cannot overwrite the optimistic
+      // tags. With no cached detail there is nothing to overwrite, and the
+      // in-flight read is the page's first project detail GET (the query is
+      // shared): cancelling it would leave the page unconfirmed until onSettled.
+      if (queryClient.getQueryData(projectQueryKey) !== undefined) {
+        await queryClient.cancelQueries({
+          queryKey: projectQueryKey,
+          exact: true,
+        });
+      }
       // Snapshot previous
       const prev = queryClient.getQueryData(projectQueryKey);
       // Optimistically set new tags on the cached project detail
