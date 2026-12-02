@@ -1,0 +1,159 @@
+"""The one place the ask engine reaches into ``ee``.
+
+Open code (``simulate.services.ask_engine``, ``simulate.services.ask_selection``)
+imports from HERE, never from ``ee.*``. Each function gives the open build's
+answer when the ``ee`` code it needs is absent, and says what that answer is.
+The question asked here is whether the code is present (the evaluator, the
+decision model's client, billing), not whether this install is licensed: the
+licence is checked by the views' Instant eval gate and the launch gate.
+
+``_ee`` is the only import of ``ee`` in this module; every function goes
+through it.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+from collections.abc import Mapping
+from types import ModuleType
+from typing import Any
+
+
+def _ee(module: str) -> ModuleType | None:
+    """``module`` imported, or None where the ``ee`` code is absent."""
+    try:
+        return importlib.import_module(module)
+    except ImportError:
+        return None
+
+
+# --- billing ------------------------------------------------------------------------
+
+
+def eval_usage_check(organization_id: Any, api_call_type: str) -> Any:
+    """Billing's usage check for an evaluator's call type, or None where billing is
+    absent. Errors from billing itself are the caller's to handle."""
+    metering = _ee("ee.usage.services.metering")
+    if metering is None:
+        return None
+    return metering.check_usage(str(organization_id), api_call_type)
+
+
+def is_usage_limit(denied: Exception) -> bool:
+    """Whether an evaluation was denied because the organisation ran out of usage.
+    False where billing is absent: nothing is metered there."""
+    exceptions = _ee("ee.usage.exceptions")
+    if exceptions is None:
+        return False
+    return isinstance(denied, exceptions.UsageLimitExceeded)
+
+
+# --- the agent evaluator ----------------------------------------------------------------
+
+
+def agent_message_too_large(
+    criteria: str, values: Mapping[str, str], template_format: str
+) -> bool:
+    """Whether the agent evaluator would cut this message: a value over its context
+    limit is windowed, and the rendered criteria, sent as one message, are cut head
+    and tail over the per-message cap. Rendered with the evaluator's own function and
+    limits. False where the evaluator is absent: agent evals don't run there."""
+    budget = _ee("ee.evals.llm.agent_evaluator.context.budget")
+    evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
+    if budget is None or evaluator is None:
+        return False
+    if any(len(value) > evaluator._MAX_CONTEXT_CHARS for value in values.values()):
+        return True
+    renderer = evaluator.AgentEvaluator(
+        rule_prompt=criteria, template_format=template_format
+    )
+    rendered = renderer._render_prompt(list(values), dict(values), [])
+    return len(rendered) > budget.PER_MESSAGE_CHARS_CAP
+
+
+def agent_criteria_read_context(criteria: str, data_injection: Any) -> bool:
+    """Whether the agent evaluator would fill part of these criteria from context its
+    caller passes: a {{call.x}}, {{row}}, {{span.x}}, {{trace.x}} or {{session.x}}
+    reference, or a data-injection flag that asks for one. True where the evaluator
+    is absent, so nothing is offered on a guess."""
+    from common.utils.data_injection import normalize
+
+    evaluator = _ee("ee.evals.llm.agent_evaluator.evaluator")
+    if evaluator is None:
+        return True
+    if evaluator._detect_auto_context_roots(criteria or ""):
+        return True
+    flags = normalize(data_injection)
+    return any(on for flag, on in flags.items() if flag != "variables_only")
+
+
+# --- the decision model -----------------------------------------------------------------
+
+
+def decision_input_too_large(
+    model: str, template: Any, values: Mapping[str, str]
+) -> bool:
+    """Whether the decision model would refuse this input as too large, built with
+    the decision model's own mapping, renderer and limits, so nothing here copies a
+    number. False where the decision model's code is absent: it is not called there."""
+    from evaluations.decision_models import get_decision_model, is_decision_model
+    from tfc.ee_gates import is_jev_model
+
+    rendering = _ee("ee.evals.llm.custom_prompt_evaluator.rendering")
+    mapping_module = _ee("ee.jev.mapping")
+    if rendering is None or mapping_module is None:
+        return False
+    if not is_decision_model(model):
+        return False
+    from jinja2 import StrictUndefined
+    from jinja2.sandbox import SandboxedEnvironment
+
+    config = {**(template.config or {}), "model": model}
+    mapping = mapping_module.validate_jev_mapping(
+        None,
+        output=config.get("output"),
+        choice_scores=template.choice_scores,
+        multi_choice=False,
+        config=config,
+    )
+    environment = SandboxedEnvironment(undefined=StrictUndefined)
+    rendered = [
+        rendering.render_prompt(
+            config["rule_prompt"],
+            dict(values),
+            config.get("template_format", "mustache"),
+            environment,
+        )[0],
+        "The state contains the input variables: " + ", ".join(values) + ".",
+    ]
+    question_id, question = mapping_module.build_question(mapping, rendered)
+    state = mapping_module.build_state(dict(values))
+    try:
+        mapping_module.check_input_size(
+            {"model": model, "state": state, "questions": {question_id: question}}
+        )
+    except mapping_module.JevMappingError:
+        return True
+    spec = get_decision_model(model)
+    if spec is not None and not is_jev_model(model):
+        state_text = (
+            state
+            if isinstance(state, str)
+            else json.dumps(state, ensure_ascii=False, allow_nan=False)
+        )
+        return len(state_text.encode("utf-8")) > spec.max_state_bytes
+    return False
+
+
+def describe_evaluator_failure(failed: Exception) -> dict[str, Any] | None:
+    """The decision model's own code and user-facing words for a failure, or None
+    when neither describer knows it (or neither is present)."""
+    for module in ("ee.decisions.errors", "ee.jev.errors"):
+        errors = _ee(module)
+        if errors is None:
+            continue
+        described = errors.describe(failed)
+        if described:
+            return described
+    return None
