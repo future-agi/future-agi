@@ -125,6 +125,7 @@ export function CompareStatusCell({ task, diff = null, marker = null }) {
                   // Focusable, so the list opens from the keyboard too.
                   tabIndex={0}
                   sx={{
+                    whiteSpace: "nowrap",
                     typography: "s3",
                     color: "text.secondary",
                     textDecoration: "underline dotted",

@@ -414,12 +414,17 @@ function CompareGrid({
           ? groups.map((g) => (
               <React.Fragment key={g.key}>
                 <TableRow onClick={() => toggle(setCollapsed, g.key)}>
-                  <TableCell sx={groupSx}>
+                  <TableCell sx={{ ...groupSx, maxWidth: 360 }}>
                     <ButtonBase
                       disableRipple
                       aria-expanded={!collapsed.has(g.key)}
                       onClick={ownClick(() => toggle(setCollapsed, g.key))}
-                      sx={{ gap: 1, ...focusRingSx }}
+                      sx={{
+                        gap: 1,
+                        maxWidth: "100%",
+                        justifyContent: "flex-start",
+                        ...focusRingSx,
+                      }}
                     >
                       <Iconify
                         icon="solar:alt-arrow-right-linear"
@@ -428,9 +433,12 @@ function CompareGrid({
                       />
                       <Typography
                         component="span"
+                        noWrap
+                        title={g.label}
                         sx={{
                           typography: "m3",
                           fontWeight: "fontWeightMedium",
+                          minWidth: 0,
                         }}
                       >
                         {g.label}
