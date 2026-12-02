@@ -7,14 +7,18 @@ import pytest
 
 from simulate.models import AgentVersionSetup, HostedHarnessJob
 from simulate.services.agent_contracts import (
+    approved_with_changes,
     contract_bytes,
+    read_contract,
     store_build_contract,
     store_version_contract,
     version_contract_key,
 )
 from simulate.services.harness_design_review import (
     APPROVED,
+    _write,
     approve,
+    approved_seed_key,
     create_design_review,
     design_document,
     stored_review,
@@ -143,3 +147,49 @@ class TestTwoEnvironmentsOnOneVersion:
             409,
         )
         start.assert_not_called()
+
+
+class TestUneditedApproval:
+    def test_an_unedited_approval_stores_its_own_contract(
+        self, user, workspace, storage, version
+    ):
+        job = _reviewed(user, workspace, version)
+        reviewed_key = stored_review(job)["reviewed_contract_key"]
+
+        with patch(START):
+            _approve(job, user)
+
+        job.refresh_from_db()
+        review = stored_review(job)
+        seed_key = review["approved_seed_key"]
+        assert seed_key.startswith(
+            f"environment-contracts/{user.organization_id}/{job.id}/"
+        )
+        assert seed_key not in (reviewed_key, version_contract_key(version.id))
+        assert read_contract(seed_key) == READ
+        assert approved_seed_key(job) == seed_key
+        assert review["approved_contract_key"] == ""
+        assert approved_with_changes(job) is False
+
+    def test_a_later_build_on_the_same_version_does_not_change_what_this_job_builds_from(
+        self, user, workspace, storage, version
+    ):
+        job = _reviewed(user, workspace, version)
+        _write(job, {**stored_review(job), "reviewed_contract_key": ""})
+        job.save(update_fields=["payload", "updated_at"])
+        read_key = version_contract_key(version.id)
+        with patch(START):
+            _approve(job, user)
+        job.refresh_from_db()
+        seed_key = approved_seed_key(job)
+        later = _reviewed(user, workspace, version)
+        with patch(START):
+            _approve(later, user)
+
+        _build_finishes(later, version, {**copy.deepcopy(READ), "tools": []})
+
+        job.refresh_from_db()
+        assert version_contract_key(version.id) != read_key
+        assert read_key not in storage.objects
+        assert approved_seed_key(job) == seed_key
+        assert _seed_contract_for(job) == contract_bytes(READ)

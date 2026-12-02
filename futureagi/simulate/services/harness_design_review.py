@@ -144,7 +144,11 @@ def approved_seed_key(job: HostedHarnessJob) -> str:
     review = stored_review(job)
     if review is None or review.get("status") != APPROVED:
         return ""
-    return str(review.get("approved_contract_key") or _reviewed_key(review))
+    return str(
+        review.get("approved_seed_key")
+        or review.get("approved_contract_key")
+        or _reviewed_key(review)
+    )
 
 
 def _reviewed_key(review: dict[str, Any]) -> str:
@@ -214,6 +218,7 @@ def create_design_review(
             "approved_by": None,
             "approved_at": None,
             "approved_contract_key": "",
+            "approved_seed_key": "",
         },
     )
     job.current_stage = AWAITING_STAGE
@@ -946,8 +951,9 @@ def _store_approved_contract(job: HostedHarnessJob, review: dict[str, Any]) -> s
             "The agent's design could not be read; try approving again",
             status_code=503,
         )
-    edited = apply_edits_to_contract(source, review.get("edits") or [])
-    if len(contract_bytes(edited)) > SEED_MAX_BYTES:
+    edits = review.get("edits") or []
+    edited = apply_edits_to_contract(source, edits)
+    if edits and len(contract_bytes(edited)) > SEED_MAX_BYTES:
         raise HostedHarnessError(
             "design_too_large",
             "This design is too large to build with your changes",
@@ -1058,9 +1064,9 @@ def approve(
     sources: dict[str, Any] | None = None,
     request: Any = None,
 ) -> HostedHarnessJob:
-    """Start the build from the design as changed. A changed design is stored on the
-    environment first, and an unchanged one builds from the contract it was read
-    from, so the build seeds from exactly what was approved. Refused
+    """Start the build from the design as changed. The design, changed or not, is
+    stored on the environment first, so the build seeds from exactly what was
+    approved even after another build replaces the version's contract. Refused
     with 409 when the design is closed, the job is not waiting, the agent changed, or
     the design is no longer the ``revision`` the person approved, and with 503 when the
     build could not be started. A design read with picked sources accepts them in the
@@ -1080,7 +1086,10 @@ def approve(
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
     edits = first.get("edits") or []
-    contract_key = _store_approved_contract(job, first) if edits else ""
+    seed_key = (
+        _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""
+    )
+    contract_key = seed_key if edits else ""
     try:
         with transaction.atomic():
             locked, review = _locked(job)
@@ -1104,6 +1113,7 @@ def approve(
                     "approved_by": _approver(user),
                     "approved_at": timezone.now().isoformat(),
                     "approved_contract_key": contract_key,
+                    "approved_seed_key": seed_key,
                 },
             )
             locked.state = HostedHarnessJob.State.QUEUED
@@ -1114,8 +1124,8 @@ def approve(
             if sourced and sources is not None:
                 _accept_sources(request, sources)
     except Exception:
-        if contract_key:
-            remove_contract(contract_key)
+        if seed_key:
+            remove_contract(seed_key)
         raise
     if sourced:
         logger.info(
@@ -1153,6 +1163,7 @@ def approve(
                         "approved_by": None,
                         "approved_at": None,
                         "approved_contract_key": "",
+                        "approved_seed_key": "",
                     },
                 )
                 reverted.state = HostedHarnessJob.State.RECEIVED
@@ -1160,8 +1171,8 @@ def approve(
                 reverted.save(
                     update_fields=["payload", "state", "current_stage", "updated_at"]
                 )
-        if contract_key and still_queued:
-            remove_contract(contract_key)
+        if seed_key and still_queued:
+            remove_contract(seed_key)
         logger.warning(
             "design_review_build_not_started",
             environment_id=str(locked.id),
