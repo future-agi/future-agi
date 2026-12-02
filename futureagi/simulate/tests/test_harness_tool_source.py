@@ -1,3 +1,4 @@
+import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -76,6 +77,11 @@ class TestCutDefinition:
         assert cut_definition(TOOLS_PY, "missing") is None
         assert cut_definition("def broken(:", "broken") is None
 
+    def test_a_deeply_nested_expression_is_none_not_a_crash(self):
+        text = "x = 1" + "+1" * 200000 + "\n\ndef f():\n    return 1\n"
+
+        assert cut_definition(text, "f") is None
+
 
 class TestWithToolSources:
     def test_each_tool_gets_the_code_its_module_and_callable_name(self, stored_code):
@@ -110,3 +116,20 @@ class TestWithToolSources:
             side_effect=HostedHarnessError("no_code", "none", status_code=404),
         ):
             assert with_tool_sources(_job(), entries) is entries
+
+    def test_a_failed_code_read_is_remembered_not_retried_on_every_read(self):
+        entry = _entry("find_hotels")
+        job = SimpleNamespace(
+            id="job",
+            agent_version_id="v-" + uuid.uuid4().hex,
+            agent_version=SimpleNamespace(),
+        )
+        with patch(
+            "simulate.services.harness_tool_source.agent_code.version_code",
+            side_effect=HostedHarnessError("archive_unavailable", "x", status_code=503),
+        ) as load:
+            first = with_tool_sources(job, [entry])
+            second = with_tool_sources(job, [entry])
+
+        assert load.call_count == 1
+        assert first == second == [entry]

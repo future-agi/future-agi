@@ -16,7 +16,10 @@ from simulate.services.hosted_harness import HostedHarnessError
 logger = structlog.get_logger(__name__)
 
 CACHE_SECONDS = 24 * 3600
+UNAVAILABLE_SECONDS = 60
 _MISSING = "missing"
+_UNAVAILABLE = "unavailable"
+_NO_SOURCE = (_MISSING, _UNAVAILABLE)
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
@@ -65,7 +68,7 @@ def cut_definition(text: str, dotted: str) -> tuple[int, int, str] | None:
     class), its decorators included."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     node = _definition(tree, dotted)
     if node is None:
@@ -146,6 +149,9 @@ def with_tool_sources(job: HostedHarnessJob, entries: list[Any]) -> list[Any]:
                 job=str(job.id),
                 error=type(exc).__name__,
             )
+            cache.set_many(
+                {keys[pair]: _UNAVAILABLE for pair in missing}, UNAVAILABLE_SECONDS
+            )
             return entries
         cache.set_many(
             {keys[pair]: value or _MISSING for pair, value in found.items()},
@@ -157,6 +163,8 @@ def with_tool_sources(job: HostedHarnessJob, entries: list[Any]) -> list[Any]:
         pair = _wanted(entry)
         source = sources.get(pair) if pair else None
         filled.append(
-            {**entry, "source": source} if source and source != _MISSING else entry
+            {**entry, "source": source}
+            if source and source not in _NO_SOURCE
+            else entry
         )
     return filled
