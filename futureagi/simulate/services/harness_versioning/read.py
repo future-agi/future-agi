@@ -28,9 +28,11 @@ from simulate.models import (
     RunTest,
 )
 from simulate.models.harness_versioning import DiscardReason, VersionStatus
+from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
     actors_enabled,
+    default_pair,
     versioning_enabled,
     with_actor_digests,
 )
@@ -637,6 +639,15 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     from simulate.services.harness_versioning.candidate_sets import candidate_states
 
     states = candidate_states(job)
+    environment_default, suite_default = (
+        job.environment_version_id,
+        job.suite_version_id,
+    )
+    if composition_of(job) is not None:
+        # Its default pair is its current releases' versions; it has no pointers.
+        pair = default_pair(job)
+        if pair is not None:
+            environment_default, suite_default = pair.environment.id, pair.suite.id
     agents = _agent_versions(job)
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
@@ -657,7 +668,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             {
                 **_piece_item(
                     version,
-                    job.environment_version_id,
+                    environment_default,
                     suite=False,
                     candidate_states=states,
                 ),
@@ -666,9 +677,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             for version in environments
         ],
         "suite": [
-            _piece_item(
-                version, job.suite_version_id, suite=True, candidate_states=states
-            )
+            _piece_item(version, suite_default, suite=True, candidate_states=states)
             for version in suites
         ],
         "locked_versions": locked_versions.locked_version_items(job),
@@ -917,7 +926,13 @@ def run_version_labels(
         return {}
     jobs = (
         HostedHarnessJob.no_workspace_objects.filter(test_execution_id__in=ids)
-        .exclude(environment_version__isnull=True, suite_version__isnull=True)
+        # A split run of an environment started from a prebuilt one records its lock
+        # and no pins.
+        .exclude(
+            environment_version__isnull=True,
+            suite_version__isnull=True,
+            locked_version__isnull=True,
+        )
         .order_by("created_at")
     )
     rows = jobs.values_list(

@@ -593,8 +593,10 @@ def create_selected_harness_run(
                     status_code=409,
                 )
             locked_version = current.locked_version
-        if resolved is not None:
-            # A repeated request is answered before anything is written.
+        if resolved is not None or split is not None:
+            # A repeated request is answered before anything is written, and before
+            # its scenarios are looked up: a split's lock may name ones a publish of an
+            # environment started from a prebuilt one has dropped since.
             replayed = _replayed_run(
                 environment,
                 child_idempotency_key,
@@ -867,20 +869,22 @@ def create_selected_harness_run(
         child.stage_outputs = list(environment.stage_outputs or [])
         child.bundle_digest = environment.bundle_digest
         child.test_execution = test_execution
-        pin_fields: list[str] = []
+        # A split run records its lock, pinned or not: a run of an environment started
+        # from a prebuilt one has no pins, as its environment has no default pointers.
+        child.split = split
+        child.locked_version = locked_version
+        pin_fields: list[str] = ["split", "locked_version"]
         if pins is not None:
             child.stage_outputs = pins.stage_outputs(child.stage_outputs)
             child.agent_version = pins.agent_version
             child.environment_version = pins.environment_version
             child.suite_version = pins.suite_version
             child.assembled_bundle = pins.assembled_bundle
-            child.split = split
-            child.locked_version = locked_version
             if planned is not None and planned.plan is not None:
                 # The report the selection was decided from, not one read after this
                 # run changed its inputs.
                 child.capability_snapshot = planned.plan.report
-                pin_fields = ["capability_snapshot"]
+                pin_fields.append("capability_snapshot")
             else:
                 from simulate.services.harness_readiness import store_run_snapshot
 
@@ -903,8 +907,6 @@ def create_selected_harness_run(
                 "environment_version",
                 "suite_version",
                 "assembled_bundle",
-                "split",
-                "locked_version",
             ]
         child.save(
             update_fields=[
@@ -1722,29 +1724,34 @@ def job_pins(
 def _replayed_run(
     environment: HostedHarnessJob,
     idempotency_key: str,
-    resolved: ResolvedPins,
+    resolved: ResolvedPins | None,
     scenario_keys: list[str],
     trials: int,
     seed: int | None = None,
     split: str | None = None,
 ) -> HostedHarnessJob | None:
     """The run an earlier request with this key created, when this one repeats it; a key reused for other versions,
-    scenarios, trials, another seed or another split is refused."""
+    scenarios, trials, another seed or another split is refused. Without ``resolved``
+    (a split run of an environment started from a prebuilt one) the earlier run pinned
+    no versions either."""
     existing = HostedHarnessJob.no_workspace_objects.filter(
         organization_id=environment.organization_id, idempotency_key=idempotency_key
     ).first()
     if existing is None:
         return None
-    # By id, so an agent soft-deleted since still reads as the same pin; a run created
-    # after the deletion pinned no agent.
-    same_agent = existing.agent_version_id in (
-        resolved.agent_version_id,
-        getattr(resolved.agent_version, "id", None),
-    )
-    if not same_agent or pin_ids(existing)[1:] != (
-        resolved.environment_version.id,
-        resolved.suite_version.id,
-    ):
+    if resolved is None:
+        same_pins = pin_ids(existing) == (None, None, None)
+    else:
+        # By id, so an agent soft-deleted since still reads as the same pin; a run
+        # created after the deletion pinned no agent.
+        same_pins = existing.agent_version_id in (
+            resolved.agent_version_id,
+            getattr(resolved.agent_version, "id", None),
+        ) and pin_ids(existing)[1:] == (
+            resolved.environment_version.id,
+            resolved.suite_version.id,
+        )
+    if not same_pins:
         raise HostedHarnessError(
             "idempotency_key_reused",
             "This request key was already used for a run of other versions; start a"
