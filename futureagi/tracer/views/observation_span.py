@@ -1,6 +1,7 @@
 import concurrent.futures
 import hashlib
 import json
+import math
 import uuid
 from collections import defaultdict
 from dataclasses import replace
@@ -613,6 +614,15 @@ def _build_eval_metric_entry(
         return (100.0 if output_bool else 0.0), "bool"
 
     return None, None
+
+
+def _matches_resolved_project(span, project_id):
+    if "project_id" not in span:
+        return True
+    try:
+        return uuid.UUID(str(span["project_id"])) == project_id
+    except ValueError:
+        return False
 
 
 def _get_request_organization(request):
@@ -1630,6 +1640,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     id=observation_span["project"],
                     organization=_get_request_organization(self.request),
                 )
+                if observation_span["project"].trace_type == "observe":
+                    if not _matches_resolved_project(
+                        observation_span, observation_span["project"].pk
+                    ):
+                        return self._gm.bad_request("project_id must match project")
+                    observation_span.pop("project_id", None)
                 if observation_span.get("project_version"):
                     observation_span["project_version"] = ProjectVersion.objects.get(
                         _project_workspace_scope_q(self.request),
@@ -1644,6 +1660,23 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project__organization=_get_request_organization(self.request),
                 )
 
+                # A sender's Observe cost, including zero, takes precedence over an estimate.
+                if (
+                    observation_span["project"].trace_type == "observe"
+                    and observation_span.get("cost") is not None
+                ):
+                    reported_cost_input = observation_span["cost"]
+                    if isinstance(reported_cost_input, bool):
+                        return self._gm.bad_request("cost must be a finite number")
+                    try:
+                        reported_cost = float(reported_cost_input)
+                    except (TypeError, ValueError, OverflowError):
+                        return self._gm.bad_request("cost must be a finite number")
+                    if not math.isfinite(reported_cost):
+                        return self._gm.bad_request("cost must be a finite number")
+                    observation_span["cost"] = reported_cost
+                    continue
+
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
                 model = observation_span.get("model")
@@ -1651,6 +1684,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     model=model,
+                    project_type=observation_span["project"].trace_type,
                     organization_id=(
                         getattr(request, "organization", None)
                         or request.user.organization
@@ -2022,6 +2056,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(observation_span.id),
                     str(custom_eval_config.id),
                     feedback_id=feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
             else:
                 status = evaluate_observation_span_observe(
@@ -2029,6 +2064,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(custom_eval_config.id),
                     task_id,
                     feedback_id,
+                    project_id=str(observation_span.project_id),
                 )
         except Exception as exc:
             # Keeps a result the eval wrote before it raised, or puts the
@@ -2228,6 +2264,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 org_project_ids=org_project_ids,
                 org=org,
                 read_deadline=kwargs.get("read_deadline"),
+                bounded_export=bool(kwargs.get("bounded_export")),
             )
 
         except ListCursorError as exc:
@@ -2273,6 +2310,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         org_project_ids=None,
         org=None,
         read_deadline=None,
+        bounded_export=False,
     ):
         """List spans from the direct-write ClickHouse 25 schema."""
         from tracer.services.clickhouse.query_builders import SpanListQueryBuilder
@@ -2713,9 +2751,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         def _fetch_content():
             if not span_identities:
                 return _stats([], [], False)
-            content_query, content_params = builder.build_content_query(
-                span_ids, span_identities=span_identities
-            )
+            is_bounded_export = bool(bounded_export)
+            if is_bounded_export:
+                content_query, content_params = builder.build_content_query(
+                    span_ids,
+                    span_identities=span_identities,
+                    include_trajectory=True,
+                )
+            else:
+                content_query, content_params = builder.build_content_query(
+                    span_ids, span_identities=span_identities
+                )
             if not content_query:
                 return _stats([], [], False)
             content_result = analytics.execute_ch_query(
@@ -2724,6 +2770,29 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
+            if is_bounded_export and content_result.data:
+                from tracer.services.clickhouse.v2.trajectory_hydration import (
+                    hydrate_span_dicts,
+                    is_trajectory_store_read_enabled,
+                )
+
+                if is_trajectory_store_read_enabled():
+                    hydrate_span_dicts(
+                        content_result.data,
+                        lambda traj_sql, traj_params: list(
+                            analytics.execute_ch_query(
+                                traj_sql,
+                                traj_params,
+                                timeout_ms=read_deadline.remaining_ms(
+                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                                ),
+                                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
+                            ).data
+                            or []
+                        ),
+                        project_id_fallback=None if org_scope else str(project_id),
+                        attr_key="attributes_extra",
+                    )
             return _stats(content_result.data, content_result.data, True)
 
         def _fetch_count():
@@ -3699,6 +3768,17 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     )
                 return finish(self._gm.success_response(graph))
             except Exception as exc:
+                if (
+                    isinstance(exc, BoundedGraphReadError)
+                    and exc.error_code == "runtime_read_too_large"
+                ):
+                    return finish(
+                        self._gm.custom_error_response(
+                            status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "Too many skill matches. Narrow the graph's time range or filters.",
+                            code=exc.error_code,
+                        )
+                    )
                 if not (
                     isinstance(exc, BoundedGraphReadError)
                     or is_clickhouse_api_read_unavailable_error(exc)

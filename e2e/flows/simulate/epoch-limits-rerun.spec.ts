@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished epoch. Stub only the Epoch responses here, as FEED-E2E-001 and
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished epoch. Stub only the Epoch responses here, as FEED-E2E-001 and
 // SIM-E2E-007 do; the epoch page, its ending, the decision drawer, the launch
 // form, the request it sends and the navigation are the product's own. The
 // verdict numbers' path through the platform is covered by
@@ -45,7 +43,7 @@ const COST = { baseline: 0.0096, candidate: 0.0139, allowed: 0.012, limit: null 
 
 // What the screens say: noSafeHeadline and partDetail in
 // frontend/src/sections/simulate/environments/workspace/improvements/fixRunView.js.
-const ENDING = 'No safe improvement: the only candidate went over the cost or latency limit.';
+const ENDING = 'The only candidate went over the reply-time or cost limit.';
 const LATENCY_LINE = 'Over the limit: 19.38 s against 13.22 s on the current version, allowed up to 16.53 s.';
 const COST_LINE = 'Over the limit: $0.0139 against $0.0096 on the current version, allowed up to $0.012.';
 const COST_LIMIT = '0.01';
@@ -166,6 +164,8 @@ function launchOptions(sourceRunId: string): Json {
     limits: LIMITS,
     blocked: null,
     variations_blocked: null,
+    held_back_scenario_keys: FAILING.slice(0, 4),
+    ship: { path: 'make_default', blocked: null },
   };
 }
 
@@ -175,13 +175,6 @@ async function stubEpochApi(page: Page, ids: { ended: string; next: string; sour
   const seen = { launchSourceRunIds: [] as string[], launchBodies: [] as Json[] };
   let next: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
-    await route.fulfill({ response, json });
-  });
   await page.route(endsWith(`/simulate/api/agent-fix-runs/${ids.ended}/`), (route) =>
     route.fulfill({ json: endedEpoch(ids.ended, ids.epochSourceRun) }),
   );
@@ -211,7 +204,8 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
     steps: ['open the finished epoch', 'read its ending', 'open How it was decided', 'press Run a new epoch',
             'read the model lock', 'type a cost limit of 0.01', 'press Run Epoch', 'read the new epoch\'s page'],
     browserChecks: [
-      'the ending reads "No safe improvement: the only candidate went over the cost or latency limit."',
+      'the browser receives HTTP 200 from the capabilities endpoint with fix_my_agent allowed',
+      'the ending reads "The only candidate went over the reply-time or cost limit."',
       'the rejected candidate\'s Reply time line reads "Over the limit: 19.38 s against 13.22 s on the current version, allowed up to 16.53 s." and its cost line has its numbers too',
       'the launch form asks launch-options for the epoch\'s own run and locks the model its spans named, gpt-4o-mini',
       'the launch POST body is exactly that run, its 12 failing and 3 passing cases, Instructions only, no locked files, 1,500 credits, 150 minutes, gpt-4o-mini, 25% margins and a $0.01 cost limit',
@@ -232,7 +226,15 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
   const seen = await stubEpochApi(page, ids);
 
   await test.step('ui: check 1, the ending says why in plain words', async () => {
-    await page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${ids.ended}`);
+    const [capabilities] = await Promise.all([
+      page.waitForResponse(
+        (res) => res.request().method() === 'GET' && new URL(res.url()).pathname.endsWith('/api/capabilities/'),
+        { timeout: UI_READY },
+      ),
+      page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${ids.ended}`),
+    ]);
+    expect(capabilities.status()).toBe(200);
+    expect((await capabilities.json()).features?.fix_my_agent?.allowed, 'backend fix_my_agent grant').toBe(true);
     await expect(page.getByText(ENDING, { exact: true })).toBeVisible({ timeout: UI_READY });
   }, { timeout: UI_READY });
 
@@ -247,6 +249,8 @@ test('SIM-E2E-008: an epoch that found no safe improvement shows why and starts 
   const dialog = page.getByRole('dialog').filter({ hasText: `Run Epoch on ${AGENT_NAME}` });
   await test.step('ui: check 3, the form is for the epoch\'s own run and locks its model', async () => {
     await page.getByTestId('what-to-try-next').getByRole('button', { name: 'Run a new epoch' }).click();
+    // The model lock and the cost limit sit under More settings.
+    await dialog.getByRole('button', { name: 'More settings' }).click({ timeout: UI_READY });
     await expect(dialog.getByTestId('allowed-models').getByRole('button')).toHaveText(['gpt-4o-mini'], { timeout: UI_READY });
     expect(seen.launchSourceRunIds).toEqual([sourceRun]);
   }, { timeout: UI_READY });

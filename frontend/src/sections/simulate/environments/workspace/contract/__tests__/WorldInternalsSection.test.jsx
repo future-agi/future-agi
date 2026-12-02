@@ -91,9 +91,14 @@ describe("WorldInternalsSection tables", () => {
     expect(screen.getByText("float")).toBeInTheDocument();
   });
 
-  it("shows no tables card when the detail sends none", () => {
-    render(<WorldInternalsSection env={env} />);
-    expect(screen.queryByText("World state · database")).toBeNull();
+  it("keeps both cards with an empty line when the detail sends no tables or tools", () => {
+    render(<WorldInternalsSection env={{}} />);
+    expect(
+      screen.getByText("World state · database schema"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^No tables yet\./)).toBeInTheDocument();
+    expect(screen.getByText("Tools · 0")).toBeInTheDocument();
+    expect(screen.queryByText(/MCP server/)).toBeNull();
   });
 });
 
@@ -176,5 +181,38 @@ describe("WorldInternalsSection tools", () => {
       screen.getByRole("button", { name: "Show the contract of mystery" }),
     );
     expect(within(toolOf("mystery")).queryByText("Reset")).toBeNull();
+  });
+
+  it("says under Unsupported why the tool is blocked, in the server's words", () => {
+    const reason =
+      "charge_card reaches production and is blocked in this controlled test: serve it from the agent's tools service or remove it.";
+    render(
+      <WorldInternalsSection
+        env={{
+          ...env,
+          toolStatus: [
+            ...env.toolStatus,
+            status("charge_card", "unsupported", { status_reason: reason }),
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("tool-status-reason")).toHaveTextContent(reason);
+    // Only the blocked tool says why.
+    expect(screen.getAllByTestId("tool-status-reason")).toHaveLength(1);
+  });
+
+  it("says when the tools are an open draft's, which runs do not use until it is saved", () => {
+    const { unmount } = render(
+      <WorldInternalsSection env={{ ...env, contractFromDraft: true }} />,
+    );
+    expect(
+      screen.getByText(/Draft: not used by runs until saved/),
+    ).toBeTruthy();
+    unmount();
+    render(<WorldInternalsSection env={env} />);
+    expect(
+      screen.queryByText(/Draft: not used by runs until saved/),
+    ).toBeNull();
   });
 });

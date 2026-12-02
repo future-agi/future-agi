@@ -4,6 +4,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { refreshDrafts, refreshFollowers } from "./versions";
+import { designNotSaved, isDesignEnvId } from "./designEnvironment";
 
 // Observe sessions or calls or dataset rows frozen as evidence for an
 // environment's tests, or transcripts a person added, and the review that
@@ -91,14 +92,16 @@ const createBody = ({
   return { project_id: projectId, source_kind: sourceKind, ids };
 };
 
-export const createEvidenceImport = async (envId, body) =>
-  (await axios.post(importsPath(envId), createBody(body))).data;
+export const createEvidenceImport = async (envId, body) => {
+  if (isDesignEnvId(envId)) throw designNotSaved();
+  return (await axios.post(importsPath(envId), createBody(body))).data;
+};
 
 export const getEvidenceImport = async (envId, importId) =>
   (await axios.get(importPath(envId, importId))).data;
 
 export const listEvidenceImports = async (envId) =>
-  (await axios.get(importsPath(envId))).data;
+  isDesignEnvId(envId) ? [] : (await axios.get(importsPath(envId))).data;
 
 // Nothing of it added: the import goes, and a transcript's stored text with
 // it. Some of it added: only the cases not added go.
@@ -169,11 +172,29 @@ export function useCreateEvidenceImport() {
   });
 }
 
+const staleReviewCodes = new Set([
+  "evidence_case_not_pending",
+  "evidence_drafting_busy",
+  "draft_changed",
+]);
+
+const isStaleReview = (error, status) =>
+  status === 409 && staleReviewCodes.has(error?.error ?? error?.response?.data?.error);
+
+const refreshReview = (client, envId, importId) =>
+  client.invalidateQueries({ queryKey: evidenceImportKey(envId, importId), exact: true });
+
 export function useDraftEvidenceCases(envId, importId) {
   const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (body) => draftEvidenceCases(envId, importId, body),
+    onError: (error) => {
+      const status = error?.statusCode ?? error?.response?.status;
+      if (status >= 400 && status < 500 && !isStaleReview(error, status)) return;
+      // The server may already be drafting. Read the review, not another POST.
+      return refreshReview(queryClient, envId, importId);
+    },
     onSuccess: (data) => {
       queryClient.setQueryData(evidenceImportKey(envId, importId), data);
       refreshImports(queryClient, envId);
@@ -214,6 +235,7 @@ export function useAddEvidenceCases(envId, importId) {
       const status = error?.statusCode ?? error?.response?.status;
       if (status >= 400 && status < 500) pending.current = null;
       if (error?.error === "draft_changed") refreshDrafts(queryClient, envId);
+      if (isStaleReview(error, status)) return refreshReview(queryClient, envId, importId);
     },
   });
 }

@@ -16,10 +16,15 @@ from rest_framework import serializers
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.models import RunTest
-from simulate.serializers.harness_job import RunVersionLabelSerializer
+from simulate.models.harness_versioning import TaskSplit
+from simulate.serializers.harness_job import (
+    RunLockedVersionLabelSerializer,
+    RunStopSerializer,
+    RunVersionLabelSerializer,
+)
 from simulate.serializers.trial_pass import TrialPassFieldsSerializer
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
-from tracer.serializers.filters import filter_list_field, json_object_field
+from tracer.serializers.filters import json_object_field, skill_filter_list_field
 
 
 class SimulateEvalConfigResponseSerializer(serializers.Serializer):
@@ -33,7 +38,7 @@ class SimulateEvalConfigResponseSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True, allow_null=True)
     config = json_object_field(read_only=True, allow_null=True)
     mapping = json_object_field(read_only=True, allow_null=True)
-    filters = filter_list_field(read_only=True, default=list)
+    filters = skill_filter_list_field(read_only=True, default=list)
     error_localizer = serializers.BooleanField(read_only=True)
     model = serializers.CharField(read_only=True, allow_null=True)
     status = serializers.CharField(read_only=True, allow_null=True)
@@ -173,6 +178,7 @@ class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
     )
     outcome_errored = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_skipped = serializers.IntegerField(read_only=True, allow_null=True)
+    outcome_cancelled = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_no_score = serializers.IntegerField(read_only=True, allow_null=True)
     outcome_status = serializers.ChoiceField(
         choices=OUTCOME_STATUSES,
@@ -195,6 +201,23 @@ class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
     pinned_agent_version = RunVersionLabelSerializer(read_only=True, allow_null=True)
     # The run's agent is not the one its environment version was built with.
     agent_differs = serializers.BooleanField(read_only=True)
+    stop = RunStopSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The run's Stop and how far it got confirmed; null for a run never"
+        " stopped.",
+    )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        read_only=True,
+        allow_null=True,
+        help_text="The split the run ran; null for the scenarios selected.",
+    )
+    locked_version = RunLockedVersionLabelSerializer(
+        read_only=True,
+        allow_null=True,
+        help_text="The locked version the run of a split ran under; null without a split.",
+    )
 
 
 class RunTestExecutionsResponseSerializer(serializers.Serializer):

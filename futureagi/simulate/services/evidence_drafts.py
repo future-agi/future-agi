@@ -81,7 +81,8 @@ def is_evidence_command(command: HostedHarnessConversationMessage | None) -> boo
 
 
 def scenario_key_for(case: EvidenceImportCase) -> str:
-    """The key the builder is told to write a case's scenario under."""
+    """The name the builder is told to give a case's scenario. The builder takes
+    no key for a new scenario and keys it by its name, so this is its key too."""
     return f"evidence-{case.id.hex[:12]}"
 
 
@@ -128,7 +129,7 @@ def turn_message(
     shows = shows or {}
     asks = SHOWN if production else SHOWN_NOT_PRODUCTION
     listed = "\n".join(
-        f"- case {case.id}: write it under scenario_key {scenario_key_for(case)} "
+        f"- case {case.id}: submit its scenario with name {scenario_key_for(case)} "
         f"(the {source_noun(source_kind)} {case.source_id} in the evidence)"
         + (
             f"; the person asks: {asks[shows[str(case.id)]]}"
@@ -189,6 +190,9 @@ def turn_message(
         "evidence contradicts what the person says it records) is not written: say "
         "which case and why in your final reply, naming any existing scenario it "
         "duplicates.\n"
+        "- Give each scenario exactly the name its case lists below, though it reads "
+        "as a code: this import finds a scenario by that name alone, and one under "
+        "any other name is lost.\n"
         "- Do not run scenarios.\n\n"
         f"Cases:\n{listed}"
     )
@@ -235,7 +239,13 @@ def land(
             )
         )
         if cases:
-            _settle(environment, cases, archive, _last_words(conversation, command))
+            _settle(
+                environment,
+                cases,
+                archive,
+                _last_words(conversation, command),
+                started=payload.get("_starting_scenarios"),
+            )
         import_id = str(payload.get("_evidence_import_id") or "")
 
         def close() -> None:
@@ -244,7 +254,7 @@ def land(
             from simulate.services.harness_versioning.rebuild import _expire_chat_lease
 
             _expire_chat_lease(conversation)
-            forget_later(import_id)
+            forget_later(import_id, str(conversation.job_id))
 
         transaction.on_commit(close)
 
@@ -254,7 +264,11 @@ def _settle(
     cases: list[EvidenceImportCase],
     archive: bytes,
     last_words: str,
+    *,
+    started: int | None,
 ) -> None:
+    """``started`` is how many scenarios the suite the turn started from held, as
+    its command keeps it; None for a command from before it was kept."""
     files = archives.read_archive(archive)
     basis = (
         drafts.fresh_draft(environment, "environment")
@@ -264,7 +278,7 @@ def _settle(
         _block(cases, NO_VERSION)
         return
     try:
-        split, prepared = drafts._prepared(environment, files)
+        split, prepared = drafts.prepare_sealed_tree(environment, files)
         added = _added_checks(environment, basis, files, prepared)
     except HostedHarnessError as exc:
         logger.warning(
@@ -277,9 +291,10 @@ def _settle(
     if added is None:
         _block(cases, ENVIRONMENT_CHANGED)
         return
+    documents = suite_documents(split.suite)
     by_token = {
         _token(spelling): document
-        for document in suite_documents(split.suite)
+        for document in documents
         for spelling in (
             document.get("scenario_key"),
             document.get("name"),
@@ -318,12 +333,39 @@ def _settle(
                 "updated_at",
             ]
         )
+    drafted = sum(c.status == EvidenceImportCase.Status.DRAFTED for c in cases)
+    grown = None if started is None else max(0, len(documents) - started)
+    # Counts only: a scenario's name is model text written from the evidence. A
+    # turn whose reply says it drafted while its cases block shows here as
+    # scenarios added that no case took, as folders a valid index leaves out (a
+    # suite without one is read from its folders), or as nothing added at all.
     logger.info(
         "evidence_draft_landed",
         environment=str(environment.id),
-        drafted=sum(c.status == EvidenceImportCase.Status.DRAFTED for c in cases),
+        evidence_import=str(cases[0].evidence_import_id),
+        started=started,
+        scenarios=len(documents),
+        added=grown,
+        unmatched=None if grown is None else max(0, grown - drafted),
+        unindexed=max(0, _folders(split.suite) - len(documents)),
+        drafted=drafted,
         blocked=sum(c.status == EvidenceImportCase.Status.BLOCKED for c in cases),
     )
+
+
+def _folders(suite: dict[str, bytes]) -> int:
+    """How many scenario folders the suite holds: each one's scenario.json, at
+    the depth suite_documents reads folders from."""
+    return sum(
+        path.count("/") == 2 and path.endswith("/scenario.json") for path in suite
+    )
+
+
+def _scenarios_at_start(environment: HostedHarnessJob) -> int:
+    """How many scenarios the suite a drafting sandbox starts from holds: the
+    suite draft over the saved suite, as the sandbox composes its workspace."""
+    basis = drafts.fresh_draft(environment, "suite") or environment.suite_version
+    return len((basis.documents or {}).get("scenarios") or []) if basis else 0
 
 
 def _added_checks(environment, basis, files, prepared) -> list[dict] | None:
@@ -335,11 +377,13 @@ def _added_checks(environment, basis, files, prepared) -> list[dict] | None:
         return None
     if basis.hash == prepared.environment_hash:
         return []
-    before = drafts._piece_files(environment, "environment", basis).get(CATALOGUE)
+    before = drafts.piece_files(environment, "environment", basis).get(CATALOGUE)
     after = files.get(CATALOGUE)
     if before is None or after is None:
         return None
-    _split, restored = drafts._prepared(environment, {**files, CATALOGUE: before})
+    _split, restored = drafts.prepare_sealed_tree(
+        environment, {**files, CATALOGUE: before}
+    )
     if restored.environment_hash != basis.hash:
         return None
     try:
@@ -524,6 +568,9 @@ def start_drafting(
                 "_origin": ORIGIN,
                 "_evidence_import_id": str(locked.id),
                 "_case_ids": [str(case.id) for case in cases],
+                # Kept now, so an edit while the turn drafts never moves what
+                # the landing counts its added scenarios against.
+                "_starting_scenarios": _scenarios_at_start(environment),
                 **({"_author_id": str(user.id)} if user is not None else {}),
             },
         )
@@ -634,55 +681,97 @@ def turn_ended(conversation_id: str, command_id: str, outcome: str) -> None:
         last_words = _last_words(command.conversation, command)
         _block(cases, _with_reply(TURN_FAILED, last_words))
         import_id = str(payload.get("_evidence_import_id") or "")
-        transaction.on_commit(lambda: forget_later(import_id))
+        job_id = str(command.conversation.job_id)
+        transaction.on_commit(lambda: forget_later(import_id, job_id))
 
 
-def forget_later(evidence_import_id: str) -> None:
+def forget_later(evidence_import_id: str, drafting_job_id: str) -> None:
     """Delete the drafting job now; the sweep finishes it if this cannot."""
     from simulate.tasks.evidence_drafts import schedule_forget
 
     if not evidence_import_id:
         return
     try:
-        schedule_forget(evidence_import_id)
+        schedule_forget(evidence_import_id, drafting_job_id)
     except Exception:  # noqa: BLE001 - the sweep deletes it on its next pass
         logger.exception(
             "evidence_forget_schedule_failed", evidence_import=evidence_import_id
         )
 
 
-def forget(evidence_import_id: str) -> None:
+def stop_drafting(evidence_import: EvidenceImport) -> None:
+    """Fence the builder under the import's discard lock. Delete its resources
+    only after the discard commits; the sweep retries any unconfirmed cleanup."""
+    if evidence_import.drafting_job_id is not None:
+        _retire_drafting_chat(evidence_import.drafting_job_id)
+        transaction.on_commit(lambda: _forgotten(evidence_import))
+
+
+def _retire_drafting_chat(job_id: uuid.UUID) -> HostedHarnessConversation | None:
+    with transaction.atomic():
+        conversation = (
+            HostedHarnessConversation._base_manager.select_for_update()
+            .filter(job_id=job_id)
+            .first()
+        )
+        if conversation is not None:
+            # A soft-deleted chat stays available to cleanup, but neither recovery
+            # nor an already queued runtime start can claim a new lease for it.
+            if not conversation.deleted:
+                conversation.state = HostedHarnessConversation.State.RETIRED
+                conversation.active_invocation_id = None
+                conversation.delete()
+            HostedHarnessConversationLease._base_manager.filter(
+                conversation=conversation
+            ).update(state=HostedHarnessConversationLease.State.EXPIRED)
+        return conversation
+
+
+def forget(evidence_import_id: str, drafting_job_id: str | None = None) -> None:
     """Delete an import's drafting job and everything its chat left: the sandbox,
     the checkpoints, the chat's rows (messages, events, transcripts, lease) and the
-    job. Each step is safe to repeat, so a pass that stops part way is finished by
-    the next."""
+    job. Deferred callers pass the job ID they observed so a retry cannot touch a
+    later draft on the same import."""
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage_client import get_storage_client
 
     # A deleted import too: its environment's deletion leaves its drafting here.
-    evidence_import = EvidenceImport._base_manager.filter(id=evidence_import_id).first()
+    imports = EvidenceImport._base_manager.filter(id=evidence_import_id)
+    if drafting_job_id is not None:
+        imports = imports.filter(drafting_job_id=uuid.UUID(drafting_job_id))
+    evidence_import = imports.first()
     if evidence_import is None or evidence_import.drafting_job_id is None:
         return
     job_id = evidence_import.drafting_job_id
-    conversation = HostedHarnessConversation._base_manager.filter(job_id=job_id).first()
+    conversation = _retire_drafting_chat(job_id)
     if conversation is not None:
         lease = HostedHarnessConversationLease._base_manager.filter(
             conversation=conversation
         ).first()
         ref = str(getattr(lease, "provider_ref", "") or "")
-        if ref and not ref.startswith("pending:"):
-            try:
-                gateway = HostedHarnessGateway()
-            except HostedHarnessError:
-                # No sandbox provider here, so no sandbox can be running; the
-                # lease is expired already, and the rows below matter more.
-                logger.warning(
-                    "evidence_forget_no_sandbox_provider",
-                    conversation=str(conversation.id),
+        if ref.startswith("pending:"):
+            # The starter may still hand back a sandbox. Keep its claim until then,
+            # but do not keep a dead starter's placeholder past its deadline.
+            if not HostedHarnessConversationLease._base_manager.filter(
+                conversation=conversation,
+                provider_ref=ref,
+                expires_at__lte=timezone.now(),
+            ).update(provider_ref=""):
+                raise HostedHarnessError(
+                    "drafting_sandbox_start_pending",
+                    "The drafting sandbox start has not returned yet.",
+                    status_code=503,
+                    retryable=True,
                 )
-            else:
-                gateway._delete_chat_sandbox(ref, conversation.id)
+        elif ref:
+            if not HostedHarnessGateway()._delete_chat_sandbox(ref, conversation.id):
+                raise HostedHarnessError(
+                    "drafting_sandbox_delete_unconfirmed",
+                    "The provider did not confirm drafting sandbox deletion.",
+                    status_code=503,
+                    retryable=True,
+                )
         client = get_storage_client()
         prefix = (
             f"harness-conversations/{conversation.organization_id}/{conversation.id}/"
@@ -722,7 +811,11 @@ def sweep() -> dict[str, int]:
         conversation = HostedHarnessConversation._base_manager.filter(
             job_id=evidence_import.drafting_job_id
         ).first()
-        command = _drafting_command(conversation) if conversation else None
+        if conversation is not None and conversation.deleted:
+            # Cleanup already fenced this draft; its cases are not a live turn.
+            forgotten += _forgotten(evidence_import)
+            continue
+        command = _drafting_command(conversation)
         waiting = evidence_import.cases.filter(
             id__in=((command.payload or {}) if command else {}).get("_case_ids") or [],
             status=EvidenceImportCase.Status.PENDING,
@@ -741,7 +834,7 @@ def _forgotten(evidence_import: EvidenceImport) -> int:
     """1 once the import's drafting is forgotten, 0 when that failed and the next
     sweep tries again. One import's failure never stops the rest."""
     try:
-        forget(str(evidence_import.id))
+        forget(str(evidence_import.id), str(evidence_import.drafting_job_id))
     except Exception:  # noqa: BLE001 - logged; the next sweep tries again
         logger.exception(
             "evidence_forget_failed", evidence_import=str(evidence_import.id)

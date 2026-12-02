@@ -143,6 +143,14 @@ const PROVIDER_PRESETS = {
     keyPlaceholder: "pplx-...",
     supportedFormats: ["openai"],
   },
+  // OpenAI-compatible. Public base URL: https://www.api-route.com/integrations
+  "api-route": {
+    label: "API Route",
+    baseUrl: "https://global.api-route.com/v1",
+    apiFormat: "openai",
+    keyPlaceholder: "Enter your API Route API key",
+    supportedFormats: ["openai"],
+  },
   custom: {
     label: "Custom / Self-hosted",
     baseUrl: "",
@@ -339,6 +347,7 @@ const AddProviderDialog = ({
   const [apiFormat, setApiFormat] = useState("openai");
   const [apiPathPrefix, setApiPathPrefix] = useState(DEFAULT_API_PATH_PREFIX);
   const [models, setModels] = useState([]);
+  const [modelInput, setModelInput] = useState("");
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
 
@@ -467,13 +476,12 @@ const AddProviderDialog = ({
       const storedPrefix = getApiPathPrefix(c);
       setApiPathPrefix(storedPrefix);
       setModels(normalizeModels(c.models));
+      setModelInput("");
       const timeoutRaw = c.default_timeout ?? c.defaultTimeout;
       setTimeoutVal(timeoutRaw != null ? String(timeoutRaw) : "");
-      setMaxConcurrent(
-        c.max_concurrent != null
-          ? String(c.max_concurrent ?? c.maxConcurrent ?? "")
-          : "",
-      );
+      // Stored negative concurrency already inherits the gateway's base limit.
+      const storedLimit = c.max_concurrent;
+      setMaxConcurrent(String(storedLimit < 0 ? 0 : storedLimit ?? ""));
       const vertexSettings = vertexSettingsFromUrl(c.base_url ?? c.baseUrl);
       setGcpProject(vertexSettings.project);
       setGcpLocation(vertexSettings.location);
@@ -644,6 +652,7 @@ const AddProviderDialog = ({
     setApiFormat(defaultPreset.apiFormat);
     setApiPathPrefix(DEFAULT_API_PATH_PREFIX);
     setModels([]);
+    setModelInput("");
     setModelOptions([]);
     setFetchError("");
     setKeyFetchError("");
@@ -701,6 +710,7 @@ const AddProviderDialog = ({
     // list, offered and selected, since nothing will fetch one.
     const builtIn = systemOneModelsFor(newName);
     setModels(builtIn);
+    setModelInput("");
     setModelOptions(builtIn);
     setFetchError("");
     setKeyFetchError("");
@@ -1291,7 +1301,6 @@ const AddProviderDialog = ({
             <Autocomplete
               multiple
               freeSolo
-              autoSelect
               disableCloseOnSelect
               size="small"
               sx={{
@@ -1300,6 +1309,18 @@ const AddProviderDialog = ({
               }}
               options={pickerOptions}
               value={models}
+              inputValue={modelInput}
+              onInputChange={(_, value) => setModelInput(value)}
+              onBlur={() => {
+                // Commit only typed text, never the option highlighted by hover.
+                const typedModel = modelInput.trim();
+                if (typedModel) {
+                  setModels((prev) =>
+                    Array.from(new Set([...prev, typedModel])),
+                  );
+                }
+                setModelInput("");
+              }}
               onChange={(_, val) => {
                 setModels(normalizeModels(val));
               }}

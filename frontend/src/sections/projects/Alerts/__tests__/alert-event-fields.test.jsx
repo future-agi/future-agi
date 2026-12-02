@@ -7,20 +7,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const MARK = "SYNTHETIC_HOOK_VALUE_51c2";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     post: vi.fn(),
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/utils/axios", () => ({
   default: { post: mocks.post },
@@ -52,7 +48,7 @@ const alertPayload = {
 
 describe("alert saved analytics event", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.post.mockResolvedValue({ data: { id: "alert-1" } });
   });
 
@@ -74,12 +70,12 @@ describe("alert saved analytics event", () => {
     result.current.mutate(alertPayload);
 
     await waitFor(() =>
-      expect(mocks.mixpanel.track).toHaveBeenCalledWith(
+      expect(mocks.posthog.capture).toHaveBeenCalledWith(
         Events.createAlertConfirmed,
         expect.anything(),
       ),
     );
-    const [, properties] = mocks.mixpanel.track.mock.calls.find(
+    const [, properties] = mocks.posthog.capture.mock.calls.find(
       ([name]) => name === Events.createAlertConfirmed,
     );
     expect(properties).toEqual({
@@ -93,8 +89,8 @@ describe("alert saved analytics event", () => {
         notification_email_count: 0,
       },
     });
-    expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(MARK);
-    expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+    expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(MARK);
+    expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
       "Synthetic",
     );
   });

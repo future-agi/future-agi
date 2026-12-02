@@ -2,13 +2,19 @@ import json
 import uuid
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from simulate.models import SimulateEvalConfig
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
+from simulate.selectors.debug_failures import (
+    CONNECTED,
+    connected_call_count,
+    failing_call_count,
+)
 from simulate.services.harness_scenarios import authored_scenarios_for_calls
 from simulate.services.run_results_v3 import build_evaluation_catalog, eval_rows
+from tfc.utils.api_errors import ApiErrorCode
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_investigation import (
@@ -24,7 +30,23 @@ from tracer.services.simulation_diagnosis import build_diagnosis
 
 
 class SimulationInvestigationConflict(Exception):
-    pass
+    # A refusal of the rule names its own code; any other conflict is generic.
+    def __init__(self, message: str, code: str = ApiErrorCode.CONFLICT) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# Fewer connected calls than this and a diagnosis has too little to read. The
+# frontend's debugFailuresRule.ts holds the same number and words.
+MIN_CONNECTED_CALLS = 15
+TOO_FEW_CALLS = (
+    f"You need at least {MIN_CONNECTED_CALLS} connected calls to debug failures."
+)
+NOTHING_FAILED = "Nothing failed in this run, so there’s nothing to debug."
+RUN_IN_PROGRESS = "Diagnosis is available once every call in this run finishes."
+CALLS_UNFINISHED = (
+    "Some calls in this run didn’t finish, so Debug failures can’t read it."
+)
 
 
 def _project_for_execution(execution: TestExecution) -> Project:
@@ -55,43 +77,68 @@ _TERMINAL_CALL_STATUSES = (
     CallExecution.CallStatus.FAILED,
     CallExecution.CallStatus.CANCELLED,
 )
+# A run in one of these makes no more calls. A failed or cancelled run is read
+# like a completed one.
+FINISHED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
 
 
 def ensure_simulation_investigation(
     execution: TestExecution,
 ) -> list[TraceInvestigationJob]:
-    """Create one durable job per call of a completed execution; re-arm failed ones."""
-    if execution.status != TestExecution.ExecutionStatus.COMPLETED:
-        raise SimulationInvestigationConflict("Test execution is not completed")
+    """Create one durable job per readable call of a finished execution; re-arm
+    failed ones.
+
+    Refuses to start a diagnosis of a run that debug_failures_refusal refuses. A
+    diagnosis such a run already has is returned unchanged while any of its calls
+    is read or in flight.
+    """
     with transaction.atomic():
         execution = (
             TestExecution.objects.select_for_update()
             .select_related("run_test")
             .get(pk=execution.pk)
         )
-        if execution.status != TestExecution.ExecutionStatus.COMPLETED:
-            raise SimulationInvestigationConflict("Test execution is not completed")
         calls = CallExecution.objects.filter(
             test_execution_id=execution.id, deleted=False
         )
-        if calls.exclude(status__in=_TERMINAL_CALL_STATUSES).exists():
-            raise SimulationInvestigationConflict(
-                "Test execution contains nonterminal calls"
-            )
-        project = _project_for_execution(execution)
-        existing = {
-            job.call_execution_id: job
-            for job in TraceInvestigationJob.objects.select_for_update(of=("self",))
+        earlier = list(
+            TraceInvestigationJob.objects.select_for_update(of=("self",))
             .select_related("current_report")
             .filter(
-                project=project,
                 test_execution=execution,
                 workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
             )
+        )
+        refusal = debug_failures_refusal(execution)
+        # The rule stops new spend, not a diagnosis already made: that one stays
+        # readable as it is, with no call read again. One with no call read or
+        # in flight has nothing to show, so it is refused like a new one.
+        if refusal is not None and any(not _unread(job) for job in earlier):
+            return earlier
+        if refusal is not None:
+            raise refusal
+        project = _project_for_execution(execution)
+        existing = {
+            job.call_execution_id: job
+            for job in earlier
+            if job.project_id == project.id
         }
+        # A cancel closes the calls it stopped before they began. One that never
+        # connected has nothing to read, so it gets no paid read. A chat connects
+        # only when it completes, so a chat the cancel closed mid-run loses its
+        # read on purpose; a voice call that ran for any time keeps it.
+        readable = calls.exclude(
+            Q(status=CallExecution.CallStatus.CANCELLED) & ~CONNECTED
+        )
         now = timezone.now()
         jobs = []
-        for call_id in calls.order_by("created_at", "id").values_list("id", flat=True):
+        for call_id in readable.order_by("created_at", "id").values_list(
+            "id", flat=True
+        ):
             job = existing.get(call_id)
             if job is None:
                 job = TraceInvestigationJob.objects.create(
@@ -107,6 +154,39 @@ def ensure_simulation_investigation(
                 _rearm(job, now)
             jobs.append(job)
         return jobs
+
+
+def debug_failures_refusal(
+    execution: TestExecution,
+) -> SimulationInvestigationConflict | None:
+    """Why a new diagnosis of this run would find nothing, or None. Run
+    Simulation's optimiser analysis refuses the same runs.
+
+    A run is read once it is finished and every call in it is terminal. A
+    finished run can keep calls that no step ever closes, so that case has its
+    own words.
+    """
+    if execution.status not in FINISHED_RUN_STATUSES:
+        return SimulationInvestigationConflict(
+            RUN_IN_PROGRESS, code="execution_not_completed"
+        )
+    if (
+        CallExecution.objects.filter(test_execution_id=execution.id, deleted=False)
+        .exclude(status__in=_TERMINAL_CALL_STATUSES)
+        .exists()
+    ):
+        return SimulationInvestigationConflict(
+            CALLS_UNFINISHED, code="execution_calls_unfinished"
+        )
+    if connected_call_count(execution) < MIN_CONNECTED_CALLS:
+        return SimulationInvestigationConflict(
+            TOO_FEW_CALLS, code="investigation_too_few_calls"
+        )
+    if not failing_call_count(execution):
+        return SimulationInvestigationConflict(
+            NOTHING_FAILED, code="investigation_nothing_failed"
+        )
+    return None
 
 
 def _unread(job: TraceInvestigationJob) -> bool:
@@ -191,16 +271,24 @@ def _finding_payload(finding, clusters: dict, goals: set[str]) -> dict:
 _EMPTY_DIAGNOSIS = {"summary": None, "goals": [], "one_offs": []}
 
 
-def debug_analysis_state(execution: TestExecution) -> dict:
-    """The run's analysis: every call's current report rolled up into one view."""
-    jobs = list(
-        TraceInvestigationJob.objects.filter(
+def debug_analysis_state(
+    execution: TestExecution, hidden_calls: frozenset = frozenset()
+) -> dict:
+    """The run's analysis: every call's current report rolled up into one view.
+
+    ``hidden_calls`` are left out as if the run never had them: their analysis, their
+    verdicts, and any cluster that also groups one of them, whose title can describe
+    it."""
+    jobs = [
+        job
+        for job in TraceInvestigationJob.objects.filter(
             test_execution=execution,
             workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
         )
         .select_related("current_report", "call_execution")
         .order_by("call_execution__created_at", "call_execution_id")
-    )
+        if job.call_execution_id not in hidden_calls
+    ]
     if not jobs:
         return {
             "test_execution_id": str(execution.id),
@@ -245,10 +333,20 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         ),
         key=lambda finding: (order[finding.report_id], finding.ordinal),
     )
+    shared = (
+        set(
+            TraceInvestigationFinding.objects.filter(
+                cluster_id__in={f.cluster_id for f in findings if f.cluster_id},
+                report__job__call_execution_id__in=hidden_calls,
+            ).values_list("cluster_id", flat=True)
+        )
+        if hidden_calls
+        else set()
+    )
     clusters = {
         group.id: group
         for group in TraceErrorGroup.objects.filter(
-            id__in={f.cluster_id for f in findings if f.cluster_id},
+            id__in={f.cluster_id for f in findings if f.cluster_id} - shared,
             target_type="simulation",
             test_execution=execution,
             deleted=False,
@@ -277,7 +375,12 @@ def debug_analysis_state(execution: TestExecution) -> dict:
         if job not in in_flight and job.current_report not in succeeded
     }
     diagnosis = build_diagnosis(
-        execution, findings, finding_goal, clusters, unanalyzed=unanalyzed
+        execution,
+        findings,
+        finding_goal,
+        clusters,
+        unanalyzed=unanalyzed,
+        hidden_calls=hidden_calls,
     )
     grouping = {report.grouping_status for report in succeeded}
     latest = max(reports, key=lambda report: report.recorded_at) if reports else None
@@ -332,7 +435,7 @@ def _authored_goals(execution: TestExecution, calls: list) -> dict:
     return {
         call_id: _goals_payload(scenario)
         for call_id, scenario in authored_scenarios_for_calls(
-            execution.run_test_id, calls
+            execution.run_test_id, calls, test_execution_id=execution.id
         ).items()
     }
 
@@ -485,7 +588,7 @@ def simulation_evidence_page(
     if attempt is None:
         raise SimulationInvestigationConflict("Attempt is not active")
     execution = attempt.job.test_execution
-    if execution is None or execution.status != TestExecution.ExecutionStatus.COMPLETED:
+    if execution is None or execution.status not in FINISHED_RUN_STATUSES:
         raise SimulationInvestigationConflict("Execution evidence is unavailable")
     job = attempt.job
     project = job.project
@@ -524,7 +627,9 @@ def simulation_evidence_page(
     if cursor > total:
         raise SimulationInvestigationConflict("Evidence cursor is outside the result")
     rows = list(calls_qs[cursor : cursor + 20])
-    authored = authored_scenarios_for_calls(execution.run_test_id, rows)
+    authored = authored_scenarios_for_calls(
+        execution.run_test_id, rows, test_execution_id=execution.id
+    )
     _, live_eval_ids = build_evaluation_catalog(execution)
     live_eval_configs = {
         str(config.id): config

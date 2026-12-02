@@ -24,6 +24,7 @@ from simulate.serializers.harness_job import (
     HarnessJobCreateSerializer,
     HarnessPreflightSerializer,
 )
+from simulate.services.harness_credentials import agent_version_secret_ref
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
     SandboxHarnessProvider,
@@ -120,6 +121,15 @@ def _v1_payload(**overrides):
 
 def test_default_provider_is_hosted():
     assert isinstance(get_harness_provider(), HostedHarnessProvider)
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="hosted")
+def test_hosted_job_detail_returns_not_found_for_template_id(auth_client):
+    response = auth_client.get("/simulate/api/harness-jobs/env-voice-support/")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Hosted harness job not found"
 
 
 def test_e2b_health_exposes_relayed_public_ingress(settings):
@@ -669,12 +679,14 @@ def test_e2b_serializer_rejects_impossible_configured_lifetime(settings):
 
 
 def test_daytona_preflight_rejects_known_egress_overflow(settings):
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
     ]
     settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
     request = SimpleNamespace(
         validated_data=_v1_payload(),
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -691,6 +703,7 @@ def test_daytona_preflight_requires_only_the_provider_the_source_uses(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -736,6 +749,7 @@ def test_daytona_preflight_leaves_credentials_optional_when_source_is_unclassifi
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -772,6 +786,7 @@ def test_daytona_preflight_requires_detected_vertex_credential_file(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -926,6 +941,7 @@ def test_preflight_rejects_unknown_provider_target_before_run(settings):
     payload["credential_values"] = {"RETELL_API_KEY": "valid-key"}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
     failed_target = SimpleNamespace(
@@ -983,6 +999,7 @@ def test_daytona_create_rejects_known_egress_overflow_before_persisting(
     user, workspace, settings
 ):
     settings.HARNESS_PROVIDER = "daytona"
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
     settings.HARNESS_PUBLIC_BASE_URL = "https://harness.example.test"
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = [
         f"base-{index}.example.com" for index in range(19)
@@ -1075,6 +1092,7 @@ def test_sandbox_flatten_maps_github_source():
                 "repository": "acme/agent",
                 "ref": "main",
                 "commit_sha": "a" * 40,
+                "subfolder": "agents/support",
                 "visibility": "public",
             },
             "agent": {
@@ -1090,12 +1108,26 @@ def test_sandbox_flatten_maps_github_source():
     assert flat["github_repository"] == "acme/agent"
     assert flat["github_ref"] == "main"
     assert flat["github_commit_sha"] == "a" * 40
+    assert flat["github_subfolder"] == "agents/support"
+    assert flat["metadata"] == {"k": "v", "generic_harness_v1": True}
     assert flat["github_visibility"] == "public"
     assert flat["connector"] == "livekit"
     assert flat["connector_config"] == {"room": "r1"}
     assert flat["scenario_count"] == 7
     assert flat["seed"] == 42
     assert "source_path" not in flat and "source_id" not in flat
+
+
+def test_sandbox_flatten_asks_for_the_generic_harness_only_with_a_subfolder():
+    flat = SandboxHarnessProvider._flatten_source(
+        {
+            "source": {"kind": "github", "repository": "acme/agent"},
+            "agent": {"connector": "auto"},
+            "metadata": {"k": "v"},
+        }
+    )
+    assert "github_subfolder" not in flat
+    assert flat["metadata"] == {"k": "v"}
 
 
 def test_sandbox_flatten_maps_archive_source():
@@ -1171,7 +1203,11 @@ def test_sandbox_source_upload_is_forwarded(user):
 
 
 @pytest.mark.django_db
-@override_settings(HARNESS_PROVIDER="daytona")
+@override_settings(
+    HARNESS_PROVIDER="daytona",
+    HOSTED_SANDBOX_PROVIDER="daytona",
+    HARNESS_VERSIONING_ENABLED=False,
+)
 def test_daytona_create_starts_gateway_workflow(user, workspace):
     client = APIClient()
     client.force_authenticate(user=user)
@@ -1448,6 +1484,16 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
         "client_request_id": "browser-1",
     }
 
+    # The job belongs to this caller: it was created through the same API.
+    with patch(
+        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    ):
+        created = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+    assert created.status_code == 202
+
     with patch(
         "simulate.services.harness_sandbox.HarnessSandboxClient.adjust",
         return_value=expected,
@@ -1507,6 +1553,7 @@ def test_daytona_preflight_source_failure_keeps_status_and_reports_check(setting
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
     clone_failed = HostedHarnessError(
@@ -1539,6 +1586,7 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
     payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
     request = SimpleNamespace(
         validated_data=payload,
+        headers={},
         build_absolute_uri=lambda _path: "https://harness.example.test/",
     )
 
@@ -1567,6 +1615,84 @@ def test_daytona_preflight_lists_six_checks_in_order(settings):
         "LIVEKIT_API_SECRET",
     ]
     assert by_id["credentials_valid"]["status"] == "skipped"
+
+
+def _preflight_with_api_keys(secret_refs, api_keys, source=None):
+    payload = _v1_payload()
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": secret_refs}
+    if source is not None:
+        payload["source"] = source
+    request = SimpleNamespace(
+        validated_data=payload,
+        headers={},
+        build_absolute_uri=lambda _path: "https://harness.example.test/",
+    )
+    with patch(
+        "simulate.services.harness_provider._preflight_source_connectors",
+        return_value=([], [], 4, api_keys),
+    ):
+        response = HostedHarnessProvider().preflight(request)
+    return response, {item["id"]: item for item in response.data["checks"]}
+
+
+def test_preflight_fails_on_an_api_key_the_code_reads_but_was_not_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys({}, ["ANTHROPIC_API_KEY", "FI_API_KEY"])
+
+    assert response.data["state"] == "failed"
+    assert by_id["credentials_present"]["status"] == "failed"
+    assert by_id["credentials_present"]["missing"] == ["ANTHROPIC_API_KEY"]
+    requirements = {
+        item["environment_name"]: item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    }
+    assert {name: item["status"] for name, item in requirements.items()} == {
+        "ANTHROPIC_API_KEY": "missing",
+    }
+    assert all(item["required"] for item in requirements.values())
+
+
+def test_preflight_passes_once_every_api_key_is_given(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    refs = {
+        name: agent_version_secret_ref(name)
+        for name in ("ANTHROPIC_API_KEY", "FI_API_KEY")
+    }
+
+    response, by_id = _preflight_with_api_keys(
+        refs, ["ANTHROPIC_API_KEY", "FI_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["status"] == "passed"
+
+
+def test_only_keys_the_platform_can_verify_are_required(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys(
+        {}, ["OPENAI_API_KEY", "WEATHER_API_KEY", "FI_API_KEY"]
+    )
+
+    assert by_id["credentials_present"]["missing"] == ["OPENAI_API_KEY"]
+
+
+def test_a_voice_provider_key_keeps_its_own_rule(settings):
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = []
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+
+    response, by_id = _preflight_with_api_keys({}, ["VAPI_API_KEY"])
+
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert not [
+        item
+        for item in response.data["credentials"]["requirements"]
+        if item["purpose"] == "API key the agent's code reads"
+    ]
 
 
 @pytest.mark.django_db
@@ -1907,3 +2033,68 @@ def test_selected_run_size_cap_comes_from_settings(user, workspace):
         )
     assert created is True
     assert run.test_execution.trials == 2
+
+
+@pytest.mark.django_db
+def test_selected_run_rejects_duration_over_e2b_lifetime(user, workspace):
+    environment, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=3),
+        idempotency_key="e2b-lifetime-environment",
+        workspace=workspace,
+    )
+    attempt = register_attempt(
+        environment.id, endpoint_base_url="https://harness.example.test"
+    ).attempt
+    provision_scenarios(
+        attempt,
+        {
+            "operation": "provision",
+            "name": "E2B lifetime suite",
+            "modality": "text",
+            "personas": [
+                {"scenario_key": "scenario-a", "name": "A", "persona": {"name": "A"}},
+                {"scenario_key": "scenario-b", "name": "B", "persona": {"name": "B"}},
+                {"scenario_key": "scenario-c", "name": "C", "persona": {"name": "C"}},
+            ],
+        },
+    )
+    environment.refresh_from_db()
+    payload = dict(environment.payload)
+    metadata = dict(payload.get("metadata") or {})
+    metadata["authoring_object_key"] = "harness/environments/authored.tar.gz"
+    payload["metadata"] = metadata
+    environment.payload = payload
+    environment.state = environment.State.COMPLETED
+    environment.current_stage = "completed"
+    environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
+
+    with override_settings(
+        HOSTED_SANDBOX_PROVIDER="e2b",
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+        ALK_E2B_TEMPLATE_CPU_UNITS=4,
+        ALK_E2B_TEMPLATE_MEMORY_MB=8192,
+        ALK_E2B_TEMPLATE_DISK_GB=10,
+    ):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_selected_harness_run(
+                environment,
+                scenario_keys=["scenario-a", "scenario-b", "scenario-c"],
+                trials=7,
+                idempotency_key="overlong-e2b-run",
+            )
+
+        assert not environment.simulation_runs.exists()
+        assert not environment.run_test.executions.exists()
+        run, created = create_selected_harness_run(
+            environment,
+            scenario_keys=["scenario-a", "scenario-b"],
+            trials=10,
+            idempotency_key="exact-lifetime-run",
+        )
+
+    assert created
+    assert run.payload["runtime"]["max_duration_seconds"] == 7200
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "20 executions" in refused.value.message

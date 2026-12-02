@@ -1242,14 +1242,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             if prompt_folder:
                 try:
-                    prompt_folder = PromptFolder.no_workspace_objects.get(
+                    prompt_folder = PromptFolder.no_workspace_objects.filter(
+                        request_workspace_filter(request),
                         id=prompt_folder,
                         organization=getattr(self.request, "organization", None)
                         or self.request.user.organization,
                         deleted=False,
-                    )
+                    ).first()
                 except Exception as e:
                     return self._gm.bad_request(f"Prompt folder not found: {str(e)}")
+                if prompt_folder is None:
+                    return self._gm.bad_request("Prompt folder not found")
 
             if not prompt_name:
                 # Find the next available number for Untitled-N

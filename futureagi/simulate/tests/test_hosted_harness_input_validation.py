@@ -5,7 +5,7 @@ import hashlib
 import io
 import json
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -222,12 +222,32 @@ def test_valid_unicode_and_literal_escape_round_trip_and_replay(conversation_cha
     assert error.value.code == "conversation_event_out_of_order"
 
 
-@pytest.mark.parametrize("limit", ["TRANSCRIPT_ENTRY_LIMIT", "TRANSCRIPT_BYTES_LIMIT"])
-def test_transcript_retention_limit_is_still_atomic(
-    conversation_channel, monkeypatch, limit
+def test_transcript_entry_limit_rotates_and_preserves_order(
+    conversation_channel, monkeypatch
 ):
     conversation, _, _ = conversation_channel
-    monkeypatch.setattr(f"simulate.services.hosted_harness_conversation.{limit}", 1)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_ENTRY_LIMIT", 1
+    )
+    key = {"project_key": "project", "provider_session_id": "session", "subpath": ""}
+    entries = [{"type": "user"}, {"type": "assistant"}]
+    assert append_provider_transcript(conversation, **key, entries=entries) == {
+        "appended": 2
+    }
+    archive = HostedHarnessConversationTranscript.no_workspace_objects.get(
+        conversation=conversation, project_key=""
+    )
+    assert archive.entries == entries[:1]
+    assert load_provider_transcript(conversation, **key)["entries"] == entries
+
+
+def test_transcript_byte_retention_limit_is_still_atomic(
+    conversation_channel, monkeypatch
+):
+    conversation, _, _ = conversation_channel
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_conversation.TRANSCRIPT_BYTES_LIMIT", 1
+    )
     with pytest.raises(HostedHarnessError) as error:
         append_provider_transcript(
             conversation,
@@ -237,6 +257,8 @@ def test_transcript_retention_limit_is_still_atomic(
             entries=[{"type": "user"}, {"type": "assistant"}],
         )
     assert error.value.status_code == 413
+    assert error.value.code == "conversation_transcript_too_large"
+    assert error.value.details["recovery_action"] == "reduce_entry_size"
     assert not HostedHarnessConversationTranscript.no_workspace_objects.filter(
         conversation=conversation
     ).exists()
@@ -371,6 +393,13 @@ def test_receipt_replay_normalizes_timestamps_before_chat_arithmetic(
             capability.attempt, projected, digest_body=body, replay_usage=False
         )
         assert created
+        first_delivery_times = list(
+            ChatMessageModel.objects.filter(
+                call_execution=job.scenario_registrations.get().call_execution
+            )
+            .order_by("created_at")
+            .values_list("created_at", flat=True)
+        )
         replay, created = ingest_result_receipt(
             capability.attempt, projected, digest_body=body, replay_usage=False
         )
@@ -387,11 +416,17 @@ def test_receipt_replay_normalizes_timestamps_before_chat_arithmetic(
         ChatMessageModel.objects.filter(call_execution=call).order_by("created_at")
     )
     assert len(rows) == 4
-    assert scheduled_times[0] == scheduled_times[1]
-    first, reply, second, second_reply = scheduled_times[0]
-    assert first == reply == call.started_at
-    assert second == second_reply
-    assert (second - first).total_seconds() == 1
+    # Check the stored times, not the values handed to bulk_create: created_at
+    # is auto_now_add, which used to discard the intended times on insert, so
+    # ingestion now writes each row's own time back after the insert. Each
+    # message gets its own time in conversation order from the receipt start.
+    assert [len(times) for times in scheduled_times] == [4, 4]
+    stored_times = [row.created_at for row in rows]
+    assert [row.role for row in rows] == ["user", "assistant", "user", "assistant"]
+    assert stored_times == first_delivery_times
+    assert stored_times == [
+        call.started_at + timedelta(seconds=offset) for offset in range(4)
+    ]
 
 
 def _ingest_text_receipt(job, capability, body):
@@ -558,7 +593,15 @@ def test_invalid_cancellation_is_rejected_without_state_changes(
 
 
 @pytest.mark.parametrize(
-    "reason", ["user_canceled", "ttl_exceeded", "environment_deleted", "fix_ended"]
+    "reason",
+    [
+        "user_canceled",
+        "ttl_exceeded",
+        "environment_deleted",
+        "fix_ended",
+        "superseded_move",
+        "validation_timed_out",
+    ],
 )
 def test_supported_cancellation_persists_job_and_attempt_reason(organization, reason):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="valid-cancel")

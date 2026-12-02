@@ -37,6 +37,9 @@ vi.mock("../overview/OverviewPanel", () => ({ default: OverviewPanelStub }));
 vi.mock("../contract/RlContractPanel", () => ({
   default: () => <div>contract-body</div>,
 }));
+vi.mock("../world/WorldToolsPanel", () => ({
+  default: () => <div>world-body</div>,
+}));
 vi.mock("../actors/ActorsTab", () => ({
   default: () => <div>actors-body</div>,
 }));
@@ -456,7 +459,7 @@ describe("useWorkspaceTab", () => {
 describe("Versions tab", () => {
   it("is hidden while versioning is off", () => {
     renderPanels();
-    expect(screen.queryByRole("tab", { name: /Versions/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /History/ })).toBeNull();
   });
 
   it("is shown and renders the versions body when versioning is on", () => {
@@ -464,7 +467,7 @@ describe("Versions tab", () => {
       env: { ...ENV, versioning: { enabled: true, nudges_enabled: false } },
       tab: "versions",
     });
-    expect(screen.getByRole("tab", { name: /Versions/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /History/ })).toBeInTheDocument();
     expect(screen.getByText("versions-body")).toBeInTheDocument();
   });
 
@@ -488,6 +491,22 @@ describe("Improvements tab", () => {
     const tab = screen.getByRole("tab", { name: /Epochs/ });
     expect(within(tab).getByText("3")).toBeInTheDocument();
     expect(screen.getByText("improvements-body")).toBeInTheDocument();
+  });
+
+  it("keeps the tab when the list failed, so its panel says why", () => {
+    fixRuns.value = { ...NO_FIXES, error: { statusCode: 500 } };
+    renderPanels({ tab: "improvements", backed: true });
+    expect(screen.getByRole("tab", { name: /Epochs/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("improvements-body")).toBeInTheDocument();
+  });
+
+  it("shows no tab for a template environment, which has no epochs to read", () => {
+    fixRuns.value = { ...NO_FIXES, error: { statusCode: 400 } };
+    renderPanels({ tab: "improvements" });
+    expect(screen.queryByRole("tab", { name: /Epochs/ })).toBeNull();
   });
 
   it("keeps the tab for ?tab=improvements while the list loads", () => {

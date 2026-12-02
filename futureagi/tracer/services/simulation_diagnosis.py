@@ -13,7 +13,11 @@ from typing import Any
 
 from simulate.models.test_execution import CallExecution
 from simulate.services.harness_environment import sub_goal_catalogue
-from simulate.services.hosted_harness_ingestion import SUB_GOAL_PASSED, sub_goal_result
+from simulate.services.hosted_harness_ingestion import (
+    SUB_GOAL_PASSED,
+    graded_call_receipt,
+    sub_goal_result,
+)
 from simulate.services.run_results_v3 import call_outcome
 
 # A finding about our own test caller is our bug, not the user's agent.
@@ -52,23 +56,33 @@ def build_diagnosis(
     finding_goal: dict,
     clusters: dict,
     unanalyzed: frozenset = frozenset(),
+    hidden_calls: frozenset = frozenset(),
 ) -> dict[str, Any]:
-    """Goals the evals say broke, how they broke, and one-off agent issues."""
-    calls = list(
-        CallExecution.no_workspace_objects.filter(
+    """Goals the evals say broke, how they broke, and one-off agent issues; none of
+    ``hidden_calls`` counts or is named."""
+    calls = [
+        call
+        for call in CallExecution.no_workspace_objects.filter(
             test_execution=execution, deleted=False
         ).order_by("created_at", "id")
-    )
+        if call.id not in hidden_calls
+    ]
     order = {call.id: index for index, call in enumerate(calls)}
     # The run page's own reading of an errored call (the harness verdict, else the
     # call status), so the drawer and the page count the same calls. Eval ids only
     # matter past that point, so none are needed here.
-    infra = {call.id for call in calls if call_outcome(call, {}) == "error"}
+    infra: set = set()
     verdicts: dict = {}
     for call in calls:
-        if call.id in infra:
+        outcome = call_outcome(call, {})
+        if outcome == "error":
+            infra.add(call.id)
             continue
-        receipt = (call.call_metadata or {}).get("hosted_harness_receipt") or {}
+        # A cancelled call is never graded, so it is not measured. It did not
+        # error either, so it is not excluded as one.
+        if outcome == "cancelled":
+            continue
+        receipt = graded_call_receipt(call.call_metadata) or {}
         # As ingestion reads it: `judged` is only the kind; undecided, not applicable or inconclusive was not tested.
         verdicts[call.id] = [
             (str(goal["name"]), SUB_GOAL_PASSED[result])
@@ -135,7 +149,9 @@ def build_diagnosis(
             ]
         return result
 
-    catalogue = sub_goal_catalogue(execution.run_test_id)
+    catalogue = sub_goal_catalogue(
+        execution.run_test_id, test_execution_id=execution.id
+    )
     goals = []
     for name, call_ids in broken.items():
         goal_ways = ways(by_goal.get(name, []))

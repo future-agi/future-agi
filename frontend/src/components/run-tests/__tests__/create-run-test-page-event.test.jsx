@@ -23,18 +23,10 @@ const markers = {
 // The hook's pages must be stable: a new pages object on every render makes
 // the page's version auto-selection effect loop indefinitely.
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     get: vi.fn(),
     post: vi.fn(),
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     agentDefinitions: {
       agentDefinitions: [
         { id: "agent-1", agent_name: "Synthetic agent", agent_type: "chat" },
@@ -60,7 +52,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
@@ -147,7 +142,7 @@ const renderPage = () => {
 
 describe("create simulation event", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.post.mockReset();
     mocks.post.mockResolvedValue({ data: { id: "test-1" } });
     mocks.get.mockImplementation((url) => {
@@ -225,7 +220,7 @@ describe("create simulation event", () => {
       ),
     );
 
-    const eventCalls = mocks.mixpanel.track.mock.calls.filter(
+    const eventCalls = mocks.posthog.capture.mock.calls.filter(
       ([event]) => event === Events.runTestCreateTestClicked,
     );
     expect(eventCalls).toHaveLength(1);
@@ -239,7 +234,7 @@ describe("create simulation event", () => {
       },
     });
     for (const marker of Object.values(markers)) {
-      for (const call of mocks.mixpanel.track.mock.calls) {
+      for (const call of mocks.posthog.capture.mock.calls) {
         expect(JSON.stringify(call)).not.toContain(marker);
       }
     }
