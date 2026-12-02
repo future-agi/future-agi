@@ -829,14 +829,14 @@ def _register(
 
 
 def _approved_modality(output: Path) -> str | None:
-    """The agent type the builder settled on, from the `design.json` it left in the output."""
-    for candidate in (output / "design.json", output / "environment" / "design.json"):
-        try:
-            value = json.loads(candidate.read_text(encoding="utf-8")).get("modality")
-        except (OSError, ValueError, AttributeError):
-            continue
-        return value if value in ("chat", "voice") else None
-    return None
+    """The agent type the builder settled on, from the output's `result.json`."""
+    try:
+        value = json.loads((output / "result.json").read_text(encoding="utf-8")).get(
+            "modality"
+        )
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if value in ("chat", "voice") else None
 
 
 def _expected_design(job, result):

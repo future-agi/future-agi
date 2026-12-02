@@ -69,25 +69,23 @@ def test_an_undecided_design_has_no_guessed_type(organization):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "files,before,after",
+    "written,before,after",
     [
-        ({"design.json": {"modality": "voice"}}, None, "voice"),
-        ({"design.json": {"modality": "chat"}}, "voice", "chat"),
-        ({"design.json": {"stage": "done"}}, "voice", "voice"),
+        ({"modality": "voice"}, None, "voice"),
+        ({"modality": "chat"}, "voice", "chat"),
+        ({"modality": "browser"}, "voice", "voice"),
         ({}, None, None),
     ],
 )
 def test_complete_design_records_the_approved_type(
-    organization, tmp_path, monkeypatch, files, before, after
+    organization, tmp_path, monkeypatch, written, before, after
 ):
-    job = _design_job(organization, f"done-{before}-{after}-{len(files)}", before)
+    job = _design_job(organization, f"done-{before}-{after}-{len(written)}", before)
     attempt = SimpleNamespace(
         id=uuid4(), job_id=job.id, attempt_number=job.current_attempt_number
     )
-    for name, body in files.items():
-        (tmp_path / name).write_text(json.dumps(body))
     (tmp_path / "result.json").write_text(
-        json.dumps({"status": "completed", "attempt_id": str(attempt.id)})
+        json.dumps({"status": "completed", "attempt_id": str(attempt.id), **written})
     )
     result = {
         "environment": {"id": str(uuid4()), "digest": "d", "name": "e"},
