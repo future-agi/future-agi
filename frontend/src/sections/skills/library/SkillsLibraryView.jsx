@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import When from "../components/When";
@@ -19,7 +19,7 @@ import ErrorState from "src/components/error-state";
 import { dsSize } from "src/theme/ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import { usePreviewState } from "src/sections/skills/components/SkillsStatePreview";
-import { LIMITS, SYSTEM_LABELS } from "src/sections/skills/constants";
+import { FRONTMATTER_KEY_PATTERN, FRONTMATTER_OPS, FRONTMATTER_PRESENCE_OPS, LIMITS, SYSTEM_LABELS } from "src/sections/skills/constants";
 import NewSkillDialog from "./NewSkillDialog";
 import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
@@ -31,6 +31,9 @@ import { useSkillTracesEnabled } from "../runtime/skillTracesFlag";
 // The list serializer's `runtime` field (SKILL-TRACES §6.6 Library): `loaded_7d` and the
 // latest production move. The cell reads either casing; without the field it shows "—".
 const libraryRuntime = (skill) => skill.runtime ?? null;
+// Mirrors the server's search tokens, frontmatter.<key>:<value>, so too many can be named on the search field.
+const FRONTMATTER_TERM = new RegExp(`(?<!\\S)frontmatter\\.([A-Za-z0-9_.-]{1,${LIMITS.MAX_FRONTMATTER_KEY}}):(\\S{1,${LIMITS.MAX_FRONTMATTER_VALUE}})(?!\\S)`, "g");
+const countFrontmatterTerms = (search) => [...search.matchAll(FRONTMATTER_TERM)].filter(([, key]) => FRONTMATTER_KEY_PATTERN.test(key)).length;
 
 // Below sm each skill is a stacked card: name and menu, description, then one quiet facts line.
 function SkillCard({ skill, onOpen, traces = false }) {
@@ -66,6 +69,7 @@ export default function SkillsLibraryView() {
   const traces = useSkillTracesEnabled();
   const [params, setParams] = useSearchParams();
   const [newTemplate, setNewTemplate] = useState(null);
+  const frontmatterOpId = useId();
   const location = useLocation();
   // Returning from draft preservation reopens the same retained migration review.
   const [reopenPlanIds] = useState(() => {
@@ -79,13 +83,22 @@ export default function SkillsLibraryView() {
   const search = params.get("search") || "";
   const tag = params.get("tag") || "";
   const label = params.get("label") || "";
+  const frontmatterKey = params.get("frontmatter_key") || "";
+  const frontmatterOp = FRONTMATTER_OPS.some((item) => item.value === params.get("frontmatter_op")) ? params.get("frontmatter_op") : "equals";
+  const frontmatterValue = params.get("frontmatter_value") || "";
+  const presenceOp = FRONTMATTER_PRESENCE_OPS.includes(frontmatterOp);
+  const frontmatterKeyInvalid = Boolean(frontmatterKey) && (frontmatterKey.length > LIMITS.MAX_FRONTMATTER_KEY || !FRONTMATTER_KEY_PATTERN.test(frontmatterKey));
+  // Send only a filter the API accepts, so a half-typed key or value never returns a 400.
+  const frontmatterComplete = Boolean(frontmatterKey) && !frontmatterKeyInvalid
+    && (presenceOp || (frontmatterValue.trim() !== "" && frontmatterValue.length <= LIMITS.MAX_FRONTMATTER_VALUE));
+  const frontmatter = frontmatterComplete ? { frontmatterKey, frontmatterOp, ...(presenceOp ? {} : { frontmatterValue }) } : {};
   const sort = ["updated", "name", "created"].includes(params.get("sort")) ? params.get("sort") : "updated";
   const order = params.get("order") === "asc" ? "asc" : "desc";
   const parsedPage = Number(params.get("page") || 1);
   const page = Number.isSafeInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
   const requestedPageSize = Number(params.get("page_size") || LIMITS.DEFAULT_PAGE_SIZE);
   const pageSize = [10, 25, 50, 100].includes(requestedPageSize) ? requestedPageSize : LIMITS.DEFAULT_PAGE_SIZE;
-  const query = useSkillsList({ search, tag, label, sort, order, page, pageSize });
+  const query = useSkillsList({ search, tag, label, sort, order, page, pageSize, ...frontmatter });
   const statePreview = usePreviewState();
   const previewState = params.get("state") === "filtered-empty" ? "filtered-empty" : statePreview;
   const loading = previewState === "loading" || (!previewState && query.isPending);
@@ -95,7 +108,10 @@ export default function SkillsLibraryView() {
   const outOfRange = !previewState && page > 1 && (status === 404
     || ([400, 422].includes(status) && Boolean(pageError))
     || (!query.isError && query.data?.count > 0 && !query.data.results?.length));
-  const failed = !outOfRange && (previewState === "error" || (!previewState && query.isError));
+  // The server rejects more frontmatter search terms than it allows; retrying the same search cannot help.
+  const tooManyTerms = countFrontmatterTerms(search) > LIMITS.MAX_FRONTMATTER_TERMS;
+  const searchRejected = !previewState && tooManyTerms && status === 400 && errorData?.code === "invalid_selector";
+  const failed = !outOfRange && !searchRejected && (previewState === "error" || (!previewState && query.isError));
   const catalogueRows = ['empty', 'filtered-empty'].includes(previewState) ? [] : query.data?.results || [];
   const runtimeQuery = useLibraryRuntime({ skillIds: catalogueRows.map((skill) => skill.id), enabled: traces && !previewState });
   const runtimeById = Object.fromEntries((runtimeQuery.data?.rows || []).map((row) => [row.skillId, row.runtime]));
@@ -103,7 +119,7 @@ export default function SkillsLibraryView() {
     runtimeLoading: runtimeQuery.isPending && runtimeQuery.fetchStatus !== 'idle', runtimeError: runtimeQuery.isError }));
   const count = ['empty', 'filtered-empty'].includes(previewState) ? 0 : query.data?.count || 0;
   const stats = previewState === "empty" ? { total: 0 } : query.data?.stats;
-  const filtered = previewState === 'filtered-empty' || Boolean(search || tag || label);
+  const filtered = previewState === 'filtered-empty' || Boolean(search || tag || label || frontmatterKey);
   const firstRun = !loading && !failed && stats?.total === 0 && !filtered;
   // This page supplies suggestions, not an exhaustive workspace tag inventory.
   const tagSuggestions = [...new Set([...(tag ? [tag] : []), ...rows.flatMap((skill) => skill.tags)])].sort();
@@ -158,7 +174,8 @@ export default function SkillsLibraryView() {
       {!loading && !failed && stats?.total > 0 && <Typography variant="s3" color="text.secondary">{[`${stats.total} ${stats.total === 1 ? 'skill' : 'skills'}`, stats.inProduction > 0 && `${stats.inProduction} in production`, stats.fetches7d > 0 && `${stats.fetches7d} ${stats.fetches7d === 1 ? 'fetch' : 'fetches'} in 7 days`, stats.myDrafts > 0 && `${stats.myDrafts} ${stats.myDrafts === 1 ? 'draft' : 'drafts'}`].filter(Boolean).join(' · ')}</Typography>}
       {!loading && query.isFetching && query.data && <StatusBadge status="checking" label="Updating…" />}
       {!firstRun && <ListToolbar direction={{ xs: "column", sm: "row" }} alignItems={{ xs: "stretch", sm: "flex-end" }} useFlexGap sx={{ flexWrap: "wrap", rowGap: 1, "& > *": { maxWidth: "100%", flexShrink: 0 } }}>
-        <FormSearchField sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }} label="Search skills" searchQuery={search} placeholder="Search skills" inputProps={{ "aria-label": "Search skills" }} onChange={(event) => changeParams({ search: event.target.value })} />
+        <FormSearchField sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }} label="Search skills" searchQuery={search} placeholder="Search skills" inputProps={{ "aria-label": "Search skills" }}
+          error={tooManyTerms} helperText={tooManyTerms ? `Use up to ${LIMITS.MAX_FRONTMATTER_TERMS} frontmatter terms.` : undefined} onChange={(event) => changeParams({ search: event.target.value })} />
         <Autocomplete freeSolo autoSelect selectOnFocus forcePopupIcon size="small" options={tagSuggestions} value={tag || null}
           onChange={(_event, value) => changeParams({ tag: value?.trim() || "" })} sx={{ width: { xs: 1, sm: 200 }, "& .MuiOutlinedInput-root": { height: dsSize.control.sm, py: 0 } }}
           renderInput={(inputParams) => <TextField {...inputParams} size="small" label="Tag" placeholder="Any tag" />} />
@@ -166,6 +183,15 @@ export default function SkillsLibraryView() {
           <MenuItem value="">All labels</MenuItem>{SYSTEM_LABELS.map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
           {label && !SYSTEM_LABELS.includes(label) && <MenuItem value={label}>{label}</MenuItem>}
         </TextField>
+        <TextField label="Frontmatter key" size="small" placeholder="metadata.owner" value={frontmatterKey} error={frontmatterKeyInvalid}
+          helperText={frontmatterKeyInvalid ? "Use letters, digits, _ and -, with dots between nested keys." : undefined}
+          inputProps={{ maxLength: LIMITS.MAX_FRONTMATTER_KEY }} onChange={(event) => changeParams({ frontmatter_key: event.target.value })} sx={{ width: { xs: 1, sm: 180 } }} />
+        <TextField id={frontmatterOpId} SelectProps={{ SelectDisplayProps: { "aria-labelledby": `${frontmatterOpId}-label` } }} select label="Match" size="small" value={frontmatterOp} sx={{ width: { xs: 1, sm: 160 } }}
+          onChange={(event) => changeParams({ frontmatter_op: event.target.value, ...(FRONTMATTER_PRESENCE_OPS.includes(event.target.value) ? { frontmatter_value: null } : {}) })}>
+          {FRONTMATTER_OPS.map((item) => <MenuItem key={item.value} value={item.value}>{item.label}</MenuItem>)}
+        </TextField>
+        <TextField label="Value" size="small" value={presenceOp ? "" : frontmatterValue} disabled={presenceOp}
+          inputProps={{ maxLength: LIMITS.MAX_FRONTMATTER_VALUE }} onChange={(event) => changeParams({ frontmatter_value: event.target.value })} sx={{ width: { xs: 1, sm: 180 } }} />
         <TextField select label="Sort" size="small" value={`${sort}:${order}`} sx={{ width: { xs: 1, sm: 180 } }} onChange={(event) => {
           const [nextSort, nextOrder] = event.target.value.split(":"); changeParams({ sort: nextSort, order: nextOrder });
         }}>
@@ -181,7 +207,7 @@ export default function SkillsLibraryView() {
         : rows.length === 0 && count > 0 ? <EmptyState variant="no-results" title="No skills on this page" description="The library changed since you opened this page."
           action={<Button variant="outlined" onClick={() => changeParams({ page: 1 }, false)}>Go to first page</Button>} />
         : rows.length === 0 ? <EmptyState variant="no-results" title="No skills match these filters." description="Try a different search or clear the filters."
-          onClearFilters={() => changeParams({ search: null, tag: null, label: null, state: null })} />
+          onClearFilters={() => changeParams({ search: null, tag: null, label: null, frontmatter_key: null, frontmatter_op: null, frontmatter_value: null, state: null })} />
         : <Box sx={{ minWidth: 0 }}>
           {phone ? <Stack component="ul" aria-label="Skills" sx={{ listStyle: "none", m: 0, p: 0 }}>{rows.map((skill) => <SkillCard key={skill.id} skill={skill} onOpen={openSkill} traces={traces} />)}</Stack>
             : <Box sx={{ height: rows.length * ROW_HEIGHT.twoLine + TABLE_HEADER_HEIGHT.default, "& .MuiDataGrid-row:last-child .MuiDataGrid-cell": { borderBottom: 0 } }}><DataTable columns={columns} data={rows} rowCount={count} rowHeight={ROW_HEIGHT.twoLine} onRowClick={openSkill} /></Box>}
