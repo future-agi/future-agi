@@ -773,7 +773,11 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
 def _placed_ms(index, turn):
     """Where a reader places a turn's part: part observed, then part start; an
     untimed part is placed at the time of the nearest earlier timed part, and only
-    a leading untimed part at the turn's observed time, then the turn's start."""
+    a leading untimed part at the turn's observed time, then the turn's start.
+
+    Mirrors ``partRows`` in frontend/src/api/simulate-environments/runDetail.js,
+    the shipped reader; change both together. The vitest directAlk test in
+    runDetail.test.jsx checks the shipped reader on the same fixture."""
     for part in reversed(turn["content"][: index + 1]):
         for value in (part.get("observed_start_time_ms"), part.get("start_time_ms")):
             if value is not None:
@@ -834,6 +838,8 @@ def test_text_receipt_folded_turn_keeps_its_order_around_a_provider_tool(
     assert detail["text_timeline_source"] == "hosted_receipt"
     transcript = detail["transcript"]
     first, folded = [turn for turn in transcript if turn["role"] == "assistant"]
+    # Says so even where nothing was clamped, which a stored turn cannot.
+    assert all(turn["text_parts_projected"] is True for turn in transcript)
     # The folded turn's parts share one display time, so the drawer cannot order
     # them by it; the turn and each part keep when they were said.
     assert folded["start_time_ms"] == 10000
@@ -944,6 +950,7 @@ def test_older_text_receipt_keeps_its_stored_times_and_order(
     for turn in transcript:
         assert "observed_start_time_ms" not in turn
         assert "observed_start_time_ms" not in turn["content"][0]
+        assert "text_parts_projected" not in turn
     (tool,) = [row for row in detail["function_calls"] if row.get("id") == "lookup"]
     assert tool["start_time_ms"] == 10500
     assert "observed_start_time_ms" not in tool

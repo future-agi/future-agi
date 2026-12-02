@@ -372,7 +372,8 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
     timed part in the same turn's content, as ingestion does for untimed rows; only
     a leading untimed part falls back to the turn's observed_start_time_ms, then the
     turn's start_time_ms. Content order breaks ties. An untimed part stays untimed:
-    no time field is written onto it.
+    no time field is written onto it. Each projected turn carries
+    text_parts_projected, so a reader can tell it from a turn left as stored.
     """
     source = text_timeline_source(call)
     if source not in ("alk_result", "hosted_receipt"):
@@ -392,6 +393,7 @@ def project_alk_detail_times(call: CallExecution, turns: list, events: list) -> 
         base = call.started_at or datetime.min
         window = wall_window_ms(base, datetime.max.replace(tzinfo=base.tzinfo))
     for turn in turns:
+        turn["text_parts_projected"] = True
         parts = turn.get("content") or []
         for part in parts:
             if not isinstance(part, dict):
