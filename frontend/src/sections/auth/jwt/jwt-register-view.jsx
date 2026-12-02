@@ -9,7 +9,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import LoadingButton from "@mui/lab/LoadingButton";
 import Divider from "@mui/material/Divider";
-import { Box, Button, IconButton, InputAdornment } from "@mui/material";
+import { Button, IconButton, InputAdornment } from "@mui/material";
 import { useNavigate, useLocation } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
@@ -32,7 +32,7 @@ import logger from "src/utils/logger";
 import SvgColor from "src/components/svg-color";
 import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthTwoColumnLayout from "./auth-two-column-layout";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
@@ -698,63 +698,23 @@ export default function JwtRegisterView() {
   );
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: { xs: "column", md: "row" },
-        width: "100%",
-        minHeight: "100vh",
-      }}
-    >
-      <Box
-        sx={{
-          width: { xs: "100%", md: "50%" },
-          height: { xs: "auto", md: "100%" },
-          display: "flex",
-          justifyContent: "center",
-
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
-      >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: { xs: 2.5, md: 10 },
-            paddingY: { xs: "48px", md: "100px" },
-            height: "fit-content",
-          }}
-        >
-          <FormProvider methods={methods} onSubmit={onSubmit}>
-            {registerSuccess ? (
-              <PasswordSentView
-                email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
-                password={password}
-                setRegisterSuccess={setRegisterSuccess}
-              />
-            ) : (
-              <Stack spacing={4}>
-                {renderHead}
-                {renderForm}
-              </Stack>
-            )}
-          </FormProvider>
-        </Box>
-      </Box>
-
-      <Box
-        sx={{
-          display: { xs: "none", md: "block" },
-          width: { xs: "100%", md: "50%" },
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+    <AuthTwoColumnLayout>
+      <FormProvider methods={methods} onSubmit={onSubmit}>
+        {registerSuccess ? (
+          <PasswordSentView
+            email={email}
+            isSubmitting={loading}
+            errorMsg={errorMsg}
+            password={password}
+            setRegisterSuccess={setRegisterSuccess}
+          />
+        ) : (
+          <Stack spacing={4}>
+            {renderHead}
+            {renderForm}
+          </Stack>
+        )}
+      </FormProvider>
+    </AuthTwoColumnLayout>
   );
 }
