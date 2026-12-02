@@ -241,7 +241,7 @@ test(
     expect(posted).toEqual({
       source_kind: 'dataset', dataset_id: datasetId, ids: posted.ids, selected_all_rows: false,
       columns: { roles: { [column.chat]: 'request', [column.intent]: 'persona', [column.expected]: 'expected' } },
-      starting_data: 'synthetic',
+      starting_data: 'synthetic', production: false,
     });
     expect(mutating[1].postDataJSON()).toEqual({ all_pending: true });
 
