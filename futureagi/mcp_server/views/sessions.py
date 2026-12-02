@@ -13,13 +13,16 @@ from mcp_server.serializers.contracts import (
     MCPSessionRevokeResponseSerializer,
 )
 from mcp_server.serializers.session import MCPSessionSerializer
+from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_errors import build_error_envelope
 
 
 class MCPSessionListView(APIView):
     """List active and recent MCP sessions."""
 
-    permission_classes = [IsAuthenticated]
+    # Sessions are listed across the whole organization, so only organization
+    # Owners and Admins may read them, matching the dashboard page.
+    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
 
     @swagger_auto_schema(
         responses={
@@ -56,7 +59,9 @@ class MCPSessionListView(APIView):
 class MCPSessionDetailView(APIView):
     """Revoke a specific MCP session."""
 
-    permission_classes = [IsAuthenticated]
+    # Any session in the organization can be revoked here, so only organization
+    # Owners and Admins may call it.
+    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
 
     @swagger_auto_schema(
         responses={
