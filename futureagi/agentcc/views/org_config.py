@@ -21,6 +21,10 @@ from agentcc.serializers.org_config import (
     AgentccOrgConfigWriteSerializer,
 )
 from agentcc.services.config_push import validate_org_config
+from agentcc.services.outbound_settings import (
+    alerting_settings_error,
+    guardrail_settings_error,
+)
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -230,6 +234,12 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
 
             org = instance.organization
+            # A version saved before outbound addresses were checked must not
+            # go live again with them.
+            reason = guardrail_settings_error(instance.guardrails or {})
+            reason = reason or alerting_settings_error(instance.alerting or {})
+            if reason:
+                return self._gm.bad_request(reason)
             # Fail closed: an older version can hold keys the gateway contract
             # no longer accepts.
             validate_org_config(instance)

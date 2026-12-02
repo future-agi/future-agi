@@ -11,6 +11,7 @@ from agentcc.guardrail_config_validation import (
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.services.outbound_settings import guardrail_settings_error
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
@@ -179,11 +180,20 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         # this API refuses (a threshold of 50 never fires, as scores stop at
         # 1), so a save that leaves its checks alone must not activate them.
         instance = self.instance
-        if instance is None or "checks" in attrs or self._is_org_config_row():
+        if instance is None or "checks" in attrs:
             return
         scope = attrs.get("scope", instance.scope)
         active = attrs.get("is_active", instance.is_active)
-        if scope != AgentccGuardrailPolicy.SCOPE_KEY or not active:
+        if not active:
+            return
+        # Saving any active policy pushes its stored checks (a global one
+        # through the global sync), so outbound addresses and environment
+        # values are checked for every scope, the org config row included.
+        if reason := guardrail_settings_error(instance.checks, path="checks"):
+            raise serializers.ValidationError(
+                {"checks": self._stored_checks_message(reason)}
+            )
+        if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
             self.validate_checks(instance.checks)
@@ -195,21 +205,19 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             if not isinstance(details, list):
                 details = [details]
             reasons = "; ".join(str(d) for d in details)
-            # Apply only accepts assignments, so checks must be saved separately.
-            guidance = (
-                "PATCH the policy with corrected checks, scope='key', "
-                "and intended applied_keys, then retry apply."
-                if getattr(self.context.get("view"), "action", None) == "apply"
-                else "Send corrected checks with this save."
-            )
             raise serializers.ValidationError(
-                {
-                    "checks": (
-                        f"The stored checks cannot run on the gateway ({reasons}). "
-                        f"{guidance}"
-                    )
-                }
+                {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _stored_checks_message(self, reasons):
+        # Apply only accepts assignments, so checks must be saved separately.
+        guidance = (
+            "PATCH the policy with corrected checks, scope='key', "
+            "and intended applied_keys, then retry apply."
+            if getattr(self.context.get("view"), "action", None) == "apply"
+            else "Send corrected checks with this save."
+        )
+        return f"The stored checks cannot run on the gateway ({reasons}). {guidance}"
 
     def _validate_builtin_checks_before_running(self, attrs, checks):
         # Validate effective state, not just the submitted field: operators must
@@ -304,6 +312,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
     def validate_checks(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
+        if reason := guardrail_settings_error(value, path="checks"):
+            raise serializers.ValidationError(reason)
         strict = not self._is_org_config_row()
         scope = getattr(self, "initial_data", {}).get(
             "scope", self.instance.scope if self.instance else "global"
