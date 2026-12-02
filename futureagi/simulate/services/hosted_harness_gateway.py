@@ -4978,8 +4978,8 @@ class HostedHarnessGateway:
         contract = _json("/work/authoring/contract.json")
         if (
             isinstance(contract, dict)
-            and platform_set_failure(attempt) is None
             and approved_design_ignored(job, contract)
+            and platform_set_failure(attempt) is None
         ):
             structlog_logger.warning(
                 "hosted_build_approved_design_ignored", job_id=str(job.id)
