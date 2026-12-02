@@ -320,8 +320,10 @@ CONTENT_READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/instant_eval_rows.py": (
         "the row excerpt source is a content ref while pointers are projected "
-        "and is cut from the rebuilt input (hydrate_ref_prefixes) (gap: a side "
-        "whose content is gone keeps its preview excerpt, unmarked)"
+        "and is cut from the rebuilt input (hydrate_ref_prefixes) under the "
+        "read state the facet SQL was built with; a side whose content is gone "
+        "stores an empty excerpt flagged excerpt_unavailable, which the summary "
+        "search skips, the export prefixes and the rows mark content_unavailable"
     ),
 }
 

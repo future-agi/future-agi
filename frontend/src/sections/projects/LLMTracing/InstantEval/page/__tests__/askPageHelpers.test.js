@@ -118,6 +118,17 @@ describe("an answers row as a record", () => {
       error: null,
     });
   });
+
+  it("keeps the marker of an excerpt whose input could not be read", () => {
+    const marked = toRecord(
+      row("s3", null, {}, { excerpt: "", content_unavailable: ["input"] }),
+      "sessions",
+    );
+    expect(marked.content_unavailable).toEqual(["input"]);
+    expect(marked.excerpt).toBe("");
+    // A row without the marker carries none.
+    expect(record("s4", null)).not.toHaveProperty("content_unavailable");
+  });
 });
 
 describe("a run read from its summary", () => {

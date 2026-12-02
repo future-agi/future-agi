@@ -2875,6 +2875,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Trace filter configuration is invalid")
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
                 logger.warning(
@@ -5483,6 +5485,20 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 return None, calls, rows, payload_bytes
             return False, calls, rows, payload_bytes
 
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+            trajectory_read_state,
+        )
+
+        # One read state for the content SQL and its hydration below. A
+        # second read could differ (a READY from the fallback probe or a true
+        # flag is not latched), and a NOT_READY at hydration time would serve
+        # the previews of rows read with pointers. An empty page builds no
+        # content SQL and reads no state.
+        content_read_state = (
+            trajectory_read_state() if result.data else TrajectoryReadState.NOT_READY
+        )
         content_task_names: list[str] = []
         attribute_task_names: list[str] = []
         attribute_task_expected_rows: dict[str, int] = {}
@@ -5521,10 +5537,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 # The page and the CSV both read the pointers (only while the
                 # store is readable; otherwise this is the dev statement).
                 content_kwargs["include_trajectory"] = True
-                content_query, content_params = builder.build_content_query(
-                    chunk_trace_ids,
-                    **content_kwargs,
-                )
+                with pinned_read_state(content_read_state):
+                    content_query, content_params = builder.build_content_query(
+                        chunk_trace_ids,
+                        **content_kwargs,
+                    )
             except ValueError:
                 # Never publish a cursor checkpoint for roots that cannot be
                 # replayed. Retrying the input cursor revisits these matches.
@@ -5699,16 +5716,14 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             )
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
-                trajectory_read_state,
             )
             from tracer.services.clickhouse.v2.trajectory_refs import (
                 analytics_items_query,
             )
 
             try:
-                # READY latches, so a state read here is never older than the
-                # one the content SQL was built under.
-                read_state = trajectory_read_state()
+                # The state the content SQL was built under, never a new read.
+                read_state = content_read_state
                 if read_state.projects_pointers:
                     before = _json_payload_bytes(content_rows)
                     hydrate_trace_content_rows(
@@ -6309,6 +6324,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             CONTENT_UNAVAILABLE_KEY,
             CSV_UNAVAILABLE_PREFIX,
             TrajectoryHydrationUnavailable,
+            pinned_read_state,
+            trajectory_read_state,
         )
 
         read_deadline = read_deadline or ReadDeadline.start(TRACE_LIST_WALL_DEADLINE_MS)
@@ -6607,10 +6624,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         "voice content hydration query budget exceeded"
                     )
                 batch_identities = builder.content_root_identities_for_rows(batch_rows)
-                attrs_query, attrs_params = builder.build_content_query(
-                    [identity[2] for identity in batch_identities],
-                    root_identities=batch_identities,
-                )
+                with pinned_read_state(voice_read_state):
+                    attrs_query, attrs_params = builder.build_content_query(
+                        [identity[2] for identity in batch_identities],
+                        root_identities=batch_identities,
+                    )
                 content_query_attempts += 1
                 try:
                     content_timeout_ms = read_deadline.remaining_ms(
@@ -6643,6 +6661,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 return list(attrs_result.data)
 
             try:
+                # One read state for every content batch's SQL and the
+                # restore below; a second read could differ (a READY from the
+                # fallback probe or a true flag is not latched).
+                voice_read_state = trajectory_read_state()
                 hydrated_rows = []
                 for batch_start in range(0, len(page_rows), content_batch_size):
                     batch_end = batch_start + content_batch_size
@@ -6661,9 +6683,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     # attribute each items_v1 root's sentinel stands for.
                     from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
                         restore_voice_promoted_attributes,
-                    )
-                    from tracer.services.clickhouse.v2.trajectory_hydration import (
-                        trajectory_read_state,
                     )
                     from tracer.services.clickhouse.v2.trajectory_refs import (
                         analytics_items_query,
@@ -6685,9 +6704,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     restore_voice_promoted_attributes(
                         hydrated_rows,
                         counted_items_query,
-                        # READY latches, so this is never older than the
-                        # state the content SQL was built under.
-                        state=trajectory_read_state(),
+                        # The state the content SQL was built under.
+                        state=voice_read_state,
                         surface=(
                             "voice_call_csv"
                             if include_export_fields
@@ -7426,14 +7444,31 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         bounded_user_resolver = getattr(
             builder, "resolve_user_ids_for_trace_identities", None
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+            trajectory_read_state,
+        )
+
+        # One read state for the content SQL and its hydration below. A
+        # second read could differ (a READY from the fallback probe or a true
+        # flag is not latched), and a NOT_READY at hydration time would serve
+        # the previews of rows read with pointers. An empty page builds no
+        # content SQL and reads no state.
+        content_read_state = (
+            trajectory_read_state() if trace_ids else TrajectoryReadState.NOT_READY
+        )
         try:
             # Reads the pointers only while the store is readable; otherwise
             # this is the dev statement.
-            content_query, content_params = builder.build_content_query(
-                trace_ids,
-                root_identities=builder.content_root_identities_for_rows(result.data),
-                include_trajectory=True,
-            )
+            with pinned_read_state(content_read_state):
+                content_query, content_params = builder.build_content_query(
+                    trace_ids,
+                    root_identities=builder.content_root_identities_for_rows(
+                        result.data
+                    ),
+                    include_trajectory=True,
+                )
         except ValueError:
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -7556,7 +7591,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             TrajectoryHydrationUnavailable,
             content_unavailable_sides,
             hydrate_span_dicts,
-            trajectory_read_state,
         )
         from tracer.services.clickhouse.v2.trajectory_refs import (
             analytics_items_query,
@@ -7573,9 +7607,8 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
         )
         if content_rows:
             try:
-                # READY latches: never older than the state the content SQL
-                # was built under.
-                read_state = trajectory_read_state()
+                # The state the content SQL was built under, never a new read.
+                read_state = content_read_state
                 if read_state.projects_pointers:
                     hydrate_span_dicts(
                         content_rows,

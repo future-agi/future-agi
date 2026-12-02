@@ -39,7 +39,8 @@ Mirrors the Go write-side contract in ``fi-collector/pkg/trajectory/``:
 
   - Read state (``trajectory_read_state``): NOT_READY, READY or KILLED, from
     a schema probe, so the pointer columns are never named before 040 is
-    applied and a preview is never served as content once items exist.
+    applied and a preview is never served as content once items exist (a
+    partial schema with items refuses instead of reading as NOT_READY).
 
   - Failure vocabulary: ``TrajectoryHydrationUnavailable`` (retryable: a
     probe or items query failed, or a fresh span's items are not yet
@@ -210,7 +211,13 @@ CSV_UNAVAILABLE_PREFIX = "[preview — full content unavailable] "
 _monotonic = time.monotonic
 
 READ_STATE_NEGATIVE_TTL_S = 15.0
-# A probe error reuses the last state a probe returned this recently.
+# A NOT_READY seen while trajectory_items exists (a false flag with no items
+# yet, a partial or lagging schema) is re-probed this soon: the first items
+# can land at any moment, and a cached NOT_READY would then read their
+# previews as content.
+READ_STATE_NOT_READY_WITH_ITEMS_TABLE_TTL_S = 1.0
+# A probe error reuses the last state a probe returned this recently, when
+# that state was READY or a NOT_READY with no trajectory_items table.
 READ_STATE_PROBE_ERROR_GRACE_S = 60.0
 # A missing item on a span written this recently is replica lag, not loss.
 FRESH_MISSING_WINDOW = timedelta(minutes=10)
@@ -450,8 +457,10 @@ def probe_trajectory_schema_fallback(probe: ReadStateProbe) -> SchemaFacts:
 
     Existence only (the types are not read) and no row count
     (``total_rows`` is None, so a false flag is not honoured). The table is
-    taken as present when all six columns are: 040 creates it before it adds
-    them. Raises whatever the executor raises."""
+    taken as present when any of the six columns is: 040 creates it before it
+    adds them. A partial column set is therefore a partial schema with items
+    that may exist, and refuses (never NOT_READY over pointer rows). Raises
+    whatever the executor raises."""
     database_rows = probe.run(_PROBE_DATABASE_SQL, {}, ("database",))
     database = str(database_rows[0][0]) if database_rows else ""
     if not database:
@@ -468,11 +477,10 @@ def probe_trajectory_schema_fallback(probe: ReadStateProbe) -> SchemaFacts:
         for column, flag in zip(TRAJECTORY_SPAN_COLUMNS, rows[0], strict=True)
         if int(flag or 0) == 1
     )
-    complete = present == frozenset(TRAJECTORY_SPAN_COLUMNS)
     return SchemaFacts(
         exact=present,
         different=frozenset(),
-        table_present=complete,
+        table_present=bool(present),
         total_rows=None,
         lagging_replicas=(),
     )
@@ -483,10 +491,29 @@ _state_lock = threading.Lock()
 _state_cache: dict[
     tuple[str, bool | None, str], tuple[TrajectoryReadState, float | None]
 ] = {}
-_last_known: dict[tuple[str, bool | None, str], tuple[TrajectoryReadState, float]] = {}
+# (endpoint, flag, cluster) -> (state, probed at, reusable on a probe error).
+_last_known: dict[
+    tuple[str, bool | None, str], tuple[TrajectoryReadState, float, bool]
+] = {}
+# (endpoint, flag, cluster) -> expires_at (monotonic) of a partial-schema
+# refusal: re-raised until then without a probe, never a last-known state.
+_refusal_cache: dict[tuple[str, bool | None, str], float] = {}
 _logged_once: set[str] = set()
 _pinned_state: ContextVar[TrajectoryReadState | None] = ContextVar(
     "trajectory_read_state_pinned", default=None
+)
+
+
+@dataclass
+class ReadStateSnapshot:
+    """The state first read inside ``lazy_read_state_snapshot``; None while
+    nothing there has read one."""
+
+    state: TrajectoryReadState | None = None
+
+
+_lazy_snapshot: ContextVar[ReadStateSnapshot | None] = ContextVar(
+    "trajectory_read_state_lazy", default=None
 )
 
 
@@ -498,9 +525,35 @@ def _log_error_once(event: str, message: str, *args: Any) -> None:
     logger.error(message, *args)
 
 
+def _log_info_once(event: str, message: str, *args: Any) -> None:
+    with _state_lock:
+        if event in _logged_once:
+            return
+        _logged_once.add(event)
+    logger.info(message, *args)
+
+
 def _state_from_facts(
     facts: SchemaFacts, flag: bool | None, endpoint: str
 ) -> TrajectoryReadState:
+    """The state the probed facts allow. Raises
+    ``TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")``
+    when the pointer columns are not all exact (missing, declared otherwise,
+    or lagging on a replica) while ``trajectory_items`` exists and is not
+    known to be empty: pointer rows may exist, and NOT_READY would read their
+    previews as content with no marker."""
+    if not facts.complete and facts.table_present and facts.total_rows != 0:
+        _log_error_once(
+            f"trajectory_schema_partial_with_items:{endpoint}",
+            "trajectory_schema_partial_with_items endpoint=%s exact=%s "
+            "different=%s total_rows=%s lagging_replicas=%s",
+            endpoint,
+            sorted(facts.exact),
+            sorted(facts.different),
+            facts.total_rows,
+            list(facts.lagging_replicas),
+        )
+        raise TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")
     if facts.complete:
         if flag is False:
             if facts.total_rows == 0:
@@ -540,6 +593,11 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
     now = _monotonic()
     with _state_lock:
         cached = _state_cache.get(key)
+        refused_until = _refusal_cache.get(key)
+    if refused_until is not None and refused_until > now:
+        # A recent partial-schema refusal: answer it again without another
+        # full probe (bounded probe load while the drift lasts).
+        raise TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")
     if cached is not None and (cached[1] is None or cached[1] > now):
         return cached[0]
     latch = True
@@ -548,7 +606,14 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
     except Exception as exc:
         with _state_lock:
             last = _last_known.get(key)
-        if last is not None and now - last[1] <= READ_STATE_PROBE_ERROR_GRACE_S:
+        # Only a READY, or a NOT_READY seen with no trajectory_items table
+        # (so no pointer row could exist), is reused: a NOT_READY seen while
+        # the table existed may be stale once the first items land.
+        if (
+            last is not None
+            and last[2]
+            and now - last[1] <= READ_STATE_PROBE_ERROR_GRACE_S
+        ):
             logger.warning(
                 "trajectory_read_state_probe_failed endpoint=%s error=%s "
                 "using_last_known=%s",
@@ -582,15 +647,58 @@ def _base_read_state(probe: ReadStateProbe) -> TrajectoryReadState:
             type(exc).__name__,
         )
         facts, latch = fallback, False
-    state = _state_from_facts(facts, flag, probe.endpoint)
-    with _state_lock:
-        _state_cache[key] = (
-            state,
-            None
-            if state is TrajectoryReadState.READY and latch
-            else now + READ_STATE_NEGATIVE_TTL_S,
+    try:
+        state = _state_from_facts(facts, flag, probe.endpoint)
+    except TrajectoryHydrationUnavailable:
+        # Nothing earlier may stand in for this refusal on a later probe error.
+        # The refusal itself is answered again for 1 s with no probe, and is
+        # never a last-known state.
+        with _state_lock:
+            _state_cache.pop(key, None)
+            _last_known.pop(key, None)
+            _refusal_cache[key] = now + READ_STATE_NOT_READY_WITH_ITEMS_TABLE_TTL_S
+        raise
+    ready = state is TrajectoryReadState.READY
+    if ready:
+        _log_info_once(
+            f"trajectory_read_state_ready:{probe.endpoint}",
+            "trajectory_read_state_ready endpoint=%s cluster=%s latched=%s",
+            probe.endpoint,
+            cluster or "-",
+            latch,
         )
-        _last_known[key] = (state, now)
+    if ready and latch:
+        expires: float | None = None
+    elif not ready and facts.table_present:
+        expires = now + READ_STATE_NOT_READY_WITH_ITEMS_TABLE_TTL_S
+    else:
+        expires = now + READ_STATE_NEGATIVE_TTL_S
+    with _state_lock:
+        _state_cache[key] = (state, expires)
+        _last_known[key] = (state, now, ready or not facts.table_present)
+        _refusal_cache.pop(key, None)
+    return state
+
+
+def probe_read_state(source: Any = None) -> TrajectoryReadState:
+    """The read state from one fresh full schema probe, for operator tools
+    (``manage.py trajectory_store_gate``) that must not act on a guess.
+
+    The same probe and decision as ``trajectory_read_state`` (cluster-wide
+    when ``FI_TRAJECTORY_READ_PROBE_CLUSTER`` is set; the flag and the kill
+    switch apply), but no pinned or cached state, no reuse of a last-known
+    state, no ``hasColumnInTable`` second-chance probe and no READY assumed
+    from a true flag. Raises ``TrajectoryHydrationUnavailable`` when the
+    probe fails or the schema is partial while items exist.
+    """
+    probe = _resolve_probe(source)
+    try:
+        facts = probe_trajectory_schema(probe, cluster=_probe_cluster())
+    except Exception as exc:
+        raise TrajectoryHydrationUnavailable("read_state_probe_failed") from exc
+    state = _state_from_facts(facts, _read_flag(), probe.endpoint)
+    if state is TrajectoryReadState.READY and _kill_switch():
+        return TrajectoryReadState.KILLED
     return state
 
 
@@ -614,27 +722,44 @@ def trajectory_read_state(source: Any = None) -> TrajectoryReadState:
     A state pinned by ``read_state_snapshot`` / ``pinned_read_state`` wins.
     Otherwise the schema is probed on ``source`` (a ``ReadStateProbe``, or an
     object whose ``trajectory_read_probe`` names one), by default the CH25
-    endpoint the span readers use. READY latches for the process; a negative
-    result is cached for 15 s. When the system-table probe fails, the state
-    a probe returned within the last 60 s is reused; otherwise (and with no
-    probe cluster configured) a second-chance probe on ``hasColumnInTable``
-    decides, cached for 15 s and never latched. When that fails too, a true
-    flag reads as READY (not cached) and anything else raises
+    endpoint the span readers use. READY latches for the process (logged once
+    per endpoint as ``trajectory_read_state_ready``); a NOT_READY is cached
+    for 15 s when ``trajectory_items`` does not exist and for 1 s when it
+    does (its first rows can land at any time). A schema that is not exactly
+    040 (missing, differently declared or lagging pointer columns) while
+    ``trajectory_items`` exists and is not known to be empty raises
+    ``TrajectoryHydrationUnavailable("trajectory_schema_partial_with_items")``
+    instead of NOT_READY; that refusal is raised again for 1 s with no probe
+    (never kept as a last-known state), and the kill switch does not lift it.
+    When the system-table probe fails, a READY, or a
+    NOT_READY seen with no ``trajectory_items`` table, that a probe returned
+    within the last 60 s is reused; otherwise (and with no probe cluster
+    configured) a second-chance probe on ``hasColumnInTable`` decides, cached
+    for 15 s and never latched. When that fails too, a true flag reads as
+    READY (not cached) and anything else raises
     ``TrajectoryHydrationUnavailable``.
 
     ``FI_TRAJECTORY_STORE_READ_ENABLED``: true still probes and stays
     NOT_READY when the columns are absent (logged); false is honoured only
     while ``trajectory_items`` is known to have no rows; unset is auto.
     ``FI_TRAJECTORY_HYDRATION_KILL`` turns READY into KILLED.
+
+    Inside ``lazy_read_state_snapshot`` the first state read is kept and
+    answered to every later call in that context.
     """
     pinned = _pinned_state.get()
     if pinned is not None:
         return pinned
-    base = _base_read_state(_resolve_probe(source))
-    if base is TrajectoryReadState.READY and _kill_switch():
+    snapshot = _lazy_snapshot.get()
+    if snapshot is not None and snapshot.state is not None:
+        return snapshot.state
+    state = _base_read_state(_resolve_probe(source))
+    if state is TrajectoryReadState.READY and _kill_switch():
         _log_error_once("trajectory_hydration_killed", "trajectory_hydration_killed")
-        return TrajectoryReadState.KILLED
-    return base
+        state = TrajectoryReadState.KILLED
+    if snapshot is not None:
+        snapshot.state = state
+    return state
 
 
 @contextmanager
@@ -659,11 +784,30 @@ def read_state_snapshot(source: Any = None) -> Iterator[TrajectoryReadState]:
         yield state
 
 
+@contextmanager
+def lazy_read_state_snapshot(
+    snapshot: ReadStateSnapshot | None = None,
+) -> Iterator[ReadStateSnapshot]:
+    """Keep the first state read in this context, without reading one up
+    front: every later ``trajectory_read_state`` call here answers it, so
+    the statements built in this context agree, and a context that reads no
+    state probes nothing. A state pinned by a caller still wins. Pass the
+    yielded ``snapshot`` back to continue the same snapshot in a later
+    block; ``snapshot.state`` is None until something has read it."""
+    snapshot = snapshot if snapshot is not None else ReadStateSnapshot()
+    token = _lazy_snapshot.set(snapshot)
+    try:
+        yield snapshot
+    finally:
+        _lazy_snapshot.reset(token)
+
+
 def reset_read_state_cache() -> None:
     """Forget every probed state (tests, and an operator's reload hook)."""
     with _state_lock:
         _state_cache.clear()
         _last_known.clear()
+        _refusal_cache.clear()
         _logged_once.clear()
 
 

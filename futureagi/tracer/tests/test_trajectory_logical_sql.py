@@ -864,7 +864,11 @@ def test_evidence_heavy_sql_replacements_fail_loudly_on_drift():
     )
 
 
-def test_voice_call_list_keeps_dev_expression_when_state_unknown(monkeypatch):
+def test_voice_call_list_refuses_when_state_unknown(monkeypatch):
+    """An unknown read state is not read as NOT_READY: the dev expression
+    would show a compacted root's sentinel keys as call attributes and drop
+    its promoted input/output with no marker. The probe failure reaches the
+    view, which answers 503."""
     from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
         _VoiceTraceReplayBuilder,
     )
@@ -874,8 +878,9 @@ def test_voice_call_list_keeps_dev_expression_when_state_unknown(monkeypatch):
 
     monkeypatch.setattr(trajectory_sql, "logical_lengths_readable", _unknown)
     builder = _VoiceTraceReplayBuilder.__new__(_VoiceTraceReplayBuilder)
-    fields = {alias: expr for expr, alias in builder._root_replay_content_fields()}
-    assert "arrayFilter(kv -> kv.1 != 'call_logs', " in fields["span_attributes"]
+    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+        builder._root_replay_content_fields()
+    assert caught.value.code == "read_state_probe_failed"
 
 
 # --------------------------------------------------------------------------- #

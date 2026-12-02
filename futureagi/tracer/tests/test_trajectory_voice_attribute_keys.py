@@ -314,7 +314,12 @@ def _identity() -> dict[str, Any]:
 
 
 def _run_voice_list(
-    monkeypatch, content_row, *, items=None, include_export_fields=False
+    monkeypatch,
+    content_row,
+    *,
+    items=None,
+    include_export_fields=False,
+    on_statement=None,
 ):
     import tracer.views.trace as trace_views
     from tracer.selectors import trace_filter_reads
@@ -340,6 +345,8 @@ def _run_voice_list(
 
     def execute_ch_query(sql, params, *args, **kwargs):
         statements.append(sql)
+        if on_statement is not None:
+            on_statement(sql)
         data = (
             items(sql, params)
             if "trajectory_items" in sql
@@ -446,6 +453,49 @@ def test_voice_list_answers_503_when_items_are_not_yet_visible(monkeypatch):
             items=_Items(store={}),
         )
     assert response.status_code == 503
+
+
+def test_voice_list_answers_503_when_the_replay_read_state_is_unknown(monkeypatch):
+    """A probe failure while the content replay is built is not read as
+    NOT_READY (sentinel keys shown as call attributes, the promoted input
+    dropped, no marker): it reaches the view's 503 before any content
+    statement runs."""
+
+    def _unknown(*_args, **_kwargs):
+        raise TrajectoryHydrationUnavailable("read_state_probe_failed")
+
+    monkeypatch.setattr(trajectory_sql, "logical_lengths_readable", _unknown)
+    with pinned_read_state(READY):
+        response, statements, items = _run_voice_list(monkeypatch, _content_row())
+
+    assert response.status_code == 503
+    assert statements == []
+    assert items.calls == []
+
+
+def test_voice_list_restores_under_the_state_its_content_sql_was_built_under(
+    monkeypatch,
+):
+    """The read state flips to NOT_READY once the content SQL has run with
+    the pointers (an unlatched READY probed again). The restore still uses
+    the state that SQL was built under: the row shows the rebuilt key, never
+    a row whose promoted attribute is silently gone."""
+    executed: list[str] = []
+    monkeypatch.setattr(
+        trajectory_hydration,
+        "_base_read_state",
+        lambda _probe: NOT_READY if executed else READY,
+    )
+    response, statements, items = _run_voice_list(
+        monkeypatch, _content_row(), on_statement=executed.append
+    )
+
+    assert response.status_code == 200, response.data
+    assert VOICE_PROMOTED_SENTINELS in statements[0]
+    [entry] = response.data["results"]
+    assert entry["input.value"] == IN_TEXT
+    assert CONTENT_UNAVAILABLE_KEY not in entry
+    assert len(items.calls) == 1
 
 
 def test_voice_list_inline_row_is_unchanged(monkeypatch):

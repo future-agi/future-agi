@@ -1181,6 +1181,9 @@ def test_dataset_export_child_tree_and_columns_projection_hydrate_items_v1(setti
                     "payload_envelope": env_json,
                     "project_id_str": PROJECT_ID,
                     "created_at": datetime(2026, 11, 20, 12, 0, tzinfo=UTC),
+                    # The packed read's inner tuple alias, listed after every
+                    # result column; the reader drops the trailing value.
+                    "latest_export_row": None,
                 }
                 res.result_rows = [tuple(lookup[a] for a in aliases)]
             else:
@@ -1212,6 +1215,14 @@ def test_dataset_export_child_tree_and_columns_projection_hydrate_items_v1(setti
     )
     assert "argMax(input," not in client.queries[0]
     assert "argMax(output," not in client.queries[0]
+    # With the pointers projected the read is one packed argMax: its tuple
+    # holds no content column either, and the sentinel follow-up re-reads
+    # the attributes beside the content and pointers in one tuple.
+    packed = client.queries[0].split("argMax(tuple(", 1)[1].split("), _version)")[0]
+    assert {"input", "output"}.isdisjoint(packed.split(", "))
+    follow_up = client.queries[1].split("argMax(tuple(", 1)[1]
+    follow_up = follow_up.split("), _version)")[0].split(", ")
+    assert {"input", "attributes_extra", "payload_encoding"} <= set(follow_up)
     assert "input" not in exported["span-1"]
     restored_extra = json.loads(exported["span-1"]["attributes_extra"])
     assert restored_extra["meta"] == "keep"
@@ -1885,6 +1896,387 @@ def test_cluster_probe_requires_every_replica(settings):
     assert any("clusterAllReplicas" in s for s in statements)
     applied, _ = run_for(TRAJECTORY_COLUMNS)
     assert trajectory_read_state(applied) is READY
+
+
+_ALL_POINTERS = frozenset(trajectory_hydration.TRAJECTORY_SPAN_COLUMNS)
+_SCHEMA_SHAPES = {
+    "exact": {"exact": _ALL_POINTERS, "different": frozenset()},
+    "drifted_default": {
+        "exact": _ALL_POINTERS - {"payload_encoding"},
+        "different": frozenset({"payload_encoding"}),
+    },
+    "lagging_replica": {
+        "exact": _ALL_POINTERS,
+        "different": frozenset(),
+        "lagging_replicas": ("replica-2",),
+    },
+    "absent": {"exact": frozenset(), "different": frozenset()},
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("flag", [None, True, False])
+@pytest.mark.parametrize("schema", sorted(_SCHEMA_SHAPES))
+@pytest.mark.parametrize("total_rows", [0, 5, None])
+def test_state_from_facts_never_reads_not_ready_while_items_may_exist(
+    flag, schema, total_rows
+):
+    """flag x schema x items: an exact schema is READY unless a false flag
+    meets a known-empty trajectory_items; a schema that is not exactly 040
+    is NOT_READY only while trajectory_items is known to be empty, and
+    refuses otherwise (never NOT_READY over pointer rows); no table at all
+    is NOT_READY."""
+    table_present = schema != "absent"
+    facts = trajectory_hydration.SchemaFacts(
+        **_SCHEMA_SHAPES[schema],
+        table_present=table_present,
+        total_rows=total_rows if table_present else None,
+    )
+    if schema == "exact":
+        expected = NOT_READY if flag is False and total_rows == 0 else READY
+    elif schema == "absent" or total_rows == 0:
+        expected = NOT_READY
+    else:
+        expected = None
+    endpoint = f"matrix-{schema}"
+    if expected is None:
+        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+            trajectory_hydration._state_from_facts(facts, flag, endpoint)
+        assert exc.value.code == "trajectory_schema_partial_with_items"
+        assert exc.value.retryable
+    else:
+        state = trajectory_hydration._state_from_facts(facts, flag, endpoint)
+        assert state is expected
+
+
+class _DriftedDefault(SchemaProbe):
+    """The 040 pointer columns with another DEFAULT on payload_encoding (the
+    collector's type-only check would accept it), until ``drifted`` is
+    cleared."""
+
+    drifted = True
+
+    def run(self, sql, params, names):
+        rows = super().run(sql, params, names)
+        if self.drifted and "system.columns" in sql:
+            rows = [
+                (r[0], r[1], r[2], "'other'") if r[0] == "payload_encoding" else r
+                for r in rows
+            ]
+        return rows
+
+
+@pytest.mark.unit
+def test_partial_schema_with_items_refuses_instead_of_reading_not_ready(
+    settings, clock, monkeypatch
+):
+    log = MagicMock()
+    monkeypatch.setattr(trajectory_hydration, "logger", log)
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    drifted = _DriftedDefault(total_rows=7, endpoint="drift-items")
+    for _ in range(2):
+        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+            trajectory_read_state(drifted.probe)
+        assert exc.value.code == "trajectory_schema_partial_with_items"
+        assert exc.value.retry_after_s == 30
+    # The refusal is answered again for 1 s with no new probe, even once the
+    # schema is fixed ...
+    probed = len(drifted.statements)
+    drifted.drifted = False
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(drifted.probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+    assert len(drifted.statements) == probed
+    # ... and never longer: after it the next call probes again and is READY.
+    clock.now += 1.1
+    assert trajectory_read_state(drifted.probe) is READY
+    assert len(drifted.statements) > probed
+
+    # An unknown row count is not "empty", whatever the flag says.
+    for flag in (True, False):
+        settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
+        with pytest.raises(TrajectoryHydrationUnavailable):
+            trajectory_read_state(
+                _DriftedDefault(total_rows=None, endpoint=f"drift-null-{flag}").probe
+            )
+    # With no items yet it stays NOT_READY, as before.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    assert (
+        trajectory_read_state(_DriftedDefault(total_rows=0, endpoint="drift-0").probe)
+        is NOT_READY
+    )
+    refused = [
+        c
+        for c in log.error.call_args_list
+        if c.args[0].startswith("trajectory_schema_partial_with_items")
+    ]
+    assert len(refused) == 3, "logged once per endpoint"
+
+
+@pytest.mark.unit
+def test_lagging_replica_with_items_refuses(settings):
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    settings.FI_TRAJECTORY_READ_PROBE_CLUSTER = "cluster"
+    from tracer.tests.trajectory_read_state_support import _column_row
+
+    columns = trajectory_hydration.TRAJECTORY_SPAN_COLUMNS
+
+    def run(sql, params, names):
+        if "clusterAllReplicas" in sql and "system.one" in sql:
+            return [("r1",), ("r2",)]
+        if "clusterAllReplicas" in sql:
+            rows = [("r1", *_column_row(c)) for c in columns]
+            return rows + [("r2", *_column_row(c)) for c in columns[:4]]
+        if "currentDatabase() AS database" in sql:
+            return [("db",)]
+        if "system.columns" in sql:
+            return [_column_row(c) for c in columns]
+        return [(12,)]
+
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(ReadStateProbe("cluster-lagging-items", run))
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+
+
+def _keys_for(endpoint: str, cache: dict) -> list:
+    return [key for key in cache if key[0] == endpoint]
+
+
+@pytest.mark.unit
+def test_partial_schema_seen_only_through_has_column_refuses(settings, clock):
+    """A reader without system-table grants sees a partial 040 only through
+    hasColumnInTable. Any pointer column means trajectory_items exists (040
+    creates it first) and its rows cannot be counted there, so a partial set
+    refuses: never a NOT_READY over pointer rows, cached or kept for reuse."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    denied = PermissionError("no grant on system tables")
+    three = trajectory_hydration.TRAJECTORY_SPAN_COLUMNS[:3]
+    partial = SchemaProbe(columns=three, system_error=denied, endpoint="fb-partial")
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(partial.probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+    assert any("hasColumnInTable" in s for s in partial.statements)
+    assert _keys_for("fb-partial", trajectory_hydration._state_cache) == []
+    assert _keys_for("fb-partial", trajectory_hydration._last_known) == []
+
+    # After the brief refusal cache, a probe error has no earlier state to
+    # reuse: it raises, never NOT_READY.
+    clock.now += 1.1
+    partial.error = RuntimeError("transient")
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(partial.probe)
+    assert exc.value.code == "read_state_probe_failed"
+
+    # Whatever the flag says.
+    for flag in (True, False):
+        settings.FI_TRAJECTORY_STORE_READ_ENABLED = flag
+        probe = SchemaProbe(
+            columns=three, system_error=denied, endpoint=f"fb-partial-{flag}"
+        ).probe
+        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+            trajectory_read_state(probe)
+        assert exc.value.code == "trajectory_schema_partial_with_items"
+
+    # The fallback facts themselves: any column means the table is present.
+    facts = trajectory_hydration.probe_trajectory_schema_fallback(
+        SchemaProbe(columns=three, endpoint="fb-facts").probe
+    )
+    assert facts.table_present and facts.total_rows is None
+    assert not facts.complete and not facts.absent
+
+
+@pytest.mark.unit
+def test_partial_schema_refusal_is_cached_briefly_and_never_kept(settings, clock):
+    """While a partial schema with items lasts, the refusal is answered again
+    for 1 s with no new probe (bounded probe load on ClickHouse), is never a
+    last-known state, and the kill switch does not lift it."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    drifted = _DriftedDefault(total_rows=7, endpoint="drift-cached")
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        trajectory_read_state(drifted.probe)
+    probed = len(drifted.statements)
+    assert _keys_for("drift-cached", trajectory_hydration._state_cache) == []
+    assert _keys_for("drift-cached", trajectory_hydration._last_known) == []
+
+    clock.now += 0.5
+    for _ in range(5):
+        with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+            trajectory_read_state(drifted.probe)
+        assert exc.value.code == "trajectory_schema_partial_with_items"
+        assert exc.value.retry_after_s == 30
+    assert len(drifted.statements) == probed
+
+    # The kill switch does not lift it, from the cache or from a new probe.
+    settings.FI_TRAJECTORY_HYDRATION_KILL = True
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(drifted.probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+    clock.now += 1.0
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(drifted.probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+    assert len(drifted.statements) > probed, "probed again after 1 s"
+
+    # Once the cached refusal expires, a probe error reuses no earlier state.
+    clock.now += 1.1
+    drifted.error = RuntimeError("transient")
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(drifted.probe)
+    assert exc.value.code == "read_state_probe_failed"
+
+
+@pytest.mark.unit
+def test_lazy_snapshot_keeps_the_first_state_read_and_reads_none_up_front(
+    settings, monkeypatch
+):
+    settings.FI_TRAJECTORY_HYDRATION_KILL = False
+    answers = iter([NOT_READY, READY])
+    calls: list[str] = []
+
+    def base(probe):
+        calls.append(probe.endpoint)
+        return next(answers)
+
+    monkeypatch.setattr(trajectory_hydration, "_base_read_state", base)
+    lazy = trajectory_hydration.lazy_read_state_snapshot
+
+    with lazy() as snapshot:
+        pass
+    assert snapshot.state is None and calls == []  # nothing read, no probe
+    with lazy(snapshot):
+        assert trajectory_read_state() is NOT_READY
+        assert trajectory_read_state() is NOT_READY
+        with read_state_snapshot() as state:
+            assert state is NOT_READY
+    # Continued in a later block, the same snapshot answers the same state.
+    with lazy(snapshot):
+        assert trajectory_read_state() is NOT_READY
+    assert snapshot.state is NOT_READY
+    assert len(calls) == 1
+    # Outside it the next call reads again.
+    assert trajectory_read_state() is READY
+    assert len(calls) == 2
+    # A state pinned by a caller still wins and is not recorded.
+    with lazy() as other, pinned_read_state(KILLED):
+        assert trajectory_read_state() is KILLED
+    assert other.state is None
+    assert len(calls) == 2
+
+
+@pytest.mark.unit
+def test_not_ready_with_an_items_table_is_probed_again_within_a_second(settings, clock):
+    """A false flag with no items yet is NOT_READY, but the first items can
+    land at any time: that NOT_READY is cached for 1 s, not 15 s. A pre-040
+    NOT_READY (no trajectory_items table) keeps the 15 s cache."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    store = SchemaProbe(total_rows=0, endpoint="flag-false-empty")
+    assert trajectory_read_state(store.probe) is NOT_READY
+    store.total_rows = 4
+    clock.now += 1.1
+    assert trajectory_read_state(store.probe) is READY
+
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    absent = SchemaProbe(columns=(), table=False, endpoint="pre-040")
+    assert trajectory_read_state(absent.probe) is NOT_READY
+    probed = len(absent.statements)
+    clock.now += 14.0
+    assert trajectory_read_state(absent.probe) is NOT_READY
+    assert len(absent.statements) == probed
+
+
+@pytest.mark.unit
+def test_probe_error_reuses_only_ready_or_a_tableless_not_ready(settings, clock):
+    """Within the 60 s grace a probe error reuses READY, or a NOT_READY seen
+    with no trajectory_items table (no pointer row can exist). A NOT_READY
+    seen while the table existed is not reused: the second-chance probe
+    decides, or the call raises."""
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = False
+    gone = SchemaProbe(total_rows=0, endpoint="grace-items-table")
+    assert trajectory_read_state(gone.probe) is NOT_READY
+    gone.error = RuntimeError("transient")
+    clock.now += 2.0
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(gone.probe)
+    assert exc.value.code == "read_state_probe_failed"
+
+    # Only the system tables fail: the hasColumnInTable probe sees all six
+    # columns and cannot prove the table empty, so the false flag is not
+    # honoured and pointers are read.
+    denied = SchemaProbe(total_rows=0, endpoint="grace-denied")
+    assert trajectory_read_state(denied.probe) is NOT_READY
+    denied.system_error = PermissionError("no grant on system tables")
+    clock.now += 2.0
+    assert trajectory_read_state(denied.probe) is READY
+
+    # A refusal is not followed by an older reusable state.
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    landing = _DriftedDefault(columns=(), table=False, endpoint="grace-landing")
+    assert trajectory_read_state(landing.probe) is NOT_READY
+    clock.now += 16.0
+    landing.columns = trajectory_hydration.TRAJECTORY_SPAN_COLUMNS
+    landing.table = True
+    landing.total_rows = 3
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        trajectory_read_state(landing.probe)
+    landing.error = RuntimeError("transient")
+    clock.now += 1.0
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        trajectory_read_state(landing.probe)
+    assert exc.value.code == "read_state_probe_failed"
+
+
+@pytest.mark.unit
+def test_ready_is_logged_once_per_endpoint(settings, monkeypatch):
+    log = MagicMock()
+    monkeypatch.setattr(trajectory_hydration, "logger", log)
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    first = SchemaProbe(endpoint="ready-log-a")
+    for _ in range(3):
+        assert trajectory_read_state(first.probe) is READY
+    assert trajectory_read_state(SchemaProbe(endpoint="ready-log-b").probe) is READY
+    ready = [
+        c.args
+        for c in log.info.call_args_list
+        if c.args[0].startswith("trajectory_read_state_ready")
+    ]
+    assert [args[1] for args in ready] == ["ready-log-a", "ready-log-b"]
+
+
+@pytest.mark.unit
+def test_probe_read_state_is_fresh_and_never_guesses(settings):
+    """The operator tools' probe: no pin, no latch, no second-chance probe,
+    no READY assumed from a true flag."""
+    probe_read_state = trajectory_hydration.probe_read_state
+
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = True
+    down = SchemaProbe(error=ConnectionError("down"), endpoint="strict-down")
+    assert trajectory_read_state(down.probe) is READY  # readers assume READY
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        probe_read_state(down.probe)
+    assert exc.value.code == "read_state_probe_failed"
+
+    settings.FI_TRAJECTORY_STORE_READ_ENABLED = None
+    denied = SchemaProbe(
+        system_error=PermissionError("no grant"), endpoint="strict-denied"
+    )
+    assert trajectory_read_state(denied.probe) is READY  # hasColumnInTable
+    with pytest.raises(TrajectoryHydrationUnavailable):
+        probe_read_state(denied.probe)
+
+    latched = SchemaProbe(endpoint="strict-latched")
+    assert trajectory_read_state(latched.probe) is READY
+    latched.columns = ()
+    latched.table = False
+    assert trajectory_read_state(latched.probe) is READY  # latched
+    with pinned_read_state(READY):
+        assert probe_read_state(latched.probe) is NOT_READY
+
+    with pytest.raises(TrajectoryHydrationUnavailable) as exc:
+        probe_read_state(_DriftedDefault(total_rows=2, endpoint="strict-drift").probe)
+    assert exc.value.code == "trajectory_schema_partial_with_items"
+
+    settings.FI_TRAJECTORY_HYDRATION_KILL = True
+    assert probe_read_state(SchemaProbe(endpoint="strict-kill").probe) is KILLED
 
 
 @pytest.mark.unit

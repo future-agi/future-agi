@@ -539,6 +539,54 @@ def test_scan_clustering_embeds_full_input_and_skips_a_preview(
     assert embedded.input_text == "exact attr"
 
 
+def test_scan_clustering_embeds_only_completed_scans(monkeypatch, full):
+    """A FAILED scan row (a refused or abandoned scan) carries
+    has_issues=False without the trace being clean: only a COMPLETED scan is
+    embedded, so a failed one never becomes a passing KNN baseline."""
+    from tracer.models.trace_scan import TraceScanStatus
+    from tracer.queries import scan_clustering
+
+    seen: list[dict] = []
+
+    class _Recording(_ScanResults):
+        def filter(self, **kw):
+            seen.append(kw)
+            return self
+
+    monkeypatch.setattr(
+        scan_clustering.TraceScanResult,
+        "objects",
+        _Recording([(TRACE_ID, False)]),
+    )
+    monkeypatch.setattr(scan_clustering, "get_reader", lambda: FakeReader([full]))
+    scan_clustering.get_trace_input_data([TRACE_ID], PROJECT_ID)
+    assert seen == [
+        {
+            "trace_id__in": [TRACE_ID],
+            "project_id": PROJECT_ID,
+            "status": TraceScanStatus.COMPLETED,
+        }
+    ]
+
+
+def test_trace_scanner_fetch_reports_refused_traces(monkeypatch, full, missing):
+    """A trace with a span whose full content is unavailable is not scanned,
+    and is reported apart from the traces that resolved no spans."""
+    from tracer.queries.trace_scanner import fetch_trace_data
+
+    other = "5a7a0000-0000-4000-8000-000000000009"
+    kept = replace(full, id="span-9", trace_id=other)
+    monkeypatch.setattr(READER, lambda: FakeReader([missing, kept]))
+
+    refused: list[str] = []
+    traces = fetch_trace_data([TRACE_ID, other], PROJECT_ID, refused=refused)
+    assert [t.trace_id for t in traces] == [other]
+    assert refused == [TRACE_ID]
+    # Without the list the result is the same.
+    traces = fetch_trace_data([TRACE_ID, other], PROJECT_ID)
+    assert [t.trace_id for t in traces] == [other]
+
+
 # --------------------------------------------------------------------------- #
 # Insights units (_io / _exchange / load_*)
 # --------------------------------------------------------------------------- #
@@ -805,6 +853,67 @@ def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
     result = read(missing)
     assert result.is_error and result.error_code == "CONTENT_UNAVAILABLE"
     assert PREVIEW not in result.content
+
+
+def test_explore_trace_legacy_summarizes_full_content_or_refuses(
+    monkeypatch, full, missing
+):
+    """explore_trace_legacy sends every span's input and output to an LLM: a
+    side whose full content is unavailable refuses the call before the LLM
+    is reached, and a span's metadata (JSON text on a CHSpan) is read as a
+    dict instead of crashing the summary."""
+    import litellm
+
+    from ai_tools.base import ToolContext
+    from ai_tools.tools.tracing.explore_trace import (
+        ExploreTraceInput,
+        ExploreTraceTool,
+    )
+    from tracer.models.trace import Trace
+
+    class _Traces:
+        def select_related(self, *_a):
+            return self
+
+        def get(self, **_kw):
+            return SimpleNamespace(id=TRACE_ID, project_id=PROJECT_ID)
+
+    monkeypatch.setattr(Trace, "objects", _Traces())
+    reply = SimpleNamespace(
+        message=SimpleNamespace(content='{"sub_flows": [], "trace_overview": ""}')
+    )
+    completion = Mock(return_value=SimpleNamespace(choices=[reply]))
+    monkeypatch.setattr(litellm, "completion", completion)
+
+    def explore(chspan):
+        completion.reset_mock()
+        monkeypatch.setattr(READER, lambda: FakeReader([chspan]))
+        return ExploreTraceTool().execute(
+            ExploreTraceInput(trace_id=TRACE_ID),
+            ToolContext(user=None, organization=None, workspace=None),
+        )
+
+    def summary_sent():
+        completion.assert_called_once()
+        return completion.call_args.kwargs["messages"][1]["content"]
+
+    result = explore(full)
+    assert not result.is_error
+    assert FULL_MARK in summary_sent()
+
+    result = explore(span(metadata=json.dumps({"goal": "answer it", "other": 1})))
+    assert not result.is_error
+    sent = summary_sent()
+    assert INLINE_INPUT in sent
+    assert '"goal": "answer it"' in sent and '"other"' not in sent
+
+    result = explore(span(metadata="not json"))
+    assert not result.is_error and INLINE_INPUT in summary_sent()
+
+    result = explore(missing)
+    assert result.is_error and result.error_code == "CONTENT_UNAVAILABLE"
+    assert PREVIEW not in result.content
+    completion.assert_not_called()
 
 
 @pytest.mark.django_db

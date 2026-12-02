@@ -24,6 +24,21 @@ class ExploreTraceInput(PydanticBaseModel):
     trace_id: UUID = Field(description="The UUID of the trace to explore")
 
 
+def _metadata_dict(raw) -> dict:
+    """A span's metadata as a dict. ``CHSpan.metadata`` is the JSON text of
+    the typed column; a dict is kept, and anything that does not parse to an
+    object reads as no metadata."""
+    if isinstance(raw, dict):
+        return raw
+    if not raw or not isinstance(raw, (str, bytes, bytearray)):
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 @register_tool
 class ExploreTraceTool(BaseTool):
     # Renamed from ``explore_trace`` → ``explore_trace_legacy``. The name
@@ -68,6 +83,26 @@ class ExploreTraceTool(BaseTool):
         with get_reader() as reader:
             spans = reader.list_by_trace(
                 str(trace.id), project_id=str(trace.project_id)
+            )
+
+        # Every span's input and output goes to an LLM and back to the agent
+        # as the trace's content: a side whose full content could not be read
+        # (only its stored preview is there) refuses the whole tool call,
+        # never reaching the summary as if it were the span's text.
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryContentUnavailable,
+            require_full_content,
+        )
+
+        try:
+            require_full_content(spans, consumer="falcon_explore_trace_legacy")
+        except TrajectoryContentUnavailable as exc:
+            return ToolResult.error(
+                f"The full content of {len(exc.span_ids)} span(s) in trace "
+                f"`{params.trace_id}` is unavailable (their stored trajectory "
+                "content could not be read). Do not quote or infer their input "
+                "or output.",
+                error_code="CONTENT_UNAVAILABLE",
             )
 
         if not spans:
@@ -260,7 +295,7 @@ class ExploreTraceTool(BaseTool):
             stype = getattr(span, "observation_type", "") or ""
             sinput = getattr(span, "input", "") or ""
             soutput = getattr(span, "output", "") or ""
-            smetadata = getattr(span, "metadata", {}) or {}
+            smetadata = _metadata_dict(getattr(span, "metadata", None))
             path_str = ".".join(str(p) for p in path)
 
             outline_lines.append(f"{path_str}  {name}  [Span ID: {sid}]")

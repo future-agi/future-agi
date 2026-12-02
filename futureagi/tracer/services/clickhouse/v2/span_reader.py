@@ -634,6 +634,58 @@ def _export_columns_for_fields(field_names: set[str]) -> set[str]:
     }
 
 
+def _export_select_sql(
+    columns: Iterable[str], where: list[str], *, packed: bool
+) -> tuple[str, list[str]]:
+    """An export read's SQL and the row keys of its result columns.
+
+    Unpacked (no pointer columns projected), each column is its own
+    ``argMax(col, _version)``: exactly the dev SQL. Packed, every column
+    comes from ONE ``argMax`` over a tuple, so two physical rows of a span
+    with an equal ``_version`` (an items_v1 row and its inline copy) never
+    mix into a preview labelled inline; the tuple is unpacked in an outer
+    SELECT, so the result columns stay ``id, *columns`` in order.
+    """
+    ordered = sorted(columns)
+    packed = packed and bool(ordered)
+    # Never alias an aggregate to the bare key column name (`project_id`),
+    # or ClickHouse 25.3's analyzer rejects `PREWHERE project_id = ...`
+    # with Code 184 ILLEGAL_AGGREGATION.
+    sql_aliases = [
+        f"{column}_str" if packed and column == "project_id" else column
+        for column in ordered
+    ]
+    grouped = (
+        "FROM spans "
+        f"PREWHERE {' AND '.join(where)} "
+        "GROUP BY id "
+        "HAVING argMax(is_deleted, _version) = 0"
+    )
+    if not packed:
+        select = ", ".join(
+            [
+                "id",
+                *(
+                    f"argMax({_EXPORT_COLUMN_SQL[column]}, _version) AS {alias}"
+                    for column, alias in zip(ordered, sql_aliases, strict=True)
+                ),
+            ]
+        )
+        return f"SELECT {select} {grouped}", ["id", *ordered]
+    tuple_sql = ", ".join(_EXPORT_COLUMN_SQL[column] for column in ordered)
+    unpacked = ", ".join(
+        f"tupleElement(latest_export_row, {i}) AS {alias}"
+        for i, alias in enumerate(sql_aliases, start=1)
+    )
+    sql = (
+        f"SELECT id, {unpacked} FROM ("
+        f"SELECT id, argMax(tuple({tuple_sql}), _version) AS latest_export_row "
+        f"{grouped}"
+        ") AS latest_export_spans"
+    )
+    return sql, ["id", *ordered]
+
+
 # CH returns the toString() forms with literal 'NULL' for missing UUIDs in some
 # 25.x patch versions; normalize either case to None.
 _NULLABLE_ID_KEYS: tuple[str, ...] = (
@@ -2449,19 +2501,6 @@ class CHSpanReader:
             query_columns.add("project_id")
             query_columns.update(TRAJECTORY_SPAN_COLUMNS)
             query_columns.add("created_at")
-        select_exprs = ["id"]
-        aliases = ["id"]
-        for alias in sorted(query_columns):
-            # Never alias an aggregate to the bare key column name (`project_id`),
-            # or ClickHouse 25.3's analyzer rejects `PREWHERE project_id = ...`
-            # with Code 184 ILLEGAL_AGGREGATION.
-            sql_alias = (
-                f"{alias}_str" if include_traj and alias == "project_id" else alias
-            )
-            select_exprs.append(
-                f"argMax({_EXPORT_COLUMN_SQL[alias]}, _version) AS {sql_alias}"
-            )
-            aliases.append(alias)
 
         where = ["id IN %(ids)s"]
         params: dict[str, Any] = {"ids": tuple(str(span_id) for span_id in span_ids)}
@@ -2475,13 +2514,11 @@ class CHSpanReader:
             where.append("org_id = %(oid)s")
             params["oid"] = str(org_id)
 
+        # With the pointers projected, content, pointers and attributes come
+        # from ONE row version (see ``_export_select_sql``).
+        sql, aliases = _export_select_sql(query_columns, where, packed=include_traj)
         rows = self._client.query(
-            "SELECT "
-            f"{', '.join(select_exprs)} "
-            "FROM spans "
-            f"PREWHERE {' AND '.join(where)} "
-            "GROUP BY id "
-            "HAVING argMax(is_deleted, _version) = 0",
+            sql,
             parameters=params,
             settings={
                 "max_threads": 1,
@@ -2511,19 +2548,17 @@ class CHSpanReader:
             ]
             if sentinel_rows:
                 sentinel_ids = tuple(str(d["id"]) for d in sentinel_rows)
-                io_cols = ["input", "output"]
-                if include_traj:
-                    io_cols.extend(
-                        ["project_id", *TRAJECTORY_SPAN_COLUMNS, "created_at"]
-                    )
-                io_select = ["id"]
-                io_aliases = ["id"]
-                for alias in sorted(set(io_cols)):
-                    sql_alias = f"{alias}_str" if alias == "project_id" else alias
-                    io_select.append(
-                        f"argMax({_EXPORT_COLUMN_SQL[alias]}, _version) AS {sql_alias}"
-                    )
-                    io_aliases.append(alias)
+                # The sentinels are re-read with the content and pointers, in
+                # one packed argMax, so the attributes a row is restored from
+                # and the sides that restore them are the same row version.
+                io_cols = {
+                    "input",
+                    "output",
+                    "attributes_extra",
+                    "project_id",
+                    *TRAJECTORY_SPAN_COLUMNS,
+                    "created_at",
+                }
                 io_where = ["id IN %(ids)s"]
                 io_params: dict[str, Any] = {"ids": sentinel_ids}
                 if project_id:
@@ -2535,13 +2570,9 @@ class CHSpanReader:
                 if org_id:
                     io_where.append("org_id = %(oid)s")
                     io_params["oid"] = str(org_id)
+                io_sql, io_aliases = _export_select_sql(io_cols, io_where, packed=True)
                 io_rows = self._client.query(
-                    "SELECT "
-                    f"{', '.join(io_select)} "
-                    "FROM spans "
-                    f"PREWHERE {' AND '.join(io_where)} "
-                    "GROUP BY id "
-                    "HAVING argMax(is_deleted, _version) = 0",
+                    io_sql,
                     parameters=io_params,
                     settings={
                         "max_threads": 1,
@@ -2554,11 +2585,18 @@ class CHSpanReader:
                 to_hydrate: list[dict[str, Any]] = []
                 for d in sentinel_rows:
                     io_data = io_by_id.get(str(d["id"]))
-                    if io_data:
-                        for k, v in io_data.items():
-                            if k != "id":
-                                d[k] = v
-                        to_hydrate.append(d)
+                    if io_data is None:
+                        # The row changed or was deleted between the two
+                        # reads: its sentinels cannot be resolved, and handing
+                        # it out raw would export them as its attributes with
+                        # no content state. The export is retried whole.
+                        raise TrajectoryHydrationUnavailable(
+                            "export_sentinel_row_not_visible"
+                        )
+                    for k, v in io_data.items():
+                        if k != "id":
+                            d[k] = v
+                    to_hydrate.append(d)
                 if to_hydrate:
                     self._hydrate_dict_rows(
                         to_hydrate,

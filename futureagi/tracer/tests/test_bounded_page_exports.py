@@ -811,6 +811,64 @@ def test_session_export_marks_inexact_cursor_partial_page_in_band():
     assert listing.call_args.kwargs == {"bounded_export": True}
 
 
+def test_session_export_marks_an_unavailable_message_cell():
+    """A first/last message whose full content could not be read holds its
+    stored preview: the CSV cell carries the fixed marker, the other cells
+    are unchanged, and the bounded page read keeps its paging (no
+    ``export=True``, which would refuse a truncated page)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+    )
+
+    request = _request({"project_id": "00000000-0000-0000-0000-000000000001"})
+    project = SimpleNamespace(name="Observe")
+    page = SimpleNamespace(
+        status_code=status.HTTP_200_OK,
+        data={
+            "result": {
+                "table": [
+                    {
+                        "session_id": "session-1",
+                        "first_message": "stored preview",
+                        "last_message": "hydrated",
+                        "content_unavailable": ["first_message"],
+                    },
+                    {
+                        "session_id": "session-2",
+                        "first_message": "inline",
+                        "last_message": "inline answer",
+                    },
+                ],
+                "metadata": {"has_more": True, "query_complete": True},
+            }
+        },
+    )
+
+    with (
+        patch.object(TraceSessionView, "list_sessions", return_value=page) as listing,
+        patch("tracer.views.trace_session._project_queryset_for_request") as projects,
+    ):
+        projects.return_value.get.return_value = project
+        response = TraceSessionView().get_trace_session_export_data(request)
+
+    assert response.status_code == status.HTTP_200_OK
+    rows = _rows(response)
+    assert rows[0] == [
+        "session_id",
+        "first_message",
+        "last_message",
+        "content_unavailable",
+    ]
+    assert rows[1][:3] == [
+        "session-1",
+        CSV_UNAVAILABLE_PREFIX + "stored preview",
+        "hydrated",
+    ]
+    assert rows[2][:3] == ["session-2", "inline", "inline answer"]
+    assert rows[-1][0].startswith("# export truncated after 2 rows")
+    assert listing.call_args.kwargs == {"bounded_export": True}
+
+
 def test_bounded_csv_marks_inexact_candidate_order_without_truncation():
     from tracer.utils.bounded_csv import bounded_page_csv_response
 

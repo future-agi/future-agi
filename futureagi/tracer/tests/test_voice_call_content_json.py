@@ -12,6 +12,10 @@ import pytest
 from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
     _VoiceTraceReplayBuilder,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 @pytest.fixture(scope="module")
@@ -58,12 +62,15 @@ def local_clickhouse():
 def test_voice_content_preserves_nested_json_and_removes_only_top_level_logs(
     local_clickhouse, storage_type, attributes
 ):
-    fields = {
-        alias: expression
-        for expression, alias in _VoiceTraceReplayBuilder(
-            project_id="local-projection-test"
-        )._root_replay_content_fields()
-    }
+    # The literal source has no pointer columns: build the dev expression
+    # (an unknown read state is refused, not read as dev).
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        fields = {
+            alias: expression
+            for expression, alias in _VoiceTraceReplayBuilder(
+                project_id="local-projection-test"
+            )._root_replay_content_fields()
+        }
     result = local_clickhouse.query(
         f"SELECT {fields['span_attributes']} AS content, "
         f"{fields['attrs_string']} AS strings "

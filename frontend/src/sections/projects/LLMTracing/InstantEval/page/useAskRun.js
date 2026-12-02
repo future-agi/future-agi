@@ -105,6 +105,11 @@ export function toRecord(row, unit) {
     excerpt: row.excerpt || "",
     trace_id: row.trace_id || null,
     ...(typeof row.sessions === "number" ? { sessions: row.sessions } : {}),
+    // The excerpt's source input could not be read in full (the chip reads
+    // only the sides it knows).
+    ...(Array.isArray(row.content_unavailable)
+      ? { content_unavailable: row.content_unavailable }
+      : {}),
     facets: {
       model: facets.model ?? null,
       turns: finite(facets.turns),

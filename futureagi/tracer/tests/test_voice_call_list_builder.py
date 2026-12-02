@@ -1151,6 +1151,10 @@ def test_v2_content_query_uses_valid_latest_json_aggregate():
     from tracer.services.clickhouse.v2.query_builders.voice_call_list import (
         VoiceCallListQueryBuilderV2,
     )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
 
     builder = VoiceCallListQueryBuilderV2(project_id=PROJECT_ID)
     row = _voice_root_row(
@@ -1161,7 +1165,9 @@ def test_v2_content_query_uses_valid_latest_json_aggregate():
         }
     )
     identities = builder.content_root_identities_for_rows([row])
-    sql, params = builder.build_content_query(["s1"], root_identities=identities)
+    # The dev statement, built with no read-state probe (no database here).
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        sql, params = builder.build_content_query(["s1"], root_identities=identities)
 
     assert "argMax(tuple(" in sql
     assert "AS _root" in sql

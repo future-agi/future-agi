@@ -19,6 +19,7 @@ import { keyframes, useTheme } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
@@ -302,21 +303,32 @@ export default function AskRowsTable({
                   </TableCell>
                 )}
                 <TableCell>
-                  <Typography
-                    variant="body2"
-                    fontWeight={isUser ? 600 : 400}
-                    sx={{
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {isUser
-                      ? record.user_id || record.label || record.id
-                      : record.excerpt || record.label || "Reading the row…"}
-                  </Typography>
+                  <Stack direction="row" alignItems="flex-start" spacing={0.5}>
+                    <Typography
+                      variant="body2"
+                      fontWeight={isUser ? 600 : 400}
+                      sx={{
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                        wordBreak: "break-word",
+                        minWidth: 0,
+                      }}
+                    >
+                      {isUser
+                        ? record.user_id || record.label || record.id
+                        : record.excerpt || record.label || "Reading the row…"}
+                    </Typography>
+                    {/* The excerpt's source input could not be read in full,
+                        so no message is shown for it. */}
+                    <ContentUnavailableChip
+                      sides={record.content_unavailable}
+                      subject={isUser ? "session" : meta.noun}
+                      compact
+                      previewShown={false}
+                    />
+                  </Stack>
                   <Typography
                     variant="caption"
                     color="text.disabled"

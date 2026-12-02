@@ -7855,6 +7855,17 @@ class TestVoiceCallListPhase1bMigration:
 
         return inspect.getsource(TraceView._list_voice_calls_clickhouse)
 
+    @staticmethod
+    def _dev_read_state():
+        """Pin NOT_READY: the dev statement these pins were written for,
+        built with no read-state probe (no database here)."""
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+            pinned_read_state,
+        )
+
+        return pinned_read_state(TrajectoryReadState.NOT_READY)
+
     def test_phase_1b_does_not_query_legacy_cdc_mirror(self):
         """The Phase 1b hydration must NOT read `tracer_observation_span`.
 
@@ -7887,12 +7898,13 @@ class TestVoiceCallListPhase1bMigration:
         )
 
         src = self._voice_list_source()
-        query, _ = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(
-            ["root-1"],
-            root_identities=[self._ROOT_IDENTITY],
-        )
+        with self._dev_read_state():
+            query, _ = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(
+                ["root-1"],
+                root_identities=[self._ROOT_IDENTITY],
+            )
         assert "FROM spans FINAL" not in src
         assert "FROM spans FINAL" not in query
         assert "FROM spans" in query
@@ -7917,9 +7929,10 @@ class TestVoiceCallListPhase1bMigration:
             VoiceCallListQueryBuilderV2,
         )
 
-        query, _ = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(["root-1"], root_identities=[self._ROOT_IDENTITY])
+        with self._dev_read_state():
+            query, _ = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(["root-1"], root_identities=[self._ROOT_IDENTITY])
         assert "AS span_attributes" in query
         assert "AS attrs_string" in query
         assert "AS attrs_number" in query
@@ -7955,12 +7968,13 @@ class TestVoiceCallListPhase1bMigration:
             VoiceCallListQueryBuilderV2,
         )
 
-        query, params = VoiceCallListQueryBuilderV2(
-            project_id=self._ROOT_IDENTITY[0]
-        ).build_content_query(
-            ["root-1"],
-            root_identities=[self._ROOT_IDENTITY],
-        )
+        with self._dev_read_state():
+            query, params = VoiceCallListQueryBuilderV2(
+                project_id=self._ROOT_IDENTITY[0]
+            ).build_content_query(
+                ["root-1"],
+                root_identities=[self._ROOT_IDENTITY],
+            )
         assert "project_id = %(project_id)s" in query, (
             "Phase 1b must scope by project_id so the primary key can prune."
         )

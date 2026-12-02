@@ -472,20 +472,25 @@ _RAW_VALUE_SQL = (
 )
 
 
-def _facet_sql(row_type: str) -> str:
+def _facet_sql(row_type: str, state=None) -> str:
     """The facet read for ``row_type``.
 
     While the trajectory store is readable the excerpt source is a content
     ref (``trajectory_refs``) in the same aggregate, so it names the span the
     dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
     bytes of that span's full input. A value taken from the ``input.value``
-    attribute is marked inline: it is never compacted."""
+    attribute is marked inline: it is never compacted.
+
+    ``state`` is the read state the caller hydrates under (``read_facets``
+    resolves it once); without it the current state is read."""
     sql = _FACET_SQL[row_type]
     from tracer.services.clickhouse.v2.trajectory_hydration import (
         trajectory_read_state,
     )
 
-    if not trajectory_read_state().projects_pointers:
+    if state is None:
+        state = trajectory_read_state()
+    if not state.projects_pointers:
         return sql
     from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
 
@@ -502,12 +507,23 @@ def _facet_sql(row_type: str) -> str:
     return sql.replace(_RAW_VALUE_SQL, ref, 1)
 
 
-def _hydrate_excerpt_sources(rows: list[dict]) -> None:
+def _hydrate_excerpt_sources(rows: list[dict], state=None) -> None:
     """Replace each row's excerpt-source ref with the first
     ``_RAW_INPUT_CHARS`` bytes of the span's full input, in place (one
-    batched items read; a side whose content is gone keeps its preview)."""
+    batched items read).
+
+    A side whose content is gone (an unreadable envelope, the kill switch,
+    an invalid template, lost items) is never cut from its stored preview:
+    its source becomes ``""`` and the row carries ``excerpt_unavailable``.
+
+    ``state`` is the read state the refs were selected under
+    (``read_facets`` passes the one it built the SQL with), pinned for the
+    hydration: a state read again here could have turned NOT_READY and
+    passed every ref's preview on as inline text."""
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
     from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        pinned_read_state,
         trajectory_read_state,
     )
     from tracer.services.clickhouse.v2.trajectory_refs import (
@@ -520,17 +536,29 @@ def _hydrate_excerpt_sources(rows: list[dict]) -> None:
     refs = [row for row in rows if is_content_ref(row.get("raw"))]
     if not refs:
         return
-    prefixes = hydrate_ref_prefixes(
-        [row["raw"] for row in refs],
-        column="input",
-        limit=_RAW_INPUT_CHARS,
-        unit=UNIT_BYTES,
-        query_fn=analytics_items_query(V2AnalyticsQueryService()),
-        state=trajectory_read_state(),
-        surface="instant_eval_excerpt",
-    )
+    if state is None:
+        state = trajectory_read_state()
+    if not state.projects_pointers:
+        # Refs are only selected while pointers are projected: a state that
+        # no longer projects them would pass each preview on as inline text.
+        raise TrajectoryHydrationUnavailable("read_state_changed")
+    with pinned_read_state(state):
+        prefixes = hydrate_ref_prefixes(
+            [row["raw"] for row in refs],
+            column="input",
+            limit=_RAW_INPUT_CHARS,
+            unit=UNIT_BYTES,
+            query_fn=analytics_items_query(V2AnalyticsQueryService()),
+            state=state,
+            surface="instant_eval_excerpt",
+        )
     for row, prefix in zip(refs, prefixes, strict=True):
-        row["raw"] = prefix.text
+        if prefix.missing:
+            # "" rather than None: the session merge compares sources.
+            row["raw"] = ""
+            row["excerpt_unavailable"] = True
+        else:
+            row["raw"] = prefix.text
 
 
 # The column a row's spans are found by, as each facet read matches it.
@@ -638,6 +666,20 @@ def _merged(parts: list[dict]) -> dict:
     rooted = [r for r in parts if r["traces"]]
     modelled = [r for r in parts if r["m"]]
     t_end = max(_naive_utc(r["t_end"]) for r in parts)
+    # The excerpt and whether it could be read come from the same part. At
+    # the same instant a readable part wins over one whose content is gone.
+    source = (
+        min(
+            rooted,
+            key=lambda r: (
+                _naive_utc(r["raw_at"]),
+                bool(r.get("excerpt_unavailable")),
+                r["raw"],
+            ),
+        )
+        if rooted
+        else None
+    )
     return {
         **parts[0],
         "uid": next((r["uid"] for r in parts if r["uid"]), None),
@@ -652,10 +694,9 @@ def _merged(parts: list[dict]) -> dict:
             if modelled
             else ""
         ),
-        "raw": (
-            min(rooted, key=lambda r: (_naive_utc(r["raw_at"]), r["raw"]))["raw"]
-            if rooted
-            else ""
+        "raw": source["raw"] if source is not None else "",
+        "excerpt_unavailable": bool(
+            source is not None and source.get("excerpt_unavailable")
         ),
     }
 
@@ -689,14 +730,21 @@ def read_facets(
     pick, or read here first) rather than the whole window: a sample spread
     over a month reads each day about once. Every span a row reads starts
     inside its batch's bounds, so its facets are what a read of the whole
-    window gives."""
+    window gives.
+
+    The trajectory read state is resolved once: the SQL is built and every
+    batch's excerpt sources are hydrated under that same state."""
     from tracer.services.analysis_retention import deleted_source_ids, source_generation
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
 
     generation = source_generation(project_id)
     askers, aliases = _resolve(row_type, list(dict.fromkeys(str(i) for i in ids)))
     raw_ids = list(aliases)
     window, params_window = _facet_window(start, end)
-    template = _facet_sql(row_type)
+    read_state = trajectory_read_state()
+    template = _facet_sql(row_type, read_state)
     sql = template.format(window=window)
     batches: list[tuple[list[str], dict[str, Any]]] = [(raw_ids, {})] if raw_ids else []
     if len(raw_ids) > _FACET_BATCH:
@@ -737,7 +785,7 @@ def read_facets(
                 **bounds,
             },
         )
-        _hydrate_excerpt_sources(rows)
+        _hydrate_excerpt_sources(rows, read_state)
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
     out = FacetRows(source_generation=generation)
@@ -791,7 +839,9 @@ def read_facets(
         if source_ids & deleted_traces or expanded & deleted_sessions:
             continue
         row = _merged(rows)
-        text = excerpt_of(row.get("raw"))
+        # A source whose content is gone is "" here, never its preview.
+        unavailable = bool(row.get("excerpt_unavailable"))
+        text = "" if unavailable else excerpt_of(row.get("raw"))
         if row_type == "spans":
             kind = str(row.get("kind") or "span").lower()
             text = (
@@ -818,6 +868,7 @@ def read_facets(
             ),
             "error": bool(row.get("err")),
             "excerpt": text,
+            "excerpt_unavailable": unavailable,
             "trace_id": str(row.get("tid") or "") or None,
         }
         for asker in askers[survivor]:
@@ -878,6 +929,7 @@ def write_rows(
             duration_ms=f["duration_ms"],
             error=f["error"],
             excerpt=f["excerpt"],
+            excerpt_unavailable=bool(f.get("excerpt_unavailable")),
             trace_id=f["trace_id"] if row_type == "spans" else None,
         )
         for row_id, rank in ranked

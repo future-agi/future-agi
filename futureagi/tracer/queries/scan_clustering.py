@@ -22,7 +22,7 @@ from tracer.models.trace_error_analysis import (
     FeedIssueStatus,
     TraceErrorGroup,
 )
-from tracer.models.trace_scan import TraceScanIssue, TraceScanResult
+from tracer.models.trace_scan import TraceScanIssue, TraceScanResult, TraceScanStatus
 from tracer.services.clickhouse.clustering_tables import (
     CENTROIDS_TABLE,
     TRACE_INPUTS_TABLE,
@@ -713,9 +713,12 @@ def get_trace_input_data(trace_ids: list[str], project_id: str) -> list[TraceInp
     fallback.
     """
     # has_issues from TraceScanResult. Only scanned traces pass the filter below.
+    # A FAILED row (a refused or abandoned scan) carries has_issues=False
+    # without the trace being clean, so only a completed scan counts.
     scan_results = TraceScanResult.objects.filter(
         trace_id__in=trace_ids,
         project_id=project_id,
+        status=TraceScanStatus.COMPLETED,
     ).values_list("trace_id", "has_issues")
     has_issues_map = {str(tid): hi for tid, hi in scan_results}
 

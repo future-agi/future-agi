@@ -56,6 +56,7 @@ from tracer.queries import deep_analysis_state
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
     CSV_UNAVAILABLE_PREFIX,
     unavailable_sides,
 )
@@ -2236,10 +2237,24 @@ def _omega_findings_to_reel(
             attrs = context.get("attrs_string") or {}
             input_value = attrs.get("input.value")
             output_value = attrs.get("output.value")
-            if input_value is None and context.get("input") not in (None, "", "null"):
-                input_value = context["input"]
-            if output_value is None and context.get("output") not in (None, "", "null"):
-                output_value = context["output"]
+            # A side whose full content could not be read holds only its
+            # stored preview: it is never shown as the recorded value. The
+            # typed attribute still is; without one the side is marked.
+            flagged = unavailable_sides(context)
+            unavailable: list[str] = []
+            if input_value is None:
+                if "input" in flagged:
+                    unavailable.append("input")
+                elif context.get("input") not in (None, "", "null"):
+                    input_value = context["input"]
+            if output_value is None:
+                if "output" in flagged:
+                    unavailable.append("output")
+                elif context.get("output") not in (None, "", "null"):
+                    output_value = context["output"]
+            step_unavailable = (
+                {CONTENT_UNAVAILABLE_KEY: unavailable} if unavailable else {}
+            )
             steps.append(
                 {
                     "label": role.upper(),
@@ -2261,6 +2276,7 @@ def _omega_findings_to_reel(
                     else None,
                     "io_source": "recorded_span" if context else None,
                     "meta": None,
+                    **step_unavailable,
                 }
             )
     return steps[:8]

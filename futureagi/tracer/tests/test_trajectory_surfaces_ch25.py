@@ -766,6 +766,97 @@ def test_instant_eval_row_excerpt_items_v1_equals_inline(
             assert raw_t3 == CONV3[0]
 
 
+def _instant_eval_excerpt_rows(ch, monkeypatch, project, row_type, state):
+    """The facet read of ``project`` built under ``state``, before hydration."""
+    from tracer.services import instant_eval_rows
+    from tracer.services.clickhouse.v2 import query_service
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", lambda: ch.analytics)
+    window, window_params = instant_eval_rows._facet_window(None, None)
+    sql = instant_eval_rows._facet_sql(row_type, state).format(window=window)
+    return ch.analytics.execute_ch_query(
+        sql,
+        {
+            "pid": project,
+            "ids": _FACET_IDS[row_type],
+            "raw": instant_eval_rows._RAW_INPUT_CHARS,
+            **window_params,
+        },
+    ).data
+
+
+@pytest.mark.parametrize("row_type", ["traces", "sessions", "spans"])
+def test_instant_eval_excerpt_under_the_kill_switch_is_empty_and_flagged(
+    ch, monkeypatch, row_type
+):
+    """KILLED fetches no items: every compacted excerpt source is "" and
+    flagged, never the stored preview; an inline source is unchanged."""
+    from tracer.services import instant_eval_rows
+
+    with pinned_read_state(KILLED):
+        rows = _instant_eval_excerpt_rows(ch, monkeypatch, COMPACT, row_type, KILLED)
+        instant_eval_rows._hydrate_excerpt_sources(rows, KILLED)
+    assert rows, "the facet read returned no rows"
+    by_id = {str(r["rid"]): r for r in rows}
+    assert all(PREVIEW not in str(r["raw"]) for r in rows)
+    # S2's first root (r2) is a chain span with an empty inline input.
+    compacted = {
+        "traces": (T1, T3),
+        "sessions": (S1,),
+        "spans": (_span_id("r1"), _span_id("l2"), _span_id("r3"), _span_id("a2")),
+    }[row_type]
+    for rid in compacted:
+        assert by_id[rid]["raw"] == "", rid
+        assert by_id[rid].get("excerpt_unavailable") is True, rid
+    if row_type == "spans":
+        tool = by_id[_span_id("a1")]
+        assert tool["raw"] == '{"q":"tool args"}'
+        assert "excerpt_unavailable" not in tool
+
+
+def test_instant_eval_excerpt_with_its_items_gone_is_empty_and_flagged(ch, monkeypatch):
+    """READY with the items lost (and the span not fresh): the excerpt source
+    is "" and flagged rather than cut from the preview."""
+    from tracer.services import instant_eval_rows
+
+    gone = "7c000000-0000-4000-8000-0000000090e1"
+    spans, _items = _rows(COMPACT)
+    _insert(ch.http, "spans", [{**row, "project_id": gone} for row in spans])
+    with pinned_read_state(READY):
+        rows = _instant_eval_excerpt_rows(ch, monkeypatch, gone, "traces", READY)
+        instant_eval_rows._hydrate_excerpt_sources(rows, READY)
+    by_id = {str(r["rid"]): r for r in rows}
+    for rid in (T1, T3):
+        assert by_id[rid]["raw"] == "", rid
+        assert by_id[rid].get("excerpt_unavailable") is True, rid
+    assert all(PREVIEW not in str(r["raw"]) for r in rows)
+
+
+def test_instant_eval_excerpt_hydrates_under_the_state_its_sql_was_built_with(
+    ch, monkeypatch
+):
+    """The refs were selected under READY; a state read again at hydration
+    time (here NOT_READY) neither passes the preview on as inline text nor
+    changes what the build-time state hydrates."""
+    from tracer.services import instant_eval_rows
+
+    with pinned_read_state(READY):
+        built = _instant_eval_excerpt_rows(ch, monkeypatch, COMPACT, "traces", READY)
+    pinned = [dict(row) for row in built]
+    with pinned_read_state(NOT_READY):
+        instant_eval_rows._hydrate_excerpt_sources(pinned, READY)
+    by_id = {str(r["rid"]): r for r in pinned}
+    assert by_id[T3]["raw"] == CONV3[0]
+    assert all("excerpt_unavailable" not in r for r in pinned)
+    # Without the build-time state, a NOT_READY re-read refuses the refs.
+    with (
+        pinned_read_state(NOT_READY),
+        pytest.raises(trajectory_hydration.TrajectoryHydrationUnavailable) as caught,
+    ):
+        instant_eval_rows._hydrate_excerpt_sources([dict(r) for r in built])
+    assert caught.value.code == "read_state_changed"
+
+
 # --------------------------------------------------------------------------- #
 # RD-12: Insights activity
 # --------------------------------------------------------------------------- #
