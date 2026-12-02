@@ -1993,6 +1993,8 @@ class GetDatasetsView(APIView):
                         "derived_datasets": dataset.derived_datasets_count,
                         "created_at": dataset.created_at.strftime("%Y-%m-%d %H:%M"),
                         "dataset_type": dataset.model_type,
+                        "source": dataset.source,
+                        "updated_at": dataset.updated_at,
                     }
                 )
 

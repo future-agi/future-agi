@@ -105,7 +105,9 @@ export default function FixMyAgentDrawer({
   // Once diagnosed, the header counts what the diagnosis counts, so they agree.
   // Before that only the run's failing count shows: it holds errored calls, which
   // the run's measured count leaves out, so the two can read as "19 of 18".
-  const failing = view.summary?.brokenCalls ?? stats?.failed ?? 0;
+  // Before diagnosis, use the authoritative KPI count. `stats.failed` also
+  // includes hosted environment errors and can double-count one failure.
+  const failing = view.summary?.brokenCalls ?? stats?.failingCalls ?? 0;
   const countLine = view.summary
     ? `${failing} failing of ${view.summary.measuredCalls} measured`
     : `${failing} failing`;
@@ -230,6 +232,7 @@ FixMyAgentDrawer.propTypes = {
   executionId: PropTypes.string,
   stats: PropTypes.shape({
     failed: PropTypes.number,
+    failingCalls: PropTypes.number,
   }),
   // Why the rule blocks a new diagnosis of this run, or null.
   blockedReason: PropTypes.string,
