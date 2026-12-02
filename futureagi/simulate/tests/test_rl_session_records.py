@@ -252,3 +252,27 @@ class TestMintingABoundKey:
         assert serializer_class(data={"key_name": "t", "type": "rl_trainer"}).is_valid()
         assert not serializer_class(data={"key_name": "t", "type": "user", "simulation_environment_id": environment_id}).is_valid()
         assert not serializer_class(data={"key_name": "t", "type": "coding_agent"}).is_valid()
+
+
+def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
+    """A copy made for "train my whole agent" binds no agent of ours; its page must still load."""
+    from simulate.services.harness_environment import _composition_section
+
+    environment = lock.environment
+    payload = dict(environment.payload or {})
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "release_composition": {
+            "environment": [{"digest": "sha256:" + "e" * 64, "name": ENV, "object_key": "releases/env"}],
+            "suite": {"digest": "sha256:" + "a" * 64, "name": "retail_base", "object_key": "releases/suite"},
+            "binding": None,
+        },
+    }
+    environment.payload = payload
+    environment.save(update_fields=["payload", "updated_at"])
+
+    section = _composition_section(environment)
+
+    assert section["binding"] is None
+    assert section["agent"]["agent_version_id"] is None
+    assert section["environment"][0]["name"] == ENV
