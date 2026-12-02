@@ -657,7 +657,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             and "chat_messages" in obj._prefetched_objects_cache
         ):
             return list(obj._prefetched_objects_cache["chat_messages"])
-        return list(obj.chat_messages.all().order_by("created_at"))
+        return list(obj.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER))
 
     def _get_first_last_chat_message_times(self, obj):
         """
