@@ -85,10 +85,10 @@ def _create_log_exporter():
         return OTLPLogExporter(endpoint=endpoint)
     else:  # grpc (default)
         from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
-            OTLPLogExporter,
+            OTLPLogExporter as GRPCLogExporter,
         )
 
-        return OTLPLogExporter(
+        return GRPCLogExporter(
             endpoint=endpoint,
             insecure=True,  # Use insecure for internal cluster communication
         )
