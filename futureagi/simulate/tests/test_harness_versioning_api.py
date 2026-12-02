@@ -1088,7 +1088,12 @@ class TestSuiteMembersSearchAndPaging:
         return environment
 
     @pytest.mark.parametrize(
-        "params", [{}, {"search": "refund", "limit": 1, "cursor": 1, "unrelated": "x"}]
+        "params",
+        [
+            {},
+            {"search": "refund", "limit": 1, "cursor": 1, "unrelated": "x"},
+            {"split": "test"},
+        ],
     )
     def test_the_list_stays_the_whole_list(
         self, auth_client, user, workspace, storage, params
@@ -1215,6 +1220,7 @@ class TestSuiteMembersSearchAndPaging:
             {"cursor": 10**20},
             {"search": "x" * 201},
             {"unrelated": "x"},
+            {"split": "validation"},
         ],
     )
     def test_invalid_params_are_refused(

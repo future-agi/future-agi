@@ -34,7 +34,11 @@ from simulate.services.harness_versioning.versions import (
     versioning_enabled,
     with_actor_digests,
 )
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    VersionPicks,
+    resolve_run_pins,
+)
 
 if TYPE_CHECKING:
     from simulate.services.harness_versioning.locked_versions import (
@@ -921,12 +925,16 @@ def suite_member_page(
     search: str = "",
     limit: int = SUITE_MEMBERS_PAGE,
     cursor: int = 0,
+    split: str | None = None,
 ) -> SuiteMemberPage:
     """One page of a suite version's members matching ``search`` (key, name or use
     case), without the ``hidden`` ones; ``cursor`` is the count already read and
-    ``total`` counts every match."""
+    ``total`` counts every match. A ``split`` keeps only the scenarios the run plan
+    names for it on this suite version, and is refused as the run plan refuses it."""
     suite = _piece_version(job, "suite", version_id)
     members = _members_of(suite).exclude(scenario_key__in=hidden)
+    if split is not None:
+        members = members.filter(scenario_key__in=_split_keys(job, suite.id, split))
     if search:
         members = members.filter(
             Q(scenario_key__icontains=search)
@@ -939,6 +947,20 @@ def suite_member_page(
         "next": str(cursor + limit) if len(rows) > limit else None,
         "total": members.count(),
     }
+
+
+def _split_keys(job: HostedHarnessJob, suite_version_id: Any, split: str) -> list[str]:
+    """The scenarios a run of ``split`` on this suite version would run, as the run
+    plan resolves them. A list read never runs the agent, so its blob is not read."""
+    from simulate.services.harness_versioning.locked_versions import select_split
+
+    pins = resolve_run_pins(
+        job,
+        picks=VersionPicks(suite_version_id=suite_version_id),
+        credential_blob=False,
+        documents=actors_enabled(),
+    )
+    return select_split(job, pins, split, None).scenario_keys
 
 
 def run_version_labels(

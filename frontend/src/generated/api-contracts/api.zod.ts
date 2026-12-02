@@ -80431,6 +80431,12 @@ export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageQu
       )
       .optional()
       .describe("The previous page's next."),
+    split: zod
+      .enum(["train", "test"])
+      .optional()
+      .describe(
+        "Only the scenarios a run of this split would run, as the run plan names them; absent lists every scenario.",
+      ),
   });
 
 export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageResponse =

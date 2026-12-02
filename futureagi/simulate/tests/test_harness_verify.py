@@ -1220,6 +1220,18 @@ class TestWhatACodingAgentReads:
         assert searched.json() == {"items": [], "next": None, "total": 0}
         assert [row["scenario_key"] for row in person.json()["items"]] == [hidden]
 
+    def test_a_page_of_a_split_is_refused(self, api_client, environment, keys):
+        # A split would name the test cases, which hold the held-back ones.
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/page/"
+        )
+
+        response = _as(api_client, keys.coder, "get", path, {"split": "test"})
+
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == "split_not_for_coding_agent"
+
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys
     ):

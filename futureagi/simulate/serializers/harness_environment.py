@@ -3101,6 +3101,12 @@ class HarnessSuiteMembersQuerySerializer(serializers.Serializer):
         required=False,
         help_text="The previous page's next.",
     )
+    split = serializers.ChoiceField(
+        choices=TaskSplit.choices,
+        required=False,
+        help_text="Only the scenarios a run of this split would run, as the run plan "
+        "names them; absent lists every scenario.",
+    )
 
 
 class HarnessSuiteMemberSerializer(serializers.Serializer):

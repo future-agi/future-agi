@@ -77703,6 +77703,17 @@
                         "type": "integer",
                         "maximum": 2147483647,
                         "minimum": 0
+                    },
+                    {
+                        "name": "split",
+                        "in": "query",
+                        "description": "Only the scenarios a run of this split would run, as the run plan names them; absent lists every scenario.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "train",
+                            "test"
+                        ]
                     }
                 ],
                 "responses": {

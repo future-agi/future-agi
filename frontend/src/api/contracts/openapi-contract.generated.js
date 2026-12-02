@@ -41440,6 +41440,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 maximum: 2147483647,
               },
             },
+            split: {
+              required: false,
+              schema: {
+                type: "string",
+                enum: ["train", "test"],
+              },
+            },
           },
           responses: {
             200: {

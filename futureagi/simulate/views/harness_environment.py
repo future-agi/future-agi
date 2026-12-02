@@ -803,6 +803,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         identifier = _uuid_or_none(version_id)
         if identifier is None:
             raise version_reads.version_not_found()
+        # As the run plan: a split would tell a coding agent its held-back cases.
+        refuse_coding_agent_split(request, request.validated_query_data.get("split"))
         hidden = _held_back_from(request, job, identifier)
         page = version_reads.suite_member_page(
             job, identifier, hidden=hidden, **request.validated_query_data

@@ -60222,7 +60222,20 @@ export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPagePar
      * @maximum 2147483647
      */
     cursor?: number;
+    /**
+     * Only the scenarios a run of this split would run, as the run plan names them; absent lists every scenario.
+     */
+    split?: SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit;
   };
+
+export type SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit =
+  (typeof SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit)[keyof typeof SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit];
+
+export const SimulateApiHarnessEnvironmentsVersionsSuiteMembersSuiteMemberPageSplit =
+  {
+    train: "train",
+    test: "test",
+  } as const;
 
 export type SimulateApiHarnessEnvironmentsVersionsVersionDiffParams = {
   against?: string;
