@@ -15,6 +15,21 @@ vi.mock("src/utils/axios", () => ({
 
 vi.mock("./TagEditor", () => ({ default: () => <div>tags</div> }));
 
+// The signed-in SDK URLs: null on Cloud and while loading.
+const NO_SDK_URLS = {
+  isLoading: false,
+  isError: false,
+  apiUrl: null,
+  tracesUrl: null,
+};
+const sdkUrlsMock = vi.hoisted(() => ({ current: null, calls: [] }));
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: (options) => {
+    sdkUrlsMock.calls.push(options);
+    return sdkUrlsMock.current;
+  },
+}));
+
 import ObserveListView from "./ObserveListView";
 
 const theme = createTheme();
@@ -80,6 +95,8 @@ const healthDotColor = (cell) => {
 describe("ObserveListView", () => {
   beforeEach(() => {
     axiosGetMock.mockReset();
+    sdkUrlsMock.current = NO_SDK_URLS;
+    sdkUrlsMock.calls = [];
   });
 
   describe("Last Active cell", () => {
@@ -271,6 +288,66 @@ describe("ObserveListView", () => {
         expect(screen.getByText("No traces yet")).toBeInTheDocument(),
       );
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(/pip install/).textContent).not.toContain(
+        "FI_BASE_URL",
+      );
+    });
+
+    it("points the quickstart at a self-hosted install's API and collector", async () => {
+      sdkUrlsMock.current = {
+        isLoading: false,
+        apiUrl: "http://localhost:8001",
+        tracesUrl: "http://localhost:4319",
+      };
+      respondWith([]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(screen.getByText("No traces yet")).toBeInTheDocument(),
+      );
+      const code = screen.getByText(/pip install/).textContent;
+      expect(code).toContain('export FI_BASE_URL="http://localhost:8001"');
+      expect(code).toContain('export FI_TRACES_URL="http://localhost:4319"');
+      expect(sdkUrlsMock.calls).toContainEqual({ enabled: true });
+    });
+
+    it("holds the quickstart until the SDK URLs arrive", async () => {
+      sdkUrlsMock.current = { ...NO_SDK_URLS, isLoading: true };
+      respondWith([]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(screen.getByText("No traces yet")).toBeInTheDocument(),
+      );
+      expect(screen.queryByText(/pip install/)).not.toBeInTheDocument();
+    });
+
+    it("says to set the SDK URLs when they could not be fetched", async () => {
+      sdkUrlsMock.current = { ...NO_SDK_URLS, isError: true };
+      respondWith([]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(screen.getByText("No traces yet")).toBeInTheDocument(),
+      );
+      const code = screen.getByText(/pip install/).textContent;
+      expect(code).toContain("# Self-hosted: also export FI_BASE_URL");
+      expect(code).toContain("FI_TRACES_URL (its trace collector URL)");
+    });
+
+    it("does not ask for the SDK URLs while there are projects", async () => {
+      respondWith([project({ name: "Listed Project" })]);
+
+      renderList();
+
+      await waitFor(() =>
+        expect(screen.getByText("Listed Project")).toBeInTheDocument(),
+      );
+      expect(sdkUrlsMock.calls.length).toBeGreaterThan(0);
+      expect(sdkUrlsMock.calls).not.toContainEqual({ enabled: true });
     });
 
     it("says the load failed instead of claiming there are no projects", async () => {

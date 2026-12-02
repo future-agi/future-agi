@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from tracer.views.project import sdk_key_snippets
+from tracer.views.project import sdk_key_snippets, sdk_urls
 
 API = "http://localhost:8001"
 COLLECTOR = "http://localhost:4319"
@@ -87,3 +87,24 @@ class TestSdkKeySnippets:
                 assert variable not in snippet
             assert "YOUR_FI_API_KEY" in snippet
             assert "YOUR_FI_SECRET_KEY" in snippet
+
+
+@pytest.mark.unit
+class TestSdkUrls:
+    def test_self_hosted_gives_the_api_and_collector(self, self_hosted, settings):
+        settings.FI_API_PUBLIC_URL = f"{API}/"
+        settings.FI_COLLECTOR_PUBLIC_URL = f"{COLLECTOR}/"
+
+        assert sdk_urls() == {"fi_base_url": API, "fi_traces_url": COLLECTOR}
+
+    def test_matches_the_keys_snippet(self, self_hosted):
+        urls = sdk_urls()
+        snippet = sdk_key_snippets()["Python"]
+
+        assert f'os.environ["FI_BASE_URL"] = "{urls["fi_base_url"]}"' in snippet
+        assert f'os.environ["FI_TRACES_URL"] = "{urls["fi_traces_url"]}"' in snippet
+
+    def test_cloud_gives_none(self, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
+
+        assert sdk_urls() is None

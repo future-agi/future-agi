@@ -58,13 +58,31 @@ messages = prompt.compile(company_name="Acme", customer_question="Where is my or
   ],
 };
 
-export const quickstartTracing = (project = "my-project") => ({
+// Off Future AGI Cloud the SDK must be pointed at this install, or the spans
+// go to Cloud: FI_BASE_URL is its API and FI_TRACES_URL its trace collector,
+// as useSdkUrls gives them (null on Cloud and while they load, which leaves
+// the keys only). If they could not be fetched (`isError`), the snippet says
+// to set them rather than silently keeping the Cloud defaults.
+export const SDK_URLS_UNAVAILABLE_NOTE =
+  "# Self-hosted: also export FI_BASE_URL (this install's API URL) and\n# FI_TRACES_URL (its trace collector URL).";
+
+const tracingEnvLines = (sdkUrls) =>
+  [
+    KEYS,
+    sdkUrls?.apiUrl && `export FI_BASE_URL="${sdkUrls.apiUrl}"`,
+    sdkUrls?.tracesUrl && `export FI_TRACES_URL="${sdkUrls.tracesUrl}"`,
+    sdkUrls?.isError && SDK_URLS_UNAVAILABLE_NOTE,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+export const quickstartTracing = (project = "my-project", sdkUrls = null) => ({
   title: "Send your first trace",
   snippets: [
     {
       label: "Python",
       code: `pip install -U "fi-instrumentation-otel>=1.5.0"
-${KEYS}
+${tracingEnvLines(sdkUrls)}
 
 from fi_instrumentation import register
 from fi_instrumentation.fi_types import ProjectType
