@@ -429,6 +429,86 @@ describe("trace/span list read before the project source is confirmed", () => {
       expect(getMock).toHaveBeenCalledOnce();
     });
 
+    // Props that rebuild the datasource while the source stays unconfirmed:
+    // the trace grid's projectId and the span grid's filters are both part of
+    // selectionQueryKey, hence of filterRequestKey, the datasource memo's dep.
+    // (The span grid reads its project from the route, fixed in this file.)
+    it("drops a held read when the request props change, then publishes only the new read", async () => {
+      const rebuilt = {
+        trace: { projectId: "project-2" },
+        span: { filters: [{ column_id: "status_new" }] },
+      }[kind];
+      const newRow = {
+        trace: { ...TRACE_ROW, trace_id: "trace-2", project_id: "project-2" },
+        span: { ...SPAN_ROW, span_id: "span-2" },
+      }[kind];
+      const oldConfigId = KINDS[kind].configId;
+      const subject = await startRead(kind, { sourceConfirmed: false });
+      const { params, props } = subject;
+
+      // Guard: releaseHeldRequests() in the dataSource useMemo. Without it
+      // the old read stays pending forever (settleRead reports "pending") and
+      // would publish its rows, columns and Skills offer on confirmation.
+      subject.rerender({ sourceConfirmed: false, ...rebuilt });
+      expect(await settleRead(subject.read)).toBe("settled");
+      expectNothingPublished({ kind, ...subject });
+      expect(params.fail).toHaveBeenCalledOnce();
+      expect(storageWrites).not.toHaveBeenCalled();
+      expect(getMock).toHaveBeenCalledOnce();
+
+      // AG Grid asks the rebuilt datasource for the new props' first page.
+      const transport = deferred();
+      getMock.mockReturnValueOnce(transport.promise);
+      const nextParams = makeParams();
+      gridState.api = nextParams.api;
+      let nextRead;
+      act(() => {
+        nextRead = gridState.props.serverSideDatasource.getRows(nextParams);
+      });
+      await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+      const sent = getMock.mock.calls[1][1].params;
+      if (kind === "trace") {
+        expect(sent.project_id).toBe("project-2");
+      } else {
+        expect(sent.filters).toContain("status_new");
+      }
+      await act(async () => {
+        transport.resolve(
+          heldResponse({ row: newRow, configId: "fresh_name" }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      // The new read is held too: still nothing published.
+      expectNothingPublished({ kind, params: nextParams, props });
+      expect(storageWrites).not.toHaveBeenCalled();
+
+      subject.rerender({ sourceConfirmed: true, ...rebuilt });
+      await act(async () => {
+        await nextRead;
+      });
+
+      expect(nextParams.success).toHaveBeenCalledOnce();
+      expect(nextParams.success).toHaveBeenCalledWith({
+        rowData: [newRow],
+        rowCount: 1,
+      });
+      // Nothing of the old read: no success, no second failure, and its
+      // config id never reaches the columns or the canonical order.
+      expect(params.success).not.toHaveBeenCalled();
+      expect(params.fail).toHaveBeenCalledOnce();
+      expect(props.setColumns).toHaveBeenCalledOnce();
+      expect(JSON.stringify(props.setColumns.mock.calls)).not.toContain(
+        oldConfigId,
+      );
+      expect(props.canonicalOrderRef.current).toEqual(["fresh_name"]);
+      expect(props.onSkillLinksExist).toHaveBeenCalledOnce();
+      expect(
+        storageWrites.mock.calls.filter(([key]) => key === SKILLS_OFFERED_KEY),
+      ).toHaveLength(1);
+      expect(totalsWrites(KINDS[kind].storeSetState)).toHaveLength(1);
+      expect(getMock).toHaveBeenCalledTimes(2);
+    });
+
     it("drops a held read when the grid unmounts", async () => {
       const subject = await startRead(kind, { sourceConfirmed: false });
 

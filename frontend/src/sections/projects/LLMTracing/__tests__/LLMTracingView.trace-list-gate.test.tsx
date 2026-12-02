@@ -631,3 +631,219 @@ describe("LLMTracingView trace list gate", () => {
     expect(harness.spanGridProps.some((props) => props.enabled)).toBe(false);
   });
 });
+
+// An in-place switch from project A to project B: the route param changes, and
+// react-query keeps A's detail as placeholder data (isPlaceholderData) until
+// B's own detail arrives. Nothing of A's may be remembered for B or confirm B.
+describe("LLMTracingView in-place project switch", () => {
+  beforeEach(resetHarness);
+
+  const storedSources = () =>
+    JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "{}");
+
+  // Props rendered after the switch only, so A's renders cannot satisfy or
+  // break an assertion.
+  const mountMarks = () => ({
+    trace: harness.traceGridProps.length,
+    span: harness.spanGridProps.length,
+    voice: harness.callLogsGridProps.length,
+  });
+  const afterMark = (props: Props[], from: number) => props.slice(from);
+
+  it("remembers nothing for B from A's placeholder detail and holds B unconfirmed", async () => {
+    // A is a confirmed observe project.
+    harness.projectDetail = { source: "observe" };
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(storedSources()).toEqual({ "project-1": "observe" });
+
+    // Switch to B (nothing remembered): B's detail is still A's, as placeholder.
+    const mark = mountMarks();
+    harness.params = { observeId: "project-2" };
+    harness.projectDetailPlaceholder = true;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-2"),
+    );
+
+    // Guard: the remember effect skips placeholder data. Without
+    // `projectDetailIsPlaceholder` it would write "project-2": "observe" here.
+    expect(storedSources()).toEqual({ "project-1": "observe" });
+    // Guard: resolveTraceListSources ignores the placeholder for
+    // confirmedSource. Without it all four grids would report confirmed.
+    expect(lastListGrids().map((props) => props?.sourceConfirmed)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(
+      afterMark(harness.traceGridProps, mark.trace).some(
+        (props) => props.sourceConfirmed,
+      ),
+    ).toBe(false);
+    expect(
+      afterMark(harness.spanGridProps, mark.span).some(
+        (props) => props.sourceConfirmed,
+      ),
+    ).toBe(false);
+    // A hidden early request may start from the placeholder when nothing is
+    // remembered (resolveTraceListSources), but only ever as B's request.
+    expect(
+      afterMark(harness.traceGridProps, mark.trace).every(
+        (props) => props.projectId === "project-2",
+      ),
+    ).toBe(true);
+    expect(traceListBox().visibility).toBe("hidden");
+
+    // B's own detail resolves: only now is it confirmed and remembered.
+    harness.projectDetailPlaceholder = false;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(storedSources()).toEqual({
+      "project-1": "observe",
+      "project-2": "observe",
+    });
+  });
+
+  it("starts no trace list for B from A's simulator placeholder", async () => {
+    harness.projectDetail = { source: "simulator" };
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(harness.callLogsGridProps.some((props) => props.enabled)).toBe(
+        true,
+      ),
+    );
+    expect(harness.traceGridProps.some((props) => props.enabled)).toBe(false);
+
+    const mark = mountMarks();
+    harness.params = { observeId: "project-2" };
+    harness.projectDetailPlaceholder = true;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-2"),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Guard: requestSource never turns A's simulator placeholder into B's
+    // trace list, and the voice grids do not run on it either.
+    expect(
+      afterMark(harness.traceGridProps, mark.trace).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(
+      afterMark(harness.spanGridProps, mark.span).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(
+      afterMark(harness.callLogsGridProps, mark.voice).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(storedSources()).toEqual({ "project-1": "simulator" });
+
+    // B turns out to be an observe project: its own detail starts the list.
+    harness.projectDetail = { source: "observe" };
+    harness.projectDetailPlaceholder = false;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(lastPrimaryTraceGrid()?.enabled).toBe(true);
+    expect(storedSources()).toEqual({
+      "project-1": "simulator",
+      "project-2": "observe",
+    });
+  });
+
+  it("keeps B's remembered simulator source over A's placeholder, then uses the voice path once B confirms", async () => {
+    remember({ "project-2": "simulator" });
+    harness.projectDetail = { source: "observe" };
+    const { rerender } = render(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.sourceConfirmed).toBe(true),
+    );
+    expect(storedSources()).toEqual({
+      "project-2": "simulator",
+      "project-1": "observe",
+    });
+
+    const mark = mountMarks();
+    harness.params = { observeId: "project-2" };
+    harness.projectDetailPlaceholder = true;
+    rerender(view());
+    await waitFor(() =>
+      expect(lastPrimaryTraceGrid()?.projectId).toBe("project-2"),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Guard: the remember effect skips placeholder data. Without
+    // `projectDetailIsPlaceholder` it would overwrite B's remembered
+    // "simulator" with A's "observe" here.
+    expect(storedSources()).toEqual({
+      "project-2": "simulator",
+      "project-1": "observe",
+    });
+    // Guard: the remembered source wins over the placeholder for requests, so
+    // B's trace and span lists never start, and nothing is confirmed.
+    expect(
+      afterMark(harness.traceGridProps, mark.trace).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(
+      afterMark(harness.spanGridProps, mark.span).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(lastListGrids().map((props) => props?.sourceConfirmed)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    // The voice grids do not run on A's observe placeholder.
+    expect(
+      afterMark(harness.callLogsGridProps, mark.voice).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+
+    // B's own detail confirms simulator: the voice path runs.
+    harness.projectDetail = { source: "simulator" };
+    harness.projectDetailPlaceholder = false;
+    rerender(view());
+    await waitFor(() =>
+      expect(
+        afterMark(harness.callLogsGridProps, mark.voice).some(
+          (props) => props.enabled,
+        ),
+      ).toBe(true),
+    );
+    expect(
+      afterMark(harness.traceGridProps, mark.trace).some(
+        (props) => props.enabled,
+      ),
+    ).toBe(false);
+    expect(lastListGrids().map((props) => props?.sourceConfirmed)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(storedSources()).toEqual({
+      "project-1": "observe",
+      "project-2": "simulator",
+    });
+  });
+});
