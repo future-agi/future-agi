@@ -90,6 +90,8 @@ export const epochBriefOf = ({
   envState,
   state,
   name,
+  /* A title of its own, over the record's issue or goal (Verify a change). */
+  title = null,
   tasks = [],
   start = true,
 }) => {
@@ -118,9 +120,10 @@ export const epochBriefOf = ({
     },
     env,
     pairing: improvementIdentityOf(record, env, envState),
-    issue:
-      record.trigger?.kind === "error-feed" ||
-      record.trigger?.source === "run-insights"
+    issue: title
+      ? title
+      : record.trigger?.kind === "error-feed" ||
+          record.trigger?.source === "run-insights"
         ? {
             id: record.trigger.issueId,
             title: record.trigger.issueTitle,

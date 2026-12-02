@@ -141,7 +141,8 @@ export default function ImproverAttempts({
     n: a.n,
     name: `Candidate ${a.n}`,
     tried: a.title,
-    score: typeof a.score === "number" ? a.score : 0,
+    /* Rejected before running: nothing scored, so no score. */
+    score: a.gate ? null : typeof a.score === "number" ? a.score : 0,
     delta: typeof a.delta === "number" ? a.delta : null,
     held:
       typeof a.held === "number"

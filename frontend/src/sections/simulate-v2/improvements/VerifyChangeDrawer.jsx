@@ -377,6 +377,7 @@ export default function VerifyChangeDrawer({ open, onClose, envId }) {
             envState: es,
             state,
             name: "Verify a change",
+            title: `Verify a new version of ${es?.agent?.name || env?.name || "the agent"}`,
             start: false,
           })
         }

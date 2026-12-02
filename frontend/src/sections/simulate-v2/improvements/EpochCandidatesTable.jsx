@@ -177,8 +177,15 @@ export default function EpochCandidatesTable({ groups, onSeeChange }) {
                     role="cell"
                     sx={{ ...cell, justifyContent: "flex-end", gap: 0.75 }}
                   >
-                    <Typography noWrap sx={{ typography: "s2", ...num }}>
-                      {`${c.score}%`}
+                    <Typography
+                      noWrap
+                      sx={{
+                        typography: "s2",
+                        ...num,
+                        color: c.score == null ? "text.tertiary" : undefined,
+                      }}
+                    >
+                      {c.score == null ? "—" : `${c.score}%`}
                     </Typography>
                     {c.delta != null && (
                       <Typography
