@@ -314,7 +314,7 @@ class PayloadBuilder:
 
     @staticmethod
     def _add_api_key(
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         provider: str,
         api_key: Any,
         *,
