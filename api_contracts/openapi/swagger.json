@@ -226382,6 +226382,255 @@
                 }
             }
         },
+        "DeploymentHeartbeat": {
+            "required": [
+                "instance_id",
+                "version",
+                "window_start",
+                "window_end",
+                "active_users_count",
+                "traces_count",
+                "spans_count",
+                "projects_count",
+                "eval_logger_count",
+                "model_hub_evaluations_count",
+                "dataset_eval_runs_count",
+                "total_evaluations_count",
+                "simulation_runs_count",
+                "simulation_calls_count",
+                "experiments_count",
+                "gateway_requests_count",
+                "datasets_count"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer",
+                    "default": 1
+                },
+                "instance_id": {
+                    "title": "Instance id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "window_start": {
+                    "title": "Window start",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "window_end": {
+                    "title": "Window end",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "active_users_count": {
+                    "title": "Active users count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "traces_count": {
+                    "title": "Traces count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "spans_count": {
+                    "title": "Spans count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "projects_count": {
+                    "title": "Projects count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "eval_logger_count": {
+                    "title": "Eval logger count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "model_hub_evaluations_count": {
+                    "title": "Model hub evaluations count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "dataset_eval_runs_count": {
+                    "title": "Dataset eval runs count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "total_evaluations_count": {
+                    "title": "Total evaluations count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "simulation_runs_count": {
+                    "title": "Simulation runs count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "simulation_calls_count": {
+                    "title": "Simulation calls count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "experiments_count": {
+                    "title": "Experiments count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "gateway_requests_count": {
+                    "title": "Gateway requests count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "datasets_count": {
+                    "title": "Datasets count",
+                    "type": "integer",
+                    "maximum": 9223372036854775807,
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "DeploymentHeartbeatResponse": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok"
+                    ]
+                }
+            }
+        },
+        "TelemetryUser": {
+            "required": [
+                "email",
+                "domain"
+            ],
+            "type": "object",
+            "properties": {
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254,
+                    "minLength": 1
+                },
+                "domain": {
+                    "title": "Domain",
+                    "type": "string",
+                    "maxLength": 253,
+                    "minLength": 1
+                }
+            }
+        },
+        "DeploymentRegistration": {
+            "required": [
+                "instance_id",
+                "version",
+                "deployment_type",
+                "timestamp",
+                "telemetry_disabled"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer",
+                    "default": 1
+                },
+                "instance_id": {
+                    "title": "Instance id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 100,
+                    "minLength": 1
+                },
+                "deployment_type": {
+                    "title": "Deployment type",
+                    "type": "string",
+                    "maxLength": 50,
+                    "minLength": 1
+                },
+                "timestamp": {
+                    "title": "Timestamp",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "telemetry_disabled": {
+                    "title": "Telemetry disabled",
+                    "type": "boolean"
+                },
+                "users": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TelemetryUser"
+                    },
+                    "default": []
+                }
+            }
+        },
+        "DeploymentRegistrationResponse": {
+            "required": [
+                "status",
+                "instance_secret"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok"
+                    ]
+                },
+                "instance_secret": {
+                    "title": "Instance secret",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AlertItem": {
             "required": [
                 "id",
@@ -254330,255 +254579,6 @@
                 },
                 "service": {
                     "title": "Service",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "DeploymentHeartbeat": {
-            "required": [
-                "instance_id",
-                "version",
-                "window_start",
-                "window_end",
-                "active_users_count",
-                "traces_count",
-                "spans_count",
-                "projects_count",
-                "eval_logger_count",
-                "model_hub_evaluations_count",
-                "dataset_eval_runs_count",
-                "total_evaluations_count",
-                "simulation_runs_count",
-                "simulation_calls_count",
-                "experiments_count",
-                "gateway_requests_count",
-                "datasets_count"
-            ],
-            "type": "object",
-            "properties": {
-                "schema_version": {
-                    "title": "Schema version",
-                    "type": "integer",
-                    "default": 1
-                },
-                "instance_id": {
-                    "title": "Instance id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "window_start": {
-                    "title": "Window start",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "window_end": {
-                    "title": "Window end",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "active_users_count": {
-                    "title": "Active users count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "traces_count": {
-                    "title": "Traces count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "spans_count": {
-                    "title": "Spans count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "projects_count": {
-                    "title": "Projects count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "eval_logger_count": {
-                    "title": "Eval logger count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "model_hub_evaluations_count": {
-                    "title": "Model hub evaluations count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "dataset_eval_runs_count": {
-                    "title": "Dataset eval runs count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "total_evaluations_count": {
-                    "title": "Total evaluations count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "simulation_runs_count": {
-                    "title": "Simulation runs count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "simulation_calls_count": {
-                    "title": "Simulation calls count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "experiments_count": {
-                    "title": "Experiments count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "gateway_requests_count": {
-                    "title": "Gateway requests count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                },
-                "datasets_count": {
-                    "title": "Datasets count",
-                    "type": "integer",
-                    "maximum": 9223372036854775807,
-                    "minimum": 0,
-                    "x-nullable": true
-                }
-            }
-        },
-        "DeploymentHeartbeatResponse": {
-            "required": [
-                "status"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "ok"
-                    ]
-                }
-            }
-        },
-        "TelemetryUser": {
-            "required": [
-                "email",
-                "domain"
-            ],
-            "type": "object",
-            "properties": {
-                "email": {
-                    "title": "Email",
-                    "type": "string",
-                    "format": "email",
-                    "maxLength": 254,
-                    "minLength": 1
-                },
-                "domain": {
-                    "title": "Domain",
-                    "type": "string",
-                    "maxLength": 253,
-                    "minLength": 1
-                }
-            }
-        },
-        "DeploymentRegistration": {
-            "required": [
-                "instance_id",
-                "version",
-                "deployment_type",
-                "timestamp",
-                "telemetry_disabled"
-            ],
-            "type": "object",
-            "properties": {
-                "schema_version": {
-                    "title": "Schema version",
-                    "type": "integer",
-                    "default": 1
-                },
-                "instance_id": {
-                    "title": "Instance id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "version": {
-                    "title": "Version",
-                    "type": "string",
-                    "maxLength": 100,
-                    "minLength": 1
-                },
-                "deployment_type": {
-                    "title": "Deployment type",
-                    "type": "string",
-                    "maxLength": 50,
-                    "minLength": 1
-                },
-                "timestamp": {
-                    "title": "Timestamp",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "telemetry_disabled": {
-                    "title": "Telemetry disabled",
-                    "type": "boolean"
-                },
-                "users": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/TelemetryUser"
-                    },
-                    "default": []
-                }
-            }
-        },
-        "DeploymentRegistrationResponse": {
-            "required": [
-                "status",
-                "instance_secret"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "ok"
-                    ]
-                },
-                "instance_secret": {
-                    "title": "Instance secret",
                     "type": "string",
                     "minLength": 1
                 }

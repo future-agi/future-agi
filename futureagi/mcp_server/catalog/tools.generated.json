@@ -10003,6 +10003,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "reading",
               "awaiting_approval",
               "building",
               "running",
@@ -10058,6 +10059,15 @@
         "properties": {
           "id": {
             "type": "string"
+          },
+          "contract_version": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "default": 1,
+            "description": "Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema."
           }
         },
         "additionalProperties": false,
@@ -10078,7 +10088,9 @@
           "path": [
             "id"
           ],
-          "query": [],
+          "query": [
+            "contract_version"
+          ],
           "body": []
         }
       },
