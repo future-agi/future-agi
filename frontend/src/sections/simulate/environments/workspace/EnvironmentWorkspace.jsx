@@ -94,7 +94,11 @@ import {
 } from "./buildSteps";
 import DesignWorkspace from "../design/DesignWorkspace";
 import { useEnvironmentAgentPick } from "src/api/simulate-environments/environmentAgent";
-import { designApproved, designQuestion } from "../design/designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../design/designQuestion";
 import SourceBuilderConsole from "./sources/SourceBuilderConsole";
 import SourceReviewPanel from "./sources/SourceReviewPanel";
 
@@ -664,6 +668,7 @@ export default function EnvironmentWorkspace() {
       ? stage
       : null;
     const question = metadata.design && designQuestion(designJob?.conversation);
+    const typeAsk = metadata.design && typeQuestion(designJob?.conversation);
     const awaiting = designState
       ? designState === DESIGN_STATE.AWAITING_APPROVAL
       : stage === "awaiting_source_review" || question;
@@ -734,6 +739,7 @@ export default function EnvironmentWorkspace() {
             chat={chat}
             canEdit={canEdit}
             question={question}
+            typeAsk={typeAsk || null}
             drafting={drafting}
             progress={designPanel}
             requirements={metadata.design?.requirements}

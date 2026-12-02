@@ -2,7 +2,11 @@ import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DesignWorkspace from "../DesignWorkspace";
-import { designApproved, designQuestion } from "../designQuestion";
+import {
+  designApproved,
+  designQuestion,
+  typeQuestion,
+} from "../designQuestion";
 
 vi.mock("../../components/ChatSplitPane", () => ({
   default: ({ children }) => children,
@@ -269,6 +273,41 @@ describe("Agent type", () => {
     { id: "voice", label: "Voice call", description: "People call the agent" },
     { id: "chat", label: "Chat", description: "People message the agent" },
   ];
+
+  it("answers the builder's type question, asked before its first proposal", () => {
+    const send = vi.fn();
+    // As the real builder (ALK #455) asks it, in the chat.
+    const conversation = {
+      blocking_input: {
+        message_id: "ask-1",
+        prompt: "How do people reach this agent?",
+        options: [
+          "Chat: Customers reach the agent via a text/chat interface.",
+          "Voice call: Customers reach the agent over a phone call.",
+        ],
+      },
+      messages: [],
+    };
+    render(
+      <DesignWorkspace
+        canEdit
+        chat={{ send }}
+        drafting
+        typeAsk={typeQuestion(conversation)}
+      />,
+    );
+    expect(screen.getByRole("combobox")).toHaveTextContent("Pick one");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("option", { name: "Voice call" }));
+    expect(send).toHaveBeenCalledWith("Voice call");
+    // Answered in the chat, it's no longer open.
+    expect(
+      typeQuestion({
+        ...conversation,
+        messages: [{ role: "user", reply_to: "ask-1", content: "Chat" }],
+      }),
+    ).toBeNull();
+  });
 
   it("asks for the type on the design card when the builder can't tell", () => {
     const send = vi.fn();

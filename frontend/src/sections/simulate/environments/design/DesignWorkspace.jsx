@@ -65,6 +65,7 @@ const TYPE_IDS = ["chat", "voice"];
 
 function ProposedPlan({
   question,
+  typeAsk,
   canEdit,
   send,
   busy,
@@ -78,9 +79,10 @@ function ProposedPlan({
   // The builder couldn't tell the type, so its question offers the types
   // instead of "Build this".
   const askingType =
-    Boolean(proposal) &&
-    !proposal.modality &&
-    (question.options || []).some((o) => TYPE_IDS.includes(o?.id));
+    Boolean(typeAsk) ||
+    (Boolean(proposal) &&
+      !proposal.modality &&
+      (question.options || []).some((o) => TYPE_IDS.includes(o?.id)));
   const names = (items = []) => items.map((name) => ({ name }));
   const texts = (items = []) => items.map((text) => ({ text }));
   const review = useEnvironmentSourceReview(sourceReviewId);
@@ -134,15 +136,15 @@ function ProposedPlan({
       description: proposal
         ? [proposal.one_liner, proposal.summary].filter(Boolean).join("\n\n")
         : question?.prompt || requirements,
-      channel: CHANNELS[modality] || modality,
+      channel: CHANNELS[modality] || modality || "Not decided yet",
       // Proposed with its reason, or asked. A design started with a type
       // (from an agent or a template) keeps it.
       agentType:
         proposal?.modality || askingType
           ? {
-              askId: question.message_id,
-              value: proposal.modality || null,
-              reason: proposal.modality_reason || null,
+              askId: (typeAsk || question).message_id,
+              value: proposal?.modality || null,
+              reason: proposal?.modality_reason || null,
               options: AGENT_TYPES,
               fixed: Boolean(modality),
               onPick: (option) =>
@@ -167,8 +169,9 @@ function ProposedPlan({
     })),
     readingParts: question ? [] : ["records", "tools", "rules", "people"],
     readingNames,
-    readingLine:
-      fileNames || !sourceReviewId
+    readingLine: typeAsk
+      ? "Pick the agent type, here or in the chat. The builder drafts the design once it knows."
+      : fileNames || !sourceReviewId
         ? `The builder is drafting the design from ${readingNames}. Nothing is built until you approve it.`
         : "The builder is drafting the design. Nothing is built until you approve it.",
     sources,
@@ -263,6 +266,7 @@ function ProposedPlan({
 }
 ProposedPlan.propTypes = {
   question: PropTypes.object,
+  typeAsk: PropTypes.object,
   canEdit: PropTypes.bool,
   send: PropTypes.func.isRequired,
   busy: PropTypes.bool,
@@ -277,6 +281,7 @@ export default function DesignWorkspace({
   chat,
   canEdit,
   question,
+  typeAsk = null,
   drafting,
   review,
   progress,
@@ -347,6 +352,7 @@ export default function DesignWorkspace({
             // One page from drafting to the proposal, so the parts fade in as they arrive.
             <ProposedPlan
               question={question}
+              typeAsk={typeAsk}
               requirements={requirements}
               modality={modality}
               sourceReviewId={sourceReviewId}
@@ -376,6 +382,8 @@ DesignWorkspace.propTypes = {
   chat: PropTypes.object.isRequired,
   canEdit: PropTypes.bool,
   question: PropTypes.object,
+  // The builder's open agent type question, before its first proposal.
+  typeAsk: PropTypes.object,
   // The builder asking which kind of agent the environment tests.
   drafting: PropTypes.bool,
   review: PropTypes.node,
