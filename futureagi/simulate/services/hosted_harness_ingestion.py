@@ -1617,14 +1617,14 @@ def _rebased(
         call is not None
         and call.simulation_call_type == CallExecution.SimulationCallType.TEXT
     )
-    if text and base_time is None:
+    if text and call is not None and base_time is None:
         base_time = _epoch_seconds(call.started_at)
     at = _timing_number(value.get("at"), field=field)
     epoch_ms = None
     if base_time is not None and at is not None and at > 0:
         epoch_ms = round((at - base_time) * 1000)
         value["start_time_ms"] = epoch_ms
-    if not text:
+    if not text or call is None:
         return value
 
     # Project one relative clock. Keeping stale aliases alongside the rebased

@@ -1725,7 +1725,7 @@ def _store_alk_chat_messages(
         for row, created_at in zip(rows, transcript_times, strict=True):
             row.created_at = created_at
         ChatMessageModel.no_workspace_objects.filter(
-            call_execution_id=call_execution.pk, workspace_id=run_test.workspace_id
+            call_execution_id=call_execution.pk, pk__in=[row.pk for row in rows]
         ).bulk_update(rows, ["created_at"])
     return len(rows)
 

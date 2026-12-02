@@ -77,8 +77,16 @@ def claimed_prompt_chat(monkeypatch):
 
     def filter_messages(*, call_execution):
         rows = [m for m in messages if m.call_execution_id == call_execution.id]
+
+        def by(*keys):
+            # Ascending with NULLs last, as PostgreSQL orders them.
+            def key(row):
+                return [(getattr(row, k) is None, getattr(row, k)) for k in keys]
+
+            return sorted(rows, key=key)
+
         return SimpleNamespace(
-            order_by=lambda key: sorted(rows, key=lambda row: getattr(row, key)),
+            order_by=by,
             aggregate=lambda **kwargs: {"total": sum(row.tokens for row in rows)},
         )
 
