@@ -46671,6 +46671,38 @@
                             "desc"
                         ],
                         "default": "desc"
+                    },
+                    {
+                        "name": "frontmatter_key",
+                        "in": "query",
+                        "description": "SKILL.md frontmatter key in the latest version. Use dots for nested keys, such as metadata.owner: up to 4 segments of letters, digits, _ or -.",
+                        "required": false,
+                        "type": "string",
+                        "pattern": "^(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}(?:\\.(?!-?[0-9]+(?:_[0-9]+)*(?:\\.|$))[A-Za-z0-9_-]{1,64}){0,3}$",
+                        "maxLength": 128
+                    },
+                    {
+                        "name": "frontmatter_op",
+                        "in": "query",
+                        "description": "How frontmatter_key is matched; defaults to equals. contains ignores case. not_equals and not_contains also match skills whose latest frontmatter lacks the key. Skills without a published version never match.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "equals",
+                            "contains",
+                            "is_set",
+                            "not_equals",
+                            "not_contains",
+                            "is_not_set"
+                        ]
+                    },
+                    {
+                        "name": "frontmatter_value",
+                        "in": "query",
+                        "description": "Value for equals, contains and their negations; omit it for is_set and is_not_set. Non-text values compare by their JSON text.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 200
                     }
                 ],
                 "responses": {
@@ -76741,6 +76773,13 @@
                         "schema": {
                             "$ref": "#/definitions/HarnessRunCreate"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -78327,6 +78366,13 @@
                         "schema": {
                             "$ref": "#/definitions/HarnessJobCreate"
                         }
+                    },
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "required": true,
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -80899,6 +80945,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -80912,7 +80959,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -80938,11 +80987,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "put": {
                 "operationId": "simulate_api_harness_ingress_update",
@@ -80953,7 +81004,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -80979,11 +81032,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "simulate_api_harness_ingress_partial_update",
@@ -80994,7 +81049,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -81020,11 +81077,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "simulate_api_harness_ingress_delete",
@@ -81041,6 +81100,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -81070,6 +81130,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -81083,7 +81144,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -81109,11 +81172,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "put": {
                 "operationId": "simulate_api_harness_ingress_update",
@@ -81124,7 +81189,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -81150,11 +81217,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "patch": {
                 "operationId": "simulate_api_harness_ingress_partial_update",
@@ -81165,7 +81234,9 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/HarnessIngressProxyRequest"
+                            "description": "Original callback bytes, forwarded with the incoming Content-Type.",
+                            "type": "string",
+                            "format": "binary"
                         }
                     }
                 ],
@@ -81191,11 +81262,13 @@
                         }
                     }
                 },
+                "consumes": [
+                    "*/*"
+                ],
                 "tags": [
                     "simulate"
                 ],
-                "x-runtime-request-validation": true,
-                "x-runtime-response-validation": true
+                "x-runtime-request-validation": true
             },
             "delete": {
                 "operationId": "simulate_api_harness_ingress_delete",
@@ -81212,6 +81285,7 @@
                         }
                     }
                 },
+                "consumes": [],
                 "tags": [
                     "simulate"
                 ]
@@ -86519,6 +86593,44 @@
                 ],
                 "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/test-executions/{test_execution_id}/status/": {
+            "get": {
+                "operationId": "simulate_test-executions_status_list",
+                "description": "Read this execution's grading status without loading call results.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExecutionStatusOnly"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ]
             },
             "parameters": [
                 {
@@ -190917,7 +191029,8 @@
                 "scenario_id": {
                     "title": "Scenario id",
                     "type": "string",
-                    "format": "uuid"
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "name": {
                     "title": "Name",
@@ -200408,7 +200521,9 @@
                 },
                 "better": {
                     "title": "Better",
-                    "type": "boolean"
+                    "description": "Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "change": {
                     "title": "Change",
@@ -211504,15 +211619,6 @@
                 }
             }
         },
-        "HarnessIngressProxyRequest": {
-            "type": "object",
-            "properties": {
-                "payload": {
-                    "title": "Payload",
-                    "type": "object"
-                }
-            }
-        },
         "LiveKitCallConfigResponse": {
             "required": [
                 "id",
@@ -219060,6 +219166,17 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                }
+            }
+        },
+        "ExecutionStatusOnly": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
                 }
             }
         },
