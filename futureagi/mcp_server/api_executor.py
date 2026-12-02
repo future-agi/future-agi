@@ -145,6 +145,11 @@ class DjangoAPIExecutor:
                 str(context.workspace.id) if context.workspace is not None else ""
             ),
         }
+        for name, header in parameter_map.get("headers", {}).items():
+            if arguments.get(name) is not None:
+                request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
+                    arguments[name]
+                )
         try:
             for name in validate_header_mapping(parameter_map.get("header", [])):
                 if name in arguments:
@@ -177,6 +182,9 @@ class DjangoAPIExecutor:
             ) from exc
         request.resolver_match = match
         request.mcp_response = True
+        # The tool groups an OAuth token was granted (None for any other credential):
+        # a view reads less for a token that holds only a coding agent's tools.
+        cast(Any, request).mcp_oauth_scopes = context.oauth_scopes
 
         # Reuse the existing workspace membership and write-access checks, then
         # inject the already authenticated MCP user for normal DRF permissions.
@@ -293,7 +301,8 @@ class DjangoAPIExecutor:
     ) -> str:
         path = path_template
         for name in path_parameters:
-            if name not in arguments or arguments[name] is None:
+            # An empty value would drop a path segment and reach another route, or none.
+            if name not in arguments or not str(arguments[name] or "").strip():
                 raise APIExecutionError(
                     f"Missing required path parameter: {name}", status_code=400
                 )
