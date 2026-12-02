@@ -2343,6 +2343,7 @@ class TestRunRoutesWorkspaceScope:
         from rest_framework.test import APIClient
 
         from accounts.models import OrgApiKey
+        from tfc.middleware.workspace_context import clear_workspace_context
 
         user, elsewhere = member_elsewhere
         key = OrgApiKey.no_workspace_objects.create(
@@ -2356,6 +2357,9 @@ class TestRunRoutesWorkspaceScope:
         client.defaults.update(
             HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
         )
+        # A request starts with no workspace in context; the test's default one
+        # would hide a key bound to another workspace from the key lookup.
+        clear_workspace_context()
 
         _assert_run_routes_not_found(client, pending_text_call)
 
