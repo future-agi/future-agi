@@ -336,14 +336,20 @@ def test_annotation_membership_window_is_exact_only_when_fractional(reader):
 
 
 @pytest.mark.unit
-def test_whole_second_annotation_membership_keeps_origin_sql_and_params():
-    """The exact-bound pass is a no-op for the historical membership read."""
+@pytest.mark.parametrize("reader", ["trace", "span"])
+def test_whole_second_annotation_membership_keeps_origin_sql_and_params(reader):
+    """The exact-bound pass is a no-op for each historical membership read."""
 
+    identity_field = "trace_id" if reader == "trace" else "id"
+    candidate_param = (
+        "candidate_trace_ids" if reader == "trace" else "candidate_span_ids"
+    )
+    candidate_values = ("trace",) if reader == "trace" else ("span",)
     source = latest_span_membership_source_sql(
         predicate="1",
-        identity_scope="AND trace_id IN %(candidate_trace_ids)s",
+        identity_scope=f"AND {identity_field} IN %({candidate_param})s",
     )
-    expected_source = """
+    expected_source = f"""
         SELECT winner.1 AS trace_id, winner.2 AS id, winner.5 AS matched
         FROM (
             SELECT tuple(trace_id, id, start_time, is_deleted,
@@ -354,7 +360,7 @@ def test_whole_second_annotation_membership_keeps_origin_sql_and_params():
                   toStartOfHour(toDateTime64(%(snapshot_start_date)s, 6, 'UTC'))
               AND toStartOfHour(start_time) <
                   toDateTime64(%(snapshot_end_date)s, 6, 'UTC')
-              AND trace_id IN %(candidate_trace_ids)s
+              AND {identity_field} IN %({candidate_param})s
         )
         ARRAY JOIN [membership_state] AS winner
         WHERE winner.3 >= %(snapshot_start_date)s
@@ -363,33 +369,48 @@ def test_whole_second_annotation_membership_keeps_origin_sql_and_params():
     assert source == expected_source
 
     analytics = _CapturingAnalytics()
-    exact_graph_reads._matching_trace_ids(
-        analytics=analytics,
-        project_id=PROJECT,
-        trace_ids=("trace",),
-        start_date=WHOLE_START,
-        end_date=WHOLE_END,
-        predicate="1",
-        predicate_params={},
-        timeout_ms=1000,
-        settings={},
-    )
-    ((query, params),) = analytics.calls
-    assert (
-        query
-        == f"""
+    common = {
+        "analytics": analytics,
+        "project_id": PROJECT,
+        "start_date": WHOLE_START,
+        "end_date": WHOLE_END,
+        "predicate": "1",
+        "predicate_params": {},
+        "timeout_ms": 1000,
+        "settings": {},
+    }
+    if reader == "trace":
+        exact_graph_reads._matching_trace_ids(
+            trace_ids=candidate_values,
+            **common,
+        )
+        expected_query = f"""
         SELECT DISTINCT trace_id
         FROM ({expected_source})
         WHERE matched
         """
-    )
+    else:
+        exact_graph_reads._matching_span_ids(
+            span_ids=candidate_values,
+            **common,
+        )
+        expected_query = f"""
+        SELECT
+            id,
+            uniqExact(trace_id) AS identity_count,
+            max(membership.matched) AS matched
+        FROM ({expected_source}) AS membership
+        GROUP BY id
+        """
+    ((query, params),) = analytics.calls
+    assert query == expected_query
     assert params == {
         "project_id": PROJECT,
         "start_date": WHOLE_START,
         "end_date": WHOLE_END,
         "snapshot_start_date": WHOLE_START,
         "snapshot_end_date": WHOLE_END,
-        "candidate_trace_ids": ("trace",),
+        candidate_param: candidate_values,
     }
 
 
