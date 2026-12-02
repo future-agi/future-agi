@@ -16,11 +16,13 @@ import { defaultSamplingPolicy } from "src/sections/tasks/components/samplingPol
 const state = vi.hoisted(() => ({ task: null, audit: null, confirm: null }));
 const get = vi.hoisted(() => vi.fn());
 const patch = vi.hoisted(() => vi.fn());
+const post = vi.hoisted(() => vi.fn());
 const notify = vi.hoisted(() => vi.fn());
 vi.mock("src/utils/axios", () => ({
-  default: { get, patch, post: vi.fn() },
+  default: { get, patch, post },
   endpoints: {
     project: {
+      samplingPreview: () => "/tracer/eval-task/sampling_preview/",
       samplingAudit: () => "/tracer/eval-task/sampling_audit/",
       patchEvalTask: () => "/tracer/eval-task/update_eval_task/",
       updateEvalTask: (id) => `/tracer/eval-task/${id}/`,
@@ -57,9 +59,45 @@ vi.mock("src/sections/common/EvalsTasks/TaskLogsView", () => ({
 vi.mock("src/sections/tasks/components/TaskHeader", () => ({
   default: ({ actions }) => <>{actions}</>,
 }));
-vi.mock("src/sections/tasks/components/TaskConfigPanel", () => ({
-  default: () => null,
-}));
+vi.mock("src/sections/tasks/components/TaskConfigPanel", async () => {
+  const { default: Editor } = await import(
+    "src/sections/tasks/components/SamplingPolicyEditor"
+  );
+  const { convertNewToOld, convertOldToNew } = await import(
+    "src/sections/tasks/components/TaskFilterBar"
+  );
+  return {
+    default: ({ control, getValues, setValue }) =>
+      state.editFilters ? (
+        <>
+          <Editor control={control} getValues={getValues} />
+          <button
+            onClick={() => {
+              const rows = getValues("filters");
+              expect(rows.map((r) => r.propertyId)).toEqual([
+                "country",
+                "tier",
+              ]);
+              const panel = convertOldToNew(rows, { rowType: "spans" });
+              const edited = panel.map((chip) =>
+                chip.field === "tier" ? { ...chip, value: ["silver"] } : chip,
+              );
+              setValue(
+                "filters",
+                convertNewToOld(edited, {
+                  rowType: "spans",
+                  previousRows: rows,
+                }),
+                { shouldDirty: true },
+              );
+            }}
+          >
+            Change tier
+          </button>
+        </>
+      ) : null,
+  };
+});
 vi.mock("src/sections/tasks/components/TaskLivePreview", () => ({
   default: React.forwardRef(function MockTaskLivePreview() {
     return null;
@@ -180,3 +218,133 @@ it("refreshes the mounted sampling audit after a fresh rerun and on demand", asy
   expect(get).toHaveBeenCalledTimes(3);
   client.clear();
 });
+
+it.each([
+  "legacy-only",
+  "both",
+  "large-integer",
+  "bound-annotation",
+  "edit-both",
+])(
+  "preserves the %s detail envelope through the actual preview and confirmed save",
+  async (kind) => {
+    const clause = (column_id, filter_value) => ({
+      column_id,
+      filter_config: { filter_type: "text", filter_op: "equals", filter_value },
+    });
+    const saved = {
+      project_id: "project-1",
+      span_attributes_filters: [clause("tier", "gold")],
+    };
+    if (kind !== "legacy-only") saved.filters = [clause("country", "US")];
+    if (kind === "large-integer") {
+      saved.filters = [
+        {
+          column_id: "items",
+          filter_config: {
+            col_type: "SPAN_ATTRIBUTE",
+            filter_type: "array",
+            filter_op: "contains",
+            filter_value: JSON.parse("[9007199254740993]"),
+          },
+        },
+      ];
+    }
+    if (kind === "bound-annotation") {
+      saved.filters = [
+        {
+          column_id: "my_annotations",
+          filter_config: {
+            col_type: "ANNOTATION",
+            filter_type: "boolean",
+            filter_op: "equals",
+            filter_value: true,
+            user_id: "server-bound",
+          },
+        },
+      ];
+    }
+    const expected = structuredClone(saved);
+    state.task = {
+      id: "task-1",
+      name: "Review task",
+      project_id: "project-1",
+      project_name: "Review project",
+      status: "paused",
+      filters_applied: saved,
+      evals_applied: [{ id: "eval-1" }],
+      sampling_rate: 100,
+      spans_limit: 100,
+      run_type: "historical",
+      row_type: "spans",
+      sampling_policy: defaultSamplingPolicy(),
+    };
+    state.editFilters = true;
+    post.mockReset().mockResolvedValue({
+      data: { result: { strata: [], evaluator_count: 1 } },
+    });
+    patch.mockReset().mockResolvedValue({ data: { result: {} } });
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/dashboard/tasks/task-1"]}>
+            <Routes>
+              <Route
+                path="/dashboard/tasks/:taskId"
+                element={<TaskDetailPage />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      if (kind === "edit-both") {
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Change tier" }),
+        );
+        expected.span_attributes_filters[0].filter_config = {
+          ...expected.span_attributes_filters[0].filter_config,
+          col_type: "SPAN_ATTRIBUTE",
+          filter_op: "in",
+          filter_value: ["silver"],
+        };
+      }
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Preview sample" }),
+      );
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          "/tracer/eval-task/sampling_preview/",
+          expect.objectContaining({ task: "task-1" }),
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+      await screen.findByText("Review confirm rerun");
+      await act(async () =>
+        state.confirm.onConfirm(
+          kind === "edit-both" ? "fresh_run" : "edit_rerun",
+        ),
+      );
+      await waitFor(() =>
+        expect(patch).toHaveBeenCalledWith(
+          "/tracer/eval-task/update_eval_task/",
+          expect.objectContaining({
+            eval_task_id: "task-1",
+          }),
+        ),
+      );
+      for (const payload of [post.mock.lastCall[1], patch.mock.lastCall[1]]) {
+        if (kind === "edit-both") expect(payload.filters).toEqual(expected);
+        else expect(payload).not.toHaveProperty("filters");
+      }
+    } finally {
+      state.editFilters = false;
+      client.clear();
+    }
+  },
+);
