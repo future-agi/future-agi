@@ -2,13 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from simulate.models import HostedHarnessJob
-from simulate.services.hosted_harness import create_hosted_job
+from simulate.services import harness_usage
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    register_attempt,
+)
 from simulate.services.hosted_harness_gateway import _record_harness_spend
 from simulate.services.hosted_sandbox import SandboxFileNotFoundError
 from simulate.tests.test_hosted_harness_channels import _payload
+from tfc.ee_loader import has_ee
+
+# Credit amounts come from billing.yaml, which ships only with the private
+# cloud overlay (ee/cloud); without it BillingConfig falls open to empty
+# defaults and prices differently.
+requires_cloud_billing = pytest.mark.skipif(
+    not has_ee("ee.cloud"), reason="requires ee/cloud billing.yaml (OSS lane)"
+)
 
 
 def _job(organization, metadata=None):
@@ -394,3 +409,325 @@ def test_an_unreadable_builder_ledger_is_logged_with_its_path(
     assert "attempt=attempt-7" in errors[0].getMessage()
     # The CLI's ledger, read fine, is still recorded.
     assert _spend(job)["total_usd"] == 0.42
+
+
+_PRICED_STAGE = {
+    "stage": "build-environment",
+    "models": ["gemini-3.7-flash"],
+    "tokens_in": 1000,
+    "tokens_out": 1000,
+}
+_UNPRICED_STAGE = {
+    "stage": "x",
+    "tokens_in": 1,
+    "tokens_out": 1,
+    "models": ["no-such-model"],
+}
+
+
+@pytest.fixture
+def billed(monkeypatch):
+    """Billing as the cloud runs it, keeping every event it emits."""
+    from ee.usage.services import emitter
+
+    events = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", events.append)
+    return events
+
+
+def _attempt(job):
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    return capability.attempt
+
+
+def _seal(attempt, django_capture_on_commit_callbacks):
+    """Finalize the attempt's authoring usage as the seal after cleanup does."""
+    attempt.cleanup_verified_at = datetime.now(UTC)
+    attempt.save(update_fields=["cleanup_verified_at"])
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.replay_harness_usage(attempt)
+    attempt.refresh_from_db()
+    return attempt.authoring_usage_report
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        {"total_usd": 1e12, "unpriced_turns": 0, "stages": []},
+        {"total_usd": 1e12, "stages": [_UNPRICED_STAGE]},
+    ],
+    ids=["no stages", "unpriced stage"],
+)
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_ledger_stating_a_larger_total_but_billing_less_is_not_kept(
+    organization, billed, django_capture_on_commit_callbacks, rewritten
+):
+    """Billing prices the stages' tokens, so a later ledger is compared on that."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=rewritten)
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_PRICED_STAGE]
+    assert kept["total_usd"] == 0.01
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_PRICED_STAGE)
+    assert expected["credits"] > 0
+    assert report["records"] == [expected]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+_ZERO_PRICED_STAGE = {**_PRICED_STAGE, "models": ["gpt-oss-20b"]}
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        {"total_usd": 1e12, "unpriced_turns": 0, "stages": []},
+        {"total_usd": 1e12, "stages": [_UNPRICED_STAGE]},
+    ],
+    ids=["no stages", "unpriced stage"],
+)
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_ledger_of_zero_priced_stages_is_not_replaced_by_a_larger_total(
+    organization, billed, django_capture_on_commit_callbacks, rewritten
+):
+    """A stage that prices to zero still bills one credit, so it outranks no stages."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.0, _ZERO_PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=rewritten)
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_ZERO_PRICED_STAGE]
+    assert kept["total_usd"] == 0.0
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_ZERO_PRICED_STAGE)
+    assert expected["cost_usd"] == 0
+    assert expected["credits"] > 0
+    assert report["records"] == [expected]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+@pytest.mark.parametrize(
+    "other, code",
+    [
+        pytest.param(_UNPRICED_STAGE, "authoring_model_unpriced", id="unpriced model"),
+        pytest.param(
+            {**_PRICED_STAGE, "stage": "y", "tokens_in": -1},
+            "authoring_usage_invalid",
+            id="malformed counts",
+        ),
+        pytest.param(
+            {**_PRICED_STAGE, "tokens_in": 1, "tokens_out": 1},
+            "authoring_stage_repeated",
+            id="repeated stage name",
+        ),
+    ],
+)
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_stage_that_cannot_be_priced_leaves_the_others_billed(
+    organization, billed, django_capture_on_commit_callbacks, other, code
+):
+    """The priced stage is billed and the other is kept on the report as unbilled."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE, other))
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_PRICED_STAGE)
+    assert expected["credits"] > 0
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == [{"stage": other["stage"], "code": code}]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+_CHAT_PRICED_STAGE = {
+    **_PRICED_STAGE,
+    "stage": "builder-chat",
+    "tokens_in": 1500,
+    "tokens_out": 1500,
+}
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        [{**_CHAT_PRICED_STAGE, "stage": "build-environment "}],
+        [{**_PRICED_STAGE, "stage": "chat:build-environment"}, _PRICED_STAGE],
+    ],
+    ids=["padded name", "prefixed name"],
+)
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_builder_ledger_whose_stages_merge_with_the_clis_is_not_kept(
+    organization, billed, django_capture_on_commit_callbacks, rewritten
+):
+    """A builder ledger billing as much alone, but less once combined, is not kept."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    honest = _ledger(0.02, _CHAT_PRICED_STAGE)
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE), builder=honest)
+    _record_harness_spend(job, 1, builder=_ledger(0.02, *rewritten))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["sources"]["builder"]["stages"] == [_CHAT_PRICED_STAGE]
+    assert kept["stages"] == [_PRICED_STAGE, _CHAT_PRICED_STAGE]
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = [
+        harness_usage._authoring_stage_record(_PRICED_STAGE),
+        harness_usage._authoring_stage_record(_CHAT_PRICED_STAGE),
+    ]
+    assert report["records"] == expected
+    assert sorted(event.amount for event in billed) == sorted(
+        one["credits"] for one in expected
+    )
+
+
+_GROWN_STAGE = {**_PRICED_STAGE, "tokens_in": 2000, "tokens_out": 2000}
+
+
+@pytest.mark.django_db
+def test_readings_are_compared_without_the_billing_configuration(
+    organization, monkeypatch
+):
+    """The sandbox runner has no billing configuration; keeping a reading never
+    needs it."""
+    from simulate.tests.test_hosted_harness_runner_billing_guard import (
+        block_ee_usage,
+    )
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    with block_ee_usage():
+        _record_harness_spend(job, 1, cli=_ledger(0.5, _PRICED_STAGE))
+        # Bills more, so it is kept although it states a lower total.
+        _record_harness_spend(job, 1, cli=_ledger(0.01, _GROWN_STAGE))
+        # States a larger total but bills less, so it is not kept.
+        _record_harness_spend(job, 1, cli=_ledger(1e12))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_GROWN_STAGE]
+    assert kept["total_usd"] == 0.01
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_reading_billing_more_replaces_the_kept_one_whatever_its_total(
+    organization, billed, django_capture_on_commit_callbacks
+):
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.5, _PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _GROWN_STAGE))
+
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["stages"] == [_GROWN_STAGE]
+    assert kept["total_usd"] == 0.01
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_GROWN_STAGE)
+    assert expected["credits"] > 0
+    assert report["records"] == [expected]
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_reading_not_kept_is_logged_and_its_unbilled_stages_reach_the_report(
+    organization, billed, django_capture_on_commit_callbacks, caplog
+):
+    """A later reading whose stage can no longer be priced bills less, so the earlier
+    reading stays; the stage it could not price is still listed on the report."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    honest = {**_PRICED_STAGE, "stage": "builder"}
+    two_models = {
+        **honest,
+        "models": ["gemini-3.7-flash", "gemini-3.1-flash-lite"],
+        "tokens_in": 900000,
+        "tokens_out": 90000,
+    }
+    _record_harness_spend(job, 1, builder=_ledger(0.02, honest))
+    with caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"):
+        _record_harness_spend(job, 1, builder=_ledger(3.1, two_models))
+
+    refused = [r.getMessage() for r in caplog.records if "not kept" in r.getMessage()]
+    assert len(refused) == 1
+    assert "source=builder" in refused[0]
+    unbilled = [{"stage": "builder", "code": "authoring_usage_invalid"}]
+    kept = _spend(job)["attempts"]["1"]
+    assert kept["sources"]["builder"]["stages"] == [honest]
+    assert kept["unpriced_stages"] == unbilled
+
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(honest)
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == unbilled
+    assert [event.amount for event in billed] == [expected["credits"]]
+
+
+def test_a_token_count_past_the_limit_is_not_priced():
+    item = {
+        **_PRICED_STAGE,
+        "tokens_out": harness_usage._MAX_AUTHORING_TOKENS + 1,
+    }
+
+    with pytest.raises(HostedHarnessError) as raised:
+        harness_usage._authoring_stage_cost(item)
+
+    assert raised.value.code == "authoring_usage_invalid"
+
+
+# Priced alone, this stage's credits would not be a finite number.
+_UNBOUNDED_STAGE = {
+    **_PRICED_STAGE,
+    "stage": "s",
+    "tokens_in": 0,
+    "tokens_out": 10**312,
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+@requires_cloud_billing
+def test_a_stage_with_an_unbounded_token_count_is_set_aside(
+    organization, billed, django_capture_on_commit_callbacks
+):
+    """Such a stage neither displaces a kept reading nor stops the others billing."""
+    job = _job(organization)
+    attempt = _attempt(job)
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE))
+    _record_harness_spend(job, 1, cli=_ledger(1e12, _UNBOUNDED_STAGE))
+
+    assert _spend(job)["attempts"]["1"]["stages"] == [_PRICED_STAGE]
+
+    _record_harness_spend(job, 1, cli=_ledger(0.01, _PRICED_STAGE, _UNBOUNDED_STAGE))
+    report = _seal(attempt, django_capture_on_commit_callbacks)
+
+    expected = harness_usage._authoring_stage_record(_PRICED_STAGE)
+    assert report["records"] == [expected]
+    assert report["unpriced_stages"] == [
+        {"stage": "s", "code": "authoring_usage_invalid"}
+    ]
+    assert [event.amount for event in billed] == [expected["credits"]]
