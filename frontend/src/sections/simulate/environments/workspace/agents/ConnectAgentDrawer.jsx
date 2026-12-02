@@ -26,6 +26,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
 import { connectItemsFor } from "../../buildDrawer/buildDrawerCatalog";
+import useConnectWays from "../../buildDrawer/useConnectWays";
 import {
   ConnectModeContext,
   ConnectNewAgentContext,
@@ -325,6 +326,8 @@ export default function ConnectAgentDrawer({
   const modality =
     (env?.agentType || env?.surface) === "voice" ? "voice" : "text";
   const word = TYPE_WORD[modality];
+  // The same ways as Build environment: no code ones while agent reading is off.
+  const ways = useConnectWays();
   const [samples, setSamples] = useState([]);
   const methods = useForm({ defaultValues: formFrom(current) });
   const { watch, getValues, reset } = methods;
@@ -487,7 +490,8 @@ export default function ConnectAgentDrawer({
                 ) : (
                   <Box sx={{ pb: 4 }}>
                     <ConnectSection
-                      items={connectItemsFor(modality)}
+                      items={connectItemsFor(modality, ways.items)}
+                      availabilityNote={ways.note}
                       head={false}
                       onPick={(item) => setConnecting((c) => ({ ...c, item }))}
                     />
