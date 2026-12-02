@@ -255,7 +255,7 @@ describe("useMyEnvironments", () => {
       return { queryClient, query, unmount: view.unmount };
     };
 
-    it("polls every 3s while a row is still building", async () => {
+    it("polls every 10s while a row is still building", async () => {
       listHarnessEnvironments.mockResolvedValue({
         count: 1,
         results: [envRow("env-b", "building")],
@@ -271,12 +271,12 @@ describe("useMyEnvironments", () => {
         results: [envRow("env-d", "designing")],
       });
       const { queryClient, query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
       queryClient.setQueryData(query.queryKey, {
         count: 1,
         results: [envRow("env-d", "awaiting_approval")],
       });
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
