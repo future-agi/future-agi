@@ -5,7 +5,7 @@ import math
 import uuid
 from collections import defaultdict
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -202,7 +202,10 @@ from tracer.utils.bounded_csv import (
     BOUNDED_SPAN_EXPORT_PAGE_SIZE,
     bounded_page_csv_response,
 )
-from tracer.utils.create_otel_span import create_single_otel_span
+from tracer.utils.create_otel_span import (
+    create_single_otel_span,
+    scrub_pii_in_otel_spans,
+)
 from tracer.utils.eval import (
     evaluate_observation_span,
     evaluate_observation_span_observe,
@@ -220,6 +223,7 @@ from tracer.utils.otel import (
     ResourceLimitError,
     calculate_cost_from_tokens,
 )
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -233,10 +237,6 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
-# A cursor carries the widened scan slice to its next response. Lanes without
-# a seed width policy cap that carried width at the unmeasured ceiling the
-# row-budgeted lanes use (FilterSeedWidthPolicy.unsignalled_cap).
-SPAN_LIST_CARRIED_SLICE_WIDTH_CAP = timedelta(hours=4)
 # The bounded selector sizes workers per statement kind: one for a narrow seed,
 # a classifier and every probe; FILTER_SELECTOR_WIDE_SEED_MAX_THREADS for a
 # seed over a slice wider than one day; FILTER_SELECTOR_POPULATION_MAX_THREADS
@@ -1744,6 +1744,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            # Redact the whole request before any span is stored, so a failure
+            # stores none of them.
+            scrub_pii_in_otel_spans(data_arr, organization_id, workspace_id)
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
                 future_to_config = {
                     executor.submit(
@@ -1752,6 +1756,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         organization_id,
                         user_id,
                         workspace_id,
+                        pii_scrubbed=True,
                     ): data
                     for data in data_arr
                 }
@@ -1776,6 +1781,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         except ValueError as e:
             logger.warning(f"Invalid OTEL observation span payload: {str(e)}")
             return self._gm.bad_request(str(e))
+        except PIIScrubError as e:
+            # Nothing was stored. No traceback: its frames hold the raw request.
+            logger.warning("pii_scrub_span_rejected", error=str(e))
+            message = get_error_message("FAILED_CREATION_OBSERVATION_SPAN")
+            return self._gm.internal_server_error_response(
+                f"Error creating observation span: {message}"
+            )
         except Exception as e:
             logger.exception(f"Error in creating observation span: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -2586,17 +2598,6 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     cursor_state.scan_before_id if cursor_state is not None else None
                 ),
                 bounded_continuation=cursor_enabled,
-                # Keep the widened scan slice across cursor responses, as the
-                # trace list does. Without it every continuation restarts at the
-                # initial five-minute slice, so a sparse filter re-reads the same
-                # hours in many small seeds before it reaches older matches.
-                carry_continuation_slice_width=cursor_enabled,
-                # Span lanes without a seed width policy replay a carried slice
-                # as their first statement; keep it within the width a policy
-                # lane may read unmeasured.
-                carried_slice_width_cap=(
-                    SPAN_LIST_CARRIED_SLICE_WIDTH_CAP if cursor_enabled else None
-                ),
             )
             if not bounded_page.complete:
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
