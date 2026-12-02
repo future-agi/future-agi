@@ -168,8 +168,20 @@ func TestTrajectorySchemaContractMatches040(t *testing.T) {
 		}
 		return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ","))
 	}
+	columnDefault := func(rest string) (kind, expr string) {
+		i := strings.Index(rest, " DEFAULT ")
+		if i < 0 {
+			return "", ""
+		}
+		expr = rest[i+len(" DEFAULT "):]
+		if j := strings.Index(expr, " CODEC("); j >= 0 {
+			expr = expr[:j]
+		}
+		return "DEFAULT", strings.TrimSpace(strings.TrimRight(strings.TrimSpace(expr), ",;"))
+	}
 	items := map[string]string{}
 	spans := map[string]string{}
+	spansDefs := map[string]ColumnDefinition{}
 	inItems := false
 	for i, line := range lines {
 		switch {
@@ -184,7 +196,19 @@ func TestTrajectorySchemaContractMatches040(t *testing.T) {
 		case strings.HasPrefix(line, "ADD COLUMN IF NOT EXISTS "):
 			name, rest, _ := strings.Cut(strings.TrimPrefix(line, "ADD COLUMN IF NOT EXISTS "), " ")
 			spans[name] = columnType(rest)
+			kind, expr := columnDefault(rest)
+			spansDefs[name] = ColumnDefinition{Type: columnType(rest), DefaultKind: kind, DefaultExpression: expr}
 		}
+	}
+	// The spans pointer columns' defaults are part of the contract (the
+	// backend's read-state probe compares them), so they are pinned to 040 too.
+	for _, col := range SpansPointerColumns {
+		if !col.CheckDefault || col.DefaultKind == "" {
+			t.Fatalf("spans.%s: the gate must compare its 040 default", col.Name)
+		}
+	}
+	if problems := DefinitionProblems(SpansPointerColumns, spansDefs); len(problems) > 0 {
+		t.Fatalf("spans: gate contract defaults differ from 040: %v", problems)
 	}
 	for label, pair := range map[string]struct {
 		contract []ColumnContract
@@ -266,6 +290,303 @@ func TestGateWrongColumnTypeClosed(t *testing.T) {
 	f.check(t)
 	if !f.gate.Open() {
 		t.Fatal("whitespace inside a type must not close the gate")
+	}
+}
+
+// definitionProber is a fakeProber that also reports column defaults
+// (DefinitionProber). Its definitions start exactly as 040 declares them.
+type definitionProber struct {
+	*fakeProber
+	defs map[string]map[string]ColumnDefinition // guarded by fakeProber.mu
+}
+
+func exactSpansDefinitions() map[string]ColumnDefinition {
+	out := map[string]ColumnDefinition{"span_id": {Type: "String"}, "input": {Type: "String"}}
+	for _, c := range SpansPointerColumns {
+		out[c.Name] = ColumnDefinition{Type: c.Type, DefaultKind: c.DefaultKind, DefaultExpression: c.DefaultExpression}
+	}
+	return out
+}
+
+func newDefinitionProber() *definitionProber {
+	items := map[string]ColumnDefinition{}
+	for _, c := range ItemsColumns {
+		items[c.Name] = ColumnDefinition{Type: c.Type}
+	}
+	return &definitionProber{
+		fakeProber: fullSchemaProber(),
+		defs:       map[string]map[string]ColumnDefinition{"spans": exactSpansDefinitions(), ItemsTable: items},
+	}
+}
+
+func (p *definitionProber) TableColumnDefinitions(_ context.Context, table string) (map[string]ColumnDefinition, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if p.err != nil {
+		return nil, p.err
+	}
+	out := map[string]ColumnDefinition{}
+	for k, v := range p.defs[table] {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (p *definitionProber) setDefinition(table, column string, def ColumnDefinition) {
+	p.set(func(*fakeProber) { p.defs[table][column] = def })
+}
+
+// clusterDefinitionProber is a definitionProber that also reads every replica
+// of a cluster (ClusterProber).
+type clusterDefinitionProber struct {
+	*definitionProber
+	replicas     map[string]map[string]ColumnDefinition // host -> spans columns; guarded by fakeProber.mu
+	clusterCalls int
+	lastCluster  string
+	lastTable    string
+}
+
+func newClusterDefinitionProber(hosts ...string) *clusterDefinitionProber {
+	p := &clusterDefinitionProber{definitionProber: newDefinitionProber(), replicas: map[string]map[string]ColumnDefinition{}}
+	for _, h := range hosts {
+		p.replicas[h] = exactSpansDefinitions()
+	}
+	return p
+}
+
+func (p *clusterDefinitionProber) ClusterTableColumnDefinitions(_ context.Context, cluster, table string) (map[string]map[string]ColumnDefinition, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	p.clusterCalls++
+	p.lastCluster, p.lastTable = cluster, table
+	if p.err != nil {
+		return nil, p.err
+	}
+	out := map[string]map[string]ColumnDefinition{}
+	for host, cols := range p.replicas {
+		copied := map[string]ColumnDefinition{}
+		for k, v := range cols {
+			copied[k] = v
+		}
+		out[host] = copied
+	}
+	return out, nil
+}
+
+func (p *clusterDefinitionProber) setReplica(host string, f func(cols map[string]ColumnDefinition)) {
+	p.set(func(*fakeProber) {
+		if p.replicas[host] == nil {
+			p.replicas[host] = map[string]ColumnDefinition{}
+		}
+		f(p.replicas[host])
+	})
+}
+
+// newProberGate is newGateFixture's gate (key present) over another prober,
+// optionally with a cluster.
+func newProberGate(t *testing.T, prober SchemaProber, cluster string) (*Gate, *syncBuffer) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { rdb.Close() })
+	if err := mr.Set(DefaultGateKey, "1"); err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncBuffer{}
+	g := NewGate(GateConfig{
+		Prober: prober, Redis: rdb, Now: newFakeClock().Now, Cluster: cluster,
+		Log: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	return g, logs
+}
+
+// TestGateComparesSpansDefaultsLikeTheReaders: with a prober that reports
+// defaults, a spans pointer column of the 040 type but another default keeps
+// the gate closed, as the backend's read-state probe treats it as not exact
+// (it would serve the pointer rows' previews as content). Whitespace between
+// tokens is not a difference; whitespace inside a literal is. trajectory_items
+// defaults are not compared (the backend does not compare them either).
+func TestGateComparesSpansDefaultsLikeTheReaders(t *testing.T) {
+	p := newDefinitionProber()
+	g, logs := newProberGate(t, p, "")
+	g.Check(context.Background())
+	if !g.Open() {
+		state, reason := g.State()
+		t.Fatalf("exact 040 definitions must open the gate (state %s, %s)", state, reason)
+	}
+	if strings.Contains(logs.String(), `"event":"trajectory_gate_defaults_unchecked"`) {
+		t.Fatal("a prober that reports defaults must not log the types-only comparison")
+	}
+	for _, tc := range []struct {
+		name   string
+		column string
+		def    ColumnDefinition
+	}{
+		{"other default value", "payload_encoding", ColumnDefinition{Type: "LowCardinality(String)", DefaultKind: "DEFAULT", DefaultExpression: "'items_v1'"}},
+		{"materialized instead of default", "payload_encoding", ColumnDefinition{Type: "LowCardinality(String)", DefaultKind: "MATERIALIZED", DefaultExpression: "'inline'"}},
+		{"no default", "item_scope_id", ColumnDefinition{Type: "String"}},
+		{"whitespace inside a literal", "payload_envelope", ColumnDefinition{Type: "String", DefaultKind: "DEFAULT", DefaultExpression: "' '"}},
+		{"other array default", "input_item_hashes", ColumnDefinition{Type: "Array(String)", DefaultKind: "DEFAULT", DefaultExpression: "['x']"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newDefinitionProber()
+			g, logs := newProberGate(t, p, "")
+			p.setDefinition("spans", tc.column, tc.def)
+			g.Check(context.Background())
+			if g.Open() {
+				t.Fatalf("spans.%s declared %+v must keep the gate closed", tc.column, tc.def)
+			}
+			if _, reason := g.State(); reason != "schema_missing:spans" {
+				t.Fatalf("reason %q, want schema_missing:spans", reason)
+			}
+			if !strings.Contains(logs.String(), `"event":"trajectory_schema_missing"`) || !strings.Contains(logs.String(), tc.column+": default got") {
+				t.Fatalf("drifted default not logged: %s", logs.String())
+			}
+		})
+	}
+	// Whitespace between tokens and drifted trajectory_items defaults open.
+	p.setDefinition("spans", "input_item_hashes", ColumnDefinition{Type: "Array(String)", DefaultKind: "DEFAULT", DefaultExpression: " [ ] "})
+	p.setDefinition(ItemsTable, "persisted_at", ColumnDefinition{Type: "DateTime64(6, 'UTC')", DefaultKind: "DEFAULT", DefaultExpression: "now()"})
+	g.Check(context.Background())
+	if !g.Open() {
+		state, reason := g.State()
+		t.Fatalf("token spacing or an items default must not close the gate (state %s, %s)", state, reason)
+	}
+}
+
+// TestGateTypesOnlyProberLogsOnce: a prober that reports types only keeps the
+// type comparison and says once that the defaults are not compared.
+func TestGateTypesOnlyProberLogsOnce(t *testing.T) {
+	f := newGateFixture(t, true)
+	f.check(t)
+	f.check(t)
+	if !f.gate.Open() {
+		t.Fatal("a types-only prober with the 040 types must open the gate")
+	}
+	if n := strings.Count(f.logs.String(), `"event":"trajectory_gate_defaults_unchecked"`); n != 1 {
+		t.Fatalf("types-only comparison logged %d times, want once", n)
+	}
+}
+
+// TestGateClusterChecksSpansOnEveryReplica: with a cluster configured, a
+// replica whose spans pointer columns are missing or not exact keeps the gate
+// closed, though the writer's own endpoint has them all: a reader on that
+// replica would serve the pointer rows' previews as content.
+func TestGateClusterChecksSpansOnEveryReplica(t *testing.T) {
+	p := newClusterDefinitionProber("ch-0", "ch-1", "ch-2")
+	g, logs := newProberGate(t, p, "fi_cluster")
+	g.Check(context.Background())
+	if !g.Open() {
+		state, reason := g.State()
+		t.Fatalf("every replica exact must open the gate (state %s, %s)", state, reason)
+	}
+	p.mu.Lock()
+	cluster, table := p.lastCluster, p.lastTable
+	p.mu.Unlock()
+	if cluster != "fi_cluster" || table != "spans" {
+		t.Fatalf("cluster probe read %q/%q, want fi_cluster/spans", cluster, table)
+	}
+	for _, tc := range []struct {
+		name  string
+		apply func(cols map[string]ColumnDefinition)
+	}{
+		{"missing column", func(cols map[string]ColumnDefinition) { delete(cols, "payload_envelope") }},
+		{"other type", func(cols map[string]ColumnDefinition) { cols["item_scope_id"] = ColumnDefinition{Type: "LowCardinality(String)", DefaultKind: "DEFAULT", DefaultExpression: "''"} }},
+		{"other default", func(cols map[string]ColumnDefinition) { cols["payload_encoding"] = ColumnDefinition{Type: "LowCardinality(String)"} }},
+		{"no spans table", func(cols map[string]ColumnDefinition) {
+			for k := range cols {
+				delete(cols, k)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newClusterDefinitionProber("ch-0", "ch-1", "ch-2")
+			g, logs := newProberGate(t, p, "fi_cluster")
+			p.setReplica("ch-1", tc.apply)
+			g.Check(context.Background())
+			if g.Open() {
+				t.Fatal("a lagging replica must keep the gate closed")
+			}
+			if state, reason := g.State(); state != GateClosed || reason != "schema_lagging_replicas:spans" {
+				t.Fatalf("state %v reason %q", state, reason)
+			}
+			if !strings.Contains(logs.String(), `"event":"trajectory_schema_lagging_replicas"`) || !strings.Contains(logs.String(), "ch-1") {
+				t.Fatalf("lagging replica not logged: %s", logs.String())
+			}
+			if strings.Contains(logs.String(), `"ch-0"`) || strings.Contains(logs.String(), `"ch-2"`) {
+				t.Fatalf("exact replicas logged as lagging: %s", logs.String())
+			}
+		})
+	}
+	// A replica catching up reopens the gate.
+	p.setReplica("ch-2", func(cols map[string]ColumnDefinition) { delete(cols, "tool_def_hashes") })
+	g.Check(context.Background())
+	if g.Open() {
+		t.Fatal("a lagging replica must close an open gate")
+	}
+	p.setReplica("ch-2", func(cols map[string]ColumnDefinition) {
+		for k, v := range exactSpansDefinitions() {
+			cols[k] = v
+		}
+	})
+	g.Check(context.Background())
+	if !g.Open() {
+		t.Fatalf("reopens once every replica is exact: %s", logs.String())
+	}
+}
+
+// TestGateClusterWithoutRepliesOrSupportStaysClosed: a cluster that reports
+// no replica is a failed check (the gate never opens on it), and a cluster
+// configured with a prober that cannot read every replica keeps the gate
+// closed.
+func TestGateClusterWithoutRepliesOrSupportStaysClosed(t *testing.T) {
+	empty := newClusterDefinitionProber()
+	g, logs := newProberGate(t, empty, "fi_cluster")
+	g.Check(context.Background())
+	if g.Open() {
+		t.Fatal("a cluster without replicas must not open the gate")
+	}
+	if state, _ := g.State(); state != GateUnknown {
+		t.Fatalf("a cluster without replicas is a failed check: state %s, want unknown", state)
+	}
+	if !strings.Contains(logs.String(), "reported no replicas") {
+		t.Fatalf("empty cluster not reported: %s", logs.String())
+	}
+	for name, prober := range map[string]SchemaProber{"types only": fullSchemaProber(), "definitions only": newDefinitionProber()} {
+		t.Run(name, func(t *testing.T) {
+			g, logs := newProberGate(t, prober, "fi_cluster")
+			g.Check(context.Background())
+			if g.Open() {
+				t.Fatal("a cluster the prober cannot read must keep the gate closed")
+			}
+			if state, reason := g.State(); state != GateClosed || reason != "cluster_probe_unsupported" {
+				t.Fatalf("state %v reason %q", state, reason)
+			}
+			if !strings.Contains(logs.String(), `"event":"trajectory_cluster_probe_unsupported"`) {
+				t.Fatalf("unsupported cluster probe not logged: %s", logs.String())
+			}
+		})
+	}
+}
+
+// TestGateWithoutClusterSkipsReplicaProbe: with no cluster configured the gate
+// reads no replica (as the backend without FI_TRAJECTORY_READ_PROBE_CLUSTER).
+func TestGateWithoutClusterSkipsReplicaProbe(t *testing.T) {
+	p := newClusterDefinitionProber("ch-0", "ch-1")
+	p.setReplica("ch-1", func(cols map[string]ColumnDefinition) { delete(cols, "payload_envelope") })
+	g, _ := newProberGate(t, p, "")
+	g.Check(context.Background())
+	if !g.Open() {
+		state, reason := g.State()
+		t.Fatalf("no cluster configured: the writer's endpoint decides (state %s, %s)", state, reason)
+	}
+	p.mu.Lock()
+	calls := p.clusterCalls
+	p.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("no cluster configured: %d replica probes, want 0", calls)
 	}
 }
 

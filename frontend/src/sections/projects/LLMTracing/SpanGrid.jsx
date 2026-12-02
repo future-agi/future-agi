@@ -41,6 +41,10 @@ import { RENDERER_CONFIG } from "./Renderers/common";
 import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
 import { isCellValueEmpty } from "src/components/table/utils";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
@@ -175,7 +179,7 @@ export const SkillLoadNameCell = (props) => {
 
 SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
-const getSpanListColumnDefs = (col) => {
+export const getSpanListColumnDefs = (col) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -238,6 +242,15 @@ const getSpanListColumnDefs = (col) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // An input/output the row lists under `content_unavailable` is only the
+      // stored preview: IPOPCell marks it instead of showing it, even when the
+      // preview is empty (a "-" would read as "no content").
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell };
+      }
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -287,6 +300,12 @@ const getSpanListColumnDefs = (col) => {
           tooltipComponent: IPOPTooltipComponent,
           tooltipValueGetter: (params) => {
             const value = params.value;
+            // A side listed under `content_unavailable` is only the stored
+            // preview: never hand it to the tooltip as the full value. The
+            // tooltip shows the marker for it.
+            if (isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
             if (value === null || value === undefined || value === "") {

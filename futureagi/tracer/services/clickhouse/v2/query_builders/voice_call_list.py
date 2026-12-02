@@ -14,6 +14,7 @@ because neither query targets `spans`.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
@@ -48,6 +49,171 @@ class VoiceCallFilterBuilderV2(ClickHouseFilterBuilderV2):
     VOICE_SYSTEM_METRIC_STR_EXPRS = VoiceCallFilterBuilder.VOICE_SYSTEM_METRIC_STR_EXPRS
 
 
+# The content replay's sentinel-only JSON object of an items_v1 root ('' on
+# every other row). Present only while the trajectory columns exist.
+VOICE_PROMOTED_SENTINELS = "promoted_sentinels"
+# Set on a content row whose promoted attribute could not be rebuilt: the
+# promoted attribute names, in input-then-output order.
+VOICE_PROMOTED_UNAVAILABLE_KEYS = "promoted_unavailable_keys"
+
+_SIDE_SENTINELS = (
+    ("in", "input", "__fi_promoted_input_key", "__fi_promoted_input_json"),
+    ("out", "output", "__fi_promoted_output_key", "__fi_promoted_output_json"),
+)
+
+
+def _promoted_replay_fields(sentinels_sql: str) -> list[tuple[str, str]]:
+    """Replay fields that let Python rebuild an items_v1 root's promoted
+    attributes: the sentinel keys (only on items_v1 rows), the stored side a
+    key sentinel names (only then; it is the content of a side without a
+    template), and the trajectory pointers."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        TRAJECTORY_HYDRATION_COLUMNS,
+    )
+
+    items_v1 = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+    fields = [
+        (
+            f"if({items_v1}, concat('{{', arrayStringConcat(arrayMap("
+            "kv -> concat(toJSONString(kv.1), ':', kv.2), "
+            f"arrayFilter(kv -> has([{sentinels_sql}], kv.1), "
+            "JSONExtractKeysAndValuesRaw(toString(attributes_extra)))), ','), '}'), '')",
+            VOICE_PROMOTED_SENTINELS,
+        )
+    ]
+    for _side, column, key_sentinel, _json_sentinel in _SIDE_SENTINELS:
+        fields.append(
+            (
+                f"if({items_v1} AND JSONHas(toString(attributes_extra), "
+                f"'{key_sentinel}'), {column}, '')",
+                column,
+            )
+        )
+    fields.extend((col, col) for col in TRAJECTORY_HYDRATION_COLUMNS)
+    return fields
+
+
+_PROMOTED_ROW_COLUMNS = (VOICE_PROMOTED_SENTINELS, "input", "output")
+
+
+def restore_voice_promoted_attributes(
+    rows: list[dict[str, Any]],
+    query_fn: Any,
+    *,
+    state: Any,
+    surface: str = "voice_call_list",
+    project_id_fallback: str | None = None,
+) -> list[dict[str, Any]]:
+    """Restore, in place, the promoted attributes of items_v1 voice roots.
+
+    ``rows`` are voice content-replay rows. A row without the trajectory
+    columns (the store was not readable when the SQL was built) and every
+    row that is not items_v1 or carries no sentinel are left exactly as they
+    were (only the helper columns are removed). For the rest, the sides a
+    key sentinel names are rebuilt through ``hydrate_span_dicts`` (the same
+    path the hydrated readers use; a side no sentinel names is not fetched),
+    and each promoted attribute is added to ``span_attributes`` unless the
+    row already has that key. A named side that cannot be rebuilt leaves its
+    attribute absent, and the row gets ``CONTENT_UNAVAILABLE_KEY`` (those
+    sides) and ``VOICE_PROMOTED_UNAVAILABLE_KEYS`` (those attribute names).
+
+    Raises ``TrajectoryHydrationUnavailable`` (retryable: the items query
+    failed or a fresh span's items are not yet visible).
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_MISSING,
+        CONTENT_STATE_KEY,
+        CONTENT_UNAVAILABLE_KEY,
+        ENCODING_ITEMS_V1,
+        TRAJECTORY_HYDRATION_COLUMNS,
+        hydrate_span_dicts,
+    )
+
+    pending: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    for row in rows:
+        if "payload_encoding" not in row:
+            continue
+        pointers = {col: row.pop(col, None) for col in TRAJECTORY_HYDRATION_COLUMNS}
+        helper = {col: row.pop(col, None) for col in _PROMOTED_ROW_COLUMNS}
+        if pointers["payload_encoding"] != ENCODING_ITEMS_V1:
+            continue
+        try:
+            sentinels = json.loads(helper[VOICE_PROMOTED_SENTINELS] or "{}")
+        except (TypeError, ValueError):
+            sentinels = {}
+        if not isinstance(sentinels, dict) or not sentinels:
+            continue
+        envelope = pointers["payload_envelope"]
+        try:
+            parsed_env = json.loads(envelope) if isinstance(envelope, str) else None
+        except ValueError:
+            parsed_env = None
+        if isinstance(parsed_env, dict):
+            # Fetch only the sides a sentinel names: another side's content
+            # is not shown here, and its state must not refuse this row.
+            parsed_env = {
+                k: v
+                for k, v in parsed_env.items()
+                if k not in ("in", "out")
+                or any(
+                    side == k and key_sentinel in sentinels
+                    for side, _c, key_sentinel, _j in _SIDE_SENTINELS
+                )
+            }
+            envelope = json.dumps(parsed_env, separators=(",", ":"))
+        hydrate_row = {
+            **pointers,
+            "payload_envelope": envelope,
+            "id": row.get("span_id") or row.get("root_span_id"),
+            "project_id": str(row.get("project_id") or project_id_fallback or ""),
+            "input": helper["input"],
+            "output": helper["output"],
+            "promoted": sentinels,
+        }
+        pending.append((row, hydrate_row, sentinels))
+    if not pending:
+        return rows
+
+    hydrate_span_dicts(
+        [hydrate_row for _row, hydrate_row, _s in pending],
+        query_fn,
+        project_id_fallback=project_id_fallback,
+        attr_key="promoted",
+        state=state,
+        surface=surface,
+    )
+    for row, hydrate_row, sentinels in pending:
+        raw = row.get("span_attributes")
+        try:
+            attrs = json.loads(raw) if isinstance(raw, str) else dict(raw or {})
+        except (TypeError, ValueError):
+            attrs = {}
+        if not isinstance(attrs, dict):
+            attrs = {}
+        restored = hydrate_row.get("promoted")
+        if isinstance(restored, dict):
+            for key, value in restored.items():
+                attrs.setdefault(key, value)
+        states = hydrate_row.get(CONTENT_STATE_KEY) or {}
+        missing_sides: list[str] = []
+        missing_keys: list[str] = []
+        for _side, column, key_sentinel, _json_sentinel in _SIDE_SENTINELS:
+            named = sentinels.get(key_sentinel)
+            if not isinstance(named, str) or not named:
+                continue
+            if states.get(column) == CONTENT_MISSING and named not in attrs:
+                missing_sides.append(column)
+                missing_keys.append(named)
+        row["span_attributes"] = json.dumps(
+            attrs, ensure_ascii=False, separators=(",", ":")
+        )
+        if missing_sides:
+            row[CONTENT_UNAVAILABLE_KEY] = missing_sides
+            row[VOICE_PROMOTED_UNAVAILABLE_KEYS] = missing_keys
+    return rows
+
+
 class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
     """Use the CH25 physical winner for voice membership and page content."""
 
@@ -55,21 +221,17 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
         # String overflow is already JSON text; toJSONString would quote it again.
         # toString also serializes native JSON, preserving nested call metadata.
         keep = "kv.1 != 'call_logs'"
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
         from tracer.services.clickhouse.v2.trajectory_sql import (
             SENTINEL_KEYS,
             logical_lengths_readable,
         )
 
-        try:
-            hide_sentinels = logical_lengths_readable()
-        except TrajectoryHydrationUnavailable:
-            # The read state is unknown: keep the dev expression (at worst a
-            # compacted row shows its sentinel keys) rather than fail the
-            # call list.
-            hide_sentinels = False
+        # An unknown read state raises TrajectoryHydrationUnavailable (the
+        # view answers 503): the dev expression would show a compacted row's
+        # sentinel keys as call attributes and drop its promoted input and
+        # output with no marker.
+        hide_sentinels = logical_lengths_readable()
+        promoted_fields: list[tuple[str, str]] = []
         if hide_sentinels:
             # Once 040 exists, an items_v1 row's compaction sentinels are not
             # call attributes; every other row keeps its keys as stored.
@@ -77,6 +239,11 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
             keep += (
                 f" AND NOT (payload_encoding = 'items_v1' AND has([{sentinels}], kv.1))"
             )
+            # The attribute a sentinel stands for is rebuilt in Python
+            # (``restore_voice_promoted_attributes``) from the side's full
+            # content, so the replay also carries the sentinels themselves,
+            # the pointers, and the stored side only where a sentinel names it.
+            promoted_fields = _promoted_replay_fields(sentinels)
         return [
             ("provider", "provider"),
             (
@@ -89,6 +256,7 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
             ("mapFilter((k, v) -> k != 'call_logs', attrs_string)", "attrs_string"),
             ("attrs_number", "attrs_number"),
             ("attrs_bool", "attrs_bool"),
+            *promoted_fields,
         ]
 
     def _root_replay_content_extra_select(self) -> list[str]:
@@ -384,4 +552,10 @@ class VoiceCallListQueryBuilderV2(V2RewriteMixin, VoiceCallListQueryBuilder):
         )
 
 
-__all__ = ["VoiceCallFilterBuilderV2", "VoiceCallListQueryBuilderV2"]
+__all__ = [
+    "VOICE_PROMOTED_SENTINELS",
+    "VOICE_PROMOTED_UNAVAILABLE_KEYS",
+    "VoiceCallFilterBuilderV2",
+    "VoiceCallListQueryBuilderV2",
+    "restore_voice_promoted_attributes",
+]

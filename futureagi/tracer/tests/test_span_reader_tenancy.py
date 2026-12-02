@@ -956,7 +956,8 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
             {"custom_eval_config_id": str(custom_eval_config.id), "value": "LLM"}
         ],
     )
-    reader = _ScopeRecordingReader(result=[SimpleNamespace(id="span-1")])
+    # An id-only read: the fan-out needs no span content.
+    reader = _ScopeRecordingReader(result=["span-1"])
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
     delay = Mock()
     monkeypatch.setattr(view_module.evaluate_observation_span, "delay", delay)
@@ -971,7 +972,12 @@ def test_run_evaluation_fan_out_reads_each_span_in_the_versions_project(
     )
 
     assert response.status_code == 200, response.data
+    assert reader.calls[0][0] == "ids_by_project"
     assert reader.calls[0][1] == (str(other.id),)
+    assert reader.calls[0][2] == {
+        "project_version_id": str(version.id),
+        "observation_type": "llm",
+    }
     delay.assert_called_once_with(
         "span-1", custom_eval_config.id, project_id=str(other.id)
     )

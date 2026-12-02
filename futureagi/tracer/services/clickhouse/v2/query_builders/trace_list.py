@@ -72,6 +72,20 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "first_llm_input",
     "first_llm_output",
 )
+# What the rollup adds while the trajectory store is readable: the first LLM
+# span's pointers, so its content is hydrated with the page's root content.
+# Stripped by ``hydrate_trace_content_rows`` before any consumer sees a row.
+FIRST_LLM_POINTER_COLUMNS: tuple[str, ...] = (
+    "first_llm_span_id",
+    "first_llm_payload_encoding",
+    "first_llm_payload_envelope",
+    "first_llm_item_scope_id",
+    "first_llm_input_item_hashes",
+    "first_llm_output_item_hashes",
+    "first_llm_tool_def_hashes",
+    "first_llm_created_at",
+)
+FIRST_LLM_CONTENT_STATE_KEY = "_first_llm_content_state"
 
 
 def _blank_content(value: Any) -> bool:
@@ -117,12 +131,82 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
         if not (_blank_content(llm_input) and _blank_content(llm_output)):
             row["input"] = llm_input or ""
             row["output"] = llm_output or ""
+            llm_state = rollup.get(FIRST_LLM_CONTENT_STATE_KEY)
+            if llm_state:
+                # The row now shows the first LLM span's content.
+                row[_CONTENT_STATE_KEY] = llm_state
     for column, key in (
         ("model", "first_llm_model"),
         ("provider", "first_llm_provider"),
     ):
         if _blank_content(row.get(column)) and not _blank_content(rollup.get(key)):
             row[column] = rollup[key]
+
+
+_CONTENT_STATE_KEY = "_content_state"
+
+
+def hydrate_trace_content_rows(
+    content_rows: list[dict[str, Any]],
+    query_fn: Any,
+    *,
+    state: Any,
+    surface: str,
+    project_id_fallback: str | None = None,
+) -> list[dict[str, Any]]:
+    """Hydrate a trace-list content replay in place, roots and first LLM
+    spans in one batched items read.
+
+    A root's ``input``/``output`` and ``attributes_extra`` are hydrated as
+    ``hydrate_span_dicts`` does. A rollup's ``first_llm_input`` /
+    ``first_llm_output`` (read only for a trace whose root has no content)
+    are hydrated from the ``FIRST_LLM_POINTER_COLUMNS`` in the same read;
+    the side states go to ``FIRST_LLM_CONTENT_STATE_KEY`` so
+    ``apply_trace_rollup`` carries them onto a row that falls back, and the
+    pointer columns are removed. A row without them is left as it was.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_STATE_KEY,
+        ENCODING_ITEMS_V1,
+        hydrate_span_dicts,
+    )
+
+    llm_rows: list[dict[str, Any]] = []
+    owners: list[dict[str, Any]] = []
+    for row in content_rows:
+        pointers = {col: row.pop(col, None) for col in FIRST_LLM_POINTER_COLUMNS}
+        if pointers["first_llm_payload_encoding"] != ENCODING_ITEMS_V1:
+            continue
+        llm_rows.append(
+            {
+                "id": pointers["first_llm_span_id"],
+                "project_id": str(row.get("project_id") or project_id_fallback or ""),
+                "payload_encoding": ENCODING_ITEMS_V1,
+                "payload_envelope": pointers["first_llm_payload_envelope"],
+                "item_scope_id": pointers["first_llm_item_scope_id"],
+                "input_item_hashes": pointers["first_llm_input_item_hashes"],
+                "output_item_hashes": pointers["first_llm_output_item_hashes"],
+                "tool_def_hashes": pointers["first_llm_tool_def_hashes"],
+                "created_at": pointers["first_llm_created_at"],
+                "input": row.get("first_llm_input"),
+                "output": row.get("first_llm_output"),
+            }
+        )
+        owners.append(row)
+    hydrate_span_dicts(
+        [*content_rows, *llm_rows],
+        query_fn,
+        project_id_fallback=project_id_fallback,
+        attr_key="attributes_extra",
+        state=state,
+        surface=surface,
+    )
+    for row, llm in zip(owners, llm_rows, strict=True):
+        row["first_llm_input"] = llm.get("input")
+        row["first_llm_output"] = llm.get("output")
+        if CONTENT_STATE_KEY in llm:
+            row[FIRST_LLM_CONTENT_STATE_KEY] = llm[CONTENT_STATE_KEY]
+    return content_rows
 
 
 @dataclass(frozen=True)
@@ -505,7 +589,9 @@ class _TraceRootReplayV2:
     def _root_replay_content_join_sql(self) -> str:
         return self._trace_tags_join_sql()
 
-    def _trace_rollup_join_sql(self, prefix: str) -> str:
+    def _trace_rollup_join_sql(
+        self, prefix: str, *, first_llm_refs: bool = False
+    ) -> str:
         """Join each page trace's whole-trace rollup onto its replayed root.
 
         A trace list row reads its root span, but a trace's usage and, for
@@ -538,6 +624,20 @@ class _TraceRootReplayV2:
             "project_id, observation_type, service_name, "
             "toStartOfHour(start_time), trace_id, id"
         )
+        first_llm_content = "input, output"
+        first_llm_pointers = ""
+        if first_llm_refs:
+            # The first LLM span's pointers ride in the same tuple as its
+            # content, so they always describe the version that was read.
+            first_llm_content = (
+                "input, output, toString(id), payload_encoding, payload_envelope, "
+                "item_scope_id, input_item_hashes, output_item_hashes, "
+                "tool_def_hashes, created_at"
+            )
+            first_llm_pointers = "".join(
+                f",\n                tupleElement(first_llm_content, {index}) AS {column}"
+                for index, column in enumerate(FIRST_LLM_POINTER_COLUMNS, start=3)
+            )
         # Reference each WITH scalar once in the final SELECT. The analyzer
         # re-resolves a scalar subquery at every reference (its value is cached,
         # its analysis is not), and first_llm_contents nests trace_rollup_rows,
@@ -637,7 +737,7 @@ class _TraceRootReplayV2:
                 FROM (
                     SELECT
                         tuple({span_key}) AS content_key,
-                        argMax(tuple(input, output), _version) AS latest_content
+                        argMax(tuple({first_llm_content}), _version) AS latest_content
                     FROM {self.TABLE}
                     PREWHERE {project_filter}
                       AND observation_type = 'llm'
@@ -669,7 +769,7 @@ class _TraceRootReplayV2:
                             tupleElement(rollup_row, 9))
                 ) AS first_llm_content,
                 tupleElement(first_llm_content, 1) AS first_llm_input,
-                tupleElement(first_llm_content, 2) AS first_llm_output
+                tupleElement(first_llm_content, 2) AS first_llm_output{first_llm_pointers}
             FROM (
                 SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
                     first_llm_contents AS page_first_llm_contents
@@ -747,6 +847,7 @@ class _TraceRootReplayV2:
             ("project_version_id", "latest_project_version_id"),
             ("_version", "_root_version"),
         ]
+        with_pointers = False
         if content:
             fields += self._root_replay_content_fields()
             if include_trajectory:
@@ -756,6 +857,7 @@ class _TraceRootReplayV2:
                 )
 
                 if trajectory_read_state().projects_pointers:
+                    with_pointers = True
                     fields += [(col, col) for col in TRAJECTORY_HYDRATION_COLUMNS]
         else:
             fields += [
@@ -802,6 +904,8 @@ class _TraceRootReplayV2:
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
                 selected.extend(TRACE_ROLLUP_COLUMNS)
+                if with_pointers:
+                    selected.extend(FIRST_LLM_POINTER_COLUMNS)
                 params[f"{prefix}_rollup_trace_identities"] = tuple(
                     dict.fromkeys(
                         (str(project), str(trace))
@@ -838,7 +942,7 @@ class _TraceRootReplayV2:
             ) AS replayed_root_versions
         ) AS latest_physical_roots
         {self._root_replay_content_join_sql() if content else ""}
-        {self._trace_rollup_join_sql(prefix) if trace_rollup else ""}
+        {self._trace_rollup_join_sql(prefix, first_llm_refs=with_pointers) if trace_rollup else ""}
         WHERE latest_is_deleted = 0
           {"" if runtime_cohort else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version}
@@ -2805,7 +2909,10 @@ class TraceListQueryBuilderV2(V2RewriteMixin, _TraceListQueryBuilderV2Core):
 
 
 __all__ = [
+    "FIRST_LLM_CONTENT_STATE_KEY",
+    "FIRST_LLM_POINTER_COLUMNS",
     "TRACE_ROLLUP_COLUMNS",
     "TraceListQueryBuilderV2",
     "apply_trace_rollup",
+    "hydrate_trace_content_rows",
 ]

@@ -2183,3 +2183,108 @@ describe("TracingTestMode row detail project pin", () => {
     view.unmount();
   });
 });
+
+// A trace whose root is an items_v1 row with a side that could not be
+// rebuilt carries `content_unavailable`; that side's text is only a preview.
+describe("TracingTestMode content_unavailable mapped values", () => {
+  const TRACE_ID = "trace-content-unavailable";
+  const readsOf = (url) => mocks.get.mock.calls.filter(([u]) => u === url);
+  const serveTrace = (trace) =>
+    mocks.get.mockImplementation(async (url) => {
+      if (url === `/projects/${PROJECT_ID}`) {
+        return { data: { result: { id: PROJECT_ID, source: "api" } } };
+      }
+      if (url === "/traces/") {
+        return {
+          data: {
+            status: true,
+            result: {
+              config: [],
+              table: [{ trace_id: TRACE_ID }],
+              metadata: { total_rows: 1, has_more: false, next_cursor: null },
+            },
+          },
+        };
+      }
+      if (url === `/traces/${TRACE_ID}/`) {
+        return {
+          data: {
+            status: true,
+            result: { trace, observation_spans: [] },
+          },
+        };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+  const runMapped = async () => {
+    const ref = React.createRef();
+    const ready = vi.fn();
+    const onTestResult = vi.fn();
+    const view = renderTaskMapping(ready, {
+      ref,
+      onTestResult,
+      initialRowType: "traces",
+      taskMapping: true,
+      initialMapping: { evaluation_result: "input" },
+    });
+    await waitFor(() => expect(readsOf(`/traces/${TRACE_ID}/`)).toHaveLength(1));
+    await waitFor(() =>
+      expect(ready).toHaveBeenLastCalledWith(true, {
+        evaluation_result: "input",
+      }),
+    );
+    // Retry only while the detail is still settling into state; a run that
+    // reached the mapping either posted or refused, and is not repeated.
+    await waitFor(async () => {
+      await act(async () => {
+        ref.current.runTest();
+      });
+      expect(onTestResult).not.toHaveBeenLastCalledWith(
+        false,
+        "Span data not loaded yet — please wait and retry",
+      );
+    });
+    return { view, onTestResult };
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.exactFields = ["final_status"];
+    mocks.exactReadState = "complete";
+  });
+
+  it("unit: refuses to run on a trace input that is only the stored preview", async () => {
+    serveTrace({
+      trace_id: TRACE_ID,
+      input: "shortened input preview",
+      output: "full output",
+      content_unavailable: ["input"],
+    });
+    const { view, onTestResult } = await runMapped();
+    const message =
+      "Can't run this test: the full content mapped to evaluation_result could not be loaded, only a shortened preview. Retry in a moment or map a different field.";
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(onTestResult).toHaveBeenCalledWith(false, message);
+    expect(mocks.post).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("unit: runs on the full input when only the output is marked", async () => {
+    mocks.post.mockResolvedValueOnce({
+      data: { status: true, result: { output: 1 } },
+    });
+    serveTrace({
+      trace_id: TRACE_ID,
+      input: "full input",
+      output: "shortened output preview",
+      content_unavailable: ["output"],
+    });
+    const { view } = await runMapped();
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
+    expect(mocks.post.mock.calls[0][1]).toMatchObject({
+      config: { mapping: { evaluation_result: "full input" } },
+      trace_id: TRACE_ID,
+    });
+    view.unmount();
+  });
+});

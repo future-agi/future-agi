@@ -3224,6 +3224,20 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """Source seam; usage, message fallback and zipped attributes stay shared."""
         return roots, members, messages
 
+    def _page_attribute_output_columns(self) -> tuple[str, ...]:
+        """The per-session attribute arrays the page hydration returns."""
+        return tuple(column for column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS)
+
+    def _page_message_value_sql(self) -> str:
+        """What the page hydration selects as a root's or member's message:
+        the stored ``input``. A subclass may select a value that carries the
+        input (and keep ``_page_message_present_sql`` in step)."""
+        return "input"
+
+    def _page_message_present_sql(self, expression: str) -> str:
+        """Whether a selected page message is non-empty."""
+        return f"{expression} != ''"
+
     def _session_member_ctes(
         self,
         *,
@@ -3459,7 +3473,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         attributes = self._page_attribute_fragments()
         attribute_columns = ",\n            ".join(
             f"root_page.{array_column} AS {array_column}"
-            for array_column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS
+            for array_column in self._page_attribute_output_columns()
         )
         # CH25 inlines relational CTEs at every use. Materialize only this
         # finite page's admitted (project, session) pairs, so the member seed
@@ -3500,7 +3514,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(cost), _peerdb_version).1 AS latest_cost,
                 argMax({self._COST_ATTRIBUTE_MAP}, _peerdb_version) AS latest_cost_attrs,
                 argMax(tuple(total_tokens), _peerdb_version).1 AS latest_total_tokens,
-                argMax(tuple(input), _peerdb_version).1 AS latest_input,
+                argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS latest_input,
                 {attributes["latest"]}
                 argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted
             FROM {self.TABLE}
@@ -3540,7 +3554,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             FROM (
                 SELECT
                     tuple({group_by}) AS message_key,
-                    argMax(tuple(input), _peerdb_version).1 AS message_input
+                    argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS message_input
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}{self._replay_time_scope_sql(physical_time_scope)}
                   AND ({group_by}) IN (
@@ -3626,10 +3640,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             member_rollup.member_source_summary_present AS source_summary_present,
             member_rollup.member_request_count AS observed_request_count,
             root_page.traces_count AS traces_count,
-            if(root_page.root_first_message != '', root_page.root_first_message,
+            if({self._page_message_present_sql("root_page.root_first_message")}, root_page.root_first_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.first_message_key))) AS first_message,
-            if(root_page.root_last_message != '', root_page.root_last_message,
+            if({self._page_message_present_sql("root_page.root_last_message")}, root_page.root_last_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.last_message_key))) AS last_message,
             {attribute_columns}

@@ -1,13 +1,19 @@
-"""Every SQL reader of ``attributes_extra`` is registered with its READY-mode
+"""Every SQL reader of span content is registered with its READY-mode
 handling.
 
-On an items_v1 span the collector removes the promoted content attribute
-from ``attributes_extra`` and writes four sentinel keys. Any SQL that reads
-``attributes_extra`` (or its legacy name ``span_attributes_raw``) by key can
-therefore miss a value or expose a sentinel once the trajectory store is
-readable. The scan finds every non-test module whose string literals (f-string
-text included) name the column next to SQL; each must appear below with how
-it behaves while READY. A new reader fails this test until someone decides.
+On an items_v1 span the collector stores a short preview in ``input`` and
+``output``, keeps the content in ``trajectory_items``, removes the promoted
+content attribute from ``attributes_extra`` and writes four sentinel keys.
+
+- Any SQL that reads ``attributes_extra`` (or its legacy name
+  ``span_attributes_raw``) by key can miss a value or expose a sentinel.
+- Any SQL that selects ``input``, ``output`` or ``payload_envelope`` from
+  ``spans`` reads the preview unless it hydrates, reads the logical text, or
+  refuses.
+
+The scans find every non-test module whose string literals (f-string text
+included) match either shape; each must appear in its registry with how it
+behaves while READY. A new reader fails these tests until someone decides.
 """
 
 from __future__ import annotations
@@ -27,6 +33,17 @@ _SQL = re.compile(
     r"\b(SELECT|FROM|WHERE|PREWHERE|JSONExtract\w*|JSONHas|JSONType|argMax|"
     r"mapKeys|JSONExtractKeys\w*)\b"
 )
+# One literal that SELECTs from ``spans`` (any database prefix) and names a
+# content column, alias-qualified or not (``input``, ``s.output``). A column
+# list or FROM clause built in another literal is not seen: readers with a
+# runtime projection are pinned by hand in CONTENT_NAMED_HANDLING below.
+_CONTENT_SELECT = re.compile(r"\bSELECT\b", re.I)
+_CONTENT_FROM_SPANS = re.compile(
+    r"\bFROM\s+(?:\{\}\.|[\w`\"]+\.)?`?spans`?(?!\w)", re.I
+)
+_CONTENT_COLUMN = re.compile(
+    r"(?<![\w'\"$])(input|output|payload_envelope)(?![\w'\"(])"
+)
 _SKIPPED_DIRS = {"node_modules", "__pycache__", "venv", "site-packages"}
 
 HYDRATED = "full rows; Python hydration restores or hides sentinels (RD-4/RD-13)"
@@ -41,9 +58,10 @@ READY_HANDLING: dict[str, str] = {
         "sentinels on items_v1 rows; content is hydrated in Python"
     ),
     "model_hub/services/skills_hub/v12/trace_source.py": (
-        "skill capture reads one span's input, output and attributes_extra "
-        "without hydration (gap: on an items_v1 span these are previews and "
-        "sentinels; it must hydrate or refuse before the read state is READY)"
+        "skill capture hydrates the one span it reads (hydrate_span_dicts, "
+        "attr_key span_attributes): the sentinels are removed and the promoted "
+        "attribute is restored from the rebuilt side; a side that cannot be "
+        "rebuilt refuses the capture (503 capture_unavailable)"
     ),
     "tracer/benchmarks/skills_cohort_summary_benchmark.py": (
         "test-VM benchmark seed: its INSERT ... SELECT FROM numbers() writes "
@@ -53,7 +71,9 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/clickhouse/attribute_reads.py": (
         "value reads of a promoted key or sentinel refuse (503); key browse "
-        "still lists stored keys (gap: sentinels shown, promoted key absent)"
+        "and exact-key discovery read payload_encoding and the sentinels: on "
+        "items_v1 rows the four sentinels are not listed and the key each "
+        "names is, typed from its JSON sentinel and template"
     ),
     "tracer/services/clickhouse/exact_attribute_detail.py": (
         "a promoted key or sentinel refuses (503)"
@@ -89,8 +109,11 @@ READY_HANDLING: dict[str, str] = {
         "latest_filter_predicates"
     ),
     "tracer/services/clickhouse/v2/query_builders/session_list.py": (
-        "message filters and sorts refuse (503); session attribute "
-        "aggregation is a known gap (sentinels shown on items_v1 roots)"
+        "message filters and sorts refuse (503); the page hydration selects "
+        "content refs, so first/last messages are hydrated and a compacted "
+        "root's sentinels are replaced by its promoted attribute "
+        "(hydrate_session_page_rows); the current-fact source is skipped in a "
+        "compacted scope"
     ),
     "tracer/services/clickhouse/v2/query_builders/trace_list.py": (
         "custom attribute columns refuse a promoted key or sentinel (503); "
@@ -101,7 +124,9 @@ READY_HANDLING: dict[str, str] = {
         "only for fi.context.linked_skill_version_ids, never a promoted key"
     ),
     "tracer/services/clickhouse/v2/query_builders/voice_call_list.py": (
-        "the four sentinels are dropped on items_v1 rows"
+        "the four sentinels are dropped on items_v1 rows; the promoted "
+        "attribute is rebuilt in Python from the hydrated side, or the row is "
+        "marked content_unavailable"
     ),
     "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
     "tracer/services/clickhouse/v2/trajectory_sql.py": (
@@ -109,7 +134,10 @@ READY_HANDLING: dict[str, str] = {
     ),
     "tracer/services/derived_metrics/base_list_current_clickhouse.py": (
         "copies latest rows, input and attributes_extra included, into the "
-        "derived current-list relation; not reviewed for compacted rows (gap)"
+        "derived current-list relation; the session list never reads that "
+        "relation for a project that can hold compacted rows "
+        "(SessionListQueryBuilderV2._current_facts_available), and the user "
+        "list reads only its token and cost columns"
     ),
     "tracer/services/eval_tasks/sampling/query.py": (
         "a promoted key or sentinel refuses (503) in span attribute filters"
@@ -155,7 +183,19 @@ def _literals(tree: ast.AST):
             yield node.value
 
 
-def _sql_readers() -> set[str]:
+def _is_attributes_extra_sql(text: str) -> bool:
+    return bool(_TOKEN.search(text) and _SQL.search(text))
+
+
+def _is_raw_content_sql(text: str) -> bool:
+    return bool(
+        _CONTENT_SELECT.search(text)
+        and _CONTENT_FROM_SPANS.search(text)
+        and _CONTENT_COLUMN.search(text)
+    )
+
+
+def _sql_readers(matches=_is_attributes_extra_sql) -> set[str]:
     found = set()
     for directory, subdirectories, names in os.walk(FUTUREAGI):
         subdirectories[:] = sorted(
@@ -181,9 +221,7 @@ def _sql_readers() -> set[str]:
                 tree = ast.parse(path.read_text(encoding="utf-8"))
             except (SyntaxError, UnicodeDecodeError):
                 continue
-            if any(
-                _TOKEN.search(text) and _SQL.search(text) for text in _literals(tree)
-            ):
+            if any(matches(text) for text in _literals(tree)):
                 found.add(path.relative_to(FUTUREAGI).as_posix())
     return found
 
@@ -237,3 +275,109 @@ def test_plan_named_attribute_compilers_have_a_recorded_disposition():
     missing = sorted(p for p in PLAN_NAMED_HANDLING if not (FUTUREAGI / p).is_file())
     assert not missing, "named modules moved or were removed:\n" + "\n".join(missing)
     assert not set(PLAN_NAMED_HANDLING) & set(READY_HANDLING)
+
+
+HYDRATES_OR_REFUSES = (
+    "items_v1 rows are hydrated in Python (hydrate_span_dicts / hydrate_chspans); "
+    "a side whose content is gone is marked or refused by the caller"
+)
+
+# Every module with a literal that SELECTs input/output/payload_envelope FROM
+# spans, and what an items_v1 row gives it while READY. "gap" means the
+# preview can still reach a consumer; it is recorded, not handled.
+CONTENT_READY_HANDLING: dict[str, str] = {
+    "model_hub/services/skills_hub/v12/trace_source.py": (
+        "projects the pointer columns once readable and rebuilds the span with "
+        "hydrate_span_dicts; content_unavailable_sides or "
+        "TrajectoryHydrationUnavailable refuse the capture (503 "
+        "capture_unavailable); the NOT_READY statement is unchanged"
+    ),
+    "tracer/services/clickhouse/cluster_rca_spans.py": (
+        "trace and session root I/O project the pointers in one argMin tuple and "
+        "_hydrate_rca_rows hydrates and raises on a missing side; the text "
+        "search uses the logical predicates and fails closed (503); in a scope "
+        "the item gate found without items its dev input/output predicates "
+        "carry inline_scope_guard_sql, so a compacted row fails the statement "
+        "instead of matching its preview; single-span reads go through "
+        "CHSpanReader with raise_if_content_unavailable; the unguarded raw "
+        "statements run only while NOT_READY"
+    ),
+    "tracer/services/clickhouse/filter_value_reads.py": (
+        "session first/last message values read the logical text "
+        "(trajectory_sql.logical_text_join_sql) while pointers are projected and "
+        "fail the read (503) when a compacted message does not rebuild; the "
+        "stored-input statement runs only while NOT_READY"
+    ),
+    "tracer/services/clickhouse/v2/physical_span_detail_reads.py": HYDRATES_OR_REFUSES,
+    "tracer/services/clickhouse/v2/span_reader.py": (
+        "full rows are hydrated (hydrate_chspans / hydrate_span_dicts); the "
+        "activity heads are cut from content refs (hydrate_ref_prefixes) and a "
+        "missing side or the kill switch raises TrajectoryContentUnavailable"
+    ),
+    "tracer/services/clickhouse/v2/trajectory_lifecycle.py": (
+        "the report-only audit reads item hashes and the envelope's sh refs to "
+        "check references; it serves no content"
+    ),
+    "tracer/services/instant_eval_rows.py": (
+        "the row excerpt source is a content ref while pointers are projected "
+        "and is cut from the rebuilt input (hydrate_ref_prefixes) under the "
+        "read state the facet SQL was built with; a side whose content is gone "
+        "stores an empty excerpt flagged excerpt_unavailable, which the summary "
+        "search skips, the export prefixes and the rows mark content_unavailable"
+    ),
+}
+
+
+def test_every_raw_content_sql_reader_is_registered():
+    readers = _sql_readers(_is_raw_content_sql)
+    assert "model_hub/services/skills_hub/v12/trace_source.py" in readers, (
+        "the content scan did not reach the code it is meant to cover"
+    )
+    unregistered = sorted(readers - set(CONTENT_READY_HANDLING))
+    stale = sorted(set(CONTENT_READY_HANDLING) - readers)
+    assert not unregistered, (
+        "these modules SELECT input/output/payload_envelope FROM spans and "
+        "nobody said what an items_v1 row gives them; add each to "
+        "CONTENT_READY_HANDLING:\n" + "\n".join(unregistered)
+    )
+    assert not stale, (
+        "these entries no longer SELECT span content in one literal:\n"
+        + "\n".join(stale)
+    )
+
+
+def test_content_scan_sees_raw_content_selects_and_ignores_others():
+    for sql in (
+        "SELECT input, output FROM spans FINAL WHERE id = %(id)s",
+        "select s.output from default.spans AS s",
+        "SELECT payload_envelope FROM {}.spans",
+        "SELECT argMin(input, start_time) AS input FROM spans",
+    ):
+        assert _is_raw_content_sql(sql), sql
+    for text in (
+        "SELECT count() FROM spans WHERE project_id = %(pid)s",
+        "SELECT input FROM traces",
+        "SELECT input_length FROM spans",
+        "SELECT attrs_string['input.value'] FROM spans",
+        "input and output are read from spans",
+    ):
+        assert not _is_raw_content_sql(text), text
+
+
+# Readers whose content projection is built at runtime, so no single literal
+# matches the scan above. Each one's READY-mode handling is recorded here; the
+# test pins that they still exist.
+CONTENT_NAMED_HANDLING: dict[str, str] = {
+    "tracer/services/clickhouse/v2/validate.py": (
+        "Layer B selects CH_INSERT_COLUMNS (input, output, attributes_extra) "
+        "plus the pointer columns once readable; items_v1 rows are compared by "
+        "their rebuilt content (hydrate_span_dicts) and a row whose content "
+        "cannot be rebuilt fails as content_unavailable"
+    ),
+}
+
+
+def test_named_content_readers_have_a_recorded_disposition():
+    missing = sorted(p for p in CONTENT_NAMED_HANDLING if not (FUTUREAGI / p).is_file())
+    assert not missing, "named modules moved or were removed:\n" + "\n".join(missing)
+    assert not set(CONTENT_NAMED_HANDLING) & set(CONTENT_READY_HANDLING)

@@ -1146,11 +1146,18 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.filter_value_reads": {
         "_latest_span_value_cte": _FILTER_VALUE_PICKER,
         "_latest_voice_value_cte": _FILTER_VALUE_PICKER,
-        "read_session_message_filter_values": filed(
+        "_session_message_values_sql": filed(
             PROJECT_SET,
             why=(
-                "session message filter values, run for the project ids the view "
-                "passes in"
+                "session message filter values (read_session_message_filter_values), "
+                "run for the project ids the view passes in"
+            ),
+        ),
+        "_logical_session_message_values_sql": filed(
+            PROJECT_SET,
+            why=(
+                "the same session message filter values over the logical text "
+                "while the trajectory store is readable, for the same project"
             ),
         ),
     },
@@ -1895,6 +1902,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "roots_by_session_ids picked them); the project only narrows it"
             ),
         ),
+        "CHSpanReader._activity_with_pointers": filed(
+            BY_ID_ALONE,
+            why=(
+                "activity_by_trace_ids while the trajectory store is readable: "
+                "the same steps of the traces it is given, with compacted steps' "
+                "media counted from their items; the project only narrows it"
+            ),
+        ),
         "CHSpanReader.distinct_end_users_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.distinct_session_ids_with_filters": filed(
             ROW_DRIVEN,
@@ -1904,18 +1919,27 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
             row="tracer.EvalTask",
         ),
-        "CHSpanReader.export_fields_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.first_span_by_type": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.get": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.has_root_spans_of_type": _DEAD_SPAN_READER,
-        "CHSpanReader.ids_by_project": _PROJECT_WIDE_READ,
+        "CHSpanReader.ids_by_project": filed(
+            PROJECT_SET,
+            ROW_DRIVEN,
+            why=(
+                "project-wide id read for the project it is given: the dataset "
+                "view's project, and the custom eval config view's span ids of "
+                "one project version, for the project of that version row"
+            ),
+            row="tracer.ProjectVersion",
+        ),
         "CHSpanReader.list_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_parent": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.list_by_project": filed(
             ROW_DRIVEN,
             why=(
-                "lists every span of one experiment project version for the custom "
-                "eval config view, for the project of that version row"
+                "lists every span of one experiment project version, for the "
+                "project of that version row (the custom eval config view now "
+                "reads only their ids, through ids_by_project)"
             ),
             row="tracer.ProjectVersion",
         ),
@@ -1943,6 +1967,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             row="tracer.TraceScanConfig",
         ),
         "CHSpanReader.roots_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
+        "CHSpanReader.scalar_metrics_by_trace_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.scope_by_ids": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_aggregate": _READS_THE_IDS_IT_IS_GIVEN,
         "CHSpanReader.session_trace_ids_map": _READS_THE_IDS_IT_IS_GIVEN,
@@ -1966,6 +1991,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "dedup wrapper of the span reads that name their trace or span ids; "
                 "the caller supplies the where clause"
+            ),
+        ),
+        "_export_select_sql": filed(
+            BY_ID_ALONE,
+            why=(
+                "SQL builder of export_fields_by_ids, which reads the span ids it is "
+                "given; the caller supplies the where clause, and a project or "
+                "organization only narrows it"
             ),
         ),
     },
@@ -2926,6 +2959,9 @@ SCOPE_IDS = {
 BY_ID_WITHOUT_AN_ID = {
     "tracer.services.clickhouse.v2.span_reader:_dedup_sql": (
         "wraps reads that name their ids in the where clause the caller passes"
+    ),
+    "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
+        "reads only the span ids that export_fields_by_ids names in the where clause"
     ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "

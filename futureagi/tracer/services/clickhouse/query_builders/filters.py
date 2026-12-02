@@ -3694,6 +3694,41 @@ class ClickHouseFilterBuilder:
             return "0 = 1"
         return f"end_user_id IN ({', '.join(placeholders)})"
 
+    # Trajectory store: on a compacted side the spans ``input``/``output``
+    # columns (and the lengths materialized from them) hold a preview, not
+    # the content. This compiler has no logical rewrite for them
+    # (``ClickHouseFilterBuilderV2`` has, and sets the flag), so in a scope
+    # that can hold compacted rows a comparison over them refuses rather than
+    # match the preview. Emptiness predicates stay exact: a compacted side
+    # keeps a non-empty preview exactly when its content is non-empty.
+    # NOT_READY reads no state and emits exactly the dev SQL.
+    _TRAJECTORY_LOGICAL_CONTENT = False
+    _TRAJECTORY_PREVIEW_COLUMNS = frozenset(
+        {"input", "output", "input_length", "output_length"}
+    )
+
+    def _refuse_preview_content_filter(
+        self, column: str, filter_op: str | None
+    ) -> None:
+        if (
+            self._TRAJECTORY_LOGICAL_CONTENT
+            or column not in self._TRAJECTORY_PREVIEW_COLUMNS
+            or filter_op in ("is_null", "is_not_null")
+        ):
+            return
+        from tracer.services.clickhouse.v2 import trajectory_sql
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
+
+        state = trajectory_sql.trajectory_read_state()
+        if state is trajectory_sql.TrajectoryReadState.NOT_READY:
+            return
+        if trajectory_sql.require_logical_reads_for(self.project_ids, state):
+            raise TrajectoryHydrationUnavailable(
+                "logical_v1_content_filter_unsupported"
+            )
+
     def _build_column_condition(
         self,
         column: str,
@@ -3702,6 +3737,7 @@ class ClickHouseFilterBuilder:
         filter_value: Any,
     ) -> str | None:
         """Build a condition for a direct column reference."""
+        self._refuse_preview_content_filter(column, filter_op)
         param = self._next_param("col")
         case_insensitive = column in self._CASE_INSENSITIVE_COLUMNS
         if column == "end_user_id" and filter_op in ("equals", "in"):

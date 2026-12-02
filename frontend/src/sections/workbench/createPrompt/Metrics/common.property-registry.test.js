@@ -13,7 +13,14 @@ vi.hoisted(() => {
   });
 });
 
-import { buildFilterDefinitions, normalizeFilters } from "./common";
+import {
+  buildFilterDefinitions,
+  getMetricsListColumnDefs,
+  normalizeFilters,
+} from "./common";
+import IPOPCell from "src/sections/projects/LLMTracing/Renderers/IPOPCell";
+import CustomTraceRenderer from "src/sections/projects/LLMTracing/Renderers/CustomTraceRenderer";
+import { CONTENT_UNAVAILABLE_VALUE } from "src/components/traceDetailDrawer/contentUnavailable";
 
 describe("prompt metric property registry definitions", () => {
   it("retains the registry identity separately from the native column id", () => {
@@ -193,5 +200,71 @@ describe("prompt metric property registry definitions", () => {
     expect(
       definition.overrideOperators.map((operator) => operator.value),
     ).toEqual(["equals", "not_equals"]);
+  });
+});
+
+// A linked-trace row lists an input/output under `content_unavailable` when
+// only its stored preview could be read: the cell and the tooltip must show
+// the marker, never the preview.
+describe("prompt metric input/output cells with content_unavailable", () => {
+  const column = (id) => ({ id, name: id, is_visible: true });
+  // The colDef as the selector sees it: the column is only in `context`.
+  const select = (colDef, value, data) =>
+    colDef.cellRendererSelector({
+      value,
+      data,
+      colDef: { context: colDef.context },
+    });
+  const flagged = Object.freeze({
+    trace_id: "t-1",
+    input: "[preview] the first 200 characters",
+    output: "",
+    content_unavailable: ["input"],
+  });
+
+  it("routes a flagged input to IPOPCell, even with an empty preview", () => {
+    const colDef = getMetricsListColumnDefs(column("input"));
+    for (const value of [flagged.input, "", null]) {
+      expect(select(colDef, value, flagged)).toEqual({
+        component: IPOPCell,
+        params: { subject: "trace" },
+      });
+    }
+  });
+
+  it("reads the column from context for unflagged input and output", () => {
+    const input = getMetricsListColumnDefs(column("input"));
+    const inline = { input: "hello" };
+    expect(select(input, "hello", inline)?.component).toBe(IPOPCell);
+    expect(select(input, "", { input: "" })).toBeNull();
+    const output = getMetricsListColumnDefs(column("output"));
+    // The same row's output is not flagged: an empty one stays empty.
+    expect(select(output, "", flagged)).toBeNull();
+    expect(select(output, "done", flagged)?.component).toBe(IPOPCell);
+  });
+
+  it("leaves other columns of a flagged row unchanged", () => {
+    const model = getMetricsListColumnDefs(column("model"));
+    expect(select(model, "gpt-4.1", flagged)).toEqual({
+      component: CustomTraceRenderer,
+    });
+    expect(select(model, "", flagged)).toBeNull();
+    expect(model.tooltipValueGetter).toBeUndefined();
+  });
+
+  it("hands the tooltip the marker value, never the preview", () => {
+    const colDef = getMetricsListColumnDefs(column("input"));
+    expect(colDef.tooltipComponentParams).toEqual({ subject: "trace" });
+    for (const value of [flagged.input, JSON.stringify({ a: 1 }), "", null]) {
+      expect(colDef.tooltipValueGetter({ value, data: flagged })).toBe(
+        CONTENT_UNAVAILABLE_VALUE,
+      );
+    }
+    const inline = { input: "hello" };
+    const text = colDef.tooltipValueGetter({ value: "hello", data: inline });
+    expect(text).toBe("hello");
+    const json = colDef.tooltipValueGetter({ value: '{"a":1}', data: {} });
+    expect(json).toEqual({ a: 1 });
+    expect(colDef.tooltipValueGetter({ value: "", data: {} })).toBeNull();
   });
 });

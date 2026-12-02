@@ -430,6 +430,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     # logical rewrite yet, so they refuse while READY rather than compare a
     # preview.
     _SESSION_MESSAGE_COLUMNS = frozenset({"first_message", "last_message"})
+    # The rewrite below replaces the v1 refusal of content comparisons.
+    _TRAJECTORY_LOGICAL_CONTENT = True
 
     def _build_column_condition(
         self,

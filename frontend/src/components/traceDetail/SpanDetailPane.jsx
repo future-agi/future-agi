@@ -67,6 +67,7 @@ import {
   skillVersionHref,
 } from "src/sections/projects/LLMTracing/skillFilters";
 import SmartPreview from "./SmartPreview";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
@@ -683,6 +684,7 @@ const LogViewRow = ({
           >
             {name}
           </Typography>
+          <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
               sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
@@ -903,6 +905,10 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         cost: s.cost,
         input: s.input,
         output: s.output,
+        // Keep the marker so a copied preview never reads as full content.
+        ...(s.content_unavailable?.length
+          ? { content_unavailable: s.content_unavailable }
+          : {}),
       };
     });
     navigator.clipboard.writeText(JSON.stringify(data, null, 2)).then(() => {
@@ -2185,6 +2191,8 @@ const SpanDetailPane = ({
           {chips.map((c) => (
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
+          {/* Input/output shown below is only the stored preview */}
+          <ContentUnavailableChip sides={span?.content_unavailable} />
         </Stack>
 
         {/* Tags — span-level, inline add/remove */}

@@ -10,12 +10,34 @@ import structlog
 from temporalio import activity
 
 from tfc.temporal.imagine.types import (
+    CONTENT_UNAVAILABLE_ERROR_TYPE,
     FetchTraceInput,
     RunAnalysisInput,
     SaveResultInput,
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def _require_full_root(root) -> None:
+    """The root's input and output go into the LLM prompt: a side whose full
+    content could not be read fails the analysis (never retried: the content
+    is gone) instead of handing the model a preview as the trace's content."""
+    from temporalio.exceptions import ApplicationError
+
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    try:
+        require_full_content(root, consumer="imagine_analysis")
+    except TrajectoryContentUnavailable as exc:
+        raise ApplicationError(
+            "Full trace content is unavailable.",
+            type=CONTENT_UNAVAILABLE_ERROR_TYPE,
+            non_retryable=True,
+        ) from exc
 
 
 @activity.defn
@@ -83,6 +105,7 @@ async def fetch_trace_data(input: FetchTraceInput) -> str:
     # Root span input/output
     if chspans:
         root = chspans[0]
+        _require_full_root(root)
         inp = str(root.input or "")[:300]
         out = str(root.output or "")[:300]
         if inp:

@@ -292,6 +292,8 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs (its config.eval_type_id).
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
@@ -2185,6 +2187,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     variables={sourceModeVariables}
                     codeParams={codeParams}
                     runConfig={decisionRunConfig}
@@ -2234,6 +2238,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     variables={sourceModeVariables}
                     codeParams={codeParams}
                     runConfig={decisionRunConfig}
@@ -2288,6 +2294,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}

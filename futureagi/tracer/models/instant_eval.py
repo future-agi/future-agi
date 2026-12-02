@@ -117,6 +117,11 @@ class InstantEvalRow(models.Model):
     # The trace or session itself errored (not the eval).
     error = models.BooleanField(default=False)
     excerpt = models.TextField(blank=True, default="")
+    # The span input the excerpt is cut from could not be read in full (its
+    # trajectory content is gone, or reads are killed): the excerpt is then
+    # empty, the search skips it and the export and the UI mark it. A
+    # database default keeps the previous build's inserts working.
+    excerpt_unavailable = models.BooleanField(default=False, db_default=False)
     trace_id = models.CharField(max_length=255, null=True, blank=True)
 
     class Meta:

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,7 +14,9 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	redisserver "github.com/alicebob/miniredis/v2/server"
+	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
+	"github.com/redis/go-redis/v9"
 	"gopkg.in/yaml.v3"
 )
 
@@ -204,6 +207,70 @@ func TestTrajectoryOptionsDormantBuildsNothing(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "redis_not_configured") {
 		t.Fatalf("dedup without Redis must say the gate stays closed: %s", logs.String())
+	}
+}
+
+// TestGateConfigWiresClusterAndDefinitionProber: FI_TRAJECTORY_GATE_CLUSTER
+// (or gate_cluster) reaches GateConfig.Cluster, and the writer the gate probes
+// through reports column defaults and reads every replica, so the production
+// gate never takes the types-only comparison or the cluster_probe_unsupported
+// refusal.
+func TestGateConfigWiresClusterAndDefinitionProber(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", Table: "spans_local",
+		DeadLetterFile: filepath.Join(t.TempDir(), "dead.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	defer rdb.Close()
+
+	cfg, err := trajectory.ConfigFromEnv(trajectory.Config{}, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on", "FI_TRAJECTORY_GATE_CLUSTER": " fi_cluster "}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateCfg := gateConfigFor(log, cfg, w, rdb)
+	if gateCfg.Cluster != "fi_cluster" || gateCfg.SpansTable != "spans_local" || gateCfg.Redis == nil {
+		t.Fatalf("gate config: cluster %q, spans table %q, redis %v", gateCfg.Cluster, gateCfg.SpansTable, gateCfg.Redis)
+	}
+	if gateCfg.ItemsInsertTimeout != trajectory.DefaultItemsInsertTimeout {
+		t.Fatalf("items insert timeout %s", gateCfg.ItemsInsertTimeout)
+	}
+	if _, ok := gateCfg.Prober.(trajectory.DefinitionProber); !ok {
+		t.Fatal("the gate's prober must report column defaults (DefinitionProber)")
+	}
+	if _, ok := gateCfg.Prober.(trajectory.ClusterProber); !ok {
+		t.Fatal("the gate's prober must read every replica (ClusterProber)")
+	}
+
+	// Without the setting the gate checks the writer's endpoint only.
+	cfg, err = trajectory.ConfigFromEnv(trajectory.Config{}, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_DEDUP_MODE": "on"}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := gateConfigFor(log, cfg, w, rdb).Cluster; c != "" {
+		t.Fatalf("cluster %q without FI_TRAJECTORY_GATE_CLUSTER", c)
+	}
+
+	// The YAML key works too, and the env replaces it.
+	var yamlCfg trajectory.Config
+	if err := yaml.Unmarshal([]byte("dedup_mode: \"on\"\ngate_cluster: yaml_cluster\n"), &yamlCfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = trajectory.ConfigFromEnv(yamlCfg, noEnv)
+	if err != nil || gateConfigFor(log, cfg, w, rdb).Cluster != "yaml_cluster" {
+		t.Fatalf("gate_cluster from YAML: %q %v", cfg.GateCluster, err)
+	}
+	cfg, err = trajectory.ConfigFromEnv(yamlCfg, func(k string) string {
+		return map[string]string{"FI_TRAJECTORY_GATE_CLUSTER": "env_cluster"}[k]
+	})
+	if err != nil || gateConfigFor(log, cfg, w, rdb).Cluster != "env_cluster" {
+		t.Fatalf("FI_TRAJECTORY_GATE_CLUSTER must replace gate_cluster: %q %v", cfg.GateCluster, err)
 	}
 }
 

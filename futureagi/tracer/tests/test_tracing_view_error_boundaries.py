@@ -1119,3 +1119,28 @@ def test_session_eval_logs_returns_sanitized_500_for_query_defects(monkeypatch, 
     response, _analytics, _v2_factory = _session_eval_logs_call(monkeypatch, exc)
 
     _assert_sanitized_500(response)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "code",
+    [
+        "items_not_yet_visible",
+        "items_query_failed",
+        "logical_content_not_yet_visible",
+    ],
+)
+def test_version_span_list_answers_trajectory_unavailable_with_503(monkeypatch, code):
+    """A page whose trajectory content cannot be read right now is the same
+    retryable 503 the observe span list and the trace list answer, not the
+    generic "could not be loaded" 400."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+    )
+
+    response = _span_version_list_call(
+        monkeypatch, TrajectoryHydrationUnavailable(code)
+    )
+
+    _assert_sanitized_503(response)
+    assert _result(response) == "Span data is temporarily unavailable. Please retry."

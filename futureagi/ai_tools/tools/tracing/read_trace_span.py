@@ -109,6 +109,23 @@ class ReadTraceSpanTool(BaseTool):
                 error_code="NOT_FOUND",
             )
 
+        # The agent quotes this span as evidence: a side whose full content
+        # could not be read is refused, never handed over as the span's text.
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryContentUnavailable,
+            require_full_content,
+        )
+
+        try:
+            require_full_content(span, consumer="falcon_read_trace_span")
+        except TrajectoryContentUnavailable:
+            return ToolResult.error(
+                f"The full content of span `{span.id}` is unavailable "
+                "(its stored trajectory content could not be read). Do not "
+                "quote or infer its input or output.",
+                error_code="CONTENT_UNAVAILABLE",
+            )
+
         # Build header
         info = key_value_block(
             [

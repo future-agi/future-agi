@@ -97,6 +97,31 @@ def filter_already_scanned(trace_ids: list[str]) -> list[str]:
     return [tid for tid in trace_ids if str(tid) not in already_scanned]
 
 
+# The reason the sweep writes when it abandons a trace stuck past its lag bound.
+# Must match the literal in tracer/tasks/trace_scanner.py sweep_scannable_traces;
+# test_scan_unresolved.py drives the sweep against this function to pin it.
+SWEEP_ABANDON_REASON = "scan-sweep: abandoned (exceeded max lag)"
+
+
+def content_refusal_is_terminal() -> bool:
+    """Whether a trace left unscanned for unreadable content may get a terminal row.
+
+    Not while the trajectory store is KILLED (the refusal lasts only as long
+    as the switch), nor when the read state cannot be resolved. The switch is
+    a process setting, so the state read here is the one the fetch ran under.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        TrajectoryReadState,
+        trajectory_read_state,
+    )
+
+    try:
+        return trajectory_read_state() is not TrajectoryReadState.KILLED
+    except TrajectoryHydrationUnavailable:
+        return False
+
+
 def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> int:
     """Write a FAILED marker per trace so the anti-join treats it as terminal.
 
@@ -104,8 +129,24 @@ def mark_traces_failed(trace_ids: list[str], project_id: str, reason: str) -> in
     watermark lag bound (stuck scanner/CH, or a candidate root that resolves no
     span data) — giving it a durable record instead of silently losing it or
     letting it pin the cursor. Idempotent: skips ids that already have a result.
+
+    A sweep abandon (``SWEEP_ABANDON_REASON``) writes nothing while
+    ``content_refusal_is_terminal()`` is False. Under the kill switch, or when
+    the read state is unknown, the scan refuses every trace with a compacted
+    side and leaves it unscanned, so it ages past the lag bound. A FAILED row
+    written then would retire it for good once the switch is released. The
+    trace keeps no row and the sweep's watermark still moves to its lag floor.
+    Every other reason is written as before.
     """
     from tracer.models.trace_scan import TraceScanStatus
+
+    if reason == SWEEP_ABANDON_REASON and not content_refusal_is_terminal():
+        logger.warning(
+            "scan_sweep_abandon_deferred_content_unreadable",
+            project_id=project_id,
+            trace_count=len(trace_ids),
+        )
+        return 0
 
     fresh = filter_already_scanned([str(t) for t in trace_ids])
     if not fresh:
@@ -149,13 +190,23 @@ _TOKEN_KEYS = [
 ]
 
 
-def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
+def fetch_trace_data(
+    trace_ids: list[str],
+    project_id: str,
+    *,
+    refused: list[str] | None = None,
+) -> list[TraceData]:
     """Fetch trace spans from DB and build nested span trees for the scanner.
 
     ``project_id`` scopes the read to its (single-project) batch — bounds it and
     stops a cross-project trace_id collision merging a foreign project's spans into
     the tree. ``include_heavy=False`` stubs the fat columns the scanner never reads
     (``_ch_span_to_span`` takes tool defs from ``attrs_string``).
+
+    A trace with a span whose full content could not be read is left out (a
+    preview is not the span's content). When ``refused`` is given, those trace
+    ids are appended to it, so a caller can tell them from traces that resolved
+    no spans at all.
     """
     # Was: ObservationSpan.objects.filter(trace_id=).order_by("start_time")
     #      .values("id", "name", "parent_span_id", "start_time", "end_time",
@@ -204,6 +255,8 @@ def fetch_trace_data(trace_ids: list[str], project_id: str) -> list[TraceData]:
                 project_id=str(project_id),
                 span_count=len(unavailable),
             )
+            if refused is not None:
+                refused.append(str(trace_id))
             continue
 
         # Build flat map

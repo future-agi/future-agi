@@ -21,6 +21,10 @@ import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
 import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
 import { isCellValueEmpty } from "src/components/table/utils";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import AnnotationHeaderCellRenderer from "../../agents/CallLogs/AnnotationHeaderCellRenderer";
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
@@ -738,6 +742,15 @@ export const getTraceListColumnDefs = (col) => {
       ) {
         return { component: CustomTraceRenderer };
       }
+      // An input/output the row lists under `content_unavailable` is only the
+      // stored preview: IPOPCell marks it instead of showing it, even when the
+      // preview is empty (a "-" would read as "no content").
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell, params: { subject: "trace" } };
+      }
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -753,6 +766,7 @@ export const getTraceListColumnDefs = (col) => {
       if (colId === "input" || colId === "output") {
         return {
           component: IPOPCell,
+          params: { subject: "trace" },
         };
       }
       // Use CustomTraceRenderer for non-empty values
@@ -764,8 +778,15 @@ export const getTraceListColumnDefs = (col) => {
     ...(col?.id === "input" || col?.id === "output" || isCustomColumn
       ? {
           tooltipComponent: IPOPTooltipComponent,
+          tooltipComponentParams: { subject: "trace" },
           tooltipValueGetter: (params) => {
             const value = params.value;
+            // A side listed under `content_unavailable` is only the stored
+            // preview: never hand it to the tooltip as the full value. The
+            // tooltip shows the marker for it.
+            if (isInputOutput && isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
             if (value === null || value === undefined || value === "") {

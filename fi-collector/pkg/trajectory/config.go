@@ -158,6 +158,13 @@ type Config struct {
 	// SeenRedisMaxMB is the Redis memory budget of the shared seen store
 	// (0 -> DefaultSeenRedisMaxMB).
 	SeenRedisMaxMB int `yaml:"seen_redis_max_mb"`
+	// GateCluster names the ClickHouse cluster on whose every replica the
+	// gate requires the spans pointer columns exactly (GateConfig.Cluster).
+	// Set it to the backend's FI_TRAJECTORY_READ_PROBE_CLUSTER, so the gate
+	// opens only where every reader would hydrate pointer rows. Empty (the
+	// default) checks the writer's endpoint only. FI_TRAJECTORY_GATE_CLUSTER
+	// replaces it. It only adds checks, so it is not an enable setting.
+	GateCluster string `yaml:"gate_cluster"`
 
 	normalized bool
 }
@@ -200,6 +207,7 @@ func (c Config) Normalize() Config {
 	if c.SeenRedisMaxMB <= 0 {
 		c.SeenRedisMaxMB = DefaultSeenRedisMaxMB
 	}
+	c.GateCluster = strings.TrimSpace(c.GateCluster)
 	projects := make(map[string]struct{}, len(c.CanaryProjectList)+len(c.CanaryProjects))
 	for p := range c.CanaryProjects {
 		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
@@ -414,6 +422,9 @@ func ConfigFromEnv(base Config, getenv func(string) string) (Config, error) {
 			return cfg, fmt.Errorf("FI_TRAJECTORY_SEEN_REDIS_MAX_MB must be a positive integer")
 		}
 		cfg.SeenRedisMaxMB = n
+	}
+	if v := strings.TrimSpace(getenv("FI_TRAJECTORY_GATE_CLUSTER")); v != "" {
+		cfg.GateCluster = v
 	}
 	if err := cfg.Validate(); err != nil {
 		return cfg, err

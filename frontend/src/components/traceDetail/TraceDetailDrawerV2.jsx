@@ -69,7 +69,12 @@ import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
-import { buildPromptConfigFromSpan } from "./promptFromSpan";
+import {
+  buildPromptConfigFromSpan,
+  PROMPT_SEED_UNAVAILABLE_MESSAGE,
+} from "./promptFromSpan";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { useNavigate } from "react-router";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
@@ -1124,6 +1129,14 @@ const TraceDetailDrawerV2 = ({
             );
             break;
           }
+          // Only the stored preview of this span's input is available: never
+          // seed a prompt from it.
+          if (isSideUnavailable(span, "input")) {
+            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
+              variant: "warning",
+            });
+            break;
+          }
           const {
             messages,
             variableNames,
@@ -1889,23 +1902,36 @@ const TraceDetailDrawerV2 = ({
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
             const type = (span?.observation_type || "").toLowerCase();
             return item.spanTypes.includes(type);
-          }).map((item) => (
-            <MenuItem
-              key={item.id}
-              onClick={(e) => handleAction(item.id, e.currentTarget)}
-              disabled={
-                (item.id === "workbench" && isCreatingDraft) ||
-                (item.id === "playground" && isCreatingGraph)
-              }
-            >
-              <Iconify icon={item.icon} width={16} />
-              {item.id === "workbench" && isCreatingDraft
-                ? "Creating prompt..."
-                : item.id === "playground" && isCreatingGraph
-                  ? "Creating agent graph..."
-                  : item.label}
-            </MenuItem>
-          ))}
+          }).map((item) => {
+            const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+            // A saved prompt template opens as is; otherwise the prompt is
+            // built from the span's input, which must not be a preview.
+            const workbenchInputUnavailable =
+              item.id === "workbench" &&
+              !(span?.prompt_template_id || span?.promptTemplateId) &&
+              isSideUnavailable(span, "input");
+            return (
+              <MenuItem
+                key={item.id}
+                onClick={(e) => handleAction(item.id, e.currentTarget)}
+                disabled={
+                  (item.id === "workbench" && isCreatingDraft) ||
+                  (item.id === "playground" && isCreatingGraph) ||
+                  workbenchInputUnavailable
+                }
+              >
+                <Iconify icon={item.icon} width={16} />
+                {item.id === "workbench" && isCreatingDraft
+                  ? "Creating prompt..."
+                  : item.id === "playground" && isCreatingGraph
+                    ? "Creating agent graph..."
+                    : item.label}
+                {workbenchInputUnavailable && (
+                  <ContentUnavailableChip sides={["input"]} compact />
+                )}
+              </MenuItem>
+            );
+          })}
         </Menu>
 
         {/* Share Dialog */}

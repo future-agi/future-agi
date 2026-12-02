@@ -38,6 +38,8 @@ import { fToNow } from "src/utils/format-time";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 
 const CHIP_ROLE = {
   success: "success",
@@ -104,14 +106,32 @@ SourceCellRenderer.propTypes = {
   data: PropTypes.object,
 };
 
+// The trace's input_preview is shown only when it has no name; a marked
+// input there is a shortened preview of content that could not be read.
+function shownPreviewIsUnavailable(preview) {
+  return (
+    preview?.type === "trace" &&
+    !preview.deleted &&
+    !preview.error &&
+    !preview.name &&
+    Boolean(preview.input_preview) &&
+    isSideUnavailable(preview, "input")
+  );
+}
+
 function PreviewCellRenderer({ data }) {
   if (!data) return null;
   const preview = data.source_preview;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
+    >
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
+      {shownPreviewIsUnavailable(preview) && (
+        <ContentUnavailableChip sides={["input"]} subject="trace" compact />
+      )}
     </Box>
   );
 }

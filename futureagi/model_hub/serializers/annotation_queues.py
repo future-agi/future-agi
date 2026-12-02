@@ -30,9 +30,11 @@ from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
     CollectorSourceCache,
     get_fk_field_name,
+    render_source_cache,
     resolve_source_content,
     resolve_source_object,
     resolve_source_preview,
+    source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
@@ -488,7 +490,12 @@ class QueueItemListSerializer(serializers.ListSerializer):
         # QueueItem.source_preview (TH-7211) — building the cache unconditionally
         # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
         uncaptured = [item for item in items if not item.source_preview]
-        self.context["ch_source_cache"] = CollectorSourceCache.for_items(uncaptured)
+        # An item whose source content is not readable yet (items of an
+        # items_v1 span not visible on this replica) is shown as such; the
+        # rest of the page renders, never a 503 for the whole list.
+        cache, unreadable = render_source_cache(uncaptured)
+        self.context["ch_source_cache"] = cache
+        self.context["ch_source_unreadable"] = unreadable
         return super().to_representation(items)
 
 
@@ -569,6 +576,9 @@ class QueueItemSerializer(serializers.ModelSerializer):
         # and falls back to the live read, same shape either way.
         if obj.source_preview:
             return obj.source_preview
+        error = (self.context.get("ch_source_unreadable") or {}).get(str(obj.pk))
+        if error is not None:
+            return source_preview_unavailable(obj, error)
         return resolve_source_preview(obj, ch_cache=self.context.get("ch_source_cache"))
 
     def get_workflow_status(self, obj):
