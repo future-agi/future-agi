@@ -33677,12 +33677,14 @@ export interface DesignApproveSourcesApi {
   expected_revision: number;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   expected_draft_digest: string;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   expected_schema_digest: string;
   decisions: DesignApproveSourcesApiDecisions;
@@ -37050,7 +37052,8 @@ export interface HarnessSourceScopeApi {
   revision?: number;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   schema_digest?: string;
   environment_version_id?: string;
@@ -37173,12 +37176,14 @@ export interface HarnessSourceReviewAcceptApi {
   expected_revision: number;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   expected_draft_digest: string;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   expected_schema_digest: string;
   decisions: HarnessSourceReviewAcceptApiDecisions;
@@ -37194,7 +37199,8 @@ export interface HarnessSourceReviewCancelApi {
   expected_revision: number;
   /**
    * @minLength 1
-   * @pattern \Asha256:[0-9a-f]{64}$
+   * @maxLength 71
+   * @pattern ^sha256:[0-9a-f]{64}$
    */
   expected_draft_digest: string;
 }
