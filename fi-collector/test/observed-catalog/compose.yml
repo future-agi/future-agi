@@ -10,6 +10,8 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
       - "127.0.0.1:${OBS_TEST_CH_PORT:-18143}:8123"
+    volumes:
+      - ../../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
     mem_limit: 2g
     cpus: 2
     healthcheck:

@@ -15,7 +15,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, Func, JSONField, OuterRef, Q, Value
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
 
@@ -37,6 +37,7 @@ from simulate.selectors.runs import user_environment_runs
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
+    current_receipt_filter,
     hash_secret,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
@@ -2171,6 +2172,30 @@ def publish_conversation_workspace(
     }
 
 
+def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
+    """Exclude calls represented only by historical receipts; unlinked calls still grade."""
+    current = Q(pk__in=[])
+    for run in runs:
+        current |= Q(job_id=run.pk) & current_receipt_filter(run)
+    receipts = HostedHarnessReceipt.no_workspace_objects.filter(
+        job_id__in=[run.pk for run in runs]
+    )
+
+    def call_ids(predicate: Q) -> set[uuid.UUID]:
+        selected = receipts.filter(predicate)
+        registrations = selected.filter(
+            execution__isnull=True,
+            scenario__call_execution__test_execution_id=F("job__test_execution_id"),
+        ).values_list("scenario__call_execution_id", flat=True)
+        allocations = selected.filter(
+            execution__call_execution__test_execution_id=F("job__test_execution_id")
+        ).values_list("execution__call_execution_id", flat=True)
+        return {pk for pk in registrations.union(allocations) if pk is not None}
+
+    stale = call_ids(~current)
+    return stale - call_ids(current) if stale else stale
+
+
 def conversation_runs(
     conversation: HostedHarnessConversation, *, run_id: str = "", limit: int = 10
 ) -> dict[str, Any]:
@@ -2186,7 +2211,8 @@ def conversation_runs(
                 TestExecution.no_workspace_objects.filter(
                     id__in=[run.test_execution_id for run in page]
                 )
-            )
+            ),
+            exclude_call_ids=_superseded_call_ids(page),
         )
         return {
             "runs": [
@@ -2208,8 +2234,15 @@ def conversation_runs(
     run = runs.filter(id=run_id).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
-    receipts = HostedHarnessReceipt.no_workspace_objects.filter(job=run).select_related(
-        "scenario", "execution"
+    receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
+        execution__isnull=True, scenario__call_execution__deleted=True
+    )
+    # Detail must show the same current attempt and live calls as the list;
+    # replacement receipts and soft-deleted calls are historical, not results.
+    receipts = (
+        HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
+        .exclude(receipt_of_deleted_call)
+        .select_related("scenario", "execution")
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
