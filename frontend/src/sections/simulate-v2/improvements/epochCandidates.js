@@ -32,6 +32,17 @@ export const heldCountsOf = (from, to, n) => {
 
 /** The proof level, in words: Verified needs at least 4 held-back scenarios. */
 export const MIN_HELD_VERIFIED = 4;
+/* Why validation is limited, in plain words. An issue's epoch says why it
+   usually is: few failing traces, so few can be held back. */
+export const limitedWhyOf = (result, n = heldCountOf(result)) => {
+  const base = n
+    ? `only ${n} held back (${MIN_HELD_VERIFIED} needed)`
+    : `none held back (${MIN_HELD_VERIFIED} needed)`;
+  const fromIssue = (result?.heldTasks || []).some((t) => t.fromIssue);
+  return fromIssue
+    ? `${base}. An issue has few failing traces, so few can be held back.`
+    : base;
+};
 export const proofLevelOf = (outcome, result) => {
   if (!result) return null;
   const n = heldCountOf(result);
@@ -39,7 +50,7 @@ export const proofLevelOf = (outcome, result) => {
   if (n < MIN_HELD_VERIFIED || held == null)
     return {
       verified: false,
-      text: `Limited validation · ${n ? `only ${n} held back` : "too few held back"}`,
+      text: `Limited validation · ${limitedWhyOf(result, n)}`,
     };
   if (outcome?.chosen?.projected)
     return { verified: false, text: "Not verified yet · held-back projected" };

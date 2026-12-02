@@ -1,9 +1,17 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useState } from "react";
-import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import Iconify from "src/components/iconify";
-import { clickable, focusRing } from "../../components/clickable";
+import SideDrawer from "../../components/SideDrawer";
+import EpochCandidatesTable from "../../improvements/EpochCandidatesTable";
 import {
   ATTEMPT_BUDGET,
   TIERS,
@@ -91,7 +99,7 @@ export default function ImproverAttempts({
     env?.id,
   );
   useEffect(() => {
-    if (!accepted || !repo || pr) return;
+    if (!accepted || !repo || pr || record.kind === "verify") return;
     openPr({
       repo,
       title: `Fix: ${accepted.title}`,
@@ -117,18 +125,54 @@ export default function ImproverAttempts({
   }, [accepted, repo, pr, record, name, env?.id, env?.name]);
 
   if (!session) return null;
-  /* Everything the improvement spent — reproducing, the search and these
-     attempts — the same figure the Improvements list shows. */
+  /* Everything the epoch spent — reproducing, the search and these
+     candidates — the same figure the Epochs list shows. */
   const total = improvementTotalSpend(record, env?.surface, { attempts });
   const improver =
-    codingAgentById(session.agentId)?.label || "Your coding agent";
+    codingAgentById(session.agentId)?.label ||
+    (record.kind === "verify" ? "Your version" : "Your coding agent");
   /* What it submits and how we test it — the same for any agent, worded
      for where this one lives. */
   const route = candidateRouteOf(envState?.agent);
+  const verify = record.kind === "verify";
+
+  /* The same rows and groups as Flow A's Candidates tab. */
+  const rowOf = (a) => ({
+    n: a.n,
+    name: `Candidate ${a.n}`,
+    tried: a.title,
+    score: typeof a.score === "number" ? a.score : 0,
+    delta: typeof a.delta === "number" ? a.delta : null,
+    held:
+      typeof a.held === "number"
+        ? { from: record.result?.heldBase ?? 0, to: a.held }
+        : null,
+    stage: a.accepted ? "passed" : a.gate ? "static" : "mustpass",
+    result: a.accepted
+      ? "Passed"
+      : a.gate
+        ? "Rejected before running"
+        : "Broke a must-pass scenario",
+    tone: a.accepted || a.gate ? null : "broke",
+    note: a.why || null,
+    /* Opens its per-scenario results. */
+    proposals: [a],
+  });
+  const groups = [
+    { id: "passed", label: "Passed", open: true },
+    { id: "mustpass", label: "Rejected at must-pass scenarios", open: true },
+    { id: "static", label: "Rejected before running", open: true },
+  ]
+    .map((g) => ({
+      ...g,
+      rows: attempts.filter((a) => rowOf(a).stage === g.id).map(rowOf),
+    }))
+    .filter((g) => g.rows.length);
+  const seen = attempts.find((a) => a.n === open) || null;
 
   return (
     <Box>
-      {/* ── where the session stands, and what it has spent ── */}
+      {/* ── where the check stands, and what it has spent ── */}
       <Stack
         direction="row"
         alignItems="center"
@@ -154,33 +198,37 @@ export default function ImproverAttempts({
         <Box flex={1} minWidth={0}>
           <Typography sx={{ typography: "s2", fontWeight: 600 }}>
             {status.key === "accepted"
-              ? `${accepted.improver} · attempt ${accepted.n} accepted`
+              ? `Candidate ${accepted.n} passed`
               : status.key === "budget"
                 ? status.money
-                  ? `Stopped at the ${creditsLabel(record.budget)} budget after ${attempts.length} attempts — none was accepted`
-                  : `${improver} used all ${ATTEMPT_BUDGET} attempts — none was accepted`
-                : `${improver} is working on this`}
+                  ? `Stopped at the ${creditsLabel(record.budget)} budget after ${attempts.length} ${attempts.length === 1 ? "candidate" : "candidates"} — none passed`
+                  : `All ${ATTEMPT_BUDGET} candidates checked — none passed`
+                : attempts.length
+                  ? `Candidate ${Math.min(attempts.length + 1, ATTEMPT_BUDGET)} of ${ATTEMPT_BUDGET}`
+                  : verify
+                    ? "Waiting for the first version to check"
+                    : `${improver} is working on this`}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
             {status.key === "waiting"
               ? attempts.length
-                ? "Waiting for its next submission — it gets a verdict for every one."
-                : `Waiting for its first submission. It submits ${route.submits}; ${route.tested.charAt(0).toLowerCase()}${route.tested.slice(1)}`
+                ? "Waiting for the next candidate — each one is checked and shown here."
+                : `Each candidate is submitted as ${route.submits}. ${route.tested}`
               : status.key === "accepted"
                 ? pr
-                  ? `It opened PR #${pr.number} on ${pr.repo} carrying this proof.`
-                  : repo
+                  ? `${accepted.improver} opened PR #${pr.number} on ${pr.repo} carrying this proof.`
+                  : repo && !verify
                     ? "It's opening its PR with this proof."
-                    : "This agent isn't in a repository it can open a PR on — ship the change below; each verdict carries its proof."
-                : "Ship this epoch's own winner, or hand it over again with a fresh brief."}
+                    : "Ship the change below; the result carries its proof."
+                : "Ship this epoch's own winner, or send a new version to check."}
           </Typography>
         </Box>
         <Tooltip
           arrow
           title={
             attempts.length
-              ? `Scored by Future AGI and counted against the improvement's budget. ${attempts.map((a) => `Attempt ${a.n}: ${a.gate ? "rejected before running — not run, not charged" : `${TIERS[a.where]?.label || a.where} · ${creditsLabel(a.spend)}`}`).join(" · ")}.`
-              : "Every attempt is scored by Future AGI and counts against the epoch's budget — each says where it ran."
+              ? `Checked by Future AGI, charged like a run. ${attempts.map((a) => `Candidate ${a.n}: ${a.gate ? "rejected before running — not run, not charged" : `${TIERS[a.where]?.label || a.where} · ${creditsLabel(a.spend)}`}`).join(" · ")}.`
+              : "Every candidate is checked by Future AGI and charged like a run — each says where it ran."
           }
         >
           <Typography
@@ -191,155 +239,87 @@ export default function ImproverAttempts({
               flexShrink: 0,
             }}
           >
-            {`${attempts.length} of ${ATTEMPT_BUDGET} attempts · ${creditsForUsd(total).toLocaleString()} of ${creditsLabel(record.budget || 0)}`}
+            {record.kind === "verify" && !session?.agentId
+              ? `${creditsForUsd(total).toLocaleString()} credits, charged like a run`
+              : `${attempts.length} of ${ATTEMPT_BUDGET} candidates · ${creditsForUsd(total).toLocaleString()} of ${creditsLabel(record.budget || 0)}`}
           </Typography>
         </Tooltip>
       </Stack>
 
-      {/* ── each submission, judged like our own trials ── */}
-      <Stack
-        divider={
-          <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
-        }
-        sx={{
-          borderBottom: attempts.length ? "1px solid" : "none",
-          borderColor: "divider",
-        }}
-      >
-        {attempts.map((a) => {
-          const isOpen = open === a.n;
-          /* Laid out like our own trials: score, change, what it tried, the
-             held-back figure we never sent, the verdict and who proposed it. */
-          const scored = typeof a.score === "number";
-          return (
-            <Box key={a.id}>
-              <Stack
-                direction="row"
-                alignItems="center"
-                spacing={1.5}
-                {...clickable(() => setOpen(isOpen ? null : a.n), {
-                  expanded: isOpen,
-                })}
-                sx={{
-                  px: 2,
-                  py: 1.25,
-                  cursor: "pointer",
-                  "&:hover": { bgcolor: "action.hover" },
-                  ...focusRing,
-                }}
+      {/* ── each version checked, as on Flow A's Candidates tab ── */}
+      {groups.length > 0 && (
+        <Box sx={{ p: 2 }}>
+          <EpochCandidatesTable
+            key={groups.map((g) => `${g.id}${g.rows.length}`).join()}
+            groups={groups}
+            onSeeChange={(c) => setOpen(c.n)}
+          />
+        </Box>
+      )}
+
+      <SideDrawer open={!!seen} onClose={() => setOpen(null)} width={560}>
+        {seen && (
+          <Stack sx={{ height: "100%", minHeight: 0 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              sx={{
+                px: 2.5,
+                pt: 2,
+                pb: 1.5,
+                flexShrink: 0,
+                borderBottom: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+                  {`Candidate ${seen.n} of ${ATTEMPT_BUDGET}`}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{ typography: "s3", color: "text.tertiary" }}
+                >
+                  {seen.title}
+                </Typography>
+              </Box>
+              <StatusBadge
+                size="sm"
+                role={
+                  seen.accepted ? "success" : seen.gate ? "danger" : "neutral"
+                }
+                label={
+                  seen.accepted
+                    ? "passed"
+                    : seen.gate
+                      ? "rejected before running"
+                      : "rejected"
+                }
+              />
+              <IconButton
+                size="small"
+                aria-label="Close"
+                onClick={() => setOpen(null)}
               >
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    color: "text.disabled",
-                    width: 26,
-                    flexShrink: 0,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >{`A${a.n}`}</Typography>
-                <Typography
-                  sx={{
-                    typography: "s2",
-                    fontWeight: 600,
-                    width: 44,
-                    flexShrink: 0,
-                    fontVariantNumeric: "tabular-nums",
-                    color: scored ? "text.primary" : "text.disabled",
-                  }}
-                >
-                  {scored ? `${a.score}%` : "—"}
-                </Typography>
-                <Typography
-                  sx={{
-                    typography: "s3",
-                    width: 40,
-                    flexShrink: 0,
-                    fontVariantNumeric: "tabular-nums",
-                    color: !scored
-                      ? "text.disabled"
-                      : a.delta > 0
-                        ? "status.success.fg"
-                        : a.delta < 0
-                          ? "status.danger.fg"
-                          : "text.disabled",
-                  }}
-                >
-                  {!scored ? "not run" : a.delta > 0 ? `+${a.delta}` : a.delta}
-                </Typography>
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s2",
-                    color: "text.tertiary",
-                    flex: 1,
-                    minWidth: 0,
-                  }}
-                >
-                  {a.title}
-                </Typography>
-                {scored && (
-                  <Tooltip
-                    arrow
-                    title="Scored here on the held-back set — never sent to the agent"
-                  >
-                    <Typography
-                      sx={{
-                        typography: "s3",
-                        color: "text.tertiary",
-                        flexShrink: 0,
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                    >{`${a.held}% held back`}</Typography>
-                  </Tooltip>
-                )}
-                <Typography
-                  noWrap
-                  sx={{
-                    typography: "s3",
-                    color: "text.tertiary",
-                    flexShrink: 0,
-                    maxWidth: 200,
-                  }}
-                >
-                  {a.label}
-                </Typography>
-                <StatusBadge
-                  size="sm"
-                  role={a.accepted ? "success" : a.gate ? "danger" : "neutral"}
-                  label={
-                    a.accepted
-                      ? "accepted"
-                      : a.gate
-                        ? "rejected before running"
-                        : "rejected"
-                  }
-                />
-                <Iconify
-                  icon={
-                    isOpen
-                      ? "solar:alt-arrow-up-linear"
-                      : "solar:alt-arrow-down-linear"
-                  }
-                  width={14}
-                  sx={{ color: "text.disabled", flexShrink: 0 }}
-                />
-              </Stack>
-              {isOpen && (
-                <AttemptVerdict
-                  attempt={a}
-                  previous={attempts
-                    .slice(0, attempts.indexOf(a))
-                    .reverse()
-                    .find((x) => !x.gate)}
-                  record={record}
-                  name={name}
-                  session={session}
-                />
-              )}
+                <Iconify icon="solar:close-linear" width={18} />
+              </IconButton>
+            </Stack>
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", pt: 1.5 }}>
+              <AttemptVerdict
+                attempt={seen}
+                previous={attempts
+                  .slice(0, attempts.indexOf(seen))
+                  .reverse()
+                  .find((x) => !x.gate)}
+                record={record}
+                name={name}
+                session={session}
+              />
             </Box>
-          );
-        })}
-      </Stack>
+          </Stack>
+        )}
+      </SideDrawer>
     </Box>
   );
 }
@@ -420,13 +400,11 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
             borderColor: "divider",
           }}
         >
-          {`Verdict sent to ${a.improver}`}
+          {`Result for Candidate ${a.n}`}
         </Typography>
         <Row
-          label={a.accepted ? "Accepted" : "Rejected"}
-          value={
-            a.accepted ? "Proven — it may open its PR with this proof" : a.why
-          }
+          label={a.accepted ? "Passed" : "Rejected"}
+          value={a.accepted ? "Proven — it can ship with this proof" : a.why}
           strong
         />
         {/* Whether its changes are moving the pass rate — against today's
@@ -440,10 +418,10 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
               `${a.delta > 0 ? "up" : a.delta < 0 ? "down" : "no change"}${a.delta ? ` ${Math.abs(a.delta)} pts` : ""} on today's agent`,
               previous && typeof previous.score === "number"
                 ? a.score > previous.score
-                  ? `better than attempt ${previous.n}`
+                  ? `better than Candidate ${previous.n}`
                   : a.score < previous.score
-                    ? `worse than attempt ${previous.n}`
-                    : `same as attempt ${previous.n}`
+                    ? `worse than Candidate ${previous.n}`
+                    : `same as Candidate ${previous.n}`
                 : null,
             ]
               .filter(Boolean)
@@ -452,7 +430,7 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
           />
         )}
         <Row
-          label={`Visible scenarios · ${a.visible.length}`}
+          label={`Target scenarios · ${a.visible.length}`}
           value={
             a.gate
               ? "not run"
@@ -518,7 +496,7 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
             a.mustPass.notRun
               ? "not run"
               : a.mustPass.failed
-                ? "fail — which one isn't shown to the agent"
+                ? "fail — which one isn't shown to the coding agent"
                 : "pass"
           }
           tone={a.mustPass.failed ? "status.danger.fg" : undefined}
@@ -527,9 +505,11 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
         <Row
           label="Held-back set"
           value={
-            heldBackHiddenFrom(session?.agentId)
-              ? `scored here, never sent — hidden from ${a.improver} by its scoped token`
-              : `scored here, never sent — but ${a.improver}'s workspace key could read it`
+            record.kind === "verify"
+              ? "scored here on the held-back scenarios"
+              : heldBackHiddenFrom(session?.agentId)
+                ? `scored here, never sent — hidden from ${a.improver} by its scoped token`
+                : `scored here, never sent — but ${a.improver}'s workspace key could read it`
           }
         />
         {a.checks.map((c) => (
@@ -553,7 +533,7 @@ function AttemptVerdict({ attempt: a, previous, record, name, session }) {
         <Box>
           <Stack direction="row" alignItems="center" sx={{ mb: 0.75 }}>
             <Typography sx={{ typography: "s2", fontWeight: 600, flex: 1 }}>
-              Proof for the PR
+              {record.kind === "verify" ? "Proof" : "Proof for the PR"}
             </Typography>
             <Button
               size="small"

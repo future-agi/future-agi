@@ -1923,7 +1923,7 @@ export const IMPROVER_TOOLS = [
     desc: "The issue, root cause, evidence, visible failing scenarios and constraints",
   },
   {
-    name: "submit_candidate",
+    name: "submit_epoch_attempt",
     desc: "A pushed commit or archive for code, a settings patch for a hosted agent, a draft version for one built in Future AGI — tested on a copy, never the live agent",
   },
   {
@@ -2149,7 +2149,7 @@ export const handBriefTo = ({
 /*
   One-click dispatch to a cloud agent: the brief goes to the vendor's API
   with the agent's repository and a scoped improver token. The agent works
-  in its own sandbox and comes back through submit_candidate like any other
+  in its own sandbox and comes back through submit_epoch_attempt like any other
   improver — Future AGI runs the candidate and computes the verdict. An
   improvement target also starts an improver session, so its attempts land
   there as trials.

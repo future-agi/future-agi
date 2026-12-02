@@ -1241,7 +1241,6 @@ export default function ImprovementRunsView({
             /* Never a dead end: what to try instead, one way on each. */
             <NextSteps
               issueId={record.trigger?.issueId || null}
-              onOpenIssue={onOpenIssue}
               onOpenRules={openRules}
             />
           ) : ending === "over-budget" && patch && record.pendingResult ? (
@@ -2116,7 +2115,7 @@ const feedbackText = (f) =>
   is the one button, the others are links. Never just "Run Epoch again",
   which would repeat the same search.
 */
-function NextSteps({ issueId, onOpenIssue, onOpenRules }) {
+function NextSteps({ issueId, onOpenRules }) {
   const items = [
     {
       title: "The constraints ruled out the change it needs",
@@ -2125,13 +2124,6 @@ function NextSteps({ issueId, onOpenIssue, onOpenRules }) {
         label: "Open its constraints",
         onClick: onOpenRules,
       },
-    },
-    issueId && {
-      /* Not "an Epoch can't touch code" — it can (Kartik, 25 Nov). This is
-         the other way in: the team's own agent writes the fix. */
-      title: "Fix it with your coding agent",
-      body: "Your coding agent (Claude Code, Codex) gets the brief, writes the fix in your repo and sends each attempt back. We check every attempt. Start it from the issue.",
-      action: onOpenIssue && { label: `Open ${issueId}`, onClick: onOpenIssue },
     },
     issueId && {
       title: "Its scenarios miss what triggers it",
@@ -2205,7 +2197,6 @@ function NextSteps({ issueId, onOpenIssue, onOpenRules }) {
 }
 NextSteps.propTypes = {
   issueId: PropTypes.string,
-  onOpenIssue: PropTypes.func,
   onOpenRules: PropTypes.func,
 };
 

@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import ImprovementMetricsStrip from "./ImprovementMetricsStrip";
 import NewImprovement from "./NewImprovement";
+import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -96,6 +97,7 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
+  const [verifyOpen, setVerifyOpen] = useState(false);
   /* Back from Connect a new agent (?new=1&agent=agt_…): New improvement
      opens again with that agent picked. The params are dropped once read. */
   const [params, setParams] = useSearchParams();
@@ -746,6 +748,28 @@ export default function ImprovementSourcesList({ agent, run, env: inEnv }) {
           >
             Run Epoch
           </Button>
+        )}
+        {/* Flow D: check a change you made — yourself or with your coding
+            agent — against a baseline. Charged like a run. */}
+        {inEnv && !run && (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={
+                <Iconify icon="solar:check-circle-linear" width={16} />
+              }
+              onClick={() => setVerifyOpen(true)}
+              sx={{ color: "text.primary", borderColor: "divider" }}
+            >
+              Verify a change
+            </Button>
+            <VerifyChangeDrawer
+              open={verifyOpen}
+              onClose={() => setVerifyOpen(false)}
+              envId={inEnv.envId}
+            />
+          </>
         )}
         {!embedded && (
           <Button

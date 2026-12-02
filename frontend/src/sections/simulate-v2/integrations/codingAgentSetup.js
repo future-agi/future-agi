@@ -40,7 +40,7 @@ export const INSTRUCTIONS = [
   "When asked to fix a Future AGI issue or epoch:",
   "1. Call `get_brief` with the id you were given. Read the root cause, evidence and constraints before changing anything.",
   "2. Make the smallest change that addresses the root cause. Stay inside the constraints in the brief.",
-  "3. Call `submit_candidate` the way the brief's \"Submit a candidate\" step says — a commit for code in a repository, a settings patch for a hosted agent (Vapi, Retell), a draft version for an agent built in Future AGI. Never edit the live agent.",
+  "3. Call `submit_epoch_attempt` the way the brief's \"Submit a candidate\" step says — a commit for code in a repository, a settings patch for a hosted agent (Vapi, Retell), a draft version for an agent built in Future AGI. Never edit the live agent.",
   "4. Call `get_verdict` and report it as-is. Do not edit scenarios or evaluations, and do not claim a pass Future AGI didn't return.",
 ].join("\n");
 

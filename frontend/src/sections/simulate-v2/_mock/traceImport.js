@@ -1,7 +1,7 @@
 /*
   Production traces to scenarios (roadmap traces.md, Week 2): pick exact
   traces, freeze their IDs, see what evidence each one actually has, and
-  choose what the new scenario should represent. The selection never follows
+  draft each one (its kind inferred). The selection never follows
   a changing filter or new traces arriving.
 */
 import { productionConversationsOf, replayScenarioOf } from "./scenarioSources";

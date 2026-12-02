@@ -29,7 +29,7 @@ import {
   observeSelectionOf,
   selectionTracesOf,
 } from "../../_mock/observeSelection";
-import { ensureTag, groupPatch } from "../../_mock/scenarioOrg";
+import { ensureTag, groupPatch, groupsOf } from "../../_mock/scenarioOrg";
 import {
   EVIDENCE_KINDS,
   parseDataset,
@@ -57,13 +57,15 @@ const MONO = "ui-monospace, Menlo, monospace";
 const fmtDuration = (s) =>
   `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
+const INFERRED_GOALS = ["reproduce"];
+
 /**
  * Production traces to scenarios (roadmap traces.md, Week 2), in two steps.
  * Pick: exact traces from the agent's Observe project — each with its trace
  * ID, agent version, outcome and the evidence it lacks, as columns; "select all
  * matching" is its own counted choice. Freeze: the picked IDs are fixed (new
- * traces or a changed filter don't change the import), then what the new
- * scenarios should represent and where they go. Drafts then wait for review.
+ * traces or a changed filter don't change the import), then where the new
+ * scenarios go (suite, tags). Drafts then wait for review.
  */
 export default function ProductionReplayImport({
   mode = "observe",
@@ -194,9 +196,10 @@ export default function ProductionReplayImport({
      Draft settings step (the real build, PR #5137). */
   const [step, setStep] = useState(sel ? "settings" : "pick");
   const [frozen, setFrozen] = useState(() => selTraces.map((t) => t.id));
-  /* What the new scenarios are — one or more kinds at once (Chintan,
-     25 Nov); the first is the lead for the command line and old drafts. */
-  const [goals, setGoals] = useState(["reproduce"]);
+  /* One draft per trace. Its kind is inferred from the trace — a failing
+     one reproduces the failure, a good one is kept as a regression
+     (draftIntentOf) — and changed in the review (Kartik, 2 Dec). */
+  const goals = INFERRED_GOALS;
   const [group, setGroup] = useState("");
   const [tags, setTags] = useState("");
   const { patch } = useEnvState(env?.id);
@@ -245,7 +248,6 @@ export default function ProductionReplayImport({
     setDraftId(d.id);
     if (d.src && kinds.includes(d.src)) setSrc(d.src);
     setFrozen(d.frozen);
-    setGoals(d.goals || [d.goal]);
     setGroup(d.group || "");
     setTags(d.tags || "");
     setStep("settings");
@@ -499,9 +501,6 @@ export default function ProductionReplayImport({
   }
 
   if (step === "settings") {
-    const allPassed =
-      frozenTraces.length > 0 &&
-      frozenTraces.every((t) => t.outcome === "passed");
     return (
       <SectionCard
         sx={{ flex: 1, display: "flex", flexDirection: "column", minHeight: 0 }}
@@ -524,12 +523,11 @@ export default function ProductionReplayImport({
               projectName: project,
               simulated: unit === "calls",
               everyMatching: !!sel?.all,
-              defaultGoal: allPassed ? "preserve" : "reproduce",
             }}
             onBack={() => (sel ? navigate(-1) : setStep("pick"))}
-            onCreate={({ goal: g, ...settings }) =>
-              create(frozenTraces, [g], settings)
-            }
+            inferKind
+            suites={groupsOf(envState).map((g) => g.name)}
+            onCreate={(settings) => create(frozenTraces, goals, settings)}
             footer={footer}
           />
         </Box>

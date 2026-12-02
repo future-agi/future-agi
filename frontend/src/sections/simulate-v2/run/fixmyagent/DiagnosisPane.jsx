@@ -1668,7 +1668,7 @@ export default function DiagnosisPane({
                     onClick={() => setHandoff((v) => !v)}
                     sx={{ color: "text.secondary", flexShrink: 0 }}
                   >
-                    {handoff ? "Hide hand-off" : "Hand over instead"}
+                    {handoff ? "Cancel" : "Apply without an Epoch"}
                   </Button>
                 </Stack>
               </>

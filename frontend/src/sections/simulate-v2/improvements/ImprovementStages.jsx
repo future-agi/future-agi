@@ -224,7 +224,7 @@ export default function ImprovementStages({
       text:
         feed && rep.total
           ? stateOf("reproduce") === "now"
-            ? `Running ${plural(rep.total, "scenario")} from ${issueId}${envCount ? ` and the environment's ${envCount}` : ""} on ${version}, ${reps} times each`
+            ? `Reproducing on today's agent (${version})…`
             : `Reproduced on ${rep.reproduced || 0} of ${plural(rep.total, "scenario")} from ${issueId}, on ${version}`
           : fromRun?.measuredFor
             ? stateOf("reproduce") === "now"

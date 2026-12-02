@@ -1285,7 +1285,7 @@ export default function OmegaHandoff({
             <Typography
               sx={{ typography: "s3", color: "text.tertiary", mr: 0.5 }}
             >
-              Or hand it over yourself
+              Or ship it yourself
             </Typography>
           )}
           <Button

@@ -242,3 +242,17 @@ export const DATASET_COPY = {
   noRowsMatch: "No rows match.",
   moreRows: (n) => `Show ${count(n)} more`,
 };
+
+/* A draft's kind, as the review says it. Production traces make one draft
+   each: a failing trace reproduces the failure, a good one is kept as a
+   regression; the review changes it. */
+export const KIND_LABEL = {
+  reproduce: "Reproduce the failure",
+  preserve: "Keep a success as a regression",
+};
+
+/* An Epoch needs this many failing cases to start (under 12 it writes
+   variations). */
+export const EPOCH_MIN_FAILING = 3;
+export const epochNeedLine = (failing) =>
+  `An Epoch needs at least ${EPOCH_MIN_FAILING} failing cases. Add ${Math.max(1, EPOCH_MIN_FAILING - failing)} more to run one.`;

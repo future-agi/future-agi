@@ -13,7 +13,7 @@ import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
 import { useConnectedAgents } from "../store";
 import { improverSessionFor, useIntegrations } from "../_mock/integrations";
-import { coderStatusOf } from "../_mock/improverAttempts";
+import { ATTEMPT_BUDGET, coderStatusOf } from "../_mock/improverAttempts";
 import { candidateRouteOf } from "../_mock/candidateRoute";
 import { improvementRowsOf } from "./improvementRows";
 import StatusPill from "./ImprovementStatusPill";
@@ -21,11 +21,12 @@ import ImproverAttempts from "../run/fixmyagent/ImproverAttempts";
 import OmegaHandoff from "../run/OmegaHandoff";
 
 /**
- * An improvement the customer's coding agent fixes and Future AGI judges
- * (RSI PRD, Bring your own improver) — opened by handing it an Error Feed
- * issue or a failed run. There's no search of ours to show: the page is the
- * agent's attempts, each with the verdict we sent back, and — once one is
- * accepted — the same next steps as any change that ships.
+ * A change Future AGI checks: either "Verify a change" (the user's own
+ * version, run on the environment against a baseline) or a coding agent's
+ * submissions. There's no search of ours to show: each version checked is a
+ * candidate, listed as on Flow A's Candidates tab, and — once one passes —
+ * the same next steps as any change that ships. Charged like a run, up to
+ * 4 candidates.
  */
 export default function CodingAgentImprovementView({
   env,
@@ -44,7 +45,7 @@ export default function CodingAgentImprovementView({
   );
   const tier = candidateRouteOf(envState?.agent).tier;
 
-  /* Attempts arrive over time — re-read while the agent is still working. */
+  /* Candidates arrive over time — re-read while the agent is still working. */
   const [now, setNow] = useState(() => Date.now());
   const coder = coderStatusOf(record, env.id, {
     now,
@@ -65,6 +66,8 @@ export default function CodingAgentImprovementView({
     [simState, agents, prs, now, env.id, record.id],
   );
   const accepted = coder.attempt || null;
+  /* A "Verify a change" record carries what it checks against. */
+  const verify = record.kind === "verify" ? record.verify || {} : null;
   const navigate = useNavigate();
   const issueId = record.trigger?.issueId || null;
 
@@ -166,37 +169,60 @@ export default function CodingAgentImprovementView({
               maxWidth: "100%",
             }}
           >
-            {row?.identity
-              ? row.identity
-                  .replace(" × ", " · ")
-                  .replace(/ · scenarios v\d+$/, "")
-              : record.id}
+            {verify
+              ? `${verify.versionLabel} against ${verify.baseLabel} · charged like a run`
+              : row?.identity
+                ? row.identity
+                    .replace(" × ", " · ")
+                    .replace(/ · scenarios v\d+$/, "")
+                : record.id}
           </Typography>
         </Tooltip>
       </Box>
 
-      {/* ── who fixes it, and who judges ── */}
+      {/* ── what is being checked, and against what ── */}
       <Box
         sx={{
           border: "1px solid",
           borderColor: "divider",
           borderRadius: 1,
-          px: 2,
-          py: 1.5,
           mb: 2,
+          "& > * + *": { borderTop: "1px solid", borderColor: "divider" },
         }}
       >
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
-          {`${coder.improver} writes the change · Future AGI checks every attempt`}
-        </Typography>
-        <Typography
-          sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
-        >
-          {`It submits each change; we test it and send back a verdict.${record.reproduce?.total ? ` Reproduced on ${record.reproduce.reproduced || 0} of ${record.reproduce.total}.` : ""}`}
-        </Typography>
+        {(verify
+          ? [
+              ["Checking", verify.versionLabel],
+              ["Compared with", verify.baseLabel],
+              ["What runs", verify.whatRuns],
+              ["Cost", `Charged like a run · ${verify.costLabel}`],
+            ]
+          : [
+              [
+                "Checking",
+                `${coder.improver} sends versions; Future AGI checks each one as a candidate`,
+              ],
+              [
+                "Limit",
+                `${ATTEMPT_BUDGET} candidates allowed${record.reproduce?.total ? ` · reproduced on ${record.reproduce.reproduced || 0} of ${record.reproduce.total}` : ""}`,
+              ],
+              ["Cost", "Charged like a run"],
+            ]
+        ).map(([k, v]) => (
+          <Stack key={k} direction="row" spacing={2} sx={{ px: 2, py: 0.875 }}>
+            <Typography
+              sx={{ typography: "s2", color: "text.tertiary", width: 120 }}
+            >
+              {k}
+            </Typography>
+            <Typography sx={{ typography: "s2", flex: 1, minWidth: 0 }}>
+              {v}
+            </Typography>
+          </Stack>
+        ))}
       </Box>
 
-      {/* ── its attempts, each with the verdict it got ── */}
+      {/* ── each candidate, with its result ── */}
       <Box
         sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
       >
@@ -213,7 +239,9 @@ export default function CodingAgentImprovementView({
           <Typography
             sx={{ px: 2, py: 2, typography: "s2", color: "text.subtitle" }}
           >
-            {`Waiting for ${coder.improver} to pick up the brief.`}
+            {verify
+              ? "Waiting for the first version to check."
+              : `Waiting for ${coder.improver} to send a version.`}
           </Typography>
         )}
       </Box>

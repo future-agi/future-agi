@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { useState } from "react";
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   ButtonBase,
@@ -45,6 +46,8 @@ export default function DraftSettings({
   onCreate,
   footer,
   onTagProduction = null,
+  inferKind = false,
+  suites = [],
 }) {
   const isDataset = kind === "dataset";
   const [goal, setGoal] = useState(picks.defaultGoal || "reproduce");
@@ -53,8 +56,12 @@ export default function DraftSettings({
   const [tags, setTags] = useState("");
 
   /* A dataset row is a request, not a recording: one scenario each, no goal. */
-  const goalOption = isDataset ? null : GOALS.find((g) => g.id === goal);
-  const drafts = draftCount(picks.count, isDataset ? null : goal);
+  /* Production traces: one draft per trace, its kind inferred (a failing
+     trace reproduces the failure, a good one is kept as a regression) and
+     changed in the review — so no kind is asked for here. */
+  const asksKind = !isDataset && !inferKind;
+  const goalOption = asksKind ? GOALS.find((g) => g.id === goal) : null;
+  const drafts = draftCount(picks.count, asksKind ? goal : null);
   const batches = batchCount(drafts);
   const tagList = splitTags(tags);
   const tagsInvalid =
@@ -63,7 +70,7 @@ export default function DraftSettings({
 
   const submit = () =>
     onCreate({
-      goal: isDataset ? null : goal,
+      goal: asksKind ? goal : null,
       startingData,
       suite: suite.trim(),
       tags: tagList,
@@ -73,7 +80,7 @@ export default function DraftSettings({
     <Stack sx={{ minHeight: 0 }}>
       <Stack spacing={2} sx={{ px: 2, py: 2 }}>
         <Selection kind={kind} picks={picks} onBack={onBack} />
-        {goalOption ? (
+        {asksKind ? (
           <GoalCards value={goal} onChange={setGoal} sources={picks.count} />
         ) : null}
         <Box>
@@ -100,15 +107,23 @@ export default function DraftSettings({
             {SETTINGS_COPY.into(env?.name)}
           </Typography>
           <Stack direction="row" spacing={1.5}>
-            <TextField
+            {/* Optional: pick one of this environment's suites, or type a
+                new name (a new suite is made if it doesn't exist). */}
+            <Autocomplete
+              freeSolo
               size="small"
-              label={SETTINGS_COPY.suite}
-              placeholder={SETTINGS_COPY.suitePlaceholder}
-              helperText={SETTINGS_COPY.suiteHelp}
-              value={suite}
-              inputProps={{ maxLength: SUITE_CHARS }}
-              onChange={(e) => setSuite(e.target.value)}
+              options={suites}
+              inputValue={suite}
+              onInputChange={(_, v) => setSuite(v.slice(0, SUITE_CHARS))}
               sx={{ flex: 1 }}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={SETTINGS_COPY.suite}
+                  placeholder={SETTINGS_COPY.suitePlaceholder}
+                  helperText={SETTINGS_COPY.suiteHelp}
+                />
+              )}
             />
             <TextField
               size="small"
@@ -173,6 +188,10 @@ DraftSettings.propTypes = {
   onCreate: PropTypes.func.isRequired,
   footer: PropTypes.any,
   onTagProduction: PropTypes.func,
+  /* Production traces: no kind is asked for; each trace's kind is inferred. */
+  inferKind: PropTypes.bool,
+  /* Names of the suites this environment already has. */
+  suites: PropTypes.arrayOf(PropTypes.string),
 };
 
 function Heading({ children }) {

@@ -6,7 +6,7 @@ import SideDrawer from "./SideDrawer";
 
 /**
  * Copy for coding agent: shows exactly what is copied before it is, and who
- * pays for checking the attempts. `getText` builds the brief on open — it
+ * pays for checking the candidates. `getText` builds the brief on open — it
  * reads the whole diagnosis, so it isn't built on every render.
  */
 export default function CodingAgentBriefDrawer({
@@ -105,8 +105,8 @@ export default function CodingAgentBriefDrawer({
           <Typography
             sx={{ typography: "s3", color: "text.secondary", flex: 1 }}
           >
-            Your coding agent&apos;s attempts are checked here and charged to
-            this workspace&apos;s credits.
+            Each version your coding agent sends is checked here as a
+            candidate, charged like a run to this workspace&apos;s credits.
           </Typography>
         </Stack>
       </Stack>

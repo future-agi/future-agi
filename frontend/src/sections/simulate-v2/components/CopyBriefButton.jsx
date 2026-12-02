@@ -43,7 +43,7 @@ import BrandMark from "../integrations/BrandMark";
  *
  * Cloud agents the workspace connected are one click away as "Dispatch to …":
  * the brief goes to that agent, which works in its own sandbox and sends its
- * change back through submit_candidate — Future AGI runs it and computes the
+ * change back through submit_epoch_attempt — Future AGI runs it and computes the
  * verdict, as for any outside improver. With no editor agent of yours, the
  * first cloud agent leads the button; the others sit on the caret.
  */

@@ -82,7 +82,7 @@ export const epochProofMarkdown = ({ record, env, envState, state, name }) => {
 
 /**
  * The brief for a coding agent. Handing it over also starts that agent's
- * session on this epoch, so its attempts land here as candidates.
+ * session on this epoch, so what it submits lands here as candidates.
  */
 export const epochBriefOf = ({
   record,

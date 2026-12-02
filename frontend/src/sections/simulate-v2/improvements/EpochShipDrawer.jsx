@@ -17,6 +17,7 @@ import OmegaHandoff from "../run/OmegaHandoff";
 import { chosenVerified, shippedCandidate } from "../run/fixmyagent/tradeoffs";
 import { agentModelOf, epochBriefOf, epochProofMarkdown } from "./epochBrief";
 import { changeCountLine } from "./epochShip";
+import { limitedWhyOf } from "./epochCandidates";
 
 /**
  * Ship, on its own: what ships in one line (the diff is on the Changes tab
@@ -53,7 +54,9 @@ export default function EpochShipDrawer({
   const strength =
     outcome?.strength?.key === "proven"
       ? "Verified on held-back and must-pass scenarios"
-      : `${outcome?.strength?.label || "Limited validation"} — checked on its target and must-pass scenarios, not proven on enough unseen ones`;
+      : outcome?.strength?.key === "few" || !outcome?.strength
+        ? `Limited validation · ${limitedWhyOf(result)}`
+        : `${outcome.strength.label} — checked on its target and must-pass scenarios, not proven on enough unseen ones`;
   const brief = () =>
     epochBriefOf({ record, env, envState, state, name, tasks });
 

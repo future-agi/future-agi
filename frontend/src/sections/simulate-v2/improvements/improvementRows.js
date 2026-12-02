@@ -13,7 +13,11 @@ import {
   REPEATS,
   improvementPhaseOf,
 } from "../_mock/optimizationRuns";
-import { attemptsOf, coderStatusOf } from "../_mock/improverAttempts";
+import {
+  ATTEMPT_BUDGET,
+  attemptsOf,
+  coderStatusOf,
+} from "../_mock/improverAttempts";
 import { improverSessionFor } from "../_mock/integrations";
 import { prOfImprovement } from "../_mock/improvementPr";
 import { improvementRunName, depthOf } from "../_mock/optimizer";
@@ -297,7 +301,7 @@ const improvementRowsRaw = ({
         /* Running reads as where it is: Reproducing, Searching, Verifying. */
         const phase = running ? improvementPhaseOf(record, now) : null;
         const lifecycle = lifecycleOf(record, env, es, prs, now);
-        /* A coding agent's improvement reads its session: fixing, accepted, or out of attempts. */
+        /* A coding agent's improvement reads its session: fixing, passed, or out of candidates. */
         const coder = record.improver
           ? coderStatusOf(record, env.id, { now, surface: env.surface })
           : null;
@@ -347,10 +351,10 @@ const improvementRowsRaw = ({
           held: coder
             ? {
                 text: coder.attempt
-                  ? `Accepted · attempt ${coder.attempt.n}`
+                  ? `Passed · Candidate ${coder.attempt.n}`
                   : coder.key === "no-fix"
-                    ? "No attempt accepted"
-                    : `${coder.attempts.length} ${coder.attempts.length === 1 ? "attempt" : "attempts"} so far`,
+                    ? "No candidate passed"
+                    : `${coder.attempts.length} of ${ATTEMPT_BUDGET} candidates so far`,
                 broke: null,
                 note: `by ${coder.improver}`,
               }

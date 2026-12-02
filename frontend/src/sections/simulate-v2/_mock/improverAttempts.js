@@ -6,7 +6,8 @@
   baseline and the candidate on the same scenarios, check the constraints and
   return a verdict. The agent sees per-scenario results only for the visible
   scenarios, and only pass or fail for the must-pass set. It iterates within
-  a budget of attempts, then opens a PR carrying our proof.
+  a budget of 4 candidates, then opens a PR carrying our proof. The same
+  check serves "Verify a change": each version checked is a candidate.
 
   Mocked as a session that submits every few seconds once it starts, so the
   loop can be watched: two rejected attempts and one accepted, unless the
@@ -21,8 +22,8 @@ import {
   improverSessionFor,
 } from "./integrations";
 
-/* How many candidates one improvement accepts from an outside agent. */
-export const ATTEMPT_BUDGET = 5;
+/* How many candidates one epoch accepts from an outside agent — 4 today. */
+export const ATTEMPT_BUDGET = 4;
 /* Seconds between submissions in the prototype — a real agent takes minutes. */
 const PACE = 8;
 
@@ -137,7 +138,7 @@ export const attemptsOf = (
     return attemptsV2(record, session, { now, surface, budgetLeft, tier });
   const started = Date.parse(session.startedAt);
   const agent = codingAgentById(session.agentId) || {
-    label: "Your coding agent",
+    label: record.kind === "verify" ? "Your version" : "Your coding agent",
   };
   /* Targets are visible even when marked must-pass (see attemptsV2). */
   const visible = r.trainMeasuredTasks || [];
@@ -208,7 +209,7 @@ export const attemptsOf = (
       n,
       id: `${record.id}-a${n}`,
       improver: agent.label,
-      label: `${agent.label} · attempt ${n}`,
+      label: `Candidate ${n}`,
       at: new Date(at).toISOString(),
       title: step.title,
       /* An endpoint or assistant we don't control is always "deployed by
@@ -260,7 +261,7 @@ const attemptsV2 = (record, session, { now, surface, budgetLeft, tier }) => {
   const r = record.result;
   const started = Date.parse(session.startedAt);
   const agent = codingAgentById(session.agentId) || {
-    label: "Your coding agent",
+    label: record.kind === "verify" ? "Your version" : "Your coding agent",
   };
   const mustIds = new Set(r.mustPassIds || []);
   /* Newer records keep the must-pass set apart from the targets. */
@@ -289,10 +290,21 @@ const attemptsV2 = (record, session, { now, surface, budgetLeft, tier }) => {
   const reps = r.repeats || REPEATS;
   const out = [];
   let spent = 0;
-  for (let n = 1; n <= Math.min(ATTEMPT_BUDGET, SCRIPT_V2.length); n += 1) {
+  /* A version you check yourself is one candidate: the version you picked.
+     Only a coding agent sends several (Kartik, 2 Dec). */
+  const manual = record.kind === "verify" && !session.agentId;
+  const script = manual
+    ? [
+        {
+          ...SCRIPT_V2[3],
+          title: `Your change in ${record.verify?.versionLabel || record.verify?.version || "the new version"}`,
+        },
+      ]
+    : SCRIPT_V2;
+  for (let n = 1; n <= Math.min(ATTEMPT_BUDGET, script.length); n += 1) {
     const at = started + n * PACE * 1000;
     if (at > now) break;
-    const step = SCRIPT_V2[n - 1];
+    const step = script[n - 1];
     const key = `${record.id}:attempt:${n}`;
     const files = step.files || ["agent/prompts/system.md"];
     const gate = gateOf(files);
@@ -301,7 +313,7 @@ const attemptsV2 = (record, session, { now, surface, budgetLeft, tier }) => {
       id: `${record.id}-a${n}`,
       agentId: session.agentId || null,
       improver: agent.label,
-      label: `${agent.label} · attempt ${n}`,
+      label: `Candidate ${n}`,
       at: new Date(at).toISOString(),
       title: step.title,
       where: whereOf(session, agent, step, tier),
@@ -415,7 +427,7 @@ export const attemptProof = (record, attempt, name) => {
   return [
     `## Proof · ${attempt.label} · ${name || record.name} (${record.id})`,
     "",
-    `**Verified by Future AGI — accepted.** Fixed ${fixed} of ${attempt.visible.length} visible scenarios, broke ${broke || "none"}; must-pass ${attempt.mustPass.total - attempt.mustPass.failed} of ${attempt.mustPass.total}.`,
+    `**Verified by Future AGI — passed.** Fixed ${fixed} of ${attempt.visible.length} visible scenarios, broke ${broke || "none"}; must-pass ${attempt.mustPass.total - attempt.mustPass.failed} of ${attempt.mustPass.total}.`,
     "",
     `Change: commit \`${attempt.commit}\`${attempt.fingerprint ? ` + uncommitted changes \`${attempt.fingerprint}\`` : ""} · ${TIERS[attempt.where]?.label}`,
     "",
@@ -433,7 +445,7 @@ export const attemptProof = (record, attempt, name) => {
     ),
     "",
     `_The starting version and the change ran on the same frozen scenarios and evaluations, each repeated ${REPEATS} times. The verdict was computed by Future AGI, not by ${attempt.improver}._`,
-    `Full proof: https://app.futureagi.com/improvements/${record.id}/attempts/${attempt.n}`,
+    `Full proof: https://app.futureagi.com/improvements/${record.id}/candidates/${attempt.n}`,
   ].join("\n");
 };
 
@@ -497,29 +509,31 @@ export const coderStatusOf = (
       attempt: st.attempt,
       attempts,
       improver: label,
-      headline: `${st.attempt.label} accepted — ${st.attempt.visible.filter((x) => x.outcome === "fixed").length} of ${st.attempt.visible.length} scenarios fixed, must-pass held, every constraint met.`,
+      headline: `${st.attempt.label} passed — ${st.attempt.visible.filter((x) => x.outcome === "fixed").length} of ${st.attempt.visible.length} scenarios fixed, must-pass held, every constraint met.`,
     };
   }
   if (st.key === "budget") {
     return {
       key: "no-fix",
-      label: "No accepted attempt",
+      label: "No candidate passed",
       attempts,
       improver: label,
       headline: st.money
-        ? `${label} reached the budget without an accepted attempt.`
-        : `${label} used all ${ATTEMPT_BUDGET} attempts without an accepted one.`,
+        ? `${label} reached the budget without a passing candidate.`
+        : `All ${ATTEMPT_BUDGET} candidates checked — none passed.`,
     };
   }
   return {
     key: "running",
     label: attempts.length
-      ? `${label} · attempt ${attempts.length + 1}`
-      : `${label} is fixing`,
+      ? `Checking Candidate ${attempts.length + 1}`
+      : record?.kind === "verify"
+        ? "Verifying"
+        : `${label} is fixing`,
     attempts,
     improver: label,
     headline: attempts.length
-      ? `${label} has submitted ${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"} — none accepted yet.`
-      : `Waiting for ${label}'s first attempt.`,
+      ? `${attempts.length} of ${ATTEMPT_BUDGET} candidates checked — none passed yet.`
+      : "Waiting for the first candidate.",
   };
 };

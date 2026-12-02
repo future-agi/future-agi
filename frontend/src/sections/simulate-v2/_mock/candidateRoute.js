@@ -14,7 +14,7 @@
                 snapshot and run it next to today's version.
     archive   — uploaded code: an archive of the patched code.
     settings  — a hosted platform (Vapi, Retell, ElevenLabs, Bland): a
-                settings patch through `submit_candidate` — instructions, tool
+                settings patch through `submit_epoch_attempt` — instructions, tool
                 descriptions, the settings the change policy allows. We apply
                 it to a test copy (Vapi) or a draft version (Retell) in the
                 customer's account and run it next to the live settings. A
@@ -115,17 +115,17 @@ export const submitStepOf = (agent) => {
      Claude Code plugin — never a CLI of ours. */
   const how = {
     commit:
-      "Push a branch, then call the `submit_candidate` tool with the commit.",
+      "Push a branch, then call the `submit_epoch_attempt` tool with the commit.",
     archive:
-      "Call the `submit_candidate` tool with an archive of the patched code.",
+      "Call the `submit_epoch_attempt` tool with an archive of the patched code.",
     settings:
-      "Call the `submit_candidate` tool with the settings you changed, as a patch. Don't edit the live assistant — we apply your patch to a test copy.",
+      "Call the `submit_epoch_attempt` tool with the settings you changed, as a patch. Don't edit the live assistant — we apply your patch to a test copy.",
     version:
-      "Call the `submit_candidate` tool with the new prompt or agent definition. It's saved as a draft, never made active.",
+      "Call the `submit_epoch_attempt` tool with the new prompt or agent definition. It's saved as a draft, never made active.",
     deployed:
-      "Deploy your change, then call the `submit_candidate` tool with its address or version.",
+      "Deploy your change, then call the `submit_epoch_attempt` tool with its address or version.",
     local:
-      "Call the `submit_candidate` tool from your working copy with the commit you're on.",
+      "Call the `submit_epoch_attempt` tool from your working copy with the commit you're on.",
   }[r.id];
   return `${how} (The tool comes with the Future AGI MCP server and Claude Code plugin.) ${r.tested} Future AGI computes the verdict — read it with \`get_verdict\`.`;
 };
@@ -144,7 +144,7 @@ export const CANDIDATE_ROUTES = [
   },
   {
     source: "Vapi, Retell and other hosted platforms",
-    submits: "A settings patch, through submit_candidate",
+    submits: "A settings patch, through submit_epoch_attempt",
     tested:
       "Applied to a test copy or draft version in your account — never the live assistant",
   },

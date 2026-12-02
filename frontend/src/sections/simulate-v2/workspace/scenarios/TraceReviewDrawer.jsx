@@ -26,6 +26,12 @@ import { subGoalsOfScenario } from "../../_mock/envModel";
 import { currentEnvVersion } from "../../_mock/versions";
 import { currentUser } from "../../_mock/scenarioProvenance";
 import {
+  EPOCH_MIN_FAILING,
+  KIND_LABEL,
+  epochNeedLine,
+} from "../../_mock/importCopy";
+import { TRACE_GOALS } from "../../_mock/traceImport";
+import {
   REDACTION_RULES,
   STATE_MODES,
   assumptionsOf,
@@ -54,6 +60,16 @@ import {
 } from "../../_mock/importReview";
 
 const MONO = "ui-monospace, Menlo, monospace";
+
+/* A draft's kind: reproduce or keep (the two a trace is inferred into), or
+   whatever older drafts were made as. */
+const kindLabelOf = (d) =>
+  KIND_LABEL[d?.traceImport?.goal] ||
+  TRACE_GOALS.find((g) => g.id === d?.traceImport?.goal)?.label ||
+  KIND_LABEL.reproduce;
+const isKindChangeable = (d) =>
+  ["reproduce", "preserve"].includes(d?.traceImport?.goal) &&
+  (d.traceImport.sourceIds || []).length === 1;
 const head = {
   typography: "s3",
   fontWeight: 600,
@@ -222,9 +238,12 @@ export default function TraceReviewDrawer({
   const [added, setAdded] = useState(0);
   /* The starting-data choices stay folded until Change is pressed. */
   const [changingState, setChangingState] = useState(false);
+  /* The kind's two options stay folded until Change is pressed. */
+  const [changingKind, setChangingKind] = useState(false);
   useEffect(() => {
     if (!open) return;
     setOpenId(null);
+    setChangingKind(false);
     setRemoved(new Set());
     setSkipped(new Set());
     setAdded(0);
@@ -261,6 +280,9 @@ export default function TraceReviewDrawer({
 
   const kept = drafts.filter((d) => !removed.has(d.id));
   const chosen = kept.filter((d) => !skipped.has(d.id));
+  /* Only failing cases (the reproduce kind) count toward starting an Epoch. */
+  const failing = chosen.filter((d) => d.traceImport?.goal === "reproduce");
+  const canEpoch = failing.length >= EPOCH_MIN_FAILING;
   const current = drafts.find((d) => d.id === openId) || kept[0] || null;
   const dupes = duplicatesOf(kept);
   const save = (fields) =>
@@ -338,7 +360,6 @@ export default function TraceReviewDrawer({
             <Iconify icon="mingcute:close-line" width={18} />
           </IconButton>
         </Stack>
-
 
         {nudge && (
           <CoverageNudge
@@ -472,6 +493,10 @@ export default function TraceReviewDrawer({
                         >
                           {caseIdLineOf(d)}
                           {d.generatedVariant ? " · generated variant" : ""}
+                          {{
+                            reproduce: " · failure",
+                            preserve: " · regression",
+                          }[d.traceImport?.goal] || ""}
                         </Typography>
                       )}
                     </Box>
@@ -623,21 +648,47 @@ export default function TraceReviewDrawer({
                     </Section>
                   )}
 
-                  <Section title="What the record shows">
-                    <ToggleButtonGroup
-                      exclusive
-                      size="small"
-                      value={review.shows}
-                      onChange={(_, v) =>
-                        v && save({ shows: v, validated: null })
-                      }
-                    >
-                      <ToggleButton value="failure">Failure</ToggleButton>
-                      <ToggleButton value="success">Success</ToggleButton>
-                      <ToggleButton value="partial">
-                        Partial evidence
-                      </ToggleButton>
-                    </ToggleButtonGroup>
+                  <Section title="Kind">
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <Typography
+                        sx={{ typography: "s2", color: "text.secondary" }}
+                      >
+                        {kindLabelOf(current)}
+                      </Typography>
+                      {isKindChangeable(current) && (
+                        <Link
+                          component="button"
+                          type="button"
+                          variant="body2"
+                          onClick={() => setChangingKind((v) => !v)}
+                        >
+                          Change
+                        </Link>
+                      )}
+                    </Stack>
+                    {changingKind && isKindChangeable(current) && (
+                      <ToggleButtonGroup
+                        exclusive
+                        size="small"
+                        sx={{ mt: 0.75 }}
+                        value={current.traceImport.goal}
+                        onChange={(_, v) => {
+                          if (!v) return;
+                          save({
+                            shows: v === "reproduce" ? "failure" : "success",
+                            validated: null,
+                          });
+                          setChangingKind(false);
+                        }}
+                      >
+                        <ToggleButton value="reproduce">
+                          {KIND_LABEL.reproduce}
+                        </ToggleButton>
+                        <ToggleButton value="preserve">
+                          {KIND_LABEL.preserve}
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                    )}
                   </Section>
 
                   <Section title="Evidence">
@@ -1244,25 +1295,33 @@ export default function TraceReviewDrawer({
             borderColor: "divider",
           }}
         >
-          <Typography
-            sx={{ typography: "s2", color: "text.secondary", flex: 1 }}
-          >
-            {allDone || !drafts.length
-              ? ""
-              : chosen.length
-                ? [
-                    `${chosen.length} of ${kept.length} drafted ${plural(kept.length, "scenario")} selected`,
-                    kept.length > chosen.length
-                      ? `the other ${kept.length - chosen.length} keep${kept.length - chosen.length === 1 ? "s" : ""} waiting`
-                      : null,
-                    removed.size ? `${removed.size} removed` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                : kept.length
-                  ? "Select at least one drafted scenario to add."
-                  : "Every draft is removed. Undo one to add it, or close to confirm."}
-          </Typography>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+              {allDone || !drafts.length
+                ? ""
+                : chosen.length
+                  ? [
+                      `${chosen.length} of ${kept.length} drafted ${plural(kept.length, "scenario")} selected`,
+                      kept.length > chosen.length
+                        ? `the other ${kept.length - chosen.length} keep${kept.length - chosen.length === 1 ? "s" : ""} waiting`
+                        : null,
+                      removed.size ? `${removed.size} removed` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : kept.length
+                    ? "Select at least one drafted scenario to add."
+                    : "Every draft is removed. Undo one to add it, or close to confirm."}
+            </Typography>
+            {onApproveAndEpoch &&
+              !allDone &&
+              chosen.length > 0 &&
+              !canEpoch && (
+                <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  {epochNeedLine(failing.length)}
+                </Typography>
+              )}
+          </Box>
           {allDone || !drafts.length ? (
             <>
               <Button
@@ -1289,9 +1348,11 @@ export default function TraceReviewDrawer({
             </>
           ) : (
             <>
-              {/* Scenarios: add them and go straight on to an Epoch, which
-                  reproduces first — no separate run in between. */}
-              {onApproveAndEpoch ? (
+              {/* With 3 or more failing cases, add them and go straight on to
+                  an Epoch, which reproduces first — no separate run in
+                  between. Under 3 an Epoch can't start, so the primary only
+                  adds. */}
+              {onApproveAndEpoch && canEpoch ? (
                 <Button
                   size="small"
                   variant="outlined"
@@ -1304,11 +1365,9 @@ export default function TraceReviewDrawer({
                   }}
                   sx={{ borderColor: "divider" }}
                 >
-                  {chosen.length
-                    ? `Add ${chosen.length} to the suite`
-                    : "Add to the suite"}
+                  {`Add ${chosen.length}`}
                 </Button>
-              ) : (
+              ) : !onApproveAndEpoch ? (
                 <Tooltip arrow title="Keep every draft as written and go on.">
                   <span>
                     <Button
@@ -1327,14 +1386,14 @@ export default function TraceReviewDrawer({
                     </Button>
                   </span>
                 </Tooltip>
-              )}
+              ) : null}
               <Button
                 size="small"
                 variant="contained"
                 color="primary"
                 disabled={!chosen.length}
                 onClick={() => {
-                  if (onApproveAndEpoch) {
+                  if (onApproveAndEpoch && canEpoch) {
                     onApproveAndEpoch(chosen);
                     return;
                   }
@@ -1344,9 +1403,11 @@ export default function TraceReviewDrawer({
                 }}
               >
                 {onApproveAndEpoch
-                  ? chosen.length
+                  ? canEpoch
                     ? `Add ${chosen.length} and run Epoch`
-                    : "Add and run Epoch"
+                    : chosen.length
+                      ? `Add ${chosen.length}`
+                      : "Add"
                   : approveLabel
                     ? approveLabel(chosen.length)
                     : chosen.length
