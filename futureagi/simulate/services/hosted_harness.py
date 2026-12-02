@@ -1765,7 +1765,11 @@ def _replayed_run(
     ):
         return False
     if original.get("versions") != request["versions"]:
-        raise _version_key_conflict()
+        raise HostedHarnessError(
+            "idempotency_key_reused",
+            "This idempotency key was used for a different request; use a fresh key.",
+            status_code=409,
+        )
     # Fix check runs derive parallelism from prior execution state. A degraded
     # baseline therefore legitimately replays with a different derived value;
     # explicit API requests must retain strict parallelism identity.

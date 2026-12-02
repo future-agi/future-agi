@@ -1003,8 +1003,7 @@ class TestIdempotentRepeat:
         assert response.status_code == 409
         assert response.json() == {
             "error": "idempotency_key_reused",
-            "message": "This request key was already used for a run of other"
-            " versions; start a new run",
+            "message": "This idempotency key was used for a different request; use a fresh key.",
             "retryable": False,
         }
         assert HostedHarnessJob.no_workspace_objects.count() == runs
