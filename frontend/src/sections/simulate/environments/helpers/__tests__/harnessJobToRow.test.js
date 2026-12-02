@@ -286,7 +286,10 @@ describe("harnessEnvToRow, design columns", () => {
     outcome_passed: 6,
     outcome_failed: 2,
     outcome_skipped: 5,
-    pass_rate: 75,
+    // The receipt-based rate counts the skipped calls against it (6 of 13);
+    // the run page's pass rate, which the list shows, does not (6 of 8).
+    pass_rate: 46,
+    graded_pass_rate: 75,
     ...over,
   });
 
@@ -324,15 +327,20 @@ describe("harnessEnvToRow, design columns", () => {
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
   });
 
-  it("takes the last run's rate and number from the API", () => {
+  it("takes the last run's pass rate as its run page reads it, and its number, from the API", () => {
     const row = harnessEnvToRow({ ...base, last_run: run() });
     expect(row.lastRun).toEqual({ rate: 75, ordinal: 4 });
   });
 
   it("shows no rate when the API has none", () => {
     expect(
-      harnessEnvToRow({ ...base, last_run: run({ pass_rate: null }) }).lastRun,
+      harnessEnvToRow({ ...base, last_run: run({ graded_pass_rate: null }) })
+        .lastRun,
     ).toBeNull();
+    // An older server sends only the receipt-based rate: shown as no rate, not as the pass rate.
+    const older = run();
+    delete older.graded_pass_rate;
+    expect(harnessEnvToRow({ ...base, last_run: older }).lastRun).toBeNull();
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
   });
 });

@@ -20,7 +20,8 @@ const analytics = {
     metrics: [
       {
         key: "trial_pass",
-        label: "Trials passed",
+        // The server labels the trial pass as reliability, never as a pass rate.
+        label: "Reliability (errors excluded)",
         value: 66.67,
         unit: "percent",
         measured: 3,
@@ -299,7 +300,7 @@ describe("RunAnalytics", () => {
     render(<RunAnalytics executionId="execution-1" />);
 
     for (const label of [
-      "Trials passed",
+      "Reliability (errors excluded)",
       "Drop-off",
       "Response time p95",
       "Cost / pass",
@@ -434,8 +435,9 @@ describe("RunAnalytics", () => {
     ).toBeInTheDocument();
   });
 
-  it("reads No score on Trials passed only when the server marks the rate no_score", () => {
-    const passedCard = () => screen.getByText("Trials passed").parentElement;
+  it("reads No score on the reliability tile only when the server marks the rate no_score", () => {
+    const passedCard = () =>
+      screen.getByText("Reliability (errors excluded)").parentElement;
     const nothingYet = structuredClone(analytics);
     nothingYet.dashboard.metrics[0] = {
       ...nothingYet.dashboard.metrics[0],

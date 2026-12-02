@@ -322,7 +322,8 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const headlines = [
     {
       key: "trial_pass",
-      // The run's one trial pass, as its header and the runs list read it; label and note served with it.
+      // The run's trial reliability, as its header reads it; label and note served with it. The runs list
+      // shows the run's pass rate instead, so the server labels this as reliability.
       label: trialPass?.label,
       // no_score means nothing to score, not missing data.
       value: trialPass?.no_score

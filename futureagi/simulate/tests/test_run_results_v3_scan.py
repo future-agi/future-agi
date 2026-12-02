@@ -1037,8 +1037,8 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
     # Unconfigured keys, scored natively and judged as harness checks.
     columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
     entries = _corpus_entries(output_type)
-    calls: list[tuple[str, Any, Any]] = [
-        ("completed", None, outputs)
+    calls: list[tuple[str, Any, Any, str | None]] = [
+        ("completed", None, outputs, None)
         for outputs in (None, {}, [], "text", [eval_ids[0]], eval_ids[0], 3)
     ]
     for index, entry in enumerate(entries):
@@ -1046,8 +1046,9 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
         # Shifted entries mix verdicts across keys within a call.
         outputs["native"] = entries[(index * 7 + 3) % len(entries)]
         outputs["loose"] = entries[(index * 11 + 5) % len(entries)]
-        calls.append(("completed", None, outputs))
-    # The lifecycle and harness outcome around a sample of the entries.
+        calls.append(("completed", None, outputs, None))
+    # The lifecycle and harness outcome around a sample of the entries, with and without the receipt's failure
+    # domain: an errored trial the agent failed counts as failed, any other errored trial as an error.
     lifecycle = itertools.product(
         [
             "completed",
@@ -1071,11 +1072,12 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             "no_score",
             "skipped",
         ],
+        [None, "agent", "environment"],
     )
-    for index, (status, harness_status) in enumerate(lifecycle):
+    for index, (status, harness_status, domain) in enumerate(lifecycle):
         outputs = {key: entries[index * 13 % len(entries)] for key in eval_ids[:3]}
         outputs["native"] = entries[index * 17 % len(entries)]
-        calls.append((status, harness_status, outputs))
+        calls.append((status, harness_status, outputs, domain))
     started = timezone.now()
     CallExecution.objects.bulk_create(
         CallExecution(
@@ -1083,10 +1085,17 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             scenario=scenario,
             status=status,
             started_at=started - timedelta(seconds=index // 2),
-            call_metadata={"harness_outcome_status": harness_status},
+            call_metadata={
+                "harness_outcome_status": harness_status,
+                **(
+                    {"hosted_harness_receipt": {"failure": {"domain": domain}}}
+                    if domain
+                    else {}
+                ),
+            },
             eval_outputs=outputs,
         )
-        for index, (status, harness_status, outputs) in enumerate(calls)
+        for index, (status, harness_status, outputs, domain) in enumerate(calls)
     )
     _assert_identical(
         scan_call_values(execution, columns, "-started_at"),

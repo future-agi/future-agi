@@ -17,6 +17,7 @@ from rest_framework import serializers
 from simulate.constants.run_outcome import OUTCOME_STATUSES
 from simulate.models import RunTest
 from simulate.models.harness_versioning import TaskSplit
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     RunLockedVersionLabelSerializer,
     RunStopSerializer,
@@ -140,7 +141,9 @@ class AddEvalConfigResponseSerializer(serializers.Serializer):
     )
 
 
-class TestExecutionItemResponseSerializer(TrialPassFieldsSerializer):
+class TestExecutionItemResponseSerializer(
+    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+):
     """
     Response shape for a single item in GET /run-tests/{run_test_id}/executions/.
     Exactly matches the dict built in RunTestExecutionsView.get().

@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
@@ -76,11 +77,21 @@ def test_list_query_count_does_not_grow_with_page_size(
         expected[str(job.id)] = "awaiting_approval" if minute % 2 else "building"
 
     # Warm authentication and middleware caches before comparing like requests.
+    # The full page too: each finished last run's pass rate is cached once read,
+    # so both requests below read it from the cache and compare like with like.
     _get(auth_client, workspace, limit=1)
+    _get(auth_client, workspace, limit=len(expected))
     with CaptureQueriesContext(connection) as one:
         small = _get(auth_client, workspace, limit=1)
     with django_assert_num_queries(len(one)):
         page = _get(auth_client, workspace, limit=len(expected))
+    # Cold: no last run's pass rate cached, so both requests read every one of them, still in like queries.
+    cache.clear()
+    with CaptureQueriesContext(connection) as cold_one:
+        _get(auth_client, workspace, limit=1)
+    cache.clear()
+    with django_assert_num_queries(len(cold_one)):
+        _get(auth_client, workspace, limit=len(expected))
     assert len(small["results"]) == 1
     assert {row["id"]: row["status"] for row in page["results"]} == expected
     assert page["status_counts"] == small["status_counts"]

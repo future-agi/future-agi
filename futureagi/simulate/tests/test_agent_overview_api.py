@@ -653,6 +653,10 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # Its pass rate as the run's own page and compare read it: no call passed or failed yet.
+        "graded_passed": 0,
+        "graded_measured": 0,
+        "graded_pass_rate": None,
         "started_at": None,
         "completed_at": None,
     }
@@ -798,6 +802,8 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
     )
     assert (last_run["outcome_passed"], last_run["outcome_failed"]) == (1, 1)
     assert (last_run["trial_pass_rate"], last_run["trials_evaluated"]) == (50.0, 2)
+    # The pass rate the agent's pages show: the run page's, over the calls that passed or failed.
+    assert (last_run["graded_pass_rate"], last_run["graded_measured"]) == (50.0, 2)
     assert rows[str(untested.id)]["last_run"] is None
     everything = auth_client.get(ENVIRONMENTS, **headers).json()["results"]
     assert {row["id"] for row in everything} == {

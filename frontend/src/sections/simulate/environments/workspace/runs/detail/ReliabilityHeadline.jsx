@@ -62,10 +62,11 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
       sx={{ flexShrink: 0, minWidth: 0 }}
     >
       {/* Too few scenarios for a rate: show the pooled trial count, labelled
-          as such, rather than a scenario average it would not match. */}
+          as reliability, rather than a scenario average it would not match.
+          It leaves errors out, so it is never read as the run's pass rate. */}
       {countsOnly ? (
         <Stat
-          label="Trials passed"
+          label="Reliability (errors excluded)"
           value={`${reliability.trials_passed} / ${reliability.trials_evaluated}`}
           help={`Pooled across conclusive trials. pass^1 is shown as a rate from ${MIN_INTERVAL_SCENARIOS} scenarios.`}
         />

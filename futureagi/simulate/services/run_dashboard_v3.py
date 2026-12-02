@@ -691,13 +691,14 @@ def build_run_dashboard(
         no_score=summary["pass_rate"] is None and bool(outcomes["no_score"]),
     )
     if trials is not None:
-        # The run's one trial pass, as its header and the runs list read it; distinct from the calls rate above.
+        # The run's trial reliability, as its header reads it; distinct from the calls rate above, which the runs
+        # list shows as the run's pass rate. Labelled as reliability so it never reads as a second pass rate.
         left_out = (
             trials["trials_inconclusive"] + trials["trials_excluded_not_comparable"]
         )
         metric(
             "trial_pass",
-            "Trials passed",
+            "Reliability (errors excluded)",
             trials["trial_pass_rate"],
             "percent",
             trials["trials_evaluated"],

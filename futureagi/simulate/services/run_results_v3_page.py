@@ -14,7 +14,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
 from django.db.models import Count, Func, JSONField, QuerySet
@@ -451,6 +451,33 @@ def run_outcome_summaries(
             )
     return {
         execution.id: summaries.get(execution.id, empty) for execution in executions
+    }
+
+
+class GradedPass(TypedDict):
+    """A run's pass rate as its run page and compare read it, for the lists that show the run."""
+
+    # Calls that passed.
+    graded_passed: int
+    # Calls that passed or failed: the rate's base. Errored, inconclusive and unscored calls are counted apart.
+    graded_measured: int
+    # Percent, two places; None when no call passed or failed.
+    graded_pass_rate: float | None
+
+
+def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
+    """Each run's pass rate from ``run_outcome_summaries``, the summary the run page and compare show.
+
+    The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
+    page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
+    """
+    return {
+        run_id: {
+            "graded_passed": summary["outcomes"]["passed"],
+            "graded_measured": summary["measured"],
+            "graded_pass_rate": summary["pass_rate"],
+        }
+        for run_id, summary in run_outcome_summaries(executions).items()
     }
 
 
