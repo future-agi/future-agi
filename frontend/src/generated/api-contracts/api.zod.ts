@@ -73633,6 +73633,12 @@ export const SimulateApiHarnessEnvironmentsDesignEditsResponse = zod.object({
   ),
   revision: zod.string().min(1),
   approved_at: zod.string().datetime({ offset: true }),
+  refused: zod
+    .object({
+      code: zod.string(),
+      message: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -73689,6 +73695,12 @@ export const SimulateApiHarnessEnvironmentsDesignEditsApproveResponse =
     ),
     revision: zod.string().min(1),
     approved_at: zod.string().datetime({ offset: true }),
+    refused: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -73750,6 +73762,12 @@ export const SimulateApiHarnessEnvironmentsDesignEditsAddResponse = zod.object({
   ),
   revision: zod.string().min(1),
   approved_at: zod.string().datetime({ offset: true }),
+  refused: zod
+    .object({
+      code: zod.string(),
+      message: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -73796,6 +73814,12 @@ export const SimulateApiHarnessEnvironmentsDesignEditsUndoResponse = zod.object(
     ),
     revision: zod.string().min(1),
     approved_at: zod.string().datetime({ offset: true }),
+    refused: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+      })
+      .optional(),
   },
 );
 

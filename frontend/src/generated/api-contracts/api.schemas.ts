@@ -33546,6 +33546,11 @@ export interface ScratchDesignEditApi {
   at: string;
 }
 
+export interface ScratchDesignRefusalApi {
+  code: string;
+  message: string;
+}
+
 export interface ScratchDesignEditsApi {
   environment_id: string;
   status: ScratchDesignEditsApiStatus;
@@ -33559,6 +33564,7 @@ export interface ScratchDesignEditsApi {
   /** @minLength 1 */
   revision: string;
   approved_at: string;
+  refused?: ScratchDesignRefusalApi;
 }
 
 export interface ScratchDesignApproveRequestApi {

@@ -203451,6 +203451,24 @@
                 }
             }
         },
+        "ScratchDesignRefusal": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string"
+                }
+            },
+            "x-nullable": true
+        },
         "ScratchDesignEdits": {
             "required": [
                 "environment_id",
@@ -203514,6 +203532,9 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "refused": {
+                    "$ref": "#/definitions/ScratchDesignRefusal"
                 }
             }
         },

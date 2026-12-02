@@ -105085,6 +105085,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           format: "date-time",
           "x-nullable": true,
         },
+        refused: {
+          $ref: "#/definitions/ScratchDesignRefusal",
+        },
       },
     },
     ScratchDesignImpact: {
@@ -149640,6 +149643,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    ScratchDesignRefusal: {
+      required: ["code", "message"],
+      type: "object",
+      properties: {
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+      },
+      "x-nullable": true,
     },
     ScratchDesignImpactRule: {
       required: ["index", "text"],
