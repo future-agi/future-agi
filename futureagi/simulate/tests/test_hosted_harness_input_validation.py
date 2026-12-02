@@ -740,7 +740,8 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
     detail = response.json()
     detail = detail.get("result", detail)
     # Same projected detail fixture consumed by the real drawer merger. Replace
-    # generated chat UUIDs with stable labels, but keep every timing alias.
+    # generated chat UUIDs with stable labels, but keep every timing alias, the
+    # observed time a bounded row keeps, and what the reader splits turns by.
     timing_fields = {
         "start_time_ms",
         "start_time_seconds",
@@ -748,7 +749,9 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
         "end_time_ms",
         "end_time_seconds",
         "completed_at_seconds",
+        "observed_start_time_ms",
     }
+    turn_fields = timing_fields | {"text_parts_projected"}
     projected = {
         "simulation_call_type": detail["simulation_call_type"],
         "harness_outcome_status": detail["harness_outcome_status"],
@@ -757,7 +760,11 @@ def test_text_receipt_bounds_tools_world_actions_and_chat_on_one_clock(
         "duration_seconds": detail["duration_seconds"],
         "reported_duration_ms": detail["reported_duration_ms"],
         "transcript": [
-            {"id": r["messages"][0], **{k: r[k] for k in timing_fields & r.keys()}}
+            {
+                "id": r["messages"][0],
+                **{k: r[k] for k in turn_fields & r.keys()},
+                **({"content": r["content"]} if len(r["content"]) > 1 else {}),
+            }
             for r in detail["transcript"]
         ],
         "function_calls": [

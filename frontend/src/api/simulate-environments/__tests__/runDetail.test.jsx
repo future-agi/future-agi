@@ -720,7 +720,7 @@ describe("callTranscript", () => {
     expect(detail.turns.at(-1).at).toBe(10);
     const rows = callTranscript(raw);
     expect(rows.map((row) => row.id)).toEqual([
-      "turn 0", "turn 1", "early", "before", "lookup", "turn 2", "fractional", "after",
+      "turn 0", "turn 1", "early", "before", "lookup", "turn 2", "after", "fractional",
     ]);
     expect(rows.map((row) => row.start_time_seconds)).toEqual([0, null, 0, 0, 5, 8, 10, 10]);
     expect(rows.find((row) => row.id === "early").end_time_seconds).toBe(0);

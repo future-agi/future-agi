@@ -31,16 +31,16 @@
     "text_timeline_source": "hosted_receipt",
     "duration": 8,
     "transcript": [
-      {"id": "turn 0", "start_time_ms": 0},
-      {"id": "turn 1", "start_time_ms": null},
-      {"id": "turn 2", "start_time_ms": 8000}
+      {"id": "turn 0", "start_time_ms": 0, "observed_start_time_ms": -3000, "text_parts_projected": true},
+      {"id": "turn 1", "start_time_ms": null, "text_parts_projected": true},
+      {"id": "turn 2", "start_time_ms": 8000, "text_parts_projected": true}
     ],
     "function_calls": [
-      {"id": "early", "kind": "agent_call", "start_time_ms": 0, "end_time_ms": 0, "end_time_seconds": 0},
+      {"id": "early", "kind": "agent_call", "start_time_ms": 0, "end_time_ms": 0, "end_time_seconds": 0, "observed_start_time_ms": -2000},
       {"id": "lookup", "kind": "agent_call", "start_time_ms": 5000, "end_time_ms": 10000, "end_time_seconds": 10},
-      {"id": "fractional", "kind": "agent_call", "start_time_ms": 10000},
-      {"id": "before", "kind": "world_actor_action", "start_time_ms": 0},
-      {"id": "after", "kind": "world_actor_action", "start_time_ms": 10000}
+      {"id": "fractional", "kind": "agent_call", "start_time_ms": 10000, "observed_start_time_ms": 12000},
+      {"id": "before", "kind": "world_actor_action", "start_time_ms": 0, "observed_start_time_ms": -1000},
+      {"id": "after", "kind": "world_actor_action", "start_time_ms": 10000, "observed_start_time_ms": 11000}
     ]
   }
 }
