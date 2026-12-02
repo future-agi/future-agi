@@ -480,6 +480,7 @@ def test_a_span_that_left_the_session_is_not_brought_back_by_another_project(ten
     assert reader.session_trace_ids_map(FOREIGN, [session]) == {session: [trace]}
 
 
+# Text-level on purpose: while the outer pin holds, no query result can show the subquery pin.
 def test_both_membership_reads_carry_the_project_pin():
     """The candidate subquery's own project predicate cannot change the answer:
     every span the outer read accepts has a raw session id in the alias set, so
