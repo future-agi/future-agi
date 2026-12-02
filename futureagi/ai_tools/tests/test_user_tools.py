@@ -321,7 +321,7 @@ def test_an_admin_asking_for_a_key_is_sent_to_settings(tool_context):
     result = run_tool("create_api_key", {"name": "from chat", "key_type": "mcp"}, actor)
 
     assert not result.is_error, result.content
-    assert result.data == {"settings_path": "/dashboard/settings/api_keys"}
+    assert result.data == {"settings_path": "/dashboard/keys"}
     assert (
         OrgApiKey.all_objects.filter(organization=tool_context.organization).count()
         == before

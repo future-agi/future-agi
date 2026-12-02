@@ -24,6 +24,8 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+# create_* tools that only point to a page in the app get no completion card.
+TOOLS_THAT_CREATE_NOTHING = frozenset({"create_api_key"})
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
@@ -718,7 +720,11 @@ class AgentLoop:
                 )
 
                 # Check for completion card
-                if not is_error and exec_info["tool_name"].startswith("create_"):
+                if (
+                    not is_error
+                    and exec_info["tool_name"].startswith("create_")
+                    and exec_info["tool_name"] not in TOOLS_THAT_CREATE_NOTHING
+                ):
                     completion_card = self._build_completion_card(
                         exec_info["tool_name"], result_text
                     )
@@ -989,8 +995,11 @@ class AgentLoop:
         Catalog tools return API JSON, so the primary entity id is the first
         ``"id": "<uuid>"`` field; native tools render ids in backticks. Either
         is used to deep-link to the detail page. Otherwise we fall back to
-        `path_prefix` (list page).
+        `path_prefix` (list page). A tool that only points to a page in the
+        app creates nothing, so it gets no card.
         """
+        if tool_name in TOOLS_THAT_CREATE_NOTHING:
+            return None
         action_map = {
             "create_dataset": {
                 "title": "Dataset created",
@@ -1074,11 +1083,6 @@ class AgentLoop:
                 "title": "Error Feed alert created",
                 "action_label": "Go to Error Feed alerts",
                 "path_prefix": "/dashboard/error-feed/alerts",
-            },
-            "create_api_key": {
-                "title": "API key created",
-                "action_label": "Go to keys",
-                "path_prefix": "/dashboard/keys/",
             },
             "create_workspace": {
                 "title": "Workspace created",

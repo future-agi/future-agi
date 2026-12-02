@@ -10,22 +10,22 @@ from ai_tools.registry import register_tool
 
 class CreateApiKeyInput(PydanticBaseModel):
     name: Optional[str] = Field(
-        default=None, description="Optional name/label for the API key"
+        default=None, description="Not used: keys are created in the app"
     )
     key_type: str = Field(
         default="user",
-        description="Type of API key: 'system', 'user', or 'mcp'",
+        description="Not used: keys are created in the app",
     )
 
 
-API_KEYS_SETTINGS_PATH = "/dashboard/settings/api_keys"
+API_KEYS_SETTINGS_PATH = "/dashboard/keys"
 
 
 @register_tool
 class CreateApiKeyTool(BaseTool):
     name = "create_api_key"
     description = (
-        "Explains how to create an API key from the app's Settings. "
+        "Explains how to create an API key from the app's Keys page. "
         "Requires Owner or Admin permissions."
     )
     category = "users"
@@ -50,8 +50,8 @@ class CreateApiKeyTool(BaseTool):
         return ToolResult(
             content=section(
                 "Create an API key",
-                "API keys are created from the app: open Settings, then API Keys, "
-                "and create the key there. Its secret is shown there once.",
+                "API keys are created from the app: open Keys and create the "
+                "key there. Its secret is shown there once.",
             ),
             data={"settings_path": API_KEYS_SETTINGS_PATH},
         )
