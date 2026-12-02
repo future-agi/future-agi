@@ -8771,6 +8771,7 @@ def test_observe_span_long_filter_cursor_reaches_bounded_reader() -> None:
     assert response[0] == "ok"
     bounded_reader.assert_called_once()
     assert bounded_reader.call_args.kwargs["bounded_continuation"] is True
+    assert bounded_reader.call_args.kwargs["carry_continuation_slice_width"] is True
     assert bounded_reader.call_args.kwargs.get("retry_wide_read_budget", False) is False
     analytics.execute_ch_query.assert_not_called()
 
