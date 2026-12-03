@@ -7,36 +7,55 @@
 // message and the agent turn the output's LAST agent message; a trace then adds
 // only its new exchange.
 //
-// The user side (`userText`) mirrors the backend's `message_text`: an object's
-// first string field among content, text, message, output, input and query,
-// else a chat's last user or human message. A user message with no `content`
-// reads the text of its `parts` as below, and nothing when no part has text.
+// Both sides port the backend's reader, tracer/services/instant_eval_rows.py
+// (`message_text` and `agent_text`), rule for rule.
 //
-// The agent side (`agentText`) mirrors the backend's `agent_text` and
-// `_agent_reply`. No output gives nothing. An array, or one under `messages`,
-// is a chat when some item is a message; it gives the content of its last
-// message whose role is assistant, ai, agent, model or bot. One message object
-// that is the whole output (no `messages` key; any object with a string
-// `role`, or a typed or constructor object whose role is an agent role, a
-// LangChain type or "user") is read the same way: an agent message gives its
-// content, any other message gives nothing. A chat array with no agent message
-// gives nothing. An object gives its first string field among content, text,
-// message, output, answer, result and response, never `input` or `query`;
-// with none, its first such field holding an object or an array is read the
-// same way, and gives its JSON (without `input` or `query`) when nothing in it
-// reads as a reply. An object whose `messages` hold no agent message and with
-// no such field gives nothing. When nothing reads as a reply, an object
-// holding `input` or `query` shows its JSON without them, so the user's
-// question is never the reply; anything else shows its raw text.
+// The user side (`userText`, as `message_text`): an object's first string
+// field among content, text, message, output, input and query; else one user
+// or human message object with no `messages`, which gives its content or the
+// text of its parts (never null); else a chat's last user or human message,
+// read the same way; else the text as it came.
+//
+// The agent side (`agentText`, as `agent_text`): no output gives nothing, and
+// text that is not JSON gives itself. A part of a JSON output reads as follows
+// (`partReply`, as `_reply`):
+// - One message object (no `messages` key) whose role is exactly an agent role
+//   (assistant, ai, agent, model, bot), a LangChain type or "user". An agent
+//   message gives its content, else its agent text fields; a message from
+//   anyone else gives nothing. Any other role ("admin", "Researcher",
+//   "Assistant") is data, and the object is read by its fields.
+// - A chat (an array, or one under `messages`, holding a message) gives the
+//   content of its last agent message. An array with no agent message gives
+//   nothing; an object's `messages` with none fall through to its fields.
+// - An object gives its first non-empty string field among content, text,
+//   message, output, answer, result and response, never `input` or `query`;
+//   else each such field holding an object or an array, in order, read the
+//   same way, until one gives a reply.
+// - An array that is not a chat gives the reply of its last item that has one.
+//   A top-level array that is not a chat is read this way only on the fallback.
+// When nothing reads as a reply and the output holds `input` or `query` at any
+// depth, the fallback (`rawReply`, as `_raw_reply`) follows an agent field down
+// while it is the only field outside `input` and `query` that holds a value,
+// reads an array it ends on by its items, and else gives that part's JSON
+// without `input` or `query` at any depth; nothing when no value is left.
+// Which parts hold a value is worked out once per output (`holdingOf`, as
+// `_holding`). Any other output is shown as written. An output that nests too
+// deep to read gives its text, or nothing when it holds the question.
 //
 // A message is an item with a string `role`, a LangChain or LangGraph message
 // with a `type` (human, ai, ..., or a class name such as AIMessageChunk) and
 // `content`, or a serialised constructor object (`lc`, `kwargs`). A role
-// message with no `content` and a `parts` list reads the text of its parts
-// (OTel `{type: "text", content}` or Gemini `{text}`), joined by a space.
+// message with no `content` reads the text of its `parts` (OTel
+// `{type: "text", content}` or Gemini `{text}`), joined by a space.
 //
-// The backend's reader (tracer/services/instant_eval_rows.py) applies the same
-// rules; its JSON is spaced (`{"a": 1}`) where this side's is compact.
+// Where this side differs from the backend: its JSON is compact (`{"a":1}`, not
+// `{"a": 1}`) and keeps non-ASCII characters, which the backend escapes in
+// message, part and user content (not in the fallback's JSON); JSON.parse
+// rejects NaN and Infinity, so such an output is shown as written; numbers are
+// written as JavaScript reads them (1.0 as 1, large integers rounded); an
+// object's integer-like keys come first in its JSON; and how deep an output
+// can nest before it is too deep to read is set by the JavaScript engine, not
+// by Python's limits.
 
 export interface SessionTraceRow {
   trace_id: string;
@@ -76,6 +95,30 @@ const AGENT_TEXT_KEYS = [
 ];
 // The user's side of an output object, never shown as the reply.
 const QUESTION_KEYS = ["input", "query"];
+const LANGCHAIN_TYPES = new Set([
+  "human",
+  "ai",
+  "system",
+  "tool",
+  "function",
+  "chat",
+  "developer",
+]);
+// The roles, matched exactly, that make an object one message; any other
+// `role` is data the object holds.
+const MESSAGE_ROLES = new Set([...AGENT_ROLES, ...LANGCHAIN_TYPES, "user"]);
+// A class name in a message's `type`, or last in a constructor's `id`, reads as
+// its base role.
+const LANGCHAIN_CLASSES = new Map([
+  ["HumanMessage", "human"],
+  ["HumanMessageChunk", "human"],
+  ["AIMessage", "ai"],
+  ["AIMessageChunk", "ai"],
+  ["SystemMessage", "system"],
+  ["ToolMessage", "tool"],
+  ["FunctionMessage", "function"],
+  ["ChatMessage", "chat"],
+]);
 const DATA_URI = /data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=]*/g;
 const BASE64_RUN = /[A-Za-z0-9+/=]{200,}/g;
 
@@ -99,70 +142,21 @@ function parseJSON(text: string): unknown {
   }
 }
 
-function contentText(content: unknown): string {
-  return typeof content === "string" ? content : asText(content);
-}
-
-function lastMessage(messages: unknown[], roles: Set<string>): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (
-      message &&
-      typeof message === "object" &&
-      roles.has(textOrNone((message as Record<string, unknown>).role))
-    ) {
-      const content = (message as Record<string, unknown>).content;
-      // No content: the text of its parts, or nothing.
-      return content === null || content === undefined
-        ? (partsText((message as Record<string, unknown>).parts) ?? "")
-        : contentText(content);
-    }
-  }
-  return null;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-// A chat is an array (or an object holding one under `messages`) in which some
-// item has a role. Any other array, e.g. a list of documents or content parts,
-// is not a chat.
-function chatMessages(parsed: unknown): unknown[] | null {
-  const messages =
-    isRecord(parsed) && Array.isArray(parsed.messages)
-      ? parsed.messages
-      : parsed;
-  if (!Array.isArray(messages)) return null;
-  const hasRole = messages.some(
-    (item) => isRecord(item) && typeof item.role === "string",
-  );
-  return hasRole ? messages : null;
+// An object or an array: a part of an output that holds other parts.
+type JsonNode = Record<string, unknown> | unknown[];
+
+function isNode(value: unknown): value is JsonNode {
+  return Array.isArray(value) || isRecord(value);
 }
 
-const LANGCHAIN_TYPES = new Set([
-  "human",
-  "ai",
-  "system",
-  "tool",
-  "function",
-  "chat",
-  "developer",
-]);
-// The roles that make a typed or constructor object one message.
-const MESSAGE_ROLES = new Set([...AGENT_ROLES, ...LANGCHAIN_TYPES, "user"]);
-// A class name in a message's `type`, or last in a constructor's `id`, reads as
-// its base role.
-const LANGCHAIN_CLASSES = new Map([
-  ["HumanMessage", "human"],
-  ["HumanMessageChunk", "human"],
-  ["AIMessage", "ai"],
-  ["AIMessageChunk", "ai"],
-  ["SystemMessage", "system"],
-  ["ToolMessage", "tool"],
-  ["FunctionMessage", "function"],
-  ["ChatMessage", "chat"],
-]);
+// Own keys only, so nothing on Object.prototype is read as data.
+function has(object: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
 
 // Truthiness as the backend reads it: empty strings, arrays and objects, zero,
 // null and false are all false.
@@ -170,6 +164,98 @@ function isTruthy(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0;
   if (isRecord(value)) return Object.keys(value).length > 0;
   return Boolean(value);
+}
+
+// A string as it is; anything else as no text, so it never names a role or
+// class (the backend compares the value itself).
+function textOrNone(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+// A value as JSON; nothing when it can't be written.
+function jsonText(
+  value: unknown,
+  replacer?: (key: string, value: unknown) => unknown,
+): string {
+  try {
+    return JSON.stringify(value, replacer) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+// A message's content as text: nothing when it is null, and its JSON when
+// ingest parsed it into an object, an array or a number.
+function contentText(content: unknown): string {
+  if (content === null || content === undefined) return "";
+  return typeof content === "string" ? content : jsonText(content);
+}
+
+// The text of a message's `parts`: a part's `content` when its type is "text"
+// (OTel GenAI), else its `text` (Gemini), joined by a space. A value ingest
+// parsed into an object or a number reads as its JSON. Null when no part
+// yields text, or when `parts` is not a list.
+function partsText(parts: unknown): string | null {
+  if (!Array.isArray(parts)) return null;
+  const texts: string[] = [];
+  for (const part of parts) {
+    if (!isRecord(part)) continue;
+    if (part.type === "text" && part.content != null) {
+      texts.push(contentText(part.content));
+    } else if (part.text != null) {
+      texts.push(contentText(part.text));
+    }
+  }
+  return texts.length > 0 ? texts.join(" ") : null;
+}
+
+function firstTextField(
+  object: Record<string, unknown>,
+  keys: string[],
+): string | null {
+  for (const key of keys) {
+    if (typeof object[key] === "string") return object[key] as string;
+  }
+  return null;
+}
+
+// A user message's content, or the text of its parts when it has none;
+// nothing when no part holds text.
+function userContent(message: Record<string, unknown>): string {
+  const content = message.content;
+  return content === null || content === undefined
+    ? (partsText(message.parts) ?? "")
+    : contentText(content);
+}
+
+// The user's text in a trace's input: a text field of an object, one user
+// message object, a chat's last user message, or the value itself.
+export function userText(value: unknown): string {
+  const text = asText(value);
+  const parsed = parseJSON(text);
+  if (parsed === undefined) return text;
+  let items = parsed;
+  if (isRecord(parsed)) {
+    const field = firstTextField(parsed, TEXT_KEYS);
+    if (field !== null) return field;
+    const messages = parsed.messages;
+    if (
+      USER_ROLES.has(textOrNone(parsed.role)) &&
+      (messages === null || messages === undefined)
+    ) {
+      return userContent(parsed);
+    }
+    items = Array.isArray(messages) ? messages : parsed;
+  }
+  if (Array.isArray(items)) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const message: unknown = items[i];
+      if (isRecord(message) && USER_ROLES.has(textOrNone(message.role))) {
+        return userContent(message);
+      }
+    }
+  }
+  return text;
 }
 
 interface AgentMessage {
@@ -183,7 +269,8 @@ function mapClass(name: string): string {
 
 // An item's role and content when it is a chat message, as the backend's
 // `_as_message`: a LangChain constructor object, an object with a string
-// `role`, or a LangChain message whose `type` is its role.
+// `role`, or a LangChain message whose `type` is its role. A role message
+// with no content reads the text of its parts, and null when none has text.
 function asMessage(item: unknown): AgentMessage | null {
   if (!isRecord(item)) return null;
   const kwargs = item.kwargs;
@@ -212,30 +299,20 @@ function asMessage(item: unknown): AgentMessage | null {
     !isTruthy(role) &&
     kind !== null &&
     LANGCHAIN_TYPES.has(kind) &&
-    "content" in item
+    has(item, "content")
   ) {
     return { role: kind, content: item.content };
   }
   if (typeof role === "string") {
-    const content = item.content;
-    if (
-      (content === null || content === undefined) &&
-      Array.isArray(item.parts)
-    ) {
-      return { role, content: partsText(item.parts) };
-    }
-    return { role, content };
+    return { role, content: item.content ?? partsText(item.parts) };
   }
   return null;
 }
 
-// The agent side's chat: the messages of an array, or of one held under
-// `messages`. Null when it holds no message, e.g. a list of documents.
-function agentChat(parsed: unknown): AgentMessage[] | null {
-  const items =
-    isRecord(parsed) && Array.isArray(parsed.messages)
-      ? parsed.messages
-      : parsed;
+// A chat's messages: those of an array, or of one held under `messages`. Null
+// when it holds no message, e.g. a list of documents or content parts.
+function agentChat(node: unknown): AgentMessage[] | null {
+  const items = isRecord(node) ? node.messages : node;
   if (!Array.isArray(items)) return null;
   const found: AgentMessage[] = [];
   for (const item of items) {
@@ -245,161 +322,210 @@ function agentChat(parsed: unknown): AgentMessage[] | null {
   return found.length > 0 ? found : null;
 }
 
-// The last agent message's text, or null when the chat holds none.
-function lastAgentMessage(messages: AgentMessage[]): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (AGENT_ROLES.has(messages[i].role)) {
-      const content = messages[i].content;
-      if (content === null || content === undefined) return "";
-      return typeof content === "string" ? content : jsonText(content);
-    }
-  }
-  return null;
-}
-
-// The text of a message's `parts`: a string `content` of a part typed "text"
-// (OTel GenAI) or else a string `text` (Gemini), joined by a space. Null when
-// no part yields text, or when `parts` is not a list.
-function partsText(parts: unknown): string | null {
-  if (!Array.isArray(parts)) return null;
-  const texts: string[] = [];
-  for (const part of parts) {
-    if (!isRecord(part)) continue;
-    // A value ingest parsed into an object or a number reads as its JSON.
-    if (part.type === "text" && part.content != null) {
-      texts.push(contentText(part.content));
-    } else if (part.text != null) {
-      texts.push(contentText(part.text));
-    }
-  }
-  return texts.length > 0 ? texts.join(" ") : null;
-}
-
-function firstTextField(
-  object: Record<string, unknown>,
-  keys: string[],
-): string | null {
-  for (const key of keys) {
-    if (typeof object[key] === "string") return object[key] as string;
-  }
-  return null;
-}
-
-// The user's text in a trace's input: a text field of an object, a chat's last
-// user message, or the value itself.
-export function userText(value: unknown): string {
-  const text = asText(value);
-  const parsed = parseJSON(text);
-  if (parsed === undefined) return text;
-  if (isRecord(parsed)) {
-    const field = firstTextField(parsed, TEXT_KEYS);
-    if (field !== null) return field;
-  }
-  const messages = chatMessages(parsed);
-  if (messages) {
-    const found = lastMessage(messages, USER_ROLES);
-    if (found !== null) return found;
-  }
-  return text;
-}
-
-// A string as it is; anything else as no text, so it never names a role or
-// class (the backend compares the value itself).
-function textOrNone(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-// A value as JSON; nothing when it can't be written.
-function jsonText(value: unknown): string {
-  try {
-    return JSON.stringify(value) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-// Part of an output as its JSON, when nothing in it reads as the reply: an
-// object without its `input` or `query`.
-function rawReply(node: unknown): string {
-  if (!isRecord(node)) return jsonText(node);
-  // fromEntries keeps an own "__proto__" key, as the backend does.
-  return jsonText(
-    Object.fromEntries(
-      Object.entries(node).filter(([key]) => !QUESTION_KEYS.includes(key)),
-    ),
-  );
-}
-
-// One message object that is the whole output (it has no `messages` key): any
-// object with a string `role`, or a typed or constructor object whose role is
-// in MESSAGE_ROLES (not, e.g., a Document).
-function singleMessage(node: unknown): AgentMessage | null {
-  if (!isRecord(node) || "messages" in node) return null;
+// An object's role and content when it is one message (no `messages` key)
+// whose role is exactly one of MESSAGE_ROLES. Null for any other object, which
+// is then read by its fields: one whose `role` is other data ("admin",
+// "Researcher", "User" in a record) or a Document.
+function singleMessage(node: Record<string, unknown>): AgentMessage | null {
+  if (has(node, "messages")) return null;
   const message = asMessage(node);
-  if (message === null || MESSAGE_ROLES.has(message.role)) return message;
-  return message.role && typeof node.role === "string" ? message : null;
+  return message !== null && MESSAGE_ROLES.has(message.role) ? message : null;
 }
 
-// The first agent text field that ingest parsed into an object or an array.
-function firstNestedField(object: Record<string, unknown>): unknown {
-  for (const key of AGENT_TEXT_KEYS) {
-    const value = object[key];
-    if (Array.isArray(value) || isRecord(value)) return value;
+// The agent's reply in part of an output, as the backend's `_reply`: its text;
+// nothing when what it holds is settled as no reply (a message from someone
+// else, or a chat with no agent message); null when nothing in it reads as one.
+function partReply(node: unknown): string | null {
+  if (isRecord(node)) {
+    const single = singleMessage(node);
+    if (single !== null) {
+      if (!AGENT_ROLES.has(single.role)) return "";
+      return contentText(single.content) || fieldsReply(node) || "";
+    }
   }
-  return undefined;
+  const messages = agentChat(node);
+  if (messages !== null) {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (AGENT_ROLES.has(messages[i].role)) {
+        return contentText(messages[i].content);
+      }
+    }
+  }
+  if (isRecord(node)) {
+    const found = fieldsReply(node);
+    return found === null && messages !== null ? "" : found;
+  }
+  if (Array.isArray(node)) return messages !== null ? "" : itemsReply(node);
+  return null;
+}
+
+// An object's reply among its agent text fields, never `input` or `query`: its
+// first string field that holds text, else the first field holding an object
+// or an array that reads as a reply. Nothing when an empty string field or a
+// settled field is all there is; null when no field reads.
+function fieldsReply(node: Record<string, unknown>): string | null {
+  const fields = AGENT_TEXT_KEYS.map((key) => node[key]);
+  let settled = false;
+  for (const field of fields) {
+    if (typeof field === "string") {
+      if (field) return field;
+      settled = true;
+    }
+  }
+  for (const field of fields) {
+    if (isNode(field)) {
+      const found = partReply(field);
+      if (found) return found;
+      settled = settled || found !== null;
+    }
+  }
+  return settled ? "" : null;
+}
+
+// The reply of the last item of an array that is not a chat whose reply holds
+// text, reading objects and arrays only. Nothing when an item is settled as no
+// reply and none reads; null when no item reads.
+function itemsReply(items: unknown[]): string | null {
+  let settled = false;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item: unknown = items[i];
+    if (isNode(item)) {
+      const found = partReply(item);
+      if (found) return found;
+      settled = settled || found !== null;
+    }
+  }
+  return settled ? "" : null;
 }
 
 // The agent's reply in a parsed output, as the backend's `_agent_reply`; null
-// when nothing in it reads as one. Nested fields are read in a loop, not by
-// recursion, so a deep output can't exhaust the stack.
-function agentReply(parsed: unknown): string | null {
-  let node = parsed;
-  let nested = false;
-  for (;;) {
-    const single = singleMessage(node);
-    const messages = single ? [single] : agentChat(node);
-    if (messages) {
-      const reply = lastAgentMessage(messages);
-      if (reply !== null) return reply;
-    }
-    // A single message from anyone but the agent is not the reply.
-    if (single) return "";
-    if (isRecord(node)) {
-      const field = firstTextField(node, AGENT_TEXT_KEYS);
-      if (field !== null) return field;
-      const inner = firstNestedField(node);
-      if (inner !== undefined) {
-        node = inner;
-        nested = true;
-        continue;
+// when nothing in it reads as one. A top-level array that is not a chat gives
+// null: its items are read only when it holds the user's question.
+function agentReply(parsed: JsonNode): string | null {
+  if (Array.isArray(parsed) && agentChat(parsed) === null) return null;
+  return partReply(parsed);
+}
+
+// Whether each object and array of an output holds a value outside `input`
+// and `query`, keyed by the part itself.
+type Holding = Map<JsonNode, boolean>;
+
+// Whether a value holds something other than null or an empty string outside
+// `input` and `query`: an object or an array as `holding` records it, without
+// walking it again.
+function held(value: unknown, holding: Holding): boolean {
+  if (isNode(value)) return holding.get(value) ?? false;
+  return value !== null && value !== undefined && value !== "";
+}
+
+// A part's children, leaving out an object's `input` and `query`.
+function childrenOf(node: JsonNode): unknown[] {
+  if (Array.isArray(node)) return node;
+  return Object.entries(node)
+    .filter(([key]) => !QUESTION_KEYS.includes(key))
+    .map(([, value]) => value);
+}
+
+// `held` for every object and array in an output, as the backend's
+// `_holding`: one pass with a stack, children before their parent.
+function holdingOf(root: JsonNode): Holding {
+  const holding: Holding = new Map();
+  const stack: [JsonNode, boolean][] = [[root, false]];
+  while (stack.length > 0) {
+    const [node, childrenDone] = stack.pop() as [JsonNode, boolean];
+    const children = childrenOf(node);
+    if (!childrenDone) {
+      stack.push([node, true]);
+      for (const child of children) {
+        if (isNode(child)) stack.push([child, false]);
       }
+      continue;
     }
-    // A chat with no agent message, and no field that reads, has no reply.
-    if (messages) return "";
-    return nested ? rawReply(node) : null;
+    holding.set(node, children.some((child) => held(child, holding)));
   }
+  return holding;
+}
+
+// An object's only field outside `input` and `query` that holds a value, when
+// it is an agent text field holding an object or an array; null otherwise, and
+// when more than one field holds a value. Reads only the object's own fields.
+function innerField(node: JsonNode, holding: Holding): JsonNode | null {
+  if (!isRecord(node)) return null;
+  let found: string | null = null;
+  for (const [key, value] of Object.entries(node)) {
+    if (QUESTION_KEYS.includes(key) || !held(value, holding)) continue;
+    if (found !== null) return null;
+    found = key;
+  }
+  if (found === null || !AGENT_TEXT_KEYS.includes(found)) return null;
+  const field = node[found];
+  return isNode(field) ? field : null;
+}
+
+// Whether an output holds `input` or `query` at any depth; walked with a
+// stack, not by recursion, so a deep output can't exhaust it.
+function asks(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (Array.isArray(item)) {
+      for (const child of item) stack.push(child);
+    } else if (isRecord(item)) {
+      if (QUESTION_KEYS.some((key) => has(item, key))) return true;
+      for (const child of Object.values(item)) stack.push(child);
+    }
+  }
+  return false;
+}
+
+// Leaves `input` and `query` out of the JSON at every depth. An array's keys
+// are its indices, so only an object's fields are ever left out.
+function withoutQuestion(key: string, value: unknown): unknown {
+  return QUESTION_KEYS.includes(key) ? undefined : value;
+}
+
+// The JSON of an output that holds the user's question, when nothing in it
+// reads as the reply, as the backend's `_raw_reply`. An agent field holding an
+// object or an array is followed down while it is the only field that holds a
+// value, so no sibling is dropped; an array it ends on gives its items' reply
+// first. Nothing when no value is left.
+function rawReply(root: JsonNode): string {
+  // Worked out once for the whole output, so following the fields down costs
+  // one pass, not one walk per level.
+  const holding = holdingOf(root);
+  let node = root;
+  let inner = innerField(node, holding);
+  while (inner !== null) {
+    node = inner;
+    inner = innerField(node, holding);
+  }
+  if (Array.isArray(node)) {
+    const found = itemsReply(node);
+    if (found !== null) return found;
+  }
+  if (!holding.get(node)) return "";
+  return jsonText(node, withoutQuestion);
 }
 
 // The agent's reply in a trace's output: a chat, or one message object, gives
 // its last agent message, and nothing when it holds none, since a user message
 // is not the reply. An object gives one of the agent's text fields, never the
-// user's (`input`, `query`), following a field that holds an object or an
-// array. With no reply, an object holding the user's question shows its JSON
-// without it; anything else is shown as its raw text.
+// user's (`input`, `query`). With no reply, an output holding the user's
+// question at any depth shows its JSON without it; anything else is shown as
+// its raw text.
 export function agentText(value: unknown): string {
   if (value === null || value === undefined) return "";
   const text = asText(value);
   const parsed = parseJSON(text);
-  if (parsed === undefined) return text;
-  const reply = agentReply(parsed);
-  if (reply !== null) return reply;
-  if (
-    isRecord(parsed) &&
-    Object.keys(parsed).some((key) => QUESTION_KEYS.includes(key))
-  ) {
-    return rawReply(parsed);
+  if (!isNode(parsed)) return text;
+  try {
+    const found = agentReply(parsed);
+    if (found === null && asks(parsed)) return rawReply(parsed);
+    return found ?? text;
+  } catch {
+    // Too deep to read: its raw text, never the user's question.
+    return asks(parsed) ? "" : text;
   }
-  return text;
 }
 
 // Media and long binary runs are replaced, never rendered as text.

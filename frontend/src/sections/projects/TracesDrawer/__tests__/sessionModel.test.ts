@@ -75,6 +75,243 @@ describe("userText", () => {
       "",
     );
   });
+
+  it("reads one user message object by its content or parts", () => {
+    const cases: [unknown, string][] = [
+      [{ role: "user", content: "where is it?" }, "where is it?"],
+      [{ role: "user", parts: [{ type: "text", content: "x" }] }, "x"],
+      [{ role: "user", parts: [{ text: "x" }] }, "x"],
+      [{ role: "user", content: null }, ""],
+      [{ role: "user" }, ""],
+      [
+        { role: "user", content: [{ type: "text", text: "x" }] },
+        '[{"type":"text","text":"x"}]',
+      ],
+      [{ input: { messages: [] } }, '{"input":{"messages":[]}}'],
+    ];
+    for (const [value, text] of cases) {
+      expect(userText(JSON.stringify(value))).toBe(text);
+    }
+    expect(userText({ query: "a dict" })).toBe("a dict");
+  });
+
+  it("reads a deeply nested array as its text", () => {
+    const deep = "[".repeat(5000) + "]".repeat(5000);
+    expect(userText(deep)).toBe(deep);
+  });
+});
+
+const lcMessage = (name: string, content: string) => ({
+  lc: 1,
+  type: "constructor",
+  id: ["langchain", "schema", "messages", name],
+  kwargs: { content },
+});
+
+// The backend's test_agent_text_never_reads_the_users_side
+// (tracer/tests/test_instant_eval_scale.py), case for case, with its JSON
+// compact. null: the output as written.
+const AGENT_CASES: [string, unknown, string | null][] = [
+  ["content-key", { content: "plain reply" }, "plain reply"],
+  ["nested-agent-field", { input: "Q", output: { answer: "A" } }, "A"],
+  [
+    "nested-chat",
+    { input: "Q", output: [{ role: "assistant", content: "A" }] },
+    "A",
+  ],
+  [
+    "nested-user-message",
+    { input: "Q", output: { role: "user", content: "Q" } },
+    "",
+  ],
+  ["question-dropped-from-raw", { input: "Q", foo: 1 }, '{"foo":1}'],
+  [
+    "query-dropped-nested-raw",
+    { query: "Q", result: { score: 1 } },
+    '{"score":1}',
+  ],
+  ["single-agent-message", { role: "assistant", content: "A" }, "A"],
+  ["single-user-message", { role: "user", content: "Q" }, ""],
+  ["single-user-message-parts", { role: "user", parts: [{ text: "Q" }] }, ""],
+  ["single-langchain-ai", { type: "ai", content: "A" }, "A"],
+  ["single-langchain-human", { type: "human", content: "Q" }, ""],
+  ["single-constructor-ai", lcMessage("AIMessage", "A"), "A"],
+  ["single-constructor-human", lcMessage("HumanMessage", "Q"), ""],
+  [
+    "non-message-constructor",
+    {
+      lc: 1,
+      type: "constructor",
+      id: ["langchain", "schema", "document", "Document"],
+      kwargs: { page_content: "doc", type: "Document" },
+    },
+    null,
+  ],
+  [
+    "messages-key-is-not-a-single-message",
+    { messages: ["doc"], role: "user" },
+    null,
+  ],
+  [
+    "nested-array-item-reply",
+    { input: "Q", output: [{ input: "Q", output: "A" }] },
+    "A",
+  ],
+  ["top-level-array-item-reply", [{ input: "Q", output: "A" }], "A"],
+  [
+    "array-last-item-that-reads",
+    [
+      { input: "Q", output: "A" },
+      { input: "Q", score: 1 },
+    ],
+    "A",
+  ],
+  [
+    "array-item-user-message",
+    [{ input: "Q", output: { role: "user", content: "Q" } }],
+    "",
+  ],
+  [
+    "query-dropped-at-every-depth",
+    { input: "Q", result: { score: 1, request: { query: "Q" } } },
+    '{"score":1,"request":{}}',
+  ],
+  ["array-raw-question-dropped", [{ input: "Q", score: 1 }], '[{"score":1}]'],
+  [
+    "raw-keeps-non-ascii",
+    { input: "Q", result: { note: "café" } },
+    '{"note":"café"}',
+  ],
+  [
+    "responses-api-shape",
+    {
+      text: { format: { type: "text" } },
+      output: [{ role: "assistant", content: "Hi" }],
+    },
+    "Hi",
+  ],
+  [
+    "empty-content-then-nested-field",
+    { content: "", output: { answer: "A" } },
+    "A",
+  ],
+  ["agent-message-text-field", { role: "assistant", text: "A" }, "A"],
+  ["agent-message-output-field", { role: "assistant", output: "A" }, "A"],
+  [
+    "agent-message-empty-content-then-text",
+    { role: "assistant", content: "", text: "A" },
+    "A",
+  ],
+  ["agent-message-null-content", { role: "assistant", content: null }, ""],
+  ["user-message-text-field", { role: "user", text: "Q" }, ""],
+  ["question-only", { input: "Q" }, ""],
+  ["question-and-null-output", { input: "Q", output: null }, ""],
+  [
+    "question-and-nulls-only",
+    { input: "Q", output: { query: "Q" }, score: null },
+    "",
+  ],
+  ["capitalised-agent-role", { role: "Assistant", content: "A" }, "A"],
+  ["upper-case-agent-role", { role: "ASSISTANT", content: "A" }, "A"],
+  ["unknown-role-agent-field", { role: "Researcher", output: "A" }, "A"],
+  ["unknown-role-message-field", { role: "CHATBOT", message: "Hi" }, "Hi"],
+  ["unknown-role-raw", { id: 7, name: "Ada", role: "admin" }, null],
+  [
+    "record-with-capitalised-user-role-raw",
+    { id: 7, name: "Ada", role: "User" },
+    null,
+  ],
+  [
+    "record-with-capitalised-agent-role-raw",
+    { name: "Ann", role: "Agent", team: "Support" },
+    null,
+  ],
+  [
+    "unknown-role-nested-raw",
+    { result: { id: 7, name: "Ada", role: "admin" } },
+    null,
+  ],
+  [
+    "unknown-role-nested-beside-question",
+    { input: "Q", output: { name: "Ada", role: "admin" } },
+    '{"name":"Ada","role":"admin"}',
+  ],
+  ["single-system-message", { role: "system", content: "S" }, ""],
+  ["single-tool-message", { role: "tool", content: "T" }, ""],
+  [
+    "responses-no-assistant-item-raw",
+    {
+      text: { format: { type: "text" } },
+      output: [{ type: "function_call", name: "f", arguments: "{}" }],
+    },
+    null,
+  ],
+  [
+    "responses-empty-output-raw",
+    { text: { format: { type: "text" } }, output: [] },
+    null,
+  ],
+  [
+    "agent-field-and-sibling-raw",
+    { result: { rows: [1] }, explanation: "Top customers" },
+    null,
+  ],
+  [
+    "question-dropped-siblings-kept",
+    { input: "Q", result: { score: 1 }, error: "timeout" },
+    '{"result":{"score":1},"error":"timeout"}',
+  ],
+  [
+    "responses-no-assistant-item-question-dropped",
+    {
+      query: "Q",
+      output: [{ type: "function_call", name: "f" }],
+      text: { format: { type: "text" } },
+    },
+    '{"output":[{"type":"function_call","name":"f"}],' +
+      '"text":{"format":{"type":"text"}}}',
+  ],
+];
+
+describe("agentText, as the backend reads it", () => {
+  it.each(AGENT_CASES)("%s", (_name, value, reply) => {
+    const raw = JSON.stringify(value);
+    const found = agentText(raw);
+    expect(found).toBe(reply ?? raw);
+    expect(found).not.toContain("Q");
+  });
+
+  it("follows nested fields down a wide, deep output", () => {
+    // The backend's test_agent_text_follows_nested_fields_in_one_pass: an
+    // agent field is followed while it is the only one holding a value, and
+    // which parts hold a value is worked out once per output.
+    const innermost = [1, ...Array.from({ length: 200 }, () => null)];
+    let node: unknown = innermost;
+    for (let level = 0; level < 60; level += 1) {
+      node = { result: node, score: null };
+    }
+    const output = JSON.stringify({ input: "Q", result: node });
+    const reply = agentText(output);
+    expect(reply).toBe(JSON.stringify(innermost));
+    // Without the user's question the output is shown as written.
+    const plain = JSON.stringify({ result: node });
+    expect(agentText(plain)).toBe(plain);
+  });
+
+  it("reads a deeply nested array as its text", () => {
+    const deep = "[".repeat(5000) + "]".repeat(5000);
+    expect(agentText(deep)).toBe(deep);
+  });
+
+  it("never shows the question of a deeply nested output", () => {
+    // The backend shows an output nested past its parser's depth limit as its
+    // raw text; here such an output parses, and with no value outside the
+    // question it reads as nothing.
+    const depth = 1500;
+    const nested = '{"result":'.repeat(depth);
+    const asked = `{"input":"Q","result":${nested}{}${"}".repeat(depth)}}`;
+    expect(agentText(asked)).toBe("");
+  });
 });
 
 describe("agentText", () => {
