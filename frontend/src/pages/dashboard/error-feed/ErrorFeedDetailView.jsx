@@ -578,7 +578,7 @@ export default function ErrorFeedDetailView() {
           <IssueEpochStrip
             clusterId={currentError.cluster_id}
             projectId={currentError.project_id}
-            projectName={currentError.project_name}
+            projectName={currentError.project || currentError.project_name}
             onRunAgain={() => setEpochOpen(true)}
           />
         )}
