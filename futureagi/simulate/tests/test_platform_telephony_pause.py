@@ -53,6 +53,9 @@ VAPI_REF = {
     "purpose": "target_provider",
 }
 
+# A customer's own LiveKit project: never the platform's, so never paused.
+LIVEKIT_CONFIG = {"agent_name": "lk-agent", "livekit_url": "wss://lk.example.test"}
+
 
 @pytest.fixture
 def paused(settings):
@@ -136,9 +139,11 @@ class TestCreate:
         _job(_post(client, workspace, body()))
 
 
-def _environment(organization, connector, refs=None):
+def _environment(organization, connector, refs=None, config=None):
     payload = hosted_job_payload()
     payload["agent"]["connector"] = connector
+    if config is not None:
+        payload["agent"]["config"] = dict(config)
     payload["agent"]["secret_refs"] = dict(refs or {})
     job, _ = create_hosted_job(organization, payload, idempotency_key=uuid.uuid4().hex)
     return job
@@ -184,12 +189,18 @@ class TestLaunch:
         assert not job.attempts.exists()
 
     @pytest.mark.parametrize(
-        "connector, pause", [("retell_chat", True), ("vapi", False)]
+        "connector, config, pause",
+        [
+            ("retell_chat", None, True),
+            ("livekit", LIVEKIT_CONFIG, True),
+            ("vapi", None, False),
+        ],
+        ids=["chat_paused", "livekit_paused", "vapi_not_paused"],
     )
-    def test_a_text_launch_while_paused_or_a_vapi_one_while_not_goes_on(
-        self, organization, settings, connector, pause
+    def test_a_chat_or_livekit_launch_while_paused_or_a_vapi_one_while_not_goes_on(
+        self, organization, settings, connector, config, pause
     ):
-        job = _environment(organization, connector)
+        job = _environment(organization, connector, config=config)
         settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = pause
 
         with patch(FIRST_STEP, side_effect=_Reached), pytest.raises(_Reached):
