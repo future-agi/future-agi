@@ -1,22 +1,7 @@
-from types import SimpleNamespace
-from uuid import uuid4
+import pytest
+from rest_framework.test import APIRequestFactory
 
-from rest_framework.test import APIRequestFactory, force_authenticate
-
-from accounts.views.two_factor_views import TOTPSetupView
-from accounts.views.webauthn_views import (
-    PasskeyAuthenticateOptionsView,
-    PasskeyRegisterOptionsView,
-)
-
-
-def _user():
-    user_id = uuid4()
-    return SimpleNamespace(
-        id=user_id,
-        pk=user_id,
-        is_authenticated=True,
-    )
+from accounts.views.webauthn_views import PasskeyAuthenticateOptionsView
 
 
 def _assert_rejects_non_empty_body(response):
@@ -28,12 +13,13 @@ def _assert_rejects_non_empty_body(response):
     }
 
 
-def test_passkey_register_options_rejects_non_empty_body():
-    factory = APIRequestFactory()
-    request = factory.post("/", {"unexpected": "value"}, format="json")
-    force_authenticate(request, user=_user())
-
-    response = PasskeyRegisterOptionsView.as_view()(request)
+@pytest.mark.django_db
+def test_passkey_register_options_rejects_non_empty_body(signed_in_client):
+    # Registering a passkey needs the person's own sign-in, so the request
+    # goes through the real authentication class.
+    response = signed_in_client.post(
+        "/accounts/passkey/register/options/", {"unexpected": "value"}, format="json"
+    )
 
     _assert_rejects_non_empty_body(response)
 
@@ -47,11 +33,10 @@ def test_passkey_authenticate_options_rejects_non_empty_body():
     _assert_rejects_non_empty_body(response)
 
 
-def test_totp_setup_rejects_non_empty_body():
-    factory = APIRequestFactory()
-    request = factory.post("/", {"unexpected": "value"}, format="json")
-    force_authenticate(request, user=_user())
-
-    response = TOTPSetupView.as_view()(request)
+@pytest.mark.django_db
+def test_totp_setup_rejects_non_empty_body(signed_in_client):
+    response = signed_in_client.post(
+        "/accounts/2fa/totp/setup/", {"unexpected": "value"}, format="json"
+    )
 
     _assert_rejects_non_empty_body(response)

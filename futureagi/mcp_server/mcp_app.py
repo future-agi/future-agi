@@ -88,7 +88,7 @@ def _authenticate_and_set_context(
     Raises ``APIKeyExpired`` for an expired key so the caller can answer with
     the same distinct error the REST API gives instead of "Invalid credentials".
     """
-    from accounts.models.user import OrgApiKey, User
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
 
     try:
@@ -125,13 +125,10 @@ def _authenticate_and_set_context(
         return None
 
     if org_api_key.type == "system":
-        user = (
-            User.objects.all()
-            .select_related("organization")
-            .filter(organization=org_api_key.organization)
-            .order_by("created_at")
-            .first()
-        )
+        from accounts.authentication import system_key_user
+
+        # Only an active member can act for the organization.
+        user = system_key_user(org_api_key.organization)
     else:
         user = org_api_key.user
 
@@ -141,6 +138,10 @@ def _authenticate_and_set_context(
             key_type=org_api_key.type,
             org=str(org_api_key.organization),
         )
+        return None
+    # A key acts as its user, so it stops working with the user.
+    if not user.is_active:
+        logger.warning("mcp_auth_user_inactive", user_id=str(user.id))
         return None
 
     organization = org_api_key.organization

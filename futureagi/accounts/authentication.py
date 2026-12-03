@@ -303,6 +303,31 @@ def is_browser_session(request) -> bool:
     )
 
 
+def system_key_user(organization):
+    """The user an organization's system key acts as: its earliest active
+    user who can still act in it. A user removed from the organization keeps
+    the old ``organization`` link, so membership decides, as it does for
+    access; an account from before memberships, with no row at all, counts.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from accounts.models.organization_membership import OrganizationMembership
+
+    memberships = OrganizationMembership._base_manager.filter(
+        user=OuterRef("pk"), organization=organization
+    )
+    return (
+        User.objects.select_related("organization")
+        .filter(organization=organization, is_active=True)
+        .filter(
+            Exists(memberships.filter(is_active=True, deleted=False))
+            | ~Exists(memberships)
+        )
+        .order_by("created_at")
+        .first()
+    )
+
+
 class APIKeyAuthentication(BaseAuthentication):
     def authenticate_header(self, request):
         return "ApiKey"
@@ -432,12 +457,8 @@ class APIKeyAuthentication(BaseAuthentication):
 
             # Get or create a system user for this organization
             if org_api_key.type == "system":
-                user = (
-                    User.objects.select_related("organization")
-                    .filter(organization=org_api_key.organization)
-                    .order_by("created_at")
-                    .first()
-                )
+                # Only an active member can act for the organization.
+                user = system_key_user(org_api_key.organization)
             elif org_api_key.type == "coding_agent":
                 # Its user is null, so an older build refuses it; its minter acts.
                 user = org_api_key.minted_by
@@ -445,6 +466,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 user = org_api_key.user
             if user is None:
                 raise AuthenticationFailed("No user found for API key")
+            # A key acts as its user, so it stops working with the user.
+            if not user.is_active:
+                raise AuthenticationFailed("User account is inactive")
 
             # Store the API key info in request for workspace context
             request.org_api_key = org_api_key
@@ -925,17 +949,14 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         # Resolve user (same logic as parent class)
         if org_api_key.type == "system":
-            user = (
-                User.objects.select_related("organization")
-                .filter(organization=org_api_key.organization)
-                .order_by("created_at")
-                .first()
-            )
+            user = system_key_user(org_api_key.organization)
         else:
             user = org_api_key.user
 
         if not user:
             raise AuthenticationFailed("No user found for API key")
+        if not user.is_active:
+            raise AuthenticationFailed("User account is inactive")
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)

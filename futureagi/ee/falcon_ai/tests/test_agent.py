@@ -67,6 +67,15 @@ class TestCompletionCard:
         assert card["status"] == "completed"
         assert "/dashboard/develop/" in card["action_path"]
 
+    def test_a_tool_that_creates_nothing_gets_no_card(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        card = agent._build_completion_card(
+            "create_api_key", "Create an API key: open Keys and create it there."
+        )
+        assert card is None
+
     def test_create_eval_template(self, falcon_context, conversation):
         agent = AgentLoop(falcon_context, conversation)
         card = agent._build_completion_card("create_eval_template", "OK")

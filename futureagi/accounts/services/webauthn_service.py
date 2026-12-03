@@ -165,6 +165,10 @@ def get_authentication_options(user=None):
     return options_json, options.challenge
 
 
+class PasskeyAccountInactive(Exception):
+    """A valid passkey whose account is deactivated: refused like a bad one."""
+
+
 def verify_authentication(credential_response, expected_challenge, user=None):
     """Verify the WebAuthn authentication response.
     Returns: (user, credential)
@@ -187,6 +191,11 @@ def verify_authentication(credential_response, expected_challenge, user=None):
         # Passwordless sign-in (no user given) must carry the verified flag.
         require_user_verification=user is None,
     )
+
+    # A deactivated account is refused before anything is recorded, so the
+    # refusal leaves the same trace as a failed assertion: none.
+    if not credential.user.is_active:
+        raise PasskeyAccountInactive("account is inactive")
 
     # Update sign count and last used
     credential.sign_count = verification.new_sign_count

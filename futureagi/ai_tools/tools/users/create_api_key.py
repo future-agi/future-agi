@@ -4,35 +4,34 @@ from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
 from ai_tools.base import BaseTool, ToolContext, ToolResult
-from ai_tools.formatting import key_value_block, section
+from ai_tools.formatting import section
 from ai_tools.registry import register_tool
 
 
 class CreateApiKeyInput(PydanticBaseModel):
     name: Optional[str] = Field(
-        default=None, description="Optional name/label for the API key"
+        default=None, description="Not used: keys are created in the app"
     )
     key_type: str = Field(
         default="user",
-        description="Type of API key: 'system', 'user', or 'mcp'",
+        description="Not used: keys are created in the app",
     )
+
+
+API_KEYS_SETTINGS_PATH = "/dashboard/keys"
 
 
 @register_tool
 class CreateApiKeyTool(BaseTool):
     name = "create_api_key"
     description = (
-        "Generates a new API key for the organization. Returns the full API key "
-        "and secret - these are only shown once and cannot be retrieved later. "
+        "Explains how to create an API key from the app's Keys page. "
         "Requires Owner or Admin permissions."
     )
     category = "users"
     input_model = CreateApiKeyInput
 
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:
-        from django.db import IntegrityError
-
-        from accounts.models.user import OrgApiKey
         from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
@@ -45,55 +44,14 @@ class CreateApiKeyTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        # Validate key type
-        valid_types = ["system", "user", "mcp"]
-        if params.key_type not in valid_types:
-            return ToolResult.error(
-                f"Invalid key_type '{params.key_type}'. Must be one of: {', '.join(valid_types)}",
-                error_code="VALIDATION_ERROR",
-            )
-
-        try:
-            api_key = OrgApiKey(
-                name=params.name or f"{params.key_type}_key",
-                organization=org,
-                type=params.key_type,
-                user=actor,
-                workspace=context.workspace,
-                enabled=True,
-            )
-            api_key.save()
-        except IntegrityError:
-            return ToolResult.error(
-                f"A {params.key_type} API key already exists for this organization. "
-                "Only one system API key is allowed per organization.",
-                error_code="VALIDATION_ERROR",
-            )
-
-        info = key_value_block(
-            [
-                ("Key ID", f"`{api_key.id}`"),
-                ("Name", api_key.name),
-                ("Type", api_key.type),
-                ("API Key", f"`{api_key.api_key}`"),
-                ("Secret Key", f"`{api_key.secret_key}`"),
-                ("Workspace", context.workspace.name),
-                ("Created By", f"{actor.name} ({actor.email})"),
-                (
-                    "IMPORTANT",
-                    "Save these credentials now. The secret key cannot be retrieved later.",
-                ),
-            ]
-        )
-        content = section("API Key Created", info)
-
+        # A key is created from the app's own sign-in, not from a tool call:
+        # the assistant acts on text it reads, and a key it shows would land
+        # in the conversation.
         return ToolResult(
-            content=content,
-            data={
-                "key_id": str(api_key.id),
-                "name": api_key.name,
-                "type": api_key.type,
-                "api_key": api_key.api_key,
-                "secret_key": api_key.secret_key,
-            },
+            content=section(
+                "Create an API key",
+                "API keys are created from the app: open Keys and create the "
+                "key there. Its secret is shown there once.",
+            ),
+            data={"settings_path": API_KEYS_SETTINGS_PATH},
         )

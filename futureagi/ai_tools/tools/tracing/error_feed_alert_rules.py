@@ -495,31 +495,26 @@ class ListSlackAlertChannelsTool(BaseTool):
         )
 
 
+SLACK_SETTINGS_PATH = "/dashboard/settings/integrations"
+
+
 @register_tool
 class StartSlackAlertInstallTool(BaseTool):
     name = "start_slack_alert_install"
-    description = "Starts the Slack OAuth connection flow and returns a browser consent URL for Error Feed alerts."
+    description = "Explains how to connect Slack for Error Feed alerts from the app's Integrations settings."
     category = "error_feed"
     input_model = StartSlackAlertInstallInput
 
     def execute(
         self, params: StartSlackAlertInstallInput, context: ToolContext
     ) -> ToolResult:
-        from integrations.services.slack_oauth import start_slack_install
-
-        try:
-            result = start_slack_install(
-                organization=context.organization,
-                workspace=context.workspace,
-                user=context.user,
-                connection_id=params.connection_id,
-            )
-        except ValueError as error:
-            return ToolResult.validation_error(str(error))
+        # Connecting Slack links an outside workspace to the organization, so it
+        # starts from the user's own sign-in in the app, not from a tool call.
         return ToolResult(
             content=section(
                 "Connect Slack",
-                f"Open this URL to authorize Slack: {result['authorization_url']}",
+                "Slack is connected from the app: open Settings, then Integrations, "
+                "and choose Slack. Come back here once it is connected.",
             ),
-            data={"authorization_url": result["authorization_url"]},
+            data={"settings_path": SLACK_SETTINGS_PATH},
         )

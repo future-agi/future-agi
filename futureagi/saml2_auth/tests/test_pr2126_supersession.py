@@ -27,6 +27,7 @@ from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 from saml2_auth.tests.saml_fixtures import build_idp_metadata
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.tests.sign_in import sign_in
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -223,15 +224,39 @@ def test_e_list_only_shows_the_callers_organization(saml_tenants, idp_a, idp_b):
 
 
 def test_e_foreign_delete_is_404_and_leaves_row_alive(saml_tenants, idp_a, idp_b):
-    response = _client(saml_tenants.a1).delete(f"/saml2_auth/idp-uploads/{idp_b.id}/")
+    # Deleting an IdP needs the admin's own sign-in, not a forced-in session.
+    owner = sign_in(
+        saml_tenants.a1,
+        workspace=saml_tenants.workspace_a,
+        password="test-password-not-a-secret",
+    )
+    response = owner.delete(f"/saml2_auth/idp-uploads/{idp_b.id}/")
 
     assert response.status_code == 404
     idp_b.refresh_from_db(from_queryset=SAMLMetadataModel.all_objects)
     assert idp_b.deleted is False
 
 
+def _signed_in_member(saml_tenants):
+    # The member's own sign-in, so a refusal comes from the admin requirement
+    # and not from the sign-in requirement that turns away forced-in clients.
+    return sign_in(
+        saml_tenants.a2,
+        organization=saml_tenants.org_a,
+        password="test-password-not-a-secret",
+    )
+
+
+def _assert_admin_refusal(response):
+    assert response.status_code == 403, response.content
+    assert response.json()["code"] not in (
+        "api_key_not_allowed",
+        "saml_scoped_session",
+    ), response.content
+
+
 def test_e_non_admin_member_cannot_change_the_idp(saml_tenants, idp_a):
-    member = _client(saml_tenants.a2)
+    member = _signed_in_member(saml_tenants)
 
     put = member.put(
         f"/saml2_auth/idp-uploads/{idp_a.id}/",
@@ -246,12 +271,14 @@ def test_e_non_admin_member_cannot_change_the_idp(saml_tenants, idp_a):
 
     assert put.status_code == 403
     assert delete.status_code == 403
+    _assert_admin_refusal(put)
+    _assert_admin_refusal(delete)
     idp_a.refresh_from_db(from_queryset=SAMLMetadataModel.all_objects)
     assert (idp_a.deleted, idp_a.is_enabled, idp_a.name) == (False, True, None)
 
 
 def test_e_non_admin_member_cannot_upload_an_idp(saml_tenants, idp_metadata):
-    response = _client(saml_tenants.a2).post(
+    response = _signed_in_member(saml_tenants).post(
         "/saml2_auth/idp-uploads/",
         {
             "file": SimpleUploadedFile(
@@ -265,6 +292,7 @@ def test_e_non_admin_member_cannot_upload_an_idp(saml_tenants, idp_metadata):
     )
 
     assert response.status_code == 403
+    _assert_admin_refusal(response)
     assert not SAMLMetadataModel.all_objects.filter(
         organization=saml_tenants.org_a
     ).exists()

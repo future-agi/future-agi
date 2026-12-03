@@ -347,6 +347,29 @@ class FutureAGIOAuthProvider:
                 error_description="authorization code expired or already used",
             )
 
+        # The code may have been issued to a user who has left since. The refusal
+        # reads exactly like an unknown code, and the code is spent.
+        try:
+            active = await sync_to_async(_principal_is_active_on_fresh_connection)(
+                authorization_code.user_id, authorization_code.organization_id
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_code_principal_check_unavailable",
+                user_id=authorization_code.user_id,
+                error_type=type(e).__name__,
+            )
+            raise AccountCheckUnavailable("the account could not be checked") from e
+        if not active:
+            logger.warning(
+                "oauth_code_principal_inactive", user_id=authorization_code.user_id
+            )
+            await sync_to_async(cache.delete)(code_key)
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code does not exist",
+            )
+
         # Claim and mirror the owner before consuming the code or writing tokens.
         # If cache.add or the metadata write fails, the client can retry the code
         # without a consumed grant or orphan token records.
@@ -529,7 +552,8 @@ class FutureAGIOAuthProvider:
             )
             raise TokenError(
                 error="invalid_grant",
-                error_description="refresh token is no longer valid",
+                # Read exactly like a refresh token the server has never seen.
+                error_description="refresh token does not exist",
             )
 
         # Delete old refresh token

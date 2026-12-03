@@ -15,6 +15,7 @@ from integrations.models import (
 )
 from integrations.services.credentials import CredentialManager
 from model_hub.models.ai_model import AIModel
+from tfc.tests.sign_in import signed_in_client  # noqa: F401
 from tracer.models.project import Project
 
 # ---------------------------------------------------------------------------
