@@ -8302,6 +8302,11 @@
           "agent_id": {
             "type": "string"
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "observability_enabled": {
             "title": "Observability enabled",
             "type": "boolean"
@@ -8588,6 +8593,7 @@
           ],
           "query": [],
           "body": [
+            "source_version_id",
             "observability_enabled",
             "production_project_id",
             "agent_name",
