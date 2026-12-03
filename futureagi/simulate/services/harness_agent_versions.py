@@ -3207,8 +3207,7 @@ def record_version_at_build(
     elapsed_ms = int((time.monotonic() - started) * 1000)
     if not passed:
         logger.info(
-            "harness_agent_version_not_recorded version=%s definition=%s"
-            " elapsed_ms=%d",
+            "harness_agent_version_not_recorded version=%s definition=%s elapsed_ms=%d",
             version.id,
             definition.id,
             elapsed_ms,

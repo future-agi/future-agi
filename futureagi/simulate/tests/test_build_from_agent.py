@@ -772,9 +772,7 @@ def _older_agent(user, workspace, *, row=None, organization=None, **fields):
 
 
 def _model_version(user, workspace, kind):
-    return _older_agent(
-        user, workspace, row=KINDS[kind]["row"], **KINDS[kind]["agent"]
-    )
+    return _older_agent(user, workspace, row=KINDS[kind]["row"], **KINDS[kind]["agent"])
 
 
 def _older_version(auth_client, user, workspace, kind, route):
@@ -1338,14 +1336,11 @@ def test_a_recorded_row_is_buildable_only_while_recording_is_on(
     )
     # A row without the marker answers as it always did.
     assert (
-        version_build_refusal(hosted.agent_definition_id, _side_of(hosted))
-        == "unowned"
+        version_build_refusal(hosted.agent_definition_id, _side_of(hosted)) == "unowned"
     )
 
 
-def test_a_version_made_from_a_recorded_parent_starts_as_from_no_row(
-    user, workspace
-):
+def test_a_version_made_from_a_recorded_parent_starts_as_from_no_row(user, workspace):
     parent = _model_version(user, workspace, "vapi")
     _passed_row(parent)
 
@@ -1452,9 +1447,7 @@ def test_a_version_is_recorded_through_the_connector_the_create_form_connects(
     assert not _rows(version.agent_definition_id).exists()
 
 
-def test_an_agent_whose_type_cannot_run_the_connector_is_not_recorded(
-    user, workspace
-):
+def test_an_agent_whose_type_cannot_run_the_connector_is_not_recorded(user, workspace):
     fields, row = UNRECORDABLE["vapi-on-a-text-agent"]
     version = _older_agent(user, workspace, row=row, **fields)
 
