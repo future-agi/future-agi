@@ -72848,6 +72848,84 @@
             },
             "parameters": []
         },
+        "/simulate/api/agent-fix-runs/verify-change/": {
+            "post": {
+                "operationId": "simulate_api_agent-fix-runs_verify_change",
+                "description": "Verify a user-selected agent version (code or hosted) against a finished\nbaseline run without spinning up a coding sandbox.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixVerifyCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixRun"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/agent-fix-runs/verify-options/": {
+            "get": {
+                "operationId": "simulate_api_agent-fix-runs_verify_options",
+                "description": "Selectable agent versions, finished baseline runs, and scenario split counts\nfor verifying a change without a coding sandbox.",
+                "parameters": [
+                    {
+                        "name": "environment_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "source_run_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentFixVerifyOptions"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/simulate/api/agent-fix-runs/{id}/": {
             "get": {
                 "operationId": "simulate_api_agent-fix-runs_read",
@@ -187719,6 +187797,12 @@
                     },
                     "maxItems": 20,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
         },
@@ -188487,7 +188571,8 @@
                 "epoch",
                 "created_at",
                 "evidence_import",
-                "defaults"
+                "defaults",
+                "diagnosis_override"
             ],
             "type": "object",
             "properties": {
@@ -188539,6 +188624,12 @@
                 },
                 "defaults": {
                     "$ref": "#/definitions/AgentFixIssueDefaults"
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             }
         },
@@ -188614,6 +188705,84 @@
             },
             "x-nullable": true
         },
+        "AgentFixIssueLinkedAgent": {
+            "required": [
+                "id",
+                "name",
+                "source_kind",
+                "editable"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string"
+                },
+                "editable": {
+                    "title": "Editable",
+                    "type": "boolean"
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixIssueDiagnosis": {
+            "required": [
+                "description",
+                "fix_hypothesis",
+                "falsifier"
+            ],
+            "type": "object",
+            "properties": {
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "fix_hypothesis": {
+                    "title": "Fix hypothesis",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "falsifier": {
+                    "title": "Falsifier",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixIssueFitWarning": {
+            "required": [
+                "code",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "AgentFixIssuePlan": {
             "required": [
                 "issue",
@@ -188623,7 +188792,12 @@
                 "open_job_id",
                 "issue_scenarios",
                 "defaults",
-                "ship"
+                "ship",
+                "project_linked",
+                "linked_agent",
+                "agent_editable",
+                "diagnosis",
+                "fit_warnings"
             ],
             "type": "object",
             "properties": {
@@ -188653,6 +188827,26 @@
                 },
                 "ship": {
                     "$ref": "#/definitions/AgentFixShipReadiness"
+                },
+                "project_linked": {
+                    "title": "Project linked",
+                    "type": "boolean"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/AgentFixIssueLinkedAgent"
+                },
+                "agent_editable": {
+                    "title": "Agent editable",
+                    "type": "boolean"
+                },
+                "diagnosis": {
+                    "$ref": "#/definitions/AgentFixIssueDiagnosis"
+                },
+                "fit_warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixIssueFitWarning"
+                    }
                 }
             }
         },
@@ -188733,8 +188927,95 @@
                     },
                     "maxItems": 20,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
+        },
+        "AgentFixBaselineRun": {
+            "required": [
+                "id",
+                "run_id",
+                "number",
+                "agent_version_id",
+                "agent_version_label",
+                "agent_version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "agent_version_number": {
+                    "title": "Agent version number",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixCheckedVersion": {
+            "required": [
+                "id",
+                "version_number",
+                "label",
+                "ref"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
         },
         "AgentFixEnvironment": {
             "required": [
@@ -188847,6 +189128,37 @@
                     "items": {
                         "$ref": "#/definitions/AgentFixChangedFile"
                     }
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixVerifyChangeSpec": {
+            "required": [
+                "candidate_agent_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "candidate_agent_version_id": {
+                    "title": "Candidate agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "candidate_version_number": {
+                    "title": "Candidate version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": ""
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 4,
+                    "minimum": 1
                 }
             },
             "x-nullable": true
@@ -188968,6 +189280,14 @@
                 },
                 "outside_candidate": {
                     "$ref": "#/definitions/AgentFixOutsideCandidate"
+                },
+                "verify_change": {
+                    "$ref": "#/definitions/AgentFixVerifyChangeSpec"
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -189068,6 +189388,12 @@
                     "title": "State",
                     "type": "string",
                     "minLength": 1
+                },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
                 }
             }
         },
@@ -189128,7 +189454,6 @@
         },
         "AgentFixCandidate": {
             "required": [
-                "attempt",
                 "agent_version_id",
                 "version_number",
                 "verdict",
@@ -189145,8 +189470,7 @@
                 "attempt": {
                     "title": "Attempt",
                     "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
+                    "readOnly": true
                 },
                 "agent_version_id": {
                     "title": "Agent version id",
@@ -189181,6 +189505,12 @@
                     },
                     "readOnly": true
                 },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "override": {
                     "$ref": "#/definitions/AgentFixOverride"
                 },
@@ -189206,13 +189536,10 @@
                 "plan",
                 "diagnosis",
                 "request",
-                "spent_credits",
-                "committed_credits",
                 "report",
                 "failure",
                 "retried_from_id",
-                "attempt_of_id",
-                "candidates"
+                "attempt_of_id"
             ],
             "type": "object",
             "properties": {
@@ -189226,6 +189553,21 @@
                     "title": "Number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "epoch",
+                        "verify"
+                    ],
+                    "readOnly": true
+                },
+                "baseline_run": {
+                    "$ref": "#/definitions/AgentFixBaselineRun"
+                },
+                "checked_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
                 },
                 "environment_id": {
                     "title": "Environment id",
@@ -189299,11 +189641,13 @@
                 },
                 "spent_credits": {
                     "title": "Spent credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "committed_credits": {
                     "title": "Committed credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "report": {
                     "$ref": "#/definitions/AgentFixReport"
@@ -189365,7 +189709,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixCandidate"
-                    }
+                    },
+                    "readOnly": true
                 },
                 "started_at": {
                     "title": "Started at",
@@ -190072,6 +190417,26 @@
             },
             "x-nullable": true
         },
+        "AgentFixMustPassSummary": {
+            "required": [
+                "total",
+                "rerun_with_candidate"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "rerun_with_candidate": {
+                    "title": "Rerun with candidate",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
         "AgentFixLaunchOptions": {
             "required": [
                 "source_run",
@@ -190154,6 +190519,197 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "must_pass_summary": {
+                    "$ref": "#/definitions/AgentFixMustPassSummary"
+                }
+            }
+        },
+        "AgentFixVerifyCreate": {
+            "required": [
+                "source_run_id",
+                "agent_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_run_id": {
+                    "title": "Source run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "summary": {
+                    "title": "Summary",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "AgentFixVerifyAgentVersion": {
+            "required": [
+                "id",
+                "version_number",
+                "label",
+                "ref",
+                "is_default",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "ref": {
+                    "title": "Ref",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "is_default": {
+                    "title": "Is default",
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "AgentFixVerifyBaselineRun": {
+            "required": [
+                "id",
+                "number",
+                "agent_version_id",
+                "agent_version_label",
+                "finished_at",
+                "scenario_count",
+                "failed_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "agent_version_id": {
+                    "title": "Agent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "agent_version_label": {
+                    "title": "Agent version label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "scenario_count": {
+                    "title": "Scenario count",
+                    "type": "integer"
+                },
+                "failed_count": {
+                    "title": "Failed count",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentFixVerifyCounts": {
+            "required": [
+                "total",
+                "held_back",
+                "must_pass"
+            ],
+            "type": "object",
+            "properties": {
+                "total": {
+                    "title": "Total",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "held_back": {
+                    "title": "Held back",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "must_pass": {
+                    "title": "Must pass",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            },
+            "x-nullable": true
+        },
+        "AgentFixVerifyOptions": {
+            "required": [
+                "environment",
+                "agent_versions",
+                "baseline_runs",
+                "selected_run_id",
+                "counts",
+                "attempts",
+                "blocked"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "$ref": "#/definitions/AgentFixLaunchEnvironment"
+                },
+                "agent_versions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixVerifyAgentVersion"
+                    }
+                },
+                "baseline_runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentFixVerifyBaselineRun"
+                    }
+                },
+                "selected_run_id": {
+                    "title": "Selected run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "counts": {
+                    "$ref": "#/definitions/AgentFixVerifyCounts"
+                },
+                "attempts": {
+                    "$ref": "#/definitions/AgentFixOutsideAttempts"
+                },
+                "blocked": {
+                    "$ref": "#/definitions/AgentFixFailure"
                 }
             }
         },
@@ -190197,7 +190753,6 @@
         },
         "AgentFixCandidateDetail": {
             "required": [
-                "attempt",
                 "agent_version_id",
                 "version_number",
                 "verdict",
@@ -190214,8 +190769,7 @@
                 "attempt": {
                     "title": "Attempt",
                     "type": "integer",
-                    "maximum": 32767,
-                    "minimum": 0
+                    "readOnly": true
                 },
                 "agent_version_id": {
                     "title": "Agent version id",
@@ -190249,6 +190803,12 @@
                         "$ref": "#/definitions/AgentFixCheckRun"
                     },
                     "readOnly": true
+                },
+                "cost_credits": {
+                    "title": "Cost credits",
+                    "type": "number",
+                    "readOnly": true,
+                    "x-nullable": true
                 },
                 "override": {
                     "$ref": "#/definitions/AgentFixOverride"
@@ -190311,13 +190871,10 @@
                 "plan",
                 "diagnosis",
                 "request",
-                "spent_credits",
-                "committed_credits",
                 "report",
                 "failure",
                 "retried_from_id",
-                "attempt_of_id",
-                "candidates"
+                "attempt_of_id"
             ],
             "type": "object",
             "properties": {
@@ -190331,6 +190888,21 @@
                     "title": "Number",
                     "type": "integer",
                     "x-nullable": true
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "epoch",
+                        "verify"
+                    ],
+                    "readOnly": true
+                },
+                "baseline_run": {
+                    "$ref": "#/definitions/AgentFixBaselineRun"
+                },
+                "checked_version": {
+                    "$ref": "#/definitions/AgentFixCheckedVersion"
                 },
                 "environment_id": {
                     "title": "Environment id",
@@ -190404,11 +190976,13 @@
                 },
                 "spent_credits": {
                     "title": "Spent credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "committed_credits": {
                     "title": "Committed credits",
-                    "type": "number"
+                    "type": "number",
+                    "readOnly": true
                 },
                 "report": {
                     "$ref": "#/definitions/AgentFixReport"
@@ -190470,7 +191044,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/AgentFixCandidateDetail"
-                    }
+                    },
+                    "readOnly": true
                 },
                 "started_at": {
                     "title": "Started at",
@@ -200344,6 +200919,20 @@
                     "readOnly": true,
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "git_ref": {
+                    "title": "Git ref",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "commit_sha": {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -208202,6 +208791,12 @@
                     },
                     "maxItems": 6000,
                     "minItems": 1
+                },
+                "diagnosis_override": {
+                    "title": "Diagnosis override",
+                    "type": "string",
+                    "maxLength": 4000,
+                    "x-nullable": true
                 }
             }
         },

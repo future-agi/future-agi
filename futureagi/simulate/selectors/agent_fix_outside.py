@@ -15,7 +15,7 @@ from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 from pydantic import ValidationError
 
 from simulate.models import (
@@ -116,11 +116,16 @@ def counts_as_attempt(fix_run: AgentFixRun) -> bool:
 
 
 def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
-    """The outside attempts on a run that use one of its attempts (counts_as_attempt),
-    oldest first."""
+    """Every outside attempt and sandbox-free verify run on ``source_run`` that uses one
+    of the baseline's attempts (counts_as_attempt), oldest first."""
+    all_verify = AgentFixRun.no_workspace_objects.filter(
+        Q(request__outside_candidate__number__isnull=False)
+        | Q(request__verify_change__number__isnull=False),
+        source_run=source_run,
+    ).order_by("created_at", "id")
     return [
         attempt
-        for attempt in outside_attempts(source_run).prefetch_related("candidates")
+        for attempt in all_verify.prefetch_related("candidates")
         if counts_as_attempt(attempt)
     ]
 

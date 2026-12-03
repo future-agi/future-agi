@@ -27080,6 +27080,7 @@ export interface AgentFixIssueCreateApi {
    * @maxItems 20
    */
   member_ids: string[];
+  diagnosis_override?: string | null;
 }
 
 export type AgentFixIssueJobDetailApiPhase =
@@ -27452,6 +27453,7 @@ export interface AgentFixIssueJobDetailApi {
   created_at: string;
   evidence_import: EvidenceImportApi;
   defaults: AgentFixIssueDefaultsApi;
+  diagnosis_override: string | null;
 }
 
 export interface AgentFixIssueSampleApi {
@@ -27482,6 +27484,27 @@ export interface AgentFixShipReadinessApi {
   blocked: AgentFixFailureApi | null;
 }
 
+export interface AgentFixIssueLinkedAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  source_kind: string;
+  editable: boolean;
+}
+
+export interface AgentFixIssueDiagnosisApi {
+  description: string | null;
+  fix_hypothesis: string | null;
+  falsifier: string | null;
+}
+
+export interface AgentFixIssueFitWarningApi {
+  /** @minLength 1 */
+  code: string;
+  /** @minLength 1 */
+  message: string;
+}
+
 export interface AgentFixIssuePlanApi {
   issue: AgentFixIssueApi;
   environment: AgentFixIssueEnvironmentApi | null;
@@ -27491,6 +27514,11 @@ export interface AgentFixIssuePlanApi {
   issue_scenarios: AgentFixIssueScenariosApi | null;
   defaults: AgentFixIssueDefaultsApi;
   ship: AgentFixShipReadinessApi | null;
+  project_linked: boolean;
+  linked_agent: AgentFixIssueLinkedAgentApi | null;
+  agent_editable: boolean;
+  diagnosis: AgentFixIssueDiagnosisApi | null;
+  fit_warnings: AgentFixIssueFitWarningApi[];
 }
 
 export type AgentFixIssueRunApiSurfacesItem =
@@ -27536,12 +27564,37 @@ export interface AgentFixIssueRunApi {
    * @maxItems 20
    */
   case_ids: string[];
+  diagnosis_override?: string | null;
 }
 
 /**
  * For each environment on this page, by id, how many of the listed epochs it has across every page.
  */
 export type AgentFixRunListApiEnvironmentCounts = { [key: string]: number };
+
+export type AgentFixRunApiMode =
+  (typeof AgentFixRunApiMode)[keyof typeof AgentFixRunApiMode];
+
+export const AgentFixRunApiMode = {
+  epoch: "epoch",
+  verify: "verify",
+} as const;
+
+export interface AgentFixBaselineRunApi {
+  id: string;
+  run_id: string | null;
+  number: number | null;
+  agent_version_id: string | null;
+  agent_version_label: string | null;
+  agent_version_number: number | null;
+}
+
+export interface AgentFixCheckedVersionApi {
+  id: string;
+  version_number: number | null;
+  label: string | null;
+  ref: string | null;
+}
 
 export interface AgentFixEnvironmentApi {
   /** @minLength 1 */
@@ -27595,6 +27648,17 @@ export interface AgentFixOutsideCandidateApi {
   changed_files?: AgentFixChangedFileApi[];
 }
 
+export interface AgentFixVerifyChangeSpecApi {
+  candidate_agent_version_id: string;
+  candidate_version_number?: number | null;
+  summary?: string;
+  /**
+   * @minimum 1
+   * @maximum 4
+   */
+  number?: number;
+}
+
 export type AgentFixRequestApiVariationParents = { [key: string]: string };
 
 export interface AgentFixRequestApi {
@@ -27616,6 +27680,8 @@ export interface AgentFixRequestApi {
   meters_agent_cost?: boolean;
   measured_automatically?: boolean;
   outside_candidate?: AgentFixOutsideCandidateApi | null;
+  verify_change?: AgentFixVerifyChangeSpecApi | null;
+  diagnosis_override?: string | null;
 }
 
 export interface AgentFixReportApi {
@@ -27634,12 +27700,13 @@ export interface AgentFixEpochIssueApi {
 }
 
 export interface AgentFixCheckRunApi {
-  run_id: string;
-  test_execution_id: string;
+  run_id: string | null;
+  test_execution_id: string | null;
   /** @minLength 1 */
   label: string;
   /** @minLength 1 */
   state: string;
+  readonly cost_credits?: number | null;
 }
 
 export type AgentFixCandidateApiOutcome =
@@ -27668,17 +27735,14 @@ export interface AgentFixOverrideApi {
 
 export interface AgentFixCandidateApi {
   readonly id?: string;
-  /**
-   * @minimum 0
-   * @maximum 32767
-   */
-  attempt: number;
+  readonly attempt?: number;
   agent_version_id: string;
   version_number: number;
   summary?: string;
   outcome?: AgentFixCandidateApiOutcome;
   verdict: AgentFixVerdictApi | null;
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  readonly cost_credits?: number | null;
   override?: AgentFixOverrideApi;
   pull_request_url: string;
   readonly created_at?: string;
@@ -27687,6 +27751,9 @@ export interface AgentFixCandidateApi {
 export interface AgentFixRunApi {
   readonly id?: string;
   number: number | null;
+  readonly mode?: AgentFixRunApiMode;
+  baseline_run?: AgentFixBaselineRunApi | null;
+  checked_version?: AgentFixCheckedVersionApi | null;
   environment_id: string;
   environment?: AgentFixEnvironmentApi;
   source_run_id: string | null;
@@ -27706,8 +27773,8 @@ export interface AgentFixRunApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
-  spent_credits: number;
-  committed_credits: number;
+  readonly spent_credits?: number;
+  readonly committed_credits?: number;
   report: AgentFixReportApi | null;
   failure: AgentFixFailureApi | null;
   retried_from_id: string | null;
@@ -27721,7 +27788,7 @@ export interface AgentFixRunApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
-  candidates: AgentFixCandidateApi[];
+  readonly candidates?: readonly AgentFixCandidateApi[];
   started_at?: string | null;
   finished_at?: string | null;
   readonly created_at?: string;
@@ -27966,6 +28033,13 @@ export interface AgentFixLaunchBlockedApi {
   cluster_id: string | null;
 }
 
+export interface AgentFixMustPassSummaryApi {
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  rerun_with_candidate: number;
+}
+
 export interface AgentFixLaunchOptionsApi {
   source_run: AgentFixLaunchSourceRunApi;
   environment: AgentFixLaunchEnvironmentApi;
@@ -27982,7 +28056,62 @@ export interface AgentFixLaunchOptionsApi {
   /** What chooses the held-back cases: the run's locked version's test split, or a sample of the run's failing cases. */
   held_back_from: AgentFixLaunchOptionsApiHeldBackFrom;
   locked_version_label: string | null;
+  must_pass_summary?: AgentFixMustPassSummaryApi | null;
 }
+
+export interface AgentFixVerifyCreateApi {
+  source_run_id: string;
+  agent_version_id: string;
+  /** @maxLength 2000 */
+  summary?: string;
+}
+
+export interface AgentFixVerifyAgentVersionApi {
+  id: string;
+  version_number: number | null;
+  /** @minLength 1 */
+  label: string;
+  ref: string | null;
+  is_default: boolean;
+  created_at: string;
+}
+
+export interface AgentFixVerifyBaselineRunApi {
+  id: string;
+  number: number | null;
+  agent_version_id: string | null;
+  agent_version_label: string | null;
+  finished_at: string | null;
+  scenario_count: number;
+  failed_count: number;
+}
+
+export interface AgentFixVerifyCountsApi {
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  held_back: number;
+  /** @minimum 0 */
+  must_pass: number;
+}
+
+export interface AgentFixVerifyOptionsApi {
+  environment: AgentFixLaunchEnvironmentApi;
+  agent_versions: AgentFixVerifyAgentVersionApi[];
+  baseline_runs: AgentFixVerifyBaselineRunApi[];
+  selected_run_id: string | null;
+  counts: AgentFixVerifyCountsApi | null;
+  attempts: AgentFixOutsideAttemptsApi;
+  blocked: AgentFixFailureApi | null;
+}
+
+export type AgentFixRunDetailApiMode =
+  (typeof AgentFixRunDetailApiMode)[keyof typeof AgentFixRunDetailApiMode];
+
+export const AgentFixRunDetailApiMode = {
+  epoch: "epoch",
+  verify: "verify",
+} as const;
 
 export type AgentFixRunDetailApiState =
   (typeof AgentFixRunDetailApiState)[keyof typeof AgentFixRunDetailApiState];
@@ -28033,17 +28162,14 @@ export interface AgentFixCandidateWordingApi {
 
 export interface AgentFixCandidateDetailApi {
   readonly id?: string;
-  /**
-   * @minimum 0
-   * @maximum 32767
-   */
-  attempt: number;
+  readonly attempt?: number;
   agent_version_id: string;
   version_number: number;
   summary?: string;
   outcome?: AgentFixCandidateDetailApiOutcome;
-  verdict: AgentFixVerdictApi;
+  verdict: AgentFixVerdictApi | null;
   readonly check_runs?: readonly AgentFixCheckRunApi[];
+  readonly cost_credits?: number | null;
   override?: AgentFixOverrideApi;
   pull_request_url: string;
   readonly created_at?: string;
@@ -28062,6 +28188,9 @@ export interface AgentFixEvalWarningApi {
 export interface AgentFixRunDetailApi {
   readonly id?: string;
   number: number | null;
+  readonly mode?: AgentFixRunDetailApiMode;
+  baseline_run?: AgentFixBaselineRunApi | null;
+  checked_version?: AgentFixCheckedVersionApi | null;
   environment_id: string;
   environment?: AgentFixEnvironmentApi;
   source_run_id: string | null;
@@ -28081,8 +28210,8 @@ export interface AgentFixRunDetailApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
-  spent_credits: number;
-  committed_credits: number;
+  readonly spent_credits?: number;
+  readonly committed_credits?: number;
   report: AgentFixReportApi | null;
   failure: AgentFixFailureApi | null;
   retried_from_id: string | null;
@@ -28096,7 +28225,7 @@ export interface AgentFixRunDetailApi {
   readonly from_issue?: boolean;
   /** The base version's runs; each candidate lists its own. */
   readonly check_runs?: readonly AgentFixCheckRunApi[];
-  candidates: AgentFixCandidateDetailApi[];
+  readonly candidates?: readonly AgentFixCandidateDetailApi[];
   started_at?: string | null;
   finished_at?: string | null;
   readonly created_at?: string;
@@ -32024,6 +32153,10 @@ export interface RunVersionLabelApi {
   readonly id?: string;
   /** @minLength 1 */
   readonly label?: string | null;
+  /** @minLength 1 */
+  readonly git_ref?: string | null;
+  /** @minLength 1 */
+  readonly commit_sha?: string | null;
 }
 
 /**
@@ -35550,6 +35683,7 @@ export interface EvidenceImportRunEpochApi {
    * @maxItems 6000
    */
   case_ids: string[];
+  diagnosis_override?: string | null;
 }
 
 export type EvidencePeekApiStartingState =
@@ -62088,6 +62222,11 @@ export type SimulateApiAgentFixRunsBriefParams = {
 
 export type SimulateApiAgentFixRunsLaunchOptionsParams = {
   source_run_id: string;
+};
+
+export type SimulateApiAgentFixRunsVerifyOptionsParams = {
+  environment_id?: string;
+  source_run_id?: string;
 };
 
 export type SimulateApiAgentPromptOptimiserListParams = {

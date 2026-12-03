@@ -15,13 +15,17 @@ from simulate.selectors.agent_fix_issue import (
     can_open,
     default_environment,
     environment_blocker,
+    issue_diagnosis,
+    issue_fit_warnings,
     issue_job_view,
+    issue_mechanism,
     issue_sample,
     issue_scenarios,
     issue_scenarios_max,
     issue_view,
     jobs_of_issues,
     launch_defaults,
+    linked_agent_for_project,
     open_job,
     requested_issue,
     unpicked_blocker,
@@ -38,6 +42,7 @@ from simulate.serializers.agent_fix_issue import (
     AgentFixIssueStatusListSerializer,
     AgentFixIssueStatusQuerySerializer,
 )
+from simulate.services.agent_fix_agents import pickable_kind
 from simulate.services.agent_fix_issue import (
     create_issue_job,
     run_issue_job,
@@ -170,13 +175,16 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         if held is not None and shown is None:
             # An epoch the caller cannot open holds the issue: nothing drafts here.
             refusal = {"code": "issue_epoch_open", "message": OPEN_ELSEWHERE}
+        linked_agent = linked_agent_for_project(issue.project)
+        sample = issue_sample(issue, environment)
+        mechanism = issue_mechanism(issue)
         plan = {
             "issue": issue_view(issue),
             "environment": {"id": environment.id, "name": environment_name(environment)}
             if environment
             else None,
             "blocked": refusal,
-            "sample": issue_sample(issue, environment).model_dump(mode="json"),
+            "sample": sample.model_dump(mode="json"),
             "open_job_id": shown.id if shown else None,
             "issue_scenarios": {
                 "held": len(issue_scenarios(environment)),
@@ -186,6 +194,17 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             else None,
             "defaults": launch_defaults(environment),
             "ship": ship.model_dump(mode="json") if ship else None,
+            "project_linked": linked_agent is not None,
+            "linked_agent": linked_agent,
+            "agent_editable": (
+                pickable_kind(environment) is not None
+                if environment is not None
+                else bool(linked_agent and linked_agent["editable"])
+            ),
+            "diagnosis": issue_diagnosis(issue, mechanism=mechanism),
+            "fit_warnings": issue_fit_warnings(
+                issue, environment, sample, mechanism=mechanism
+            ),
         }
         return Response(AgentFixIssuePlanSerializer(plan).data)
 
@@ -248,6 +267,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
             member_ids=list(data["member_ids"]),
             user=request.user,
             endpoint_base_url=_public_base_url(request),
+            diagnosis_override=data.get("diagnosis_override"),
         )
         return self._detail(request, job.id, status.HTTP_201_CREATED)
 
@@ -281,6 +301,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
                 reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
                 cost_margin_pct=data.get("cost_margin_pct"),
                 cost_limit_usd=data.get("cost_limit_usd"),
+                diagnosis_override=data.get("diagnosis_override"),
             ),
             user=request.user,
         )
