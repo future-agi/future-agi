@@ -6106,6 +6106,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     # request thread, not on the throwaway probe thread. A failed
                     # read degrades this optional hint and fails closed: the
                     # project takes every workspace's denials.
+                    degraded = False
                     try:
                         probe_compiler.prime_skill_load_via_exclusions()
                     except (DatabaseError, InterfaceError) as exc:
@@ -6117,6 +6118,7 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                             exc_info=True,
                         )
                         probe_compiler.deny_every_workspace_skill_load_via()
+                        degraded = True
                     future = probe_pool.submit(
                         _probe_skill_links, client, probe_compiler
                     )
@@ -6129,8 +6131,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     query_count += calls
                     query_rows_returned += rows
                     query_result_payload_bytes += payload_bytes
+                    # Denying every workspace's vias can hide a link the real
+                    # denylist keeps, so a degraded probe proves only True.
                     if (
                         verdict is not None
+                        and (verdict or not degraded)
                         and read_deadline.elapsed_ms() < read_deadline.total_ms
                     ):
                         metadata["skill_links_exist"] = verdict
