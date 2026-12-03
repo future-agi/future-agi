@@ -560,9 +560,9 @@ def _resealed(
 
 
 def _default_authoring(head: HostedHarnessJob) -> archives.SplitArchive | None:
-    key = str(
-        ((head.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(head)
+    if not key:
+        return None
     try:
         return archives.split_authoring(
             archives.read_archive(archives.get_archive(key))
@@ -1133,7 +1133,9 @@ def compose_workspace(
             if sealed is not None:
                 break
     if sealed is None and metadata.get("default_pair_sealed") is not False:
-        key = str(metadata.get("authoring_object_key") or "")
+        key = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         if key:
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
@@ -1261,7 +1263,9 @@ def _save_pair(
             )
             if pair:
                 return pair
-        current = str(metadata.get("authoring_object_key") or "")
+        current = archives.own_key(
+            locked, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+        )
         default_suite = locked.suite_version
         default = _default_authoring(locked)
         target_environment = piece_files(locked, "environment", environment_version)
@@ -1294,6 +1298,7 @@ def _save_pair(
         ):
             try:
                 sealed = _sealed(
+                    locked,
                     archives.split_authoring(
                         archives.read_archive(archives.get_archive(current))
                     ),
@@ -1989,6 +1994,25 @@ def draft_rows(environment: HostedHarnessJob):
         shown.append(one)
     shown.draft = {"id": str(draft.id), "revision": draft.revision}
     return shown
+
+
+def draft_keys(environment: HostedHarnessJob, keys: Iterable[str]) -> set[str]:
+    """Which of ``keys`` the suite draft's scenarios hold, without loading its rows."""
+    if not drafts_apply(environment):
+        return set()
+    head = environment_head(environment)
+    draft = fresh_draft(head, "suite") if head is not None else None
+    if draft is None:
+        return set()
+    documents = draft.documents or {}
+    tokens = {document_token(one) for one in documents.get("scenarios") or []}
+    wanted = set(keys)
+    return {
+        str(pair["key"])
+        for pair in documents.get("pairs") or []
+        if str(pair.get("key")) in wanted
+        and document_token({"scenario_key": pair.get("doc_key")}) in tokens
+    }
 
 
 def draft_changes(environment: HostedHarnessJob) -> dict[str, Any]:

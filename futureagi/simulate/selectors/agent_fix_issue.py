@@ -436,6 +436,21 @@ def open_job(issue: TraceErrorGroup) -> AgentFixIssueJob | None:
     )
 
 
+def import_open_job(evidence_import: EvidenceImport) -> AgentFixIssueJob | None:
+    """The import's open job, if it has one: an ended job leaves the import free to
+    run Epoch again."""
+    return next(
+        (
+            job
+            for job in AgentFixIssueJob.no_workspace_objects.filter(
+                evidence_import=evidence_import
+            ).select_related("evidence_import", "fix_run")
+            if is_open(job)
+        ),
+        None,
+    )
+
+
 def can_open(job: AgentFixIssueJob, environments: QuerySet[HostedHarnessJob]) -> bool:
     """Whether ``job`` runs in one of the caller's ``environments``: only then is its id
     named to the caller."""

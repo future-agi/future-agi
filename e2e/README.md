@@ -48,12 +48,16 @@ The listeners never make outbound requests. Their loopback-only journals are at
 (`E2E_LINK_CANARY_URL` and `E2E_LINK_WORKER_CANARY_URL` in attach mode).
 The browser's local-only request guard remains in place as an additional boundary.
 
-Error Feed flows use the local mock Slack OAuth/API service and inspect its captured messages at
+Error Feed Slack flows use the local mock Slack OAuth/API service and inspect its captured messages at
 `http://localhost:28081/messages`. They seed issue transitions through the authenticated
 `POST /tracer/e2e/feed-issue/` route, which exists only in the distributed E2E backend image.
 That image also supplies its own Error Feed entitlement in E2E-only settings; neither fixture is
 present in the product image. The E2E API and worker share a test-only integration encryption key
 so the worker can decrypt the connection created during OAuth.
+
+The nine escalation flows and three source-harness cases instead use the
+[entitled Error Feed profile](../docs/error-feed/escalation.md#managed-e2e-profile).
+CI runs them in a separate path-selected job, not on the ordinary shards.
 
 Eval results, annotation scores and the dataset/simulation dashboards reach ClickHouse **only**
 through the PeerDB mirrors — Django writes those rows to Postgres alone. That is why PeerDB is part

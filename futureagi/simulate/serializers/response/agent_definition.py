@@ -163,11 +163,12 @@ class AgentDefinitionResponseSerializer(serializers.ModelSerializer):
 class AgentDefinitionCreateResponseSerializer(serializers.Serializer):
     """
     Response serializer for POST /agent-definitions/create/.
-    Shape: {"message": "...", "agent": {...}}
+    Shape: {"message": "...", "agent": {...}, "exists": bool}
     """
 
     message = serializers.CharField(read_only=True)
     agent = AgentDefinitionResponseSerializer(read_only=True)
+    exists = serializers.BooleanField(read_only=True)
 
 
 class AgentDefinitionEditResponseSerializer(serializers.Serializer):
@@ -195,7 +196,7 @@ class AgentFoundCheckSerializer(serializers.Serializer):
 
 class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     """
-    Response serializer for GET /agent-definitions/ (list).
+    Response serializer for one item in GET /agent-definitions/ (list).
     Includes latest_version and latest_version_id computed fields.
     All fields are read-only.
     """
@@ -275,6 +276,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
 
         return observe_project(obj, getattr(obj, "_agent_kind", None))
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
     def get_latest_version(self, obj):
         """Get the latest version number for the agent."""
         if hasattr(obj, "_latest_version"):
@@ -282,12 +286,26 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
         version = obj.latest_version
         return version.version_number if version else None
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.UUIDField(allow_null=True)
+    )
     def get_latest_version_id(self, obj):
         """Get the latest version id for the agent."""
         if hasattr(obj, "_latest_version_id"):
             return obj._latest_version_id
         version = obj.latest_version
         return version.id if version else None
+
+
+class AgentDefinitionListPaginatedResponseSerializer(serializers.Serializer):
+    """ExtendedPageNumberPagination envelope for agent-definition lists."""
+
+    count = serializers.IntegerField()
+    next = serializers.URLField(allow_null=True)
+    previous = serializers.URLField(allow_null=True)
+    total_pages = serializers.IntegerField()
+    current_page = serializers.IntegerField()
+    results = AgentDefinitionListResponseSerializer(many=True)
 
 
 class AgentDefinitionDetailResponseSerializer(AgentDefinitionResponseSerializer):
