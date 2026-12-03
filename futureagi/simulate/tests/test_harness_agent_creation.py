@@ -1507,7 +1507,7 @@ class TestOneAgentPerRepository:
         refusal = response.json()
         assert refusal["error"] == "credential_missing"
         assert refusal["names"] == sorted(names)
-        assert "enter them again" in refusal["message"]
+        assert "saved before credentials" in refusal["message"]
         assert HostedHarnessJob.no_workspace_objects.count() == jobs
         assert HostedHarnessConversation.no_workspace_objects.count() == conversations
         assert AgentVersion.objects.count() == versions
@@ -1539,7 +1539,7 @@ class TestOneAgentPerRepository:
         refusal = response.json()
         assert refusal["error"] == "credential_missing"
         assert refusal["names"] == sorted(names)
-        assert "enter them again" in refusal["message"]
+        assert "saved before credentials" in refusal["message"]
         assert HostedHarnessJob.no_workspace_objects.count() == jobs
         assert HostedHarnessConversation.no_workspace_objects.count() == conversations
         assert AgentVersion.objects.count() == versions
