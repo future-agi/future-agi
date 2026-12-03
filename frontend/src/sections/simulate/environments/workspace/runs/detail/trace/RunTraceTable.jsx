@@ -186,6 +186,8 @@ export default function RunTraceTable({
       search: "",
       filters: serverFilters,
       groupBy,
+      // One row per scenario, its trials nested.
+      unit: "scenario",
     }),
     [page, serverFilters, groupBy],
   );

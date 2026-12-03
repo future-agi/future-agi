@@ -113,7 +113,7 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    // A scenario row (`unit=scenario`) stands for every trial, so no trial
+    // A scenario row (`rows=scenarios`) stands for every trial, so no trial
     // number in its name.
     scenario:
       trialIndex && !row?.scenario_result
@@ -278,6 +278,59 @@ export const runSummaryKey = (executionId) => [
 ];
 
 /**
+ * The table's filters as the server reads them: the scenario chips' key is
+ * `result` there. Pure.
+ * @param {Object} [filters]
+ */
+export function serverCallFilters(filters = {}) {
+  const { scenario_result: result, ...rest } = filters;
+  return result?.length ? { ...rest, result } : rest;
+}
+
+/**
+ * A `rows=scenarios` response in the shape the table reads: `results` holds
+ * one row per scenario (its first trial's call, id included) with the
+ * scenario's fields, groups list those rows, and the chips read the counts.
+ * Any other response passes through. Pure.
+ * @param {Object} data
+ */
+export function toScenarioRows(data) {
+  if (data?.rows !== "scenarios") return data;
+  const calls = new Map((data.results ?? []).map((row) => [row.id, row]));
+  const idByKey = new Map();
+  const results = (data.scenarios ?? []).map((scenario) => {
+    const trials = scenario.trials ?? [];
+    const firstId = trials[0]?.call_execution_id;
+    idByKey.set(scenario.scenario_key, firstId);
+    return {
+      ...(calls.get(firstId) ?? {}),
+      id: firstId,
+      scenario_result: scenario.result,
+      trials_passed: scenario.trials_passed,
+      trials_run: scenario.trials_total,
+      trials: trials.map((trial) => ({
+        trial_index: trial.trial_index,
+        call_id: trial.call_execution_id,
+        outcome: trial.outcome,
+      })),
+      cause: scenario.cause ?? null,
+    };
+  });
+  return {
+    ...data,
+    results,
+    groups: (data.groups ?? []).map((group) => ({
+      ...group,
+      result_ids: group.scenario_keys
+        ? group.scenario_keys.map((key) => idByKey.get(key)).filter(Boolean)
+        : group.result_ids,
+      scenario_outcomes: group.result_counts ?? null,
+    })),
+    scenario_status_counts: data.result_counts ?? null,
+  };
+}
+
+/**
  * One calls-list request, stamped with when it was sent. Writes to the header
  * entry are ordered by that stamp, so an older snapshot never replaces a newer
  * one however the responses arrive.
@@ -288,7 +341,7 @@ export function fetchRunCalls(executionId, params) {
   const requestedAt = Date.now();
   return axios
     .get(endpoints.runResultsV3.calls(executionId), { params })
-    .then((response) => ({ ...response.data, requestedAt }));
+    .then((response) => ({ ...toScenarioRows(response.data), requestedAt }));
 }
 
 /**
@@ -297,7 +350,8 @@ export function fetchRunCalls(executionId, params) {
  * share one cache entry per page.
  * @param {string} executionId
  * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string, unit?: "scenario" }} [opts]
- *   `unit: "scenario"` asks for one row per scenario with its trials nested.
+ *   `unit: "scenario"` asks for one row per scenario with its trials nested
+ *   (`rows=scenarios`).
  */
 export function runCallsQueryOptions(executionId, opts = {}) {
   const {
@@ -325,9 +379,9 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         page,
         page_size: limit,
         search,
-        filters: JSON.stringify(filters),
+        filters: JSON.stringify(serverCallFilters(filters)),
         ...(groupBy ? { group_by: groupBy } : {}),
-        ...(unit ? { unit } : {}),
+        ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
   };

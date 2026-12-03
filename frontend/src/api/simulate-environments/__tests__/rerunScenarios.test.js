@@ -84,13 +84,56 @@ describe("listMatchingCalls", () => {
       {
         params: {
           page: 1,
-          page_size: 500,
+          page_size: 50,
           search: "",
           filters: JSON.stringify({ status: ["failed"] }),
+          rows: "scenarios",
         },
       },
     );
     expect(axios.get.mock.calls[1][1].params.page).toBe(2);
+  });
+
+  it("reads one row per scenario, as the table lists them, under the result filter", async () => {
+    axios.get.mockResolvedValueOnce({
+      data: {
+        rows: "scenarios",
+        total_pages: 1,
+        results: [
+          { id: "c1", source_scenario_key: "refund" },
+          { id: "c2", source_scenario_key: "refund" },
+          { id: "c3", source_scenario_key: "escalate" },
+        ],
+        scenarios: [
+          {
+            scenario_key: "refund",
+            result: "flaky",
+            trials: [
+              { trial_index: 1, outcome: "passed", call_execution_id: "c1" },
+              { trial_index: 2, outcome: "failed", call_execution_id: "c2" },
+            ],
+          },
+          {
+            scenario_key: "escalate",
+            result: "flaky",
+            trials: [
+              { trial_index: 1, outcome: "failed", call_execution_id: "c3" },
+            ],
+          },
+        ],
+      },
+    });
+
+    const calls = await listMatchingCalls(
+      "ex1",
+      { scenario_result: ["flaky"] },
+      ["c3"],
+    );
+
+    expect(calls).toEqual([{ id: "c1", sourceScenarioKey: "refund" }]);
+    expect(axios.get.mock.calls[0][1].params.filters).toBe(
+      JSON.stringify({ result: ["flaky"] }),
+    );
   });
 });
 

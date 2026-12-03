@@ -49,6 +49,16 @@ describe("compareRunsParams", () => {
     });
   });
 
+  it("sends the scenario chips' filter as the server reads it", () => {
+    const params = compareRunsParams(RUN_IDS, {
+      filters: { status: ["failed"], scenario_result: ["flaky"] },
+    });
+    expect(JSON.parse(params.filters)).toEqual({
+      status: ["failed"],
+      scenario_result: ["flaky"],
+    });
+  });
+
   it("leaves group_by out for no grouping, like the calls table", () => {
     const params = compareRunsParams(RUN_IDS, {
       groupBy: "",
@@ -101,6 +111,25 @@ describe("mapCompareResponse", () => {
       agentLabel: "v2",
       environmentLabel: "v3",
     });
+  });
+
+  it("reads each run's whole-run scenario pass rate and counts, null without them", () => {
+    const response = compareRunsResponse();
+    response.runs[0].scenario_pass_rate = 66.67;
+    response.runs[0].scenario_result_counts = {
+      passed: 2,
+      flaky: 1,
+      failed: 0,
+      not_scored: 1,
+      scored: 3,
+    };
+    const [first, second] = mapCompareResponse(response).runs;
+    expect(first.scenarioPassRate).toBe(67);
+    expect(first.scenarioCounts).toMatchObject({ passed: 2, scored: 3 });
+    expect([second.scenarioPassRate, second.scenarioCounts]).toEqual([
+      null,
+      null,
+    ]);
   });
 
   it("maps every call with the run detail's mapCallRow", () => {

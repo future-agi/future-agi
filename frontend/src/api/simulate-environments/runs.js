@@ -44,6 +44,23 @@ export function listRunTestExecutions(
     .then((res) => res.data);
 }
 
+// A run's scenarios by result from the server's flat `scenarios_*` fields, with
+// the scored ones the pass rate divides by; null from a server without them.
+export function scenarioCountsOf(raw) {
+  if (raw?.scenarios_passed == null) return null;
+  const passed = raw.scenarios_passed;
+  const flaky = raw.scenarios_flaky ?? 0;
+  const failed = raw.scenarios_failed ?? 0;
+  return {
+    passed,
+    flaky,
+    failed,
+    running: raw.scenarios_running ?? 0,
+    not_scored: raw.scenarios_not_scored ?? 0,
+    scored: passed + flaky + failed,
+  };
+}
+
 // Maps one raw execution row to the workspace run shape. The camelCase field
 // mapping mirrors the product's TestRunsGrid over the same `results[]`:
 // `success_rate` is a 0–100 percentage; `total_chats` (chat/prompt) falls back
@@ -83,7 +100,7 @@ export function executionToRun(raw) {
     // Scenarios that passed every trial, 0-100, and the counts behind it; null
     // from a server that only counts calls.
     scenarioPassRate: raw.scenario_pass_rate ?? null,
-    scenarioCounts: raw.scenario_result_counts ?? null,
+    scenarioCounts: scenarioCountsOf(raw),
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
     runState: runStateFor(raw.status, raw.stop),

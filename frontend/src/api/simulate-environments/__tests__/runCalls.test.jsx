@@ -13,8 +13,13 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 const axiosMod = await import("src/utils/axios");
 const axios = axiosMod.default;
 const { endpoints } = axiosMod;
-const { mapCallRow, buildTraceColumns, useRunCalls, runCallsQueryOptions } =
-  await import("../runCalls");
+const {
+  mapCallRow,
+  buildTraceColumns,
+  useRunCalls,
+  runCallsQueryOptions,
+  toScenarioRows,
+} = await import("../runCalls");
 
 // A real-shaped executions payload: two evaluation columns (one Pass/Fail, one
 // score), two completed calls and one failed call.
@@ -714,6 +719,30 @@ describe("runCallsQueryOptions", () => {
     );
   });
 
+  it("asks for scenario rows and sends the scenario chips' filter as result", async () => {
+    const options = runCallsQueryOptions("ex1", {
+      filters: { goal: ["Refunds"], scenario_result: ["flaky"] },
+      unit: "scenario",
+    });
+    expect(options.queryKey.at(-1)).toBe("scenario");
+    await options.queryFn();
+    const { params } = axios.get.mock.calls.at(-1)[1];
+    expect(params.rows).toBe("scenarios");
+    expect(params).not.toHaveProperty("unit");
+    expect(JSON.parse(params.filters)).toEqual({
+      goal: ["Refunds"],
+      result: ["flaky"],
+    });
+  });
+
+  it("drops an empty scenario chip filter", async () => {
+    const options = runCallsQueryOptions("ex1", {
+      filters: { scenario_result: [] },
+    });
+    await options.queryFn();
+    expect(axios.get.mock.calls.at(-1)[1].params.filters).toBe("{}");
+  });
+
   it("leaves group_by off the request when no grouping is chosen", async () => {
     const options = runCallsQueryOptions("ex1", { groupBy: "" });
     await options.queryFn();
@@ -751,5 +780,121 @@ describe("mapCallRow outcome reason", () => {
         .outcomeReason,
     ).toBe("actors are switched off");
     expect(mapCallRow({ id: "b" }).outcomeReason).toBeNull();
+  });
+});
+
+describe("toScenarioRows", () => {
+  const scenarioPayload = () => ({
+    rows: "scenarios",
+    count: 2,
+    results: [
+      { id: "c1", source_scenario_key: "refund", outcome: "passed" },
+      { id: "c2", source_scenario_key: "refund", outcome: "failed" },
+      { id: "c3", source_scenario_key: "escalate", outcome: "failed" },
+    ],
+    scenarios: [
+      {
+        scenario_key: "refund",
+        result: "flaky",
+        trials_passed: 1,
+        trials_scored: 2,
+        trials_total: 2,
+        cause: "tool_error",
+        trials: [
+          { trial_index: 1, outcome: "passed", call_execution_id: "c1" },
+          { trial_index: 2, outcome: "failed", call_execution_id: "c2" },
+        ],
+      },
+      {
+        scenario_key: "escalate",
+        result: "failed",
+        trials_passed: 0,
+        trials_scored: 1,
+        trials_total: 1,
+        trials: [
+          { trial_index: 1, outcome: "failed", call_execution_id: "c3" },
+        ],
+      },
+    ],
+    groups: [
+      {
+        key: "error",
+        label: "Error",
+        result_ids: ["c1", "c2", "c3"],
+        scenario_keys: ["escalate", "refund"],
+        result_counts: { passed: 0, flaky: 1, failed: 1, not_scored: 0 },
+      },
+    ],
+    result_counts: { passed: 0, flaky: 1, failed: 1, not_scored: 0 },
+  });
+
+  it("makes one row per scenario from its first trial's call, with the scenario's fields", () => {
+    const data = toScenarioRows(scenarioPayload());
+    expect(data.results.map((row) => row.id)).toEqual(["c1", "c3"]);
+    expect(data.results[0]).toMatchObject({
+      source_scenario_key: "refund",
+      scenario_result: "flaky",
+      trials_passed: 1,
+      trials_run: 2,
+      cause: "tool_error",
+      trials: [
+        { trial_index: 1, call_id: "c1", outcome: "passed" },
+        { trial_index: 2, call_id: "c2", outcome: "failed" },
+      ],
+    });
+    expect(data.results[1].cause).toBeNull();
+    const task = mapCallRow(data.results[0]);
+    expect(task).toMatchObject({
+      id: "c1",
+      scenario: "refund",
+      scenarioResult: "flaky",
+      trialsRun: 2,
+      cause: "tool_error",
+    });
+  });
+
+  it("lists each group's scenario rows and counts, and the chips' counts", () => {
+    const data = toScenarioRows(scenarioPayload());
+    expect(data.groups[0].result_ids).toEqual(["c3", "c1"]);
+    expect(data.groups[0].scenario_outcomes).toEqual({
+      passed: 0,
+      flaky: 1,
+      failed: 1,
+      not_scored: 0,
+    });
+    expect(data.scenario_status_counts).toEqual(
+      scenarioPayload().result_counts,
+    );
+  });
+
+  it("passes a calls response through", () => {
+    const calls = payload();
+    expect(toScenarioRows(calls)).toBe(calls);
+  });
+
+  it("feeds the table hook scenario rows and chip counts", async () => {
+    axios.get.mockReset();
+    axios.get.mockResolvedValue({ data: scenarioPayload() });
+    const { result } = renderHook(
+      () =>
+        useRunCalls("ex-scenarios", { unit: "scenario", groupBy: "status" }),
+      { wrapper: makeWrapper() },
+    );
+    await waitFor(() => expect(result.current.tasks).toHaveLength(2));
+    expect(result.current.tasks[0].trials.map((t) => t.callId)).toEqual([
+      "c1",
+      "c2",
+    ]);
+    expect(result.current.groups[0].rows.map((row) => row.id)).toEqual([
+      "c3",
+      "c1",
+    ]);
+    expect(result.current.groups[0].scenarioOutcomes.flaky).toBe(1);
+    expect(result.current.scenarioStatusCounts).toEqual({
+      passed: 0,
+      flaky: 1,
+      failed: 1,
+      not_scored: 0,
+    });
   });
 });

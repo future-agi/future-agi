@@ -279,6 +279,28 @@ describe("executionToRun", () => {
     });
   });
 
+  it("reads the scenario counts from the flat scenarios_* fields, with the scored ones", () => {
+    const run = executionToRun({
+      id: "ex-scenarios",
+      scenarios_passed: 2,
+      scenarios_flaky: 1,
+      scenarios_failed: 1,
+      scenarios_running: 2,
+      scenarios_not_scored: 3,
+      scenario_pass_rate: 50,
+    });
+    expect(run.scenarioPassRate).toBe(50);
+    expect(run.scenarioCounts).toEqual({
+      passed: 2,
+      flaky: 1,
+      failed: 1,
+      running: 2,
+      not_scored: 3,
+      scored: 4,
+    });
+    expect(executionToRun({ id: "ex-old" }).scenarioCounts).toBeNull();
+  });
+
   it("uses scenario verdicts rather than successful transport calls", () => {
     const run = executionToRun({
       id: "ex-outcomes",

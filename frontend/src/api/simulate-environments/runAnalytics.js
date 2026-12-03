@@ -2,13 +2,52 @@ import { useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 
+/**
+ * The reliability payload in the shape the run page reads: the scenario counts
+ * as `scenario_result_counts` (with the scored ones), and each row's trial
+ * calls as `call_ids`, its unscored verdict as `not_evaluated`. Pure.
+ * @param {?Object} reliability
+ */
+export function mapReliability(reliability) {
+  if (!reliability) return reliability;
+  const counts =
+    reliability.scenarios_failed == null
+      ? null
+      : {
+          passed: reliability.consistent_pass ?? 0,
+          flaky: reliability.flaky ?? 0,
+          failed: reliability.scenarios_failed,
+          running: reliability.scenarios_running ?? 0,
+          not_scored: reliability.not_scored ?? 0,
+        };
+  if (counts) counts.scored = counts.passed + counts.flaky + counts.failed;
+  return {
+    ...reliability,
+    scenario_result_counts: counts,
+    rows: (reliability.rows ?? []).map((row) => ({
+      ...row,
+      verdict: row.verdict === "not_scored" ? "not_evaluated" : row.verdict,
+      call_ids:
+        row.call_ids ??
+        (row.trials ?? []).map((trial) => trial.call_execution_id),
+    })),
+  };
+}
+
 export function useRunAnalytics(executionId) {
   return useQuery({
     queryKey: ["simulation-run-analytics-v3", executionId],
     queryFn: () =>
       axios
         .get(endpoints.runResultsV3.analytics(executionId))
-        .then((response) => response.data),
+        .then((response) =>
+          response.data?.reliability
+            ? {
+                ...response.data,
+                reliability: mapReliability(response.data.reliability),
+              }
+            : response.data,
+        ),
     enabled: !!executionId,
     staleTime: 1000 * 60 * 5,
   });
@@ -22,7 +61,7 @@ export function useRunReliability(executionId, { enabled = true } = {}) {
     queryFn: () =>
       axios
         .get(endpoints.runResultsV3.reliability(executionId))
-        .then((response) => response.data),
+        .then((response) => mapReliability(response.data)),
     enabled: !!executionId && enabled,
     staleTime: 1000 * 60 * 5,
   });

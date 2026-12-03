@@ -499,6 +499,7 @@ describe("RunTraceTable", () => {
       search: "",
       filters: {},
       groupBy: "goal",
+      unit: "scenario",
     };
     expect(onQueryChange).toHaveBeenLastCalledWith(base);
     // What it reports is what it asked the list for — the drawer reads the
