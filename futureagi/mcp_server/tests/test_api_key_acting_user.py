@@ -3,7 +3,11 @@
 import pytest
 
 from accounts.models.user import OrgApiKey
-from accounts.tests._api_key_tenant import system_key_tenant, user_key_tenant
+from accounts.tests._api_key_tenant import (
+    SYSTEM_KEY_CASES,
+    system_key_tenant,
+    user_key_tenant,
+)
 from mcp_server import mcp_app
 from tfc.middleware.workspace_context import clear_workspace_context
 
@@ -38,6 +42,14 @@ def test_key_of_inactive_user_is_refused(key_type):
     assert _authenticate(key) is None
 
 
+@pytest.mark.parametrize("key_type", ["user", "mcp"])
+def test_key_of_removed_member_is_refused(key_type):
+    # An enabled key whose user is active but no longer a member.
+    key, _ = user_key_tenant(key_type=key_type, active=True, membership_active=False)
+
+    assert _authenticate(key) is None
+
+
 def test_deleted_key_is_refused():
     # OrgApiKey.objects already leaves out deleted rows, so this also held
     # before the lookup named deleted=False. The explicit filter, and this test,
@@ -48,16 +60,14 @@ def test_deleted_key_is_refused():
     assert _authenticate(key) is None
 
 
-def test_system_key_acts_as_active_owner():
-    key, owner = system_key_tenant(owner_active=True)
+@pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
+def test_system_key_acts_as_its_user(case):
+    key, expected = system_key_tenant(case)
 
     context = _authenticate(key)
 
-    assert context is not None
-    assert context.user == owner
-
-
-def test_system_key_is_refused_without_active_owner():
-    key, _ = system_key_tenant(owner_active=False)
-
-    assert _authenticate(key) is None
+    if expected is None:
+        assert context is None
+    else:
+        assert context is not None
+        assert context.user == expected

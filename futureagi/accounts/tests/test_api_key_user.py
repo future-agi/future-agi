@@ -4,28 +4,23 @@ import base64
 from unittest.mock import MagicMock
 
 import pytest
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
 from accounts.models.user import OrgApiKey, User
-from accounts.services.api_key_user import (
-    INVALID_API_KEY_MESSAGE,
-    active_organization_owner,
-    api_key_user,
-)
+from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.tests._api_key_tenant import (
-    add_user,
-    make_organization,
+    SYSTEM_KEY_CASES,
     system_key_tenant,
     user_key_tenant,
 )
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 
 pytestmark = pytest.mark.django_db
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
+NOT_A_MEMBER = "^You're not a member of this organization.$"
 
 
 @pytest.fixture(autouse=True)
@@ -60,6 +55,7 @@ def _basic_auth(key):
 each_path = pytest.mark.parametrize(
     "authenticate", [_header_auth, _basic_auth], ids=["api-key", "basic"]
 )
+each_system_key_case = pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
 
 
 @each_path
@@ -82,61 +78,48 @@ def test_key_of_inactive_user_is_refused(authenticate, key_type):
 
 
 @each_path
-def test_system_key_acts_as_active_owner(authenticate):
-    key, owner = system_key_tenant(owner_active=True)
+@pytest.mark.parametrize("key_type", ["user", "mcp"])
+def test_key_of_removed_member_is_refused(authenticate, key_type):
+    key, _ = user_key_tenant(key_type=key_type, active=True, membership_active=False)
 
-    authenticated, _ = authenticate(key)
-
-    assert authenticated == owner
-
-
-@each_path
-def test_system_key_is_refused_without_active_owner(authenticate):
-    key, _ = system_key_tenant(owner_active=False)
-
-    with pytest.raises(AuthenticationFailed, match=REFUSED):
+    with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
         authenticate(key)
 
 
-def test_owner_without_membership_rows_counts_as_owner():
-    organization = make_organization()
-    add_user(organization, level=Level.ADMIN, days_old=2)
-    legacy = add_user(organization, level=None, days_old=1)
+@each_system_key_case
+def test_system_key_user(case):
+    key, expected = system_key_tenant(case)
 
-    assert active_organization_owner(organization.pk) == legacy
-
-
-def test_owner_role_without_owner_membership_is_not_an_owner():
-    organization = make_organization()
-    member = add_user(organization, level=Level.MEMBER)
-    # The legacy role column says owner, but the membership row decides.
-    User.objects.filter(pk=member.pk).update(organization_role=OrganizationRoles.OWNER)
-
-    assert active_organization_owner(organization.pk) is None
+    assert api_key_user(key) == expected
 
 
-def test_inactive_legacy_owner_is_not_an_owner():
-    organization = make_organization()
-    add_user(organization, level=None, active=False)
+@each_path
+@each_system_key_case
+def test_system_key_authenticates_as_its_user(authenticate, case):
+    key, expected = system_key_tenant(case)
 
-    assert active_organization_owner(organization.pk) is None
+    if expected is None:
+        with pytest.raises(AuthenticationFailed, match=REFUSED):
+            authenticate(key)
+        return
+    first, _ = authenticate(key)
+    clear_workspace_context()
+    # The first request may add a workspace membership; the user must not move.
+    second, _ = authenticate(key)
+
+    assert first == expected
+    assert second == expected
 
 
-def test_owner_of_this_organization_comes_before_an_invited_owner():
-    organization = make_organization()
-    invited = add_user(organization, level=Level.OWNER, days_old=2)
-    User.objects.filter(pk=invited.pk).update(organization=make_organization())
-    founder = add_user(organization, level=Level.OWNER, days_old=1)
+def test_system_key_may_act_as_a_lower_role_than_a_later_owner():
+    # The earliest user is a deactivated owner; the next earliest active member
+    # acts, at Member level, although an active owner joined later.
+    key, expected = system_key_tenant("skips_inactive_user")
 
-    assert active_organization_owner(organization.pk) == founder
+    authenticated, _ = _header_auth(key)
 
-
-def test_invited_owner_is_used_when_no_owner_belongs_here():
-    organization = make_organization()
-    invited = add_user(organization, level=Level.OWNER)
-    User.objects.filter(pk=invited.pk).update(organization=make_organization())
-
-    assert active_organization_owner(organization.pk) == invited
+    assert authenticated == expected
+    assert authenticated.get_membership_level(key.organization) == Level.MEMBER
 
 
 @pytest.mark.parametrize("active", [True, False])

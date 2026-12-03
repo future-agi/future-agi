@@ -24,15 +24,20 @@ from opentelemetry.proto.trace.v1.trace_pb2 import (
     Span,
     Status,
 )
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE
-from accounts.tests._api_key_tenant import system_key_tenant, user_key_tenant
+from accounts.tests._api_key_tenant import (
+    SYSTEM_KEY_CASES,
+    system_key_tenant,
+    user_key_tenant,
+)
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services.grpc import ObservationSpanService
 
 REFUSED = f"^{INVALID_API_KEY_MESSAGE}$"
+NOT_A_MEMBER = "^You're not a member of this organization.$"
 
 
 def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
@@ -294,15 +299,20 @@ class TestGRPCAPIKeyUser:
         with pytest.raises(AuthenticationFailed, match=REFUSED):
             self._authenticate(key)
 
-    def test_system_key_acts_as_active_owner(self):
-        key, owner = system_key_tenant(owner_active=True)
+    def test_key_of_removed_member_is_refused(self):
+        key, _ = user_key_tenant(key_type="user", active=True, membership_active=False)
 
+        with pytest.raises(PermissionDenied, match=NOT_A_MEMBER):
+            self._authenticate(key)
+
+    @pytest.mark.parametrize("case", list(SYSTEM_KEY_CASES))
+    def test_system_key_authenticates_as_its_user(self, case):
+        key, expected = system_key_tenant(case)
+
+        if expected is None:
+            with pytest.raises(AuthenticationFailed, match=REFUSED):
+                self._authenticate(key)
+            return
         authenticated, _ = self._authenticate(key)
 
-        assert authenticated == owner
-
-    def test_system_key_is_refused_without_active_owner(self):
-        key, _ = system_key_tenant(owner_active=False)
-
-        with pytest.raises(AuthenticationFailed, match=REFUSED):
-            self._authenticate(key)
+        assert authenticated == expected

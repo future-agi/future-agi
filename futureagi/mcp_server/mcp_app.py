@@ -131,9 +131,9 @@ def _authenticate_and_set_context(
         )
         return None
 
-    # A system key acts as an active owner of its organization; any other key
-    # acts as its own user. A missing or deactivated user is refused like a
-    # wrong key pair.
+    # A system key acts as the earliest active member linked to its
+    # organization; any other key acts as its own user. A missing or deactivated
+    # user is refused like a wrong key pair.
     user = api_key_user(org_api_key)
     if user is None:
         logger.warning(
@@ -143,7 +143,18 @@ def _authenticate_and_set_context(
         )
         return None
 
+    # A user who is no longer a member of the key's organization is refused
+    # the same way, as the OAuth entry does.
     organization = org_api_key.organization
+    if user.get_membership_level(organization) is None:
+        logger.warning(
+            "mcp_auth_not_a_member",
+            key_type=org_api_key.type,
+            user_id=str(user.id),
+            org=str(organization),
+        )
+        return None
+
     workspace = (
         org_api_key.workspace
         or Workspace.objects.all()
