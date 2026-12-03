@@ -42,11 +42,11 @@ const DISABLED_ENVELOPE = {
 };
 
 test(
-  'SIM-E2E-055: Build from code drawer shows verified CLI, Python SDK, and Coding agent setup while container image worlds stay gated off by default',
+  'SIM-E2E-056: Build from code drawer shows verified CLI, Python SDK, and Coding agent setup while container image worlds stay gated off by default',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-055',
+      id: 'SIM-E2E-056',
       area: 'simulate',
       userGoal:
         'A developer opens the Build environment drawer to set up an environment from code across CLI, Python SDK, and Coding agent with verified commands, while the default-off container image world flow stays hidden in the UI and refused by the API without writing rows',
@@ -78,7 +78,7 @@ test(
     // 5 UI_READY browser steps (300s) + API/PG checks + 60s headroom.
     test.setTimeout(360_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
-    const mintedImageRef = `ghcr.io/acme/e2e-sim55-${suffix}@sha256:${'a'.repeat(64)}`;
+    const mintedImageRef = `ghcr.io/acme/e2e-sim56-${suffix}@sha256:${'a'.repeat(64)}`;
     await testInfo.attach('seeded', {
       contentType: 'application/json',
       body: JSON.stringify({
