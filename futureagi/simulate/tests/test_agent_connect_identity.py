@@ -49,6 +49,10 @@ def sources_found():
     public = GitHubResponse("ok", {"id": 7, "private": False})
     with (
         patch(ARCHIVE_EXISTS, return_value=True),
+        # Asks storage.
+        patch(
+            "simulate.services.agent_connect.uploaded_fingerprint", return_value=None
+        ),
         patch(LOOKUP, return_value=public),
     ):
         yield
@@ -206,3 +210,59 @@ class TestPrivateRepositoryId:
         assert refused.value.code == "github_repository_not_found"
         assert refused.value.status_code == 422
         assert not AgentScan.objects.exists()
+
+
+class TestBranchIdentity:
+    @pytest.mark.usefixtures("sources_found")
+    def test_each_branch_of_one_repository_is_its_own_agent(self, auth_client):
+        def connect(ref):
+            return auth_client.post(
+                CONNECT, {**PUBLIC, "ref": ref, "name": "Harbor"}, format="json"
+            )
+
+        main = connect("main")
+        dev = connect("dev")
+        again = connect("main")
+
+        assert (main.status_code, dev.status_code) == (201, 201)
+        assert main.json()["agent_id"] != dev.json()["agent_id"]
+        assert again.json()["exists"] is True
+        assert again.json()["agent_id"] == main.json()["agent_id"]
+
+
+class TestScanMarksConnectedAgents:
+    @pytest.mark.usefixtures("sources_found")
+    def test_a_found_agent_names_the_agent_connected_from_it(
+        self, auth_client, organization, workspace, user
+    ):
+        connected = connect_agent(
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source={**PUBLIC, "entry": "support/agent.py"},
+            name="Harbor",
+        )
+        scan = AgentScan.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            source=dict(PUBLIC),
+            status=AgentScan.Status.FOUND,
+            report={
+                "agents": [
+                    {"name": "support", "subfolder": "", "entry": "support/agent.py"},
+                    {"name": "billing", "subfolder": "", "entry": "billing/agent.py"},
+                ]
+            },
+        )
+
+        response = auth_client.get(f"{SCAN}{scan.id}/")
+
+        assert response.status_code == 200, response.content
+        marked = {
+            agent["entry"]: agent["connected_agent_id"]
+            for agent in response.json()["agents"]
+        }
+        assert marked == {
+            "support/agent.py": str(connected.definition.id),
+            "billing/agent.py": None,
+        }

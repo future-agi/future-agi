@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Tooltip } from "@mui/material";
+import { Box, ButtonBase, Stack, Typography, Tooltip } from "@mui/material";
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
@@ -10,8 +10,8 @@ import {
 import { named } from "./agents/agentVersionStatus";
 import { WORKSPACE_COPY } from "./workspace.constants";
 
-// A long version name is cut off, whole on hover.
-const versionSx = {
+// A version label; a long version name is cut off.
+const strongSx = {
   display: "inline-block",
   maxWidth: 240,
   overflow: "hidden",
@@ -21,6 +21,54 @@ const versionSx = {
   color: "text.primary",
   fontWeight: "fontWeightSemiBold",
 };
+const Strong = ({ children }) => (
+  <Box component="span" sx={strongSx}>
+    {children}
+  </Box>
+);
+Strong.propTypes = { children: PropTypes.node };
+
+// A version in the bar that opens the History tab on its kind, as the design
+// does for the environment version. Plain text without somewhere to go.
+function HistoryLink({ kind, onHistory, children }) {
+  if (!onHistory) return children;
+  return (
+    <ButtonBase
+      component="span"
+      onClick={() => onHistory(kind)}
+      sx={{
+        // Inline, not the default inline-flex, so the space before the label
+        // stays.
+        display: "inline",
+        font: "inherit",
+        color: "inherit",
+        verticalAlign: "baseline",
+        // Quiet until hovered: it reads as part of the line, not a call to act.
+        textUnderlineOffset: "3px",
+        borderRadius: "2px",
+        "&:hover": { color: "text.primary", textDecoration: "underline" },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+          outlineOffset: 2,
+        },
+      }}
+    >
+      {children}
+    </ButtonBase>
+  );
+}
+HistoryLink.propTypes = {
+  kind: PropTypes.oneOf(["agent", "environment", "suite"]).isRequired,
+  onHistory: PropTypes.oneOfType([PropTypes.func, PropTypes.bool]),
+  children: PropTypes.node,
+};
+
+const Dot = () => (
+  <Typography sx={{ typography: "s3", color: "text.disabled", mx: 0.5 }}>
+    ·
+  </Typography>
+);
 
 // What is being tested, against what. A run is a pairing — this environment
 // version against that agent version — and a result nobody can attribute to a
@@ -32,7 +80,13 @@ const versionSx = {
 // shows, after the agent under test when one is connected. Until runs are pinned
 // to versions, the agent shown is the environment's default agent version, not
 // a claim about which one a run used.
-export default function VersionBar({ env, envState }) {
+export default function VersionBar({
+  env,
+  envState,
+  onHistory,
+  action = null,
+  building = false,
+}) {
   const subject = env?.testSubject;
   const enabled = Boolean(env?.versioning?.enabled);
   const { data, error } = useEnvironmentVersions(env?.id, {
@@ -42,6 +96,9 @@ export default function VersionBar({ env, envState }) {
   // refreshes what follows the default.
   useRefreshWhenChecked(env?.id, data?.agent);
   const { versionBar } = WORKSPACE_COPY;
+  if (env?.designBuild) {
+    return <DesignPairing env={env} action={action} />;
+  }
 
   // Only state a pairing once the server has answered. A failed refresh keeps
   // what it last answered; before any answer only the scenario count shows.
@@ -50,7 +107,11 @@ export default function VersionBar({ env, envState }) {
   const agentV = data?.defaults?.agent;
   const suiteV = data?.defaults?.suite;
   const versioned = Boolean(envV || agentV || suiteV);
-  const envLabel = envV ? named(envV) : versionBar.beforeVersioning;
+  const envLabel = envV
+    ? named(envV)
+    : building
+      ? versionBar.beingBuilt
+      : versionBar.beforeVersioning;
   const agentLabel = agentV ? named(agentV) : versionBar.noAgent;
   const fromSuite = showPairing && suiteV?.scenarioCount != null;
   const scenarioCount = fromSuite
@@ -58,13 +119,16 @@ export default function VersionBar({ env, envState }) {
     : env?.counts?.scenarios ?? envState?.scenarios?.length ?? 0;
 
   return (
+    // No gap of its own: the dots between the parts carry the spacing.
     <Stack
       direction="row"
       alignItems="center"
-      spacing={1}
       sx={{
         px: 2,
         py: 0.875,
+        // Tall enough for the unsaved edits' buttons, so the page doesn't shift
+        // when they appear or go.
+        minHeight: 43,
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
@@ -74,97 +138,91 @@ export default function VersionBar({ env, envState }) {
     >
       {showPairing && (
         <>
-          {/* The environment is the primary identity; the agent version is the
-              current test subject running against it. */}
+          {/* One line, agent first: the agent version under test against the
+              environment and scenario versions it runs on. */}
           <Tooltip
             arrow
             title={
               versioned
-                ? versionBar.pairingTooltip(
-                    envV ? envLabel : null,
-                    envV?.summary,
-                    agentV ? agentLabel : null,
-                  )
+                ? [
+                    versionBar.pairingTooltip(
+                      envV ? envLabel : null,
+                      envV?.summary,
+                      agentV ? agentLabel : null,
+                    ),
+                    onHistory && versionBar.historyHint,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")
                 : versionBar.noVersionsTooltip
+            }
+          >
+            <Typography
+              noWrap
+              sx={{
+                typography: "s2",
+                color: "text.secondary",
+                cursor: "default",
+                minWidth: 0,
+              }}
+            >
+              <Iconify
+                icon="solar:box-linear"
+                width={14}
+                sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
+              />
+              <HistoryLink kind="agent" onHistory={agentV && onHistory}>
+                {versionBar.agentPrefix} <Strong>{agentLabel}</Strong>
+              </HistoryLink>
+              <Box
+                component="span"
+                sx={{ typography: "s3", color: "text.disabled", mx: 0.5 }}
+              >
+                ×
+              </Box>
+              <HistoryLink kind="environment" onHistory={envV && onHistory}>
+                {versionBar.envPrefix} <Strong>{envLabel}</Strong>
+              </HistoryLink>
+            </Typography>
+          </Tooltip>
+          {suiteV && (
+            <>
+              <Dot />
+              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+                <HistoryLink kind="suite" onHistory={onHistory}>
+                  {versionBar.suitePrefix}{" "}
+                  <OverflowTooltip title={named(suiteV)}>
+                    <Box component="span" sx={strongSx}>
+                      {named(suiteV)}
+                    </Box>
+                  </OverflowTooltip>
+                </HistoryLink>
+              </Typography>
+            </>
+          )}
+          <Dot />
+        </>
+      )}
+
+      {!showPairing && subject && (
+        <>
+          {/* A long agent name ends in "…": the tooltip leads with it whole. */}
+          <Tooltip
+            arrow
+            title={
+              <>
+                <Box sx={{ fontWeight: "fontWeightSemiBold" }}>
+                  {subject.name || versionBar.unnamedAgent}
+                </Box>
+                {versionBar.subjectTooltip}
+              </>
             }
           >
             <Stack
               direction="row"
               alignItems="center"
               spacing={0.75}
-              sx={{ cursor: "default" }}
-            >
-              <Iconify
-                icon="solar:box-linear"
-                width={14}
-                sx={{ color: "text.subtitle" }}
-              />
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {versionBar.envPrefix}{" "}
-                <Box component="span" sx={versionSx}>
-                  {envLabel}
-                </Box>
-              </Typography>
-              <Typography
-                sx={{ typography: "s3", color: "text.disabled", mx: 0.25 }}
-              >
-                ·
-              </Typography>
-              <Iconify
-                icon="solar:cpu-bolt-linear"
-                width={14}
-                sx={{ color: "text.subtitle" }}
-              />
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.subtitle",
-                  fontWeight: "fontWeightSemiBold",
-                }}
-              >
-                {versionBar.defaultAgent}
-              </Typography>
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {versionBar.agentPrefix}{" "}
-                <Box component="span" sx={versionSx}>
-                  {agentLabel}
-                </Box>
-              </Typography>
-            </Stack>
-          </Tooltip>
-          <Typography
-            sx={{ typography: "s3", color: "text.disabled", mx: 0.5 }}
-          >
-            ·
-          </Typography>
-          {suiteV && (
-            <>
-              <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-                {versionBar.suitePrefix}{" "}
-                <OverflowTooltip title={named(suiteV)}>
-                  <Box component="span" sx={versionSx}>
-                    {named(suiteV)}
-                  </Box>
-                </OverflowTooltip>
-              </Typography>
-              <Typography
-                sx={{ typography: "s3", color: "text.disabled", mx: 0.5 }}
-              >
-                ·
-              </Typography>
-            </>
-          )}
-        </>
-      )}
-
-      {!showPairing && subject && (
-        <>
-          <Tooltip arrow title={versionBar.subjectTooltip}>
-            <Stack
-              direction="row"
-              alignItems="center"
-              spacing={0.75}
-              sx={{ cursor: "default" }}
+              sx={{ cursor: "default", minWidth: 0 }}
             >
               <Iconify
                 icon="solar:cpu-bolt-linear"
@@ -181,10 +239,12 @@ export default function VersionBar({ env, envState }) {
                 {versionBar.testSubject}
               </Typography>
               <Typography
+                noWrap
                 sx={{
                   typography: "s2",
                   color: "text.primary",
                   fontWeight: "fontWeightSemiBold",
+                  maxWidth: 240,
                 }}
               >
                 {subject.name || versionBar.unnamedAgent}
@@ -225,13 +285,97 @@ export default function VersionBar({ env, envState }) {
           {versionBar.scenariosShared(scenarioCount)}
         </Typography>
       </Tooltip>
+      <Box flex={1} />
+      {action}
     </Stack>
   );
 }
 
+const strong = (text) => (
+  <Box
+    component="span"
+    sx={{ color: "text.primary", fontWeight: "fontWeightSemiBold" }}
+  >
+    {text}
+  </Box>
+);
+const quiet = (text) => (
+  <Box component="span" sx={{ typography: "s3", color: "text.subtitle" }}>
+    {text}
+  </Box>
+);
+
+// A design's environment: its one version, the agent if one is connected,
+// and the scenarios the design makes, as the prototype states them.
+function DesignPairing({ env, action }) {
+  const copy = WORKSPACE_COPY.versionBar.design;
+  const agent = env.testSubject;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      spacing={1}
+      sx={{
+        px: 2,
+        py: 0.875,
+        minHeight: 43,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        flexShrink: 0,
+        flexWrap: "wrap",
+        rowGap: 1,
+      }}
+    >
+      <Typography
+        noWrap
+        sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
+      >
+        <Iconify
+          icon="solar:box-linear"
+          width={14}
+          sx={{ color: "text.subtitle", verticalAlign: "-2px", mr: 0.75 }}
+        />
+        {agent ? (
+          <>
+            {`${copy.agent} `}
+            {strong(
+              [agent.name, agent.active_version].filter(Boolean).join(" "),
+            )}
+          </>
+        ) : (
+          copy.noAgent
+        )}
+        <Box
+          component="span"
+          sx={{ typography: "s3", color: "text.disabled", mx: 0.5 }}
+        >
+          ×
+        </Box>
+        {`${copy.environment} `}
+        {strong("v1")}
+        {quiet(` · ${copy.notRun}`)}
+        {quiet(` · ${copy.scenarios(env.designScenarioCount ?? 0)}`)}
+      </Typography>
+      <Box flex={1} />
+      {action}
+    </Stack>
+  );
+}
+DesignPairing.propTypes = {
+  env: PropTypes.shape({
+    testSubject: PropTypes.shape({
+      name: PropTypes.string,
+      active_version: PropTypes.string,
+    }),
+    designScenarioCount: PropTypes.number,
+  }).isRequired,
+  action: PropTypes.node,
+};
+
 VersionBar.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
+    designBuild: PropTypes.object,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
     testSubject: PropTypes.shape({
       name: PropTypes.string,
@@ -239,7 +383,12 @@ VersionBar.propTypes = {
     }),
     counts: PropTypes.shape({ scenarios: PropTypes.number }),
   }),
+  // Opens the History tab on a kind; the versions stay plain text without it.
+  onHistory: PropTypes.func,
   envState: PropTypes.shape({
     scenarios: PropTypes.arrayOf(PropTypes.any),
   }),
+  // What sits at the bar's right: the unsaved edits.
+  action: PropTypes.node,
+  building: PropTypes.bool,
 };

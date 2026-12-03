@@ -397,18 +397,34 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
+      # Pinned binaries are cached, and checked against the sha256 values below
+      # on every run. A download retries transient errors with backoff.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/compose-versions
+          key: compose-versions-v1-${{ hashFiles('.github/workflows/update-ci.yml') }}
       - name: Docker Compose releases
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/compose-versions"
           mkdir -p "$dir"
-          for v in v2.24.0 v2.24.1 v2.24.7 v2.25.0 v2.26.0 v2.40.3 v5.1.4; do
-            base="https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64"
-            curl -fsSL --retry 3 -o "$dir/docker-compose-$v" "$base"
-            want=$(curl -fsSL --retry 3 "$base.sha256" | cut -d' ' -f1)
-            echo "$want  $dir/docker-compose-$v" | sha256sum -c -
-            chmod +x "$dir/docker-compose-$v"
-          done
+          while read -r v want; do
+            bin="$dir/docker-compose-$v"
+            if ! echo "$want  $bin" | sha256sum -c --status - 2>/dev/null; then
+              curl -fsSL --retry 6 --retry-all-errors --retry-max-time 300 -o "$bin" \
+                "https://github.com/docker/compose/releases/download/$v/docker-compose-linux-x86_64"
+            fi
+            echo "$want  $bin" | sha256sum -c -
+            chmod +x "$bin"
+          done <<'PINS'
+          v2.24.0 43fb39c0bc24ac796123935032eddcfb57a7acd9216badeb10714c986ea1e090
+          v2.24.1 d350bbbd1c74c0a8542193bd41881afea534b141c6a9d9a27b2f217e51d5c48c
+          v2.24.7 19c9deb6f4d3915f5c93441b8d2da751a09af82df62d55eab097c2cbfebd519f
+          v2.25.0 53641b8a28419f947bc58c085e0c39b97a209b6e875a25c585e7fab44ff48576
+          v2.26.0 59c6b262bedc4a02f46c8400e830e660935684899c770c3f5e804a2b7079fc16
+          v2.40.3 dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
+          v5.1.4 33b208d7e76639db742fae84b966cc01dacae58ca3fc4dabbc907045aefdf0c4
+          PINS
           echo "FUTURE_AGI_UPDATE_COMPOSE_MATRIX=$dir" >> "$GITHUB_ENV"
       - name: Compose matrix tests
         run: python -m unittest discover -s deploy/tests -p 'test_update_install_cli.py' -k ComposeMatrix -v
@@ -443,13 +459,15 @@ jobs:
         if: matrix.compose != 'runner'
         env:
           COMPOSE_VERSION: ${{ matrix.compose }}
+          # Must match the compose job's pin for this version.
+          COMPOSE_SHA256: 19c9deb6f4d3915f5c93441b8d2da751a09af82df62d55eab097c2cbfebd519f
         run: |
           set -euo pipefail
-          base="https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+          test "$COMPOSE_VERSION" = v2.24.7
           bin="$RUNNER_TEMP/docker-compose-$COMPOSE_VERSION"
-          curl -fsSL --retry 3 -o "$bin" "$base"
-          want=$(curl -fsSL --retry 3 "$base.sha256" | cut -d' ' -f1)
-          echo "$want  $bin" | sha256sum -c -
+          curl -fsSL --retry 6 --retry-all-errors --retry-max-time 300 -o "$bin" \
+            "https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-linux-x86_64"
+          echo "$COMPOSE_SHA256  $bin" | sha256sum -c -
           chmod +x "$bin"
           echo "FUTURE_AGI_UPDATE_E2E_COMPOSE=$bin" >> "$GITHUB_ENV"
       - name: deploy/tests/test_update_e2e_${{ matrix.suite }}.py
@@ -631,13 +649,51 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ${{ runner.temp }}/pr-mirror-probe.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-*.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
+
+  # automatic-upgrade exercises the published Standalone scheduler and its
+  # cold restore. Distributed cannot opt into that scheduler, and Standalone
+  # has no PeerDB. Run its real installer on a separate runner/volume set
+  # under the same base-owned upgrade decision, not inside the signed proof.
+  distributed-trials-upgrade:
+    name: Distributed PeerDB trials after latest stable to exact PR head and rerun
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.upgrade == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the current published stable release (no older fallback)
+        id: stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api repos/future-agi/future-agi/releases/latest \
+            --jq 'select(.draft == false and .prerelease == false) | .tag_name')
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+      - name: Reclaim runner disk for stable and PR images
+        run: scripts/reclaim-runner-disk.sh
+      - name: Install current stable, upgrade retained data and reapply the CDC bootstrap
+        env:
+          STABLE: ${{ steps.stable.outputs.tag }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: bash deploy/tests/update_e2e/distributed_trials_upgrade.sh "$STABLE" "$PR_HEAD"
 
   automatic-a-b-c:
     name: Real one-opt-in v1.53.0 to v1.54.0 to v1.55.0
@@ -723,6 +779,7 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/migration-reference.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json

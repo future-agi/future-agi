@@ -14,6 +14,18 @@ This doc covers the NEW surface: watching a hosted execution job and reading
 its results. Pinned against: hosted-execution-seams.md v1.9,
 outbound-channels.md v1.2, world-handle-interface.md v3.2.
 
+## Selected run size
+
+The ceiling applies to **distinct selected scenarios × repeats**, including when
+starting a new simulation from results. The default is 1,000 executions: 500
+scenarios × 2 repeats fits; 501 × 2 does not. Read the deployment's current
+`run_limits.max_executions_per_run` from `GET /api/capabilities/`. Older servers
+may omit it; the server always checks the selection when the run is submitted.
+
+The number of scenarios generated in one build is a separate limit. Concurrency
+controls how many calls can run at once, not the total admitted to a run. The
+sandbox provider's time-to-live limits elapsed time, not the number of calls.
+
 ## Mental model
 
 ```
@@ -151,6 +163,8 @@ Payload keys per type:
 - `world_unhealthy` `{world_index, cause}` — `cause` free text ≤200.
 - `scenario_started` `{scenario_key, world_index, scenario_attempt}`.
 - `scenario_retried` `{scenario_key, from_world, to_world}`.
+- `call_connected` `{scenario_key, provider_call_id}`: the provider's id
+  for the call a try placed; both nonblank strings ≤255 chars.
 - `log` `{level, message}` — `level` ∈ `debug|info|warning|error`;
   long messages arrive pre-truncated with a trailing `…[truncated]`
   marker.
@@ -268,6 +282,18 @@ full wire shape is outbound-channels.md §Channel 2):
   id (today's generator emits slugs, but the format is Karthik's to pin) —
   render as-is; don't transform it. A human title field, if any, arrives
   with Karthik's scenario contract (in review) — do not block on it.
+
+## Hosted job inventory
+
+`GET /simulate/api/harness-jobs/` without parameters keeps the legacy array of
+up to 100 full jobs. With the hosted provider, pass `?page_size=100` (1–100) for
+`{ "results": [...], "next_cursor": ... }`. Each summary includes `id`, `run_id`,
+`name`, `state`, `current_stage`, `created_at`, and the scenario, completed and
+failed counts. Use the detail endpoint for events, receipts and usage.
+
+Pass `next_cursor` as the `cursor` query parameter on the next request, in the
+same workspace. A null cursor ends the list. Results are newest first, ordered
+by creation time and then job ID so jobs created together remain discoverable.
 
 ## Read endpoints
 

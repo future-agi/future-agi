@@ -15,10 +15,15 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.models.agent_definition import ProviderCredentials
 from simulate.models.run_test import RunTest
 from simulate.services.agent_connect import found_check
-from simulate.services.agent_versions import set_production
-from simulate.services.harness_agent_versions import POLICY_KEY
+from simulate.services.agent_versions import (
+    connected_payload,
+    manual_version,
+    set_production,
+)
+from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.tests.test_harness_agent_creation import (
     PREFLIGHT_URL,
@@ -222,6 +227,143 @@ def test_build_preflight_names_the_version_its_check_and_its_code(
         "status": "blocked",
         "message": "v2 is pending",
     }
+
+
+def test_build_preflight_refuses_a_version_the_build_would_refuse(
+    auth_client, client, workspace, gates, agent
+):
+    version = agent.create_version(
+        description="p", commit_message="before versions", status="active"
+    )
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+
+    body = auth_client.get(url).json()
+
+    assert body["ok"] is False
+    assert body["version_id"] == str(version.id)
+    assert body["checks"][0] == {
+        "name": "version",
+        "status": "blocked",
+        "message": (
+            "v1 can't be built from here: it was made before agent versions were"
+            " checked. Sync the agent to make a version that can be built"
+        ),
+    }
+    dialog_request = _body(
+        source={"kind": "provider", "visibility": "public"},
+        metadata={
+            "agent_definition_id": str(agent.id),
+            "agent_version_id": str(version.id),
+        },
+    )
+    built = _post(client, workspace, dialog_request)
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    assert built.json()["error"] == "version_not_buildable"
+    assert built.json()["reason"] == "unchecked"
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        ([], "0 credential names come from the version"),
+        (["API_KEY"], "1 credential name comes from the version"),
+        (["API_KEY", "SECRET"], "2 credential names come from the version"),
+    ],
+)
+def test_build_preflight_counts_credential_names_in_plain_words(
+    auth_client, agent, production, names, message
+):
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=production
+    ).update(credential_names=names, credential_fingerprints={})
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    credentials = next(one for one in body["checks"] if one["name"] == "credentials")
+    assert credentials["message"] == message
+
+
+def _lacking(version, required=("KEY", "OTHER"), **fields):
+    HarnessAgentVersionRuntime.objects.filter(agent_version=version).update(
+        required_variable_names=None if required is None else list(required), **fields
+    )
+
+
+def test_build_preflight_warns_of_the_values_a_version_lacks_and_is_still_ok(
+    auth_client, agent, production
+):
+    _lacking(production)
+    url = f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+
+    body = auth_client.get(url).json()
+
+    assert body["ok"] is True
+    [warning] = [one for one in body["checks"] if one["status"] == "warning"]
+    assert warning == {
+        "name": "values",
+        "status": "warning",
+        "message": (
+            "This version has no value for KEY, OTHER. You can ignore this if the "
+            "agent's Compose file or the test environment supplies them."
+        ),
+    }
+    assert {one["status"] for one in body["checks"]} == {"ok", "warning"}
+
+    _lacking(production, ["KEY"])
+    [warning] = [
+        one
+        for one in auth_client.get(url).json()["checks"]
+        if one["status"] == "warning"
+    ]
+    assert warning["message"].endswith("supplies it.")
+
+
+def test_build_preflight_with_a_warning_and_a_blocked_check_is_blocked(
+    auth_client, agent, production
+):
+    draft = _connect(agent, parent=production, commit="b")
+    _lacking(draft)
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(draft.id)},
+    ).json()
+
+    assert body["ok"] is False
+    assert {one["status"] for one in body["checks"]} == {"ok", "warning", "blocked"}
+
+
+@pytest.mark.parametrize("case", ["no_list", "none_missing", "legacy"])
+def test_build_preflight_warns_of_nothing(auth_client, agent, production, case):
+    if case == "no_list":
+        _lacking(production, None)
+    elif case == "none_missing":
+        _lacking(production, ["KEY"], credential_names=["KEY"])
+    else:
+        _lacking(production, preflight_status="legacy")
+
+    body = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/"
+    ).json()
+
+    assert body["ok"] is True
+    assert [one["name"] for one in body["checks"]] == ["version", "code", "credentials"]
+
+
+def test_a_build_missing_a_required_value_makes_its_job(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    _lacking(production)
+
+    job = _job(_post(client, workspace, _creation(agent)))
+
+    assert job.agent_version_id == production.id
 
 
 def test_build_preflight_on_an_agent_with_no_version(auth_client, agent):
@@ -446,3 +588,168 @@ def test_preflight_leaves_a_version_it_cannot_look_up_to_the_build(
         response = _preflight_report(client, workspace, body)
 
     assert response.status_code == 200, response.content
+
+
+@pytest.fixture
+def hosted(user, workspace):
+    definition = AgentDefinition.objects.create(
+        agent_name="harbor",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="vapi",
+        assistant_id="asst-1",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = create_agent_version(
+        definition,
+        parent=None,
+        env=None,
+        source={"kind": "provider"},
+        agent_payload=connected_payload(
+            "vapi", target="asst-1", inbound=True, speaks_first=False
+        ),
+        secret_values={"VAPI_API_KEY": "val-vapi-1"},
+        trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+    )
+    with patch(NUDGE):
+        _preflight(version)
+    version.refresh_from_db()
+    return version
+
+
+def test_a_hosted_agent_builds_from_its_connect_version(
+    client,
+    workspace,
+    gates,
+    hosted,  # noqa: F811
+):
+    definition = hosted.agent_definition
+    dialog_request = _body(
+        source={"kind": "provider", "visibility": "public"},
+        metadata={
+            "agent_definition_id": str(definition.id),
+            "agent_version_id": str(hosted.id),
+        },
+    )
+
+    job = _job(_post(client, workspace, dialog_request))
+
+    assert job.agent_version_id == hosted.id
+    assert job.payload["source"]["kind"] == "provider"
+    agent = job.payload["agent"]
+    assert (agent["connector"], agent["mode"]) == ("vapi", "connect_only")
+    assert agent["config"]["assistant_id"] == "asst-1"
+    assert set(agent["secret_refs"]) == {"VAPI_API_KEY"}
+    assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+    assert AgentVersion.objects.filter(agent_definition=definition).count() == 1
+
+
+def test_an_older_livekit_agent_builds_once_a_version_is_added(
+    auth_client, user, workspace, settings
+):
+    # Re-entry off (the default): the version's own unstamped key is carried only
+    # to the same destination, so the new version keeps dispatch name "old". A
+    # new dispatch name needs fresh credentials (see test_voice_binding.py).
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    definition = AgentDefinition.objects.create(
+        agent_name="front desk",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    first = definition.create_version(
+        description="Greet callers.", commit_message="v1", status="active"
+    )
+    ProviderCredentials.objects.create(
+        agent_version=first,
+        provider_type="livekit",
+        api_key="lk-key-123456",
+        api_secret="lk-secret-123456",
+        server_url="wss://lk.example.com",
+        agent_name="old",
+    )
+    url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
+
+    assert auth_client.get(url).json()["checks"][0]["message"] == (
+        "v1 can't be built from here: it was made before agent versions were"
+        " checked. Add a version of the agent to make a version that can be built"
+    )
+
+    # A settings change that keeps the destination adds the version to build from.
+    version = manual_version(definition, settings={"target_speaks_first": True})
+    assert version.id != first.id
+    with patch(NUDGE):
+        _preflight(version)
+
+    body = auth_client.get(url).json()
+    assert body["ok"] is True, body
+    assert body["version_id"] == str(version.id)
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+    first.refresh_from_db()
+    assert first.status == AgentVersion.StatusChoices.ARCHIVED
+
+
+def _owned_by(version, owner):
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version=version)
+    payload = {
+        key: value
+        for key, value in (runtime.agent_payload or {}).items()
+        if key != "definition_owner"
+    }
+    if owner is not None:
+        payload["definition_owner"] = owner
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+        agent_payload=payload
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner", "buildable"),
+    [("connected", True), ("environment", True), (None, False)],
+)
+def test_build_preflight_and_the_build_agree_on_a_provider_version(
+    auth_client,
+    client,
+    workspace,
+    gates,
+    hosted,  # noqa: F811
+    owner,
+    buildable,
+):
+    _owned_by(hosted, owner)
+    definition = hosted.agent_definition
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/",
+        {"version_id": str(hosted.id)},
+    ).json()
+    built = _post(
+        client,
+        workspace,
+        _body(
+            source={"kind": "provider", "visibility": "public"},
+            metadata={
+                "agent_definition_id": str(definition.id),
+                "agent_version_id": str(hosted.id),
+            },
+        ),
+    )
+
+    assert preflight["ok"] is buildable, preflight
+    assert (built.status_code == status.HTTP_202_ACCEPTED) is buildable, built.content
+    if not buildable:
+        assert preflight["checks"][0] == {
+            "name": "version",
+            "status": "blocked",
+            "message": (
+                "v1 can't be built from here: its agent is not connected on the"
+                " Agents page. Connect the agent to make a version that can be built"
+            ),
+        }
+        assert built.status_code == status.HTTP_409_CONFLICT, built.content
+        assert built.json()["error"] == "version_not_buildable"
+        assert built.json()["reason"] == "unowned"

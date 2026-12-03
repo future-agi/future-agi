@@ -36,10 +36,10 @@ interface ListPage { count: number; results: { id: string; name: string; agent_t
 // suite is listed, not while it runs, so the standalone shards and their listing agree.
 const distributedOnly = process.env.E2E_STACK === 'standalone' ? test.skip : test;
 
-distributedOnly('SIM-E2E-045: a wrong browser site is refused by its position at preflight, before anything is built', {
+distributedOnly('SIM-E2E-057: a wrong browser site is refused by its position at preflight, before anything is built', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'SIM-E2E-045', area: 'simulate',
+    id: 'SIM-E2E-057', area: 'simulate',
     userGoal: 'A user building an environment for a browser agent names the sites its browser may open, and a '
       + 'wrong site is refused by its position, before anything is built',
     steps: ['open Environments with the Build environment drawer on folder upload', 'choose the agent folder and '

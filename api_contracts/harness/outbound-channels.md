@@ -216,6 +216,11 @@ malformed ack must not be able to discard pending records (v1.3).
   - `scenario_started` `{scenario_key, world_index, scenario_attempt}` —
     `scenario_attempt` ∈ {1, 2}.
   - `scenario_retried` `{scenario_key, from_world, to_world}`.
+  - `call_connected` `{scenario_key, provider_call_id}`: emitted once a
+    try's provider call is placed; both nonblank strings ≤255 chars, and
+    `scenario_key` must be registered for the job (else per-event
+    rejection `scenario_unknown`). A stopped run's provider calls are
+    checked by these ids.
   - `log` `{level, message}` — `level` ∈ `debug|info|warning|error`;
     truncated to fit with a trailing `…[truncated]` marker.
   - `terminal` `{stage, reason, failure, scenario_counts}` — exactly one

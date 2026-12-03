@@ -36,7 +36,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
-    missing_provider_key_message,
+    provider_key_error_message,
 )
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
@@ -6941,7 +6941,7 @@ class TraceEvalView(APIView):
                     reason=(
                         jev_error_message(eval_error)
                         or (
-                            missing_provider_key_message(eval_error.provider)
+                            provider_key_error_message(eval_error)
                             if isinstance(eval_error, MissingProviderKeyError)
                             else str(eval_error)
                         )
@@ -7201,8 +7201,16 @@ class EvalPlayGroundAPIView(APIView):
                     from tracer.models.project import Project
                     from tracer.services.clickhouse.v2 import get_reader
 
+                    # Pinned to the org's projects: the same span id can
+                    # exist in another organization.
+                    _org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
                     with get_reader() as reader:
-                        _s = reader.get(str(_span_id))
+                        _s = reader.get(str(_span_id), project_ids=_org_project_ids)
                     if (
                         _s
                         and Project.objects.filter(
@@ -7582,7 +7590,7 @@ class EvalPlayGroundAPIView(APIView):
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
                 # template rather than the exception text.
-                return self._gm.bad_request(missing_provider_key_message(exc.provider))
+                return self._gm.bad_request(exc.user_message)
             except Exception as exc:
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
@@ -8317,7 +8325,7 @@ class TestEvaluationTemplateAPIView(APIView):
             jev_error = jev_error_response(exc)
             if jev_error is not None:
                 return jev_error
-            return self._gm.bad_request(missing_provider_key_message(exc.provider))
+            return self._gm.bad_request(exc.user_message)
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)

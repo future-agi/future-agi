@@ -300,15 +300,14 @@ class MCPConnectorAuthenticateView(APIView):
 
         # If auth_type is not set or "none", try to auto-detect by connecting
         if connector.auth_type in ("none", ""):
-            import httpx
+            from ee.falcon_ai import outbound
 
             try:
-                resp = httpx.get(
-                    connector.server_url,
-                    timeout=10,
-                    follow_redirects=True,
-                    headers={"Accept": "text/event-stream"},
-                )
+                with outbound.redirecting_client(10) as client:
+                    resp = client.get(
+                        connector.server_url,
+                        headers={"Accept": "text/event-stream"},
+                    )
                 if resp.status_code == 401:
                     # Server requires auth — check if it supports OAuth
                     connector.auth_type = "oauth"
@@ -345,9 +344,11 @@ class MCPConnectorAuthenticateView(APIView):
                     connector=str(connector_id),
                     error=str(e),
                 )
+                from ee.falcon_ai import outbound
+
                 return _gm.custom_error_response(
                     status.HTTP_502_BAD_GATEWAY,
-                    f"OAuth setup failed: {e}",
+                    f"OAuth setup failed: {outbound.oauth_failure_message(e)}",
                 )
 
         # Non-OAuth: test the connection and discover tools
@@ -514,11 +515,14 @@ class MCPConnectorOAuthCallbackView(APIView):
                 connector=connector.name,
                 error=str(e),
             )
-            connector.last_error = str(e)[:500]
+            from ee.falcon_ai import outbound
+
+            message = outbound.oauth_failure_message(e)
+            connector.last_error = message[:500]
             connector.save(update_fields=["last_error", "updated_at"])
             return self._close_window_response(
                 success=False,
-                message=f"Token exchange failed: {e}",
+                message=f"Token exchange failed: {message}",
                 status_code=status.HTTP_502_BAD_GATEWAY,
             )
 

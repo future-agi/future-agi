@@ -44,10 +44,17 @@ describe("build drawer catalog", () => {
     expect(searchCatalog(CATALOG_ITEMS, "  VAPI ").map((it) => it.id)).toEqual([
       "vapi",
     ]);
-    expect(searchCatalog(CATALOG_ITEMS, "zip").map((it) => it.id)).toEqual([
+    expect(searchCatalog(CATALOG_ITEMS, "folder").map((it) => it.id)).toEqual([
       "upload",
     ]);
     expect(searchCatalog(CATALOG_ITEMS, "   ")).toBe(CATALOG_ITEMS);
+  });
+
+  it("offers folder uploads without promising archive selection", () => {
+    expect(CATALOG_ITEMS.find((item) => item.id === "upload").name).toBe(
+      "Upload a folder",
+    );
+    expect(searchCatalog(CATALOG_ITEMS, "zip")).toEqual([]);
   });
 
   it("keeps em dashes out of the copy", () => {

@@ -199,6 +199,51 @@ def test_restore_puts_the_same_key_back_in_draft(user, workspace, storage, auth_
     )
 
 
+def test_restore_keeps_setup_files_changed_before_archive(
+    user, workspace, storage, auth_client
+):
+    """Restoring after a Save uses the exact folder present when the case was archived."""
+    from simulate.services.harness_versioning import archives
+    from simulate.services.harness_versioning.versions import record_authoring
+    from simulate.tests import test_harness_versioning_record as record_tests
+    from simulate.tests.test_harness_versioning_rollback import _rows
+
+    environment = record_tests._environment(user, workspace, "ar-restore-folder")
+    name = NAMES[1]
+    key = _key(name)
+    folder = f"scenarios/{name}/"
+    setup = folder + "setup.py"
+    tree = archives.read_archive(
+        record_tests._authoring(**{setup: "def setup(world):\n    return 1\n"})
+    )
+    record_authoring(environment, archives.pack_archive(tree), origin="authoring")
+    environment.refresh_from_db()
+    _rows(environment)
+
+    doc = folder + "scenario.json"
+    instruction = "use the updated fixture"
+    tree[doc] = json.dumps(
+        {**json.loads(tree[doc]), "instruction": instruction}
+    ).encode()
+    tree[setup] = b"def setup(world):\n    return 2\n"
+    del tree[folder + "ready.py"]
+    drafts.record_draft(
+        environment, archives.pack_archive(tree), origin="chat", user=user
+    )
+    archived = _archive(auth_client, environment, key)
+    assert archived.status_code == 200, archived.content
+    _save(environment, user)
+    assert key not in _saved_keys(environment)
+
+    restored = _restore(auth_client, environment, key)
+
+    assert restored.status_code == 200, restored.content
+    files = drafts.edit_sides(environment)["suite"]
+    assert json.loads(files[doc])["instruction"] == instruction
+    assert files[setup] == tree[setup]
+    assert folder + "ready.py" not in files
+
+
 def test_a_new_scenario_with_an_archived_key_is_refused(
     user, workspace, storage, auth_client
 ):

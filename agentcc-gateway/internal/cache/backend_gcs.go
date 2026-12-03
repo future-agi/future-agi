@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/gauth"
 )
 
 // GCSBackend stores cached responses in Google Cloud Storage.
@@ -33,19 +34,20 @@ type GCSBackend struct {
 	compress bool
 
 	// Auth
-	mu           sync.Mutex
-	accessToken  string
-	tokenExpiry  time.Time
-	clientEmail  string
-	privateKey   *rsa.PrivateKey
-	tokenURL     string
+	metadata    *gauth.TokenProvider
+	mu          sync.Mutex
+	accessToken string
+	tokenExpiry time.Time
+	clientEmail string
+	privateKey  *rsa.PrivateKey
+	tokenURL    string
 }
 
 // gcsServiceAccount represents the JSON key file structure.
 type gcsServiceAccount struct {
-	ClientEmail  string `json:"client_email"`
-	PrivateKey   string `json:"private_key"`
-	TokenURI     string `json:"token_uri"`
+	ClientEmail string `json:"client_email"`
+	PrivateKey  string `json:"private_key"`
+	TokenURI    string `json:"token_uri"`
 }
 
 // NewGCSBackend creates a GCS-backed cache.
@@ -93,6 +95,12 @@ func NewGCSBackend(bucket, prefix, credentialsFile string, compress bool, timeou
 			return nil, fmt.Errorf("gcs: private key is not RSA")
 		}
 		g.privateKey = rsaKey
+	} else {
+		tp, err := gauth.NewTokenProvider("", "https://www.googleapis.com/auth/devstorage.read_write")
+		if err != nil {
+			return nil, fmt.Errorf("gcs: credentials: %w", err)
+		}
+		g.metadata = tp
 	}
 
 	return g, nil
@@ -107,7 +115,9 @@ func (g *GCSBackend) Get(key string) (*models.ChatCompletionResponse, bool) {
 	if err != nil {
 		return nil, false
 	}
-	g.authorize(req)
+	if !g.authorize(req) {
+		return nil, false
+	}
 
 	resp, err := g.client.Do(req)
 	if err != nil {
@@ -203,7 +213,9 @@ func (g *GCSBackend) Set(key string, resp *models.ChatCompletionResponse, ttl ti
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Content-Length", strconv.Itoa(len(body)))
-	g.authorize(req)
+	if !g.authorize(req) {
+		return
+	}
 
 	r, err := g.client.Do(req)
 	if err != nil {
@@ -222,7 +234,9 @@ func (g *GCSBackend) Delete(key string) {
 	if err != nil {
 		return
 	}
-	g.authorize(req)
+	if !g.authorize(req) {
+		return
+	}
 
 	r, err := g.client.Do(req)
 	if err != nil {
@@ -232,14 +246,18 @@ func (g *GCSBackend) Delete(key string) {
 }
 
 // authorize adds a Bearer token to the request, refreshing if needed.
-func (g *GCSBackend) authorize(req *http.Request) {
+func (g *GCSBackend) authorize(req *http.Request) bool {
 	token := g.getToken()
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	return token != "" || g.metadata == nil // retain file-backed behavior
 }
 
 func (g *GCSBackend) getToken() string {
+	if g.metadata != nil {
+		return g.metadata.Token()
+	}
 	if g.privateKey == nil {
 		return ""
 	}

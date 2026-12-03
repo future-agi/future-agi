@@ -49,6 +49,7 @@ from simulate.services.harness_readiness.release import current_harness_version
 from simulate.services.harness_readiness.rules import (
     answer,
     failed_actions,
+    pair_failed_fix,
     rows,
     worst,
 )
@@ -87,7 +88,7 @@ class ReadinessReport(TypedDict):
     # One row per declared worker: which of its tools the world holds it to. Never Supported.
     workers: list[WorkerBoundaryView]
     counts: dict[Status, int]
-    # Blocked rows plus blocked workers: what the run plan's header counts as blockers.
+    # Blocked rows plus blocked workers; not a failed check that names no row.
     blockers: int
     catalog_version: str
     rules_version: str
@@ -156,7 +157,9 @@ def _validation(
 ) -> validation.ValidationView:
     """Where the pairing's validation stands; a ready or failed bundle reads so even
     where validation cannot run now. Only a validation's failed check fails a pairing,
-    as the run gate reads it: a bundle an ordinary run failed reads ``retry``."""
+    as the run gate reads it: a bundle an ordinary run failed reads ``retry``. A live
+    check reads ``validating`` first, as the gate refuses it, even on a certified
+    bundle whose agent's tools are being read."""
     job = (
         HostedHarnessJob.no_workspace_objects.filter(
             validation_jobs(), assembled_bundle_id=bundle.id
@@ -168,14 +171,14 @@ def _validation(
     )
     error = (bundle.error or {}) if bundle is not None else {}
     failed = bundle is not None and bundle.state == HarnessAssembledBundle.State.FAILED
-    if certified(bundle):
+    if bundle is not None and validation.live_validation(bundle.id) is not None:
+        state = "validating"
+    elif certified(bundle):
         state = "ready"
     elif validation.failed_check(bundle):
         state = "failed"
     elif failed:
         state = "retry"
-    elif bundle is not None and validation.live_validation(bundle.id) is not None:
-        state = "validating"
     elif (error.get("last_attempt") or {}).get("code") == validation.CHECK_UNAVAILABLE:
         state = "check_unavailable"
     elif pairing.agent_version is None or not validation.can_validate(
@@ -194,6 +197,8 @@ def _validation(
             shown["excerpt"] = error["excerpt"]
         if "failed_actions" in error:
             shown["failed_actions"] = error["failed_actions"]
+        if not failed_actions(bundle):
+            shown["fix"] = pair_failed_fix(pairing, recheckable=_recheckable(pairing))
     elif state == "check_unavailable":
         shown = {
             "code": validation.CHECK_UNAVAILABLE,
@@ -213,6 +218,17 @@ def _validation(
         ),
         "error": shown,
     }
+
+
+def _recheckable(pairing: Pairing) -> bool:
+    """Whether ``recheck`` can start a check of the pairing. The organization's usage
+    limit, which ``recheck`` refuses on first, is not asked."""
+    environment, agent = pairing.environment, pairing.agent_version
+    return (
+        agent is not None
+        and validation.can_validate(environment, agent.id)
+        and agent_version_pickable(environment, agent.id)
+    )
 
 
 def recheck(pairing: Pairing) -> validation.ValidationView:

@@ -322,27 +322,23 @@ class RefreshWriter:
     def begin(self, *, purpose="incremental", ceilings=None, versions=(), ledger=None):
         with serialized_project(self.lease.project_id):
             self.lease.check()
-            from tracer.models.derived_metric import MetricErasureRequest
+            from tracer.services.derived_metrics.erasure_install import writer_fences
 
             # Existing attempts are fenced before deletion. Don't let a new
             # writer stage copies while the physical scrub is in progress.
-            if (
-                MetricErasureRequest.objects.filter(organization_key=self.org_id)
-                .filter(
-                    Q(scope_kind="organization")
-                    | Q(scope_kind="project", project_key=self.lease.project_id)
-                    # A compaction can copy a deleted definition's rows until
-                    # its physical purge is over. Fence new writers only while
-                    # that narrower cleanup is actually running.
-                    | Q(
-                        scope_kind__in=["metric", "version"],
-                        project_key=self.lease.project_id,
-                        status="running",
-                    )
+            fences = writer_fences(self.org_id).filter(
+                Q(scope_kind="organization")
+                | Q(scope_kind="project", project_key=self.lease.project_id)
+                # A compaction can copy a deleted definition's rows until
+                # its physical purge is over. Fence new writers only while
+                # that narrower cleanup is actually running.
+                | Q(
+                    scope_kind__in=["metric", "version"],
+                    project_key=self.lease.project_id,
+                    status="running",
                 )
-                .exclude(status="done")
-                .exists()
-            ):
+            )
+            if fences.exists():
                 raise MetricStateConflict("project erasure is in progress")
             ceilings = dict(ceilings or {})
             state = MetricProjectRefresh.for_project(self.lease.project_id)

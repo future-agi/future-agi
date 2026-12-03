@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
-import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished run or an epoch. Stub only those responses here, as FEED-E2E-001
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished run or an epoch. Stub only those responses here, as FEED-E2E-001
 // does; the routing, the drawer, the launch form, the request it sends and the
 // epoch page are the product's own. The launch flag, the variation rows, the
 // sweep and the refusals behind this are covered by
@@ -144,7 +142,7 @@ function launchOptions(executionId: string): Json {
 
 // POST /simulate/api/agent-fix-runs/ and GET .../<id>/: a queued epoch that
 // writes variations first, in AgentFixRunSerializer's read shape (the fix() fixture).
-function queuedEpoch(fixId: string, executionId: string, body: Json): Json {
+function queuedEpoch(fixId: string, executionId: string, body: Json) {
   return {
     id: fixId,
     number: 1,
@@ -200,13 +198,6 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   };
   let epoch: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await fetchRoute(route);
-    const json = await response.json();
-    json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
-    await route.fulfill({ response, json });
-  });
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/calls/`), (route) =>
     route.fulfill({ json: runCalls(executionId, seen.connectedCalls) }),
   );
@@ -215,6 +206,20 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   // a run the stack does not hold, and its error toast can cover the form's button.
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/reliability/`), (route) =>
     route.fulfill({ json: { pass_hat_1: null, rows: [] } }),
+  );
+  // GET /simulate/test-executions/<id>/kpis/ (RunTestKPIsView kpi_data): the run
+  // page reads Debug failures' failing count from here. Unstubbed, it 404s for a
+  // run the stack does not hold, and its "Test execution not found." toast can
+  // cover the form's button. The same calls as above: six of them failing.
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/kpis/`), (route) =>
+    route.fulfill({
+      json: {
+        agent_type: 'voice', total_calls: 15, completed_calls: 15, calls_attempted: 15,
+        connected_calls: seen.connectedCalls, debug_failures_connected_calls: seen.connectedCalls,
+        failing_calls: 6, calls_connected_percentage: (seen.connectedCalls / 15) * 100,
+        scenario_graphs: {},
+      },
+    }),
   );
   await page.route(endsWith(`/simulate/test-executions/${executionId}/debug-analysis/`), (route) => {
     if (route.request().method() === 'POST') {
@@ -257,12 +262,12 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
       'the epoch page\'s stages are Writing variations, Reproducing, Diagnosing, Proposing and Checking, and Writing variations reads "Writes variations of the 6 failing cases, then keeps those the current version also fails"',
       'the Also seen list shows the two same-name one-off issues as one "Omits the fare" row with a View',
       'the drawer reads the finished diagnosis and never queues another (no POST to debug-analysis)',
+      'if too few cases fail, the ending lists the variation the epoch kept with its original case and links to the check that ran it',
     ],
   }),
 }, async ({ page, actor }, testInfo) => {
-  // 9 browser waits, each its own UI_READY: 9 × 60s = 540s, plus 60s headroom
-  // so a slow run fails on the wait that ran out.
-  test.setTimeout(600_000);
+  // Leave room for each browser step to report its own timeout.
+  test.setTimeout(660_000);
   const executionId = randomUUID();
   const fixId = `e2e-sim7-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   await testInfo.attach('seeded', {
@@ -346,4 +351,22 @@ test('SIM-E2E-007: a run with fewer failing cases than an epoch needs starts one
   await test.step('ui: check 5, the finished diagnosis was never queued again', async () => {
     expect(seen.diagnosisPosts).toBe(0);
   });
+
+  await test.step('ui: check 6, the too-few ending keeps the variation and its check run visible', async () => {
+    const queued = queuedEpoch(fixId, executionId, seen.launchBodies[0]);
+    const variation = 'refund-over-200-v1';
+    const checkId = randomUUID();
+    await page.route(endsWith(`/simulate/api/agent-fix-runs/${fixId}/`), (route) => route.fulfill({ json: {
+      ...queued, state: 'too_few_cases', stage: 'Finished', finished_at: new Date().toISOString(),
+      request: { ...queued.request, variations_pending: false, target_scenario_keys: [...FAILING, variation],
+        variation_parents: { [variation]: FAILING[0] } },
+      scenario_names: { [variation]: 'Split refund', [FAILING[0]]: 'Large refund' },
+      check_runs: [{ label: 'variations', state: 'completed', run_id: RUN_TEST_ID, test_execution_id: checkId }],
+    } }));
+    const ending = page.getByTestId('epoch-ending');
+    await expect(ending.getByRole('listitem')).toHaveText('Split refund — variation of Large refund', { timeout: UI_READY });
+    await expect(ending.getByRole('link', { name: 'Open variations run' })).toHaveAttribute(
+      'href', `/dashboard/simulate/environments/${ENV_ID}/runs/${RUN_TEST_ID}/${checkId}`,
+    );
+  }, { timeout: UI_READY });
 });

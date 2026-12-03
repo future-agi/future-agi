@@ -2,7 +2,6 @@ package blocklist
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -181,43 +180,17 @@ func extractAllText(input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
 		for _, m := range input.Request.Messages {
-			if t, ok := extractContentText(m.Content); ok {
+			if t, ok := guardrails.ExtractContentText(m.Content); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
-			if t, ok := extractContentText(c.Message.Content); ok {
+			if t, ok := guardrails.ExtractContentText(c.Message.Content); ok {
 				parts = append(parts, t)
 			}
 		}
 	}
 	return strings.Join(parts, " ")
-}
-
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-	return "", false
 }

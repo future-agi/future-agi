@@ -22,7 +22,7 @@ const STEPS: SetupStep[] = [
   },
   {
     title: "3. Sign in",
-    code: "fagi login",
+    code: "fagi auth login",
   },
 ];
 

@@ -12,7 +12,14 @@ from rest_framework.views import APIView
 from tfc.utils.api_errors import build_error_envelope
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
+from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
 from tracer.services.feed_alerts.events import issue_snapshot, record_issue_event
+
+
+class E2EIssueAnalysisRequest(serializers.Serializer):
+    mechanism = serializers.CharField(max_length=10_000)
+    suggested_change = serializers.CharField(max_length=10_000)
+    wrong_if = serializers.CharField(max_length=10_000)
 
 
 class E2EIssueRequest(serializers.Serializer):
@@ -30,6 +37,7 @@ class E2EIssueRequest(serializers.Serializer):
     occurrences = serializers.IntegerField(min_value=0, required=False)
     issue_group = serializers.CharField(max_length=100, required=False)
     issue_category = serializers.CharField(max_length=100, required=False)
+    analysis = E2EIssueAnalysisRequest(required=False)
 
 
 class E2EFeedIssueView(APIView):
@@ -86,6 +94,23 @@ class E2EFeedIssueView(APIView):
                     issue_group=data.get("issue_group", ""),
                     issue_category=data.get("issue_category", ""),
                 )
+                analysis = data.get("analysis")
+                if analysis is not None:
+                    issue.combined_description = analysis["mechanism"]
+                    issue.save(update_fields=["combined_description", "updated_at"])
+                    scope, _ = TraceGroupingScope.no_workspace_objects.get_or_create(
+                        project=project,
+                        defaults={"organization": organization, "workspace": workspace},
+                    )
+                    TraceGroupingIssueState.no_workspace_objects.create(
+                        scope=scope,
+                        cluster=issue,
+                        mechanism={
+                            "mechanism": analysis["mechanism"],
+                            "fix_hypothesis": analysis["suggested_change"],
+                            "falsifier": analysis["wrong_if"],
+                        },
+                    )
                 before = None
             if before is not None:
                 fields = []

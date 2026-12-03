@@ -14,12 +14,15 @@ Comprehensive tests for workspace_management.py endpoints:
 """
 
 from datetime import UTC, datetime
+from unittest.mock import ANY, Mock
 
 import pytest
 from rest_framework import status
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import set_workspace_context
 
@@ -868,6 +871,46 @@ class TestSwitchWorkspaceAPIView:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    @pytest.mark.parametrize(
+        ("level", "role", "allowed"),
+        [
+            (Level.ADMIN, OrganizationRoles.MEMBER, True),
+            (Level.MEMBER, OrganizationRoles.ADMIN, False),
+            (None, OrganizationRoles.WORKSPACE_ADMIN, False),
+            (None, OrganizationRoles.ADMIN, True),
+        ],
+    )
+    def test_list_and_switch_use_org_level(
+        self, member_client, member_user, second_workspace, level, role, allowed
+    ):
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=member_user,
+            organization=second_workspace.organization,
+            defaults={"level": level, "role": role},
+        )
+        target_id = str(second_workspace.id)
+
+        listing = member_client.get("/accounts/workspace/list/")
+        assert listing.status_code == status.HTTP_200_OK
+        listed_ids = {row["id"] for row in listing.json()["results"]}
+        assert (target_id in listed_ids) == allowed
+
+        switch = member_client.post(
+            "/accounts/workspace/switch/",
+            {"new_workspace_id": target_id},
+            format="json",
+        )
+        if allowed:
+            assert switch.status_code == status.HTTP_200_OK
+            result = switch.json()["result"]
+            assert result["access_type"] == "global_access"
+            assert result["user_role"] == OrganizationRoles.WORKSPACE_ADMIN
+        else:
+            assert switch.status_code == status.HTTP_403_FORBIDDEN
+
+        member_user.refresh_from_db()
+        assert (member_user.config.get("defaultWorkspaceId") == target_id) == allowed
+
     def test_switch_workspace_member_no_global_access(
         self, member_client, second_workspace
     ):
@@ -1189,6 +1232,30 @@ class TestManageTeamViewPost:
             status.HTTP_200_OK,
             status.HTTP_201_CREATED,
         ]
+
+    def test_update_org_name_is_tracked_under_the_renaming_user(
+        self, auth_client, organization, user, monkeypatch
+    ):
+        """The rename goes to analytics under the user who made it, not the org."""
+        import accounts.views.workspace_management as wm
+
+        tracker = Mock()
+        monkeypatch.setattr(wm, "mixpanel_tracker", tracker)
+        response = auth_client.post(
+            "/accounts/team/users/",
+            {"org_name": "Updated Org Name", "members": []},
+            format="json",
+        )
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ]
+        tracker.update_org_details.assert_called_once_with(
+            org_id=str(organization.id),
+            org_name="Updated Org Name",
+            subscription=ANY,
+            user_id=user.id,
+        )
 
     def test_member_specific_create_route_rejected_before_mutation(
         self, auth_client, member_user

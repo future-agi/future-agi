@@ -20,6 +20,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessAttempt,
     HostedHarnessJob,
+    HostedHarnessReceipt,
     HostedHarnessScenario,
 )
 from simulate.models import (
@@ -41,7 +42,9 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     _extract_adaptation,
 )
+from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
+from simulate.services.run_results_v3 import call_outcome
 from simulate.tests.test_hosted_harness_conversation import _payload
 from simulate.tests.test_hosted_harness_gateway import _Daytona
 
@@ -217,6 +220,19 @@ def _compose(organization, workspace, suite, version, connection, binding):
 
 @pytest.mark.django_db
 class TestCompose:
+    def test_hosted_agent_replay_keeps_original_suite(
+        self, organization, workspace, archives
+    ):
+        environment = _environment(organization)
+        original = _suite(archives, environment, ["returns"])
+        other = _suite(archives, environment, ["shipping"], letter="b")
+        job = _hosted(organization, workspace, original)
+        assert _hosted(organization, workspace, original).id == job.id
+        with pytest.raises(HostedHarnessError) as conflict:
+            _hosted(organization, workspace, other)
+        assert conflict.value.code == "idempotency_conflict"
+        assert conflict.value.status_code == 409
+
     def test_an_agent_that_names_no_workspace_is_composed_where_it_may_be_fitted(
         self, organization, workspace, archives
     ):
@@ -464,6 +480,67 @@ class TestRuns:
         assert report["coverage"]["unscorable"] == []
         assert report["coverage"]["suite_scenarios"] == 2
 
+    @pytest.mark.parametrize(
+        ("body", "expected", "rate"),
+        [
+            (
+                {
+                    "status": "passed",
+                    "sub_goals": [{"verdict": "not_applicable", "held": True}],
+                    "evaluations": [],
+                },
+                "no_score",
+                None,
+            ),
+            (
+                {
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "target_agent_stalled"},
+                },
+                "failed",
+                0.0,
+            ),
+        ],
+        ids=["not-applicable", "agent-stall"],
+    )
+    def test_report_matches_graded_call(
+        self, auth_client, composition, body, expected, rate
+    ):
+        run = _run(composition, "kept")
+        execution = run.scenario_executions.get()
+        attempt = register_attempt(run.id, endpoint_base_url="http://localhost").attempt
+        receipt = HostedHarnessReceipt.no_workspace_objects.create(
+            job=run,
+            scenario=execution.source_scenario,
+            execution=execution,
+            attempt=attempt,
+            attempt_number=attempt.attempt_number,
+            status=body["status"],
+            body=body,
+        )
+        call = execution.call_execution
+        call.status = call.CallStatus.COMPLETED
+        call.call_metadata = {
+            "harness_outcome_status": receipt_outcome_status(body),
+            "hosted_harness_receipt": body,
+        }
+        call.save(update_fields=["status", "call_metadata"])
+        assert call_outcome(call, {}) == expected
+
+        response = auth_client.get(
+            f"{ENVIRONMENTS}{composition.id}/runs/{run.test_execution_id}/report/"
+        )
+        assert response.status_code == 200, response.content
+        report = response.json()
+        (scenario,) = report["scenarios"]
+        (summary,) = report["use_cases"]
+        assert scenario["trials"] == [expected]
+        assert scenario["pass_1"] == summary["pass_1"] == summary["pass_k"] == rate
+        assert not scenario["passed_all"]
+        assert report["environment_faults"] == 0
+        receipt.refresh_from_db()
+        assert receipt.status == body["status"] and receipt.body == body
+
     def test_its_scenarios_are_edited_in_its_chat(self, auth_client, composition):
         response = auth_client.post(
             f"{JOBS}{composition.id}/scenarios/amend/",
@@ -527,6 +604,55 @@ class TestRuns:
         assert attempt.state == HostedHarnessAttempt.State.RUNNING
         dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
         assert dispatched["scenario_count"] == 1
+
+    @pytest.mark.parametrize("code_agent", [True, False])
+    def test_a_code_agents_run_reaches_the_package_indexes_it_installs_from(
+        self, organization, monkeypatch, settings, code_agent
+    ):
+        """A code agent's run installs and starts its own code beside the world, so its sandbox
+        reaches PyPI and GitHub as a build does; a provider agent's run reaches neither."""
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        payload = _payload()
+        if code_agent:
+            payload["metadata"] = {"code_agent": {"runtime": {"language": "python"}}}
+        job, _ = create_hosted_job(
+            organization, payload, idempotency_key=f"release-egress-{code_agent}"
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_capacity.configured_capacity",
+            lambda payload: SandboxCapacity(
+                "frozen", 6, 12_288, 20, 1, "frozen-image", _sha("f")
+            ),
+        )
+        monkeypatch.setattr(
+            releases,
+            "release_launch_for",
+            lambda job: releases.ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={"llm": {"provider": "vertex", "model": "m"}},
+                runtime={"image_name": "frozen-image", "image_digest": _sha("f")},
+            ),
+        )
+        monkeypatch.setattr(
+            hosted_harness_gateway, "_platform_simulator_material", dict
+        )
+        gateway = object.__new__(HostedHarnessGateway)
+        gateway.client = _Daytona()
+        gateway.snapshot = "alk-hosted-v1"
+        gateway.snapshot_digest = _sha("b")
+
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+        reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+            gateway.client.params.allowed_domains
+        )
+        assert reached == (
+            {"pypi.org", "files.pythonhosted.org", "github.com"}
+            if code_agent
+            else set()
+        )
 
 
 # --- the catalogue ------------------------------------------------------------------------------

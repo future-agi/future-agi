@@ -210,8 +210,9 @@ test('OBS-E2E-060: Error Feed stays error-free without projects and Retry restor
       value => ({ value }), error => ({ error }),
     );
     for (const title of titles) await uiExpect(page.getByRole('cell').getByText(title, { exact: true })).toHaveCount(1);
-    // Count every body row, not only the title matches: extra issues must fail.
-    await uiExpect(page.getByRole('table').locator('tbody tr')).toHaveCount(titles.length);
+    // Count every issue row, not only the title matches: extra issues must fail.
+    // The project group header row is not an issue.
+    await uiExpect(page.getByRole('table').locator('tbody tr:not([data-testid="project-group-header"])')).toHaveCount(titles.length);
     const outcome = await reads;
     if ('error' in outcome) throw outcome.error;
     const { projectBody, feedBody } = outcome.value;
