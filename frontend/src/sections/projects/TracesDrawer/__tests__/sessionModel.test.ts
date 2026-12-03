@@ -61,6 +61,20 @@ describe("userText", () => {
     const wrapped = JSON.stringify({ messages: ["doc one", "doc two"] });
     expect(userText(wrapped)).toBe(wrapped);
   });
+
+  it("reads the parts of a user message with no content, never null", () => {
+    const parts = JSON.stringify([
+      { role: "user", parts: [{ type: "text", content: "x" }] },
+    ]);
+    expect(userText(parts)).toBe("x");
+    const toolCall = JSON.stringify([
+      { role: "user", parts: [{ type: "tool_call", name: "f" }] },
+    ]);
+    expect(userText(toolCall)).toBe("");
+    expect(userText(JSON.stringify([{ role: "user", content: null }]))).toBe(
+      "",
+    );
+  });
 });
 
 describe("agentText", () => {
@@ -92,8 +106,116 @@ describe("agentText", () => {
     expect(agentText(JSON.stringify({ input: "Q", response: "S" }))).toBe("S");
   });
 
-  it("falls back to the raw text for an object without an agent field", () => {
+  it("drops the user's question from the raw text of an object", () => {
     const output = JSON.stringify({ input: "Q", query: "q", score: 1 });
+    expect(agentText(output)).toBe('{"score":1}');
+    expect(agentText(JSON.stringify({ input: "Q", foo: 1 }))).toBe('{"foo":1}');
+  });
+
+  it("keeps the raw text of an object without the user's question", () => {
+    const output = JSON.stringify({ score: 1, tags: ["a"] });
+    expect(agentText(output)).toBe(output);
+  });
+
+  it("is empty for no output", () => {
+    expect(agentText(null)).toBe("");
+    expect(agentText(undefined)).toBe("");
+  });
+
+  it("follows an agent field that holds an object or a list", () => {
+    expect(
+      agentText(JSON.stringify({ input: "Q", output: { answer: "A" } })),
+    ).toBe("A");
+    expect(
+      agentText(
+        JSON.stringify({
+          input: "Q",
+          output: [{ role: "assistant", content: "A" }],
+        }),
+      ),
+    ).toBe("A");
+    expect(
+      agentText(
+        JSON.stringify({ input: "Q", output: { role: "user", content: "Q" } }),
+      ),
+    ).toBe("");
+  });
+
+  it("prefers a string agent field to a nested one", () => {
+    const output = JSON.stringify({
+      output: { answer: "nested" },
+      result: "flat",
+    });
+    expect(agentText(output)).toBe("flat");
+  });
+
+  it("reads a nested field with no reply as JSON, minus the question", () => {
+    const output = JSON.stringify({ query: "Q", result: { score: 1 } });
+    expect(agentText(output)).toBe('{"score":1}');
+    const inner = JSON.stringify({ output: { input: "Q", score: 2 } });
+    expect(agentText(inner)).toBe('{"score":2}');
+  });
+
+  it("reads one message object as the whole output by its role", () => {
+    expect(agentText(JSON.stringify({ role: "assistant", content: "A" }))).toBe(
+      "A",
+    );
+    expect(agentText(JSON.stringify({ role: "user", content: "Q" }))).toBe("");
+    expect(
+      agentText(JSON.stringify({ role: "user", parts: [{ text: "Q" }] })),
+    ).toBe("");
+  });
+
+  it("reads one typed LangChain message by its type", () => {
+    expect(agentText(JSON.stringify({ type: "ai", content: "A" }))).toBe("A");
+    expect(agentText(JSON.stringify({ type: "human", content: "Q" }))).toBe("");
+  });
+
+  it("reads one constructor object by its class", () => {
+    const constructed = (name: string, content: string) =>
+      JSON.stringify({
+        lc: 1,
+        type: "constructor",
+        id: ["langchain", "schema", "messages", name],
+        kwargs: { content },
+      });
+    expect(agentText(constructed("AIMessage", "A"))).toBe("A");
+    expect(agentText(constructed("HumanMessage", "Q"))).toBe("");
+  });
+
+  it("reads a constructor object that is not a message as raw text", () => {
+    const output = JSON.stringify({
+      lc: 1,
+      type: "constructor",
+      id: ["langchain", "schema", "document", "Document"],
+      kwargs: { page_content: "doc", type: "Document" },
+    });
+    expect(agentText(output)).toBe(output);
+  });
+
+  it("never takes a role or class that is not a string", () => {
+    const typed = JSON.stringify({
+      lc: 1,
+      type: "constructor",
+      id: ["langchain", "schema", "messages", "Thing"],
+      kwargs: { type: ["ai"], content: "X" },
+    });
+    // A chat whose only messages have no usable role holds no agent message.
+    const classed = JSON.stringify([
+      {
+        lc: 1,
+        type: "constructor",
+        id: [["AIMessage"]],
+        kwargs: { content: "X" },
+      },
+      { role: ["assistant"], content: "Y" },
+    ]);
+    expect(agentText(typed)).toBe(typed);
+    expect(agentText(classed)).toBe("");
+  });
+
+  it("does not read an object with a messages key as one message", () => {
+    const output = JSON.stringify({ messages: ["doc"], role: "user" });
     expect(agentText(output)).toBe(output);
   });
 
