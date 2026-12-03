@@ -85,14 +85,22 @@ def tenancy(ch_tables):
     ch_tables.command(f"CREATE TABLE {items_table} AS trajectory_items")
 
     def insert_span(
-        project_id, org_id, *, trace_id, span_id, preview, stored_message=None
+        project_id,
+        org_id,
+        *,
+        trace_id,
+        span_id,
+        preview,
+        stored_message=None,
+        session_id=None,
+        start=START,
     ):
         row = {
             "project_id": uuid.UUID(project_id),
             "org_id": uuid.UUID(org_id),
             "observation_type": "llm",
             "service_name": "svc",
-            "start_time": START,
+            "start_time": start,
             "trace_id": trace_id,
             "id": span_id,
             "parent_span_id": "",
@@ -102,6 +110,8 @@ def tenancy(ch_tables):
             "is_deleted": 0,
             "_version": 1,
         }
+        if session_id is not None:
+            row["trace_session_id"] = uuid.UUID(session_id)
         if stored_message is not None:
             row.update(
                 {
@@ -308,3 +318,102 @@ def test_foreign_org_span_with_same_trace_id_not_returned(
     assert not own.is_error
     assert "own question" in own.content
     assert "foreign secret" not in own.content
+
+
+def test_batched_session_reads_return_only_the_requested_project(tenancy):
+    """The feed's batched session reads stay inside the issue's project.
+
+    The same session id is written in two projects of different
+    organizations, and one shared trace id carries a root span in both with
+    different start times. Membership and root start times come back only
+    for the project asked; a session that exists only in the other project
+    resolves to no traces, and a read without a project returns nothing."""
+    reader, insert_span = tenancy
+    scratch = reader._client
+
+    class _AliasedScratch:
+        """The membership read qualifies columns with ``spans.``; keep that
+        name on the scratch copy."""
+
+        def query(self, sql, parameters=None, settings=None):
+            sql = sql.replace(
+                "FROM spans FINAL", f"FROM {scratch._spans} AS spans FINAL"
+            )
+            return scratch.query(sql, parameters=parameters, settings=settings)
+
+        def close(self):
+            return None
+
+    reader._client = _AliasedScratch()
+    own = str(uuid.uuid4())
+    shared_session = str(uuid.uuid4())
+    foreign_only_session = str(uuid.uuid4())
+    own_trace, foreign_trace, shared_trace = (str(uuid.uuid4()) for _ in range(3))
+    later = START.replace(hour=13)
+
+    insert_span(
+        own,
+        OWN_ORG,
+        trace_id=own_trace,
+        span_id="own-root",
+        preview="own",
+        session_id=shared_session,
+    )
+    insert_span(
+        own,
+        OWN_ORG,
+        trace_id=shared_trace,
+        span_id="own-shared-root",
+        preview="own",
+        session_id=shared_session,
+        start=later,
+    )
+    insert_span(
+        FOREIGN,
+        FOREIGN_ORG,
+        trace_id=foreign_trace,
+        span_id="foreign-root",
+        preview="foreign",
+        session_id=shared_session,
+    )
+    insert_span(
+        FOREIGN,
+        FOREIGN_ORG,
+        trace_id=shared_trace,
+        span_id="foreign-shared-root",
+        preview="foreign",
+        session_id=shared_session,
+    )
+    insert_span(
+        FOREIGN,
+        FOREIGN_ORG,
+        trace_id=str(uuid.uuid4()),
+        span_id="foreign-only",
+        preview="foreign",
+        session_id=foreign_only_session,
+    )
+
+    got = reader.session_trace_ids_map(own, [shared_session, foreign_only_session])
+    assert sorted(got[shared_session]) == sorted([own_trace, shared_trace])
+    assert got[foreign_only_session] == []
+    assert sorted(reader.session_trace_ids(own, shared_session)) == sorted(
+        [own_trace, shared_trace]
+    )
+    assert sorted(
+        reader.session_trace_ids_map(FOREIGN, [shared_session])[shared_session]
+    ) == sorted([foreign_trace, shared_trace])
+    assert reader.session_trace_ids_map("", [shared_session]) == {}
+
+    def naive(value):
+        return value.replace(tzinfo=None) if value is not None else None
+
+    starts = reader.per_trace_root_span_start_times(
+        [own_trace, shared_trace, foreign_trace], [own]
+    )
+    # The shared trace id's foreign root starts earlier; the project pin
+    # keeps it out, so the own (later) root decides.
+    assert {tid: naive(st) for tid, st in starts.items()} == {
+        own_trace: naive(START),
+        shared_trace: naive(later),
+        foreign_trace: None,
+    }

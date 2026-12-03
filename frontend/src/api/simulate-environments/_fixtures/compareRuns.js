@@ -297,6 +297,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.a, 1, "v2", "v3", summary(1, 2)),
       is_baseline: true,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(1, 2, { scoring }),
       status_counts: statusCounts(1, 2),
       histograms: {
@@ -307,6 +308,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.b, 2, "v3", "v3", summary(3, 0)),
       is_baseline: false,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(3, 0, { scoring }),
       status_counts: statusCounts(3, 0),
       histograms: {
@@ -317,6 +319,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.c, 3, "v3", "v4", summary(1, 0)),
       is_baseline: false,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(1, 0, { scoring }),
       status_counts: statusCounts(1, 0),
       histograms: {

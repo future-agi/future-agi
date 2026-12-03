@@ -2,4 +2,7 @@
 /futureagi/pyproject.toml @nik13 @atharva-bhange @hadarishav
 /scripts/check_python_lint_delta.py @nik13 @atharva-bhange @hadarishav
 /.github/workflows/python-lint.yml @nik13 @atharva-bhange @hadarishav
+/.github/scripts/check_committed_files.py @nik13 @atharva-bhange @hadarishav
+/.github/scripts/test_check_committed_files.py @nik13 @atharva-bhange @hadarishav
+/.github/large-file-allowlist.txt @nik13 @atharva-bhange @hadarishav
 /.github/CODEOWNERS @nik13 @atharva-bhange @hadarishav
