@@ -348,7 +348,7 @@ _PROBES = {
     "text_negative_zero": "toString(-0.0)",
     "text_1e20": "toString(1e20)",
     "text_1e21": "toString(1e21)",
-    "text_5e_324": "toString(5e-324)",
+    "text_5e_324": "toString(reinterpretAsFloat64(toUInt64(1)))",
     "text_0_30000000000000004": "toString(0.30000000000000004)",
 }
 
