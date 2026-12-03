@@ -122,7 +122,10 @@ describe("EvidenceReviewDrawer", () => {
     expect(footer()).toHaveTextContent("5 of 5 drafted scenarios selected");
     expect(snackbar.enqueue).toHaveBeenCalledWith(
       "5 drafted scenarios waiting for your review — they join the suite once you add them.",
-      { variant: "info" },
+      {
+        variant: "info",
+        anchorOrigin: { vertical: "top", horizontal: "center" },
+      },
     );
   });
 

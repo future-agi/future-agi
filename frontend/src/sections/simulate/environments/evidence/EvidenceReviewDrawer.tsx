@@ -128,8 +128,11 @@ export default function EvidenceReviewDrawer({
       setOpenId(firstOpen(cases));
     if (toasted.current !== data.id && data.progress.drafted > 0) {
       toasted.current = data.id;
+      // Top, not the provider's bottom-right: there it covers this drawer's
+      // Add button, and hovering it to click pauses its auto-hide.
       enqueueSnackbar(REVIEW_COPY.waiting(data.progress.drafted), {
         variant: "info",
+        anchorOrigin: { vertical: "top", horizontal: "center" },
       });
     }
   }, [data, cases, openId, enqueueSnackbar]);
