@@ -70,6 +70,9 @@ const REVIEW_STATUS_OPTIONS = [
   { value: "rejected", label: "Rejected" },
 ];
 
+const keepQueueMembers = (userIds, memberIds) =>
+  new Set(Array.from(userIds).filter((uid) => memberIds.has(uid)));
+
 export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
@@ -152,6 +155,20 @@ export default function QueueDetailView() {
       ),
     [queue?.annotators],
   );
+  const queueAnnotatorIds = useMemo(
+    () =>
+      new Set(queueAnnotators.map((annotator) => String(annotator.user_id))),
+    [queueAnnotators],
+  );
+  // Membership can change while the dialog is open. Only annotators still in
+  // the queue count as chosen; when none of them remain, Assign waits for a
+  // fresh choice instead of clearing everyone from the selected items.
+  const activeBulkAssignUserIds = useMemo(
+    () => keepQueueMembers(bulkAssignUserIds, queueAnnotatorIds),
+    [bulkAssignUserIds, queueAnnotatorIds],
+  );
+  const bulkAssignSelectionRemoved =
+    bulkAssignUserIds.size > 0 && activeBulkAssignUserIds.size === 0;
 
   const queueItemCount = progress?.total ?? totalCount;
   const canStartWork =
@@ -335,6 +352,7 @@ export default function QueueDetailView() {
     if (
       selectedIds.size === 0 ||
       queueAnnotators.length === 0 ||
+      bulkAssignSelectionRemoved ||
       isAssigningItems
     ) {
       return;
@@ -344,7 +362,7 @@ export default function QueueDetailView() {
       {
         queueId,
         itemIds: Array.from(selectedIds),
-        userIds: Array.from(bulkAssignUserIds),
+        userIds: Array.from(activeBulkAssignUserIds),
         action: "set",
         assignees: queueAnnotators,
       },
@@ -360,7 +378,8 @@ export default function QueueDetailView() {
     assignItems,
     queueId,
     selectedIds,
-    bulkAssignUserIds,
+    activeBulkAssignUserIds,
+    bulkAssignSelectionRemoved,
     queueAnnotators,
     isAssigningItems,
     clearSelectedItems,
@@ -866,7 +885,10 @@ export default function QueueDetailView() {
                       disabled={isAssigningItems}
                       onChange={(event) => {
                         setBulkAssignUserIds((prev) => {
-                          const next = new Set(prev);
+                          const next = keepQueueMembers(
+                            prev,
+                            queueAnnotatorIds,
+                          );
                           if (event.target.checked) next.add(uid);
                           else next.delete(uid);
                           return next;
@@ -883,6 +905,12 @@ export default function QueueDetailView() {
                 No annotators are configured for this queue.
               </Typography>
             )}
+            {bulkAssignSelectionRemoved && queueAnnotators.length > 0 && (
+              <Typography variant="body2" color="warning.main">
+                The annotators you chose are no longer in this queue. Choose
+                again to assign or clear these items.
+              </Typography>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -896,7 +924,11 @@ export default function QueueDetailView() {
             variant="contained"
             onClick={handleApplyBulkAssign}
             loading={isAssigningItems}
-            disabled={queueAnnotators.length === 0 || selectedIds.size === 0}
+            disabled={
+              queueAnnotators.length === 0 ||
+              selectedIds.size === 0 ||
+              bulkAssignSelectionRemoved
+            }
           >
             Assign
           </LoadingButton>
