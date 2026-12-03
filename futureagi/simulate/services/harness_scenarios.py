@@ -24,6 +24,7 @@ from django.db.models import (
 from django.db.models.functions import Replace
 from django.utils import timezone
 
+from simulate.models.evidence_import import HarnessScenarioLabel
 from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.test_execution import CallExecution
 from simulate.types import ScenarioCallActor
@@ -140,8 +141,14 @@ GROUPINGS: tuple[dict[str, str], ...] = (
     {"value": "age", "label": "Age"},
     {"value": "attack", "label": "Attack"},
     {"value": "task", "label": "Task"},
+    {"value": "suite", "label": "Suite"},
+    {"value": "tag", "label": "Tag"},
     {"value": "", "label": "No grouping"},
 )
+
+# Groupings the scenario list reads from a scenario's label (HarnessScenarioLabel), not
+# from the scenario: a run's results do not group by them.
+LABEL_GROUP_BY = {"suite": "suite", "tag": "tags"}
 
 # Used only when `group_by` is absent; an explicitly empty `group_by` means one flat list.
 DEFAULT_GROUP_BY = "goal"
@@ -1180,7 +1187,9 @@ def _filtered_rows(rows: ScenarioRows, params) -> ScenarioRows:
 
 
 def apply_filters(queryset: QuerySet, params) -> QuerySet:
-    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix negates."""
+    """Narrow the suite by the filter panel's query params: repeated keys OR, a `_not` suffix
+    negates, and a text field's `__contains`, `__not_contains` or `__starts_with` key matches
+    part of it, ignoring case."""
     if isinstance(queryset, ScenarioRows):
         return _filtered_rows(queryset, params)
     for field, path, values, negated, lookup in _filter_terms(params):
@@ -1383,8 +1392,9 @@ def scenario_row(
     targets: list[FaultTarget] | None,
     fault_targets: list[FaultTarget],
     actor_cast: list[ActorRecord],
+    label: HarnessScenarioLabel | None = None,
 ) -> dict[str, Any]:
-    """One list row. Safe on a scenario indexed before any call was made. Its actors are resolved against the
+    """One list row, with the suite and tags of its ``label``. Safe on a scenario indexed before any call was made. Its actors are resolved against the
     environment's cast, its faults against ``fault_targets`` as the harness applies them, and a scenario that cannot
     work on this agent as set says why (``targets`` is ``door_targets``)."""
     # Imported here: harness_tool_reach loads hosted_harness, whose import chain reaches back to this module.
@@ -1422,6 +1432,19 @@ def scenario_row(
         "call_execution_id": (
             str(row.call_execution_id) if row.call_execution_id else None
         ),
+        "suite": label.suite if label else "",
+        "tags": list(label.tags or []) if label else [],
+    }
+
+
+def scenario_labels(environment: HostedHarnessJob) -> dict[str, HarnessScenarioLabel]:
+    """The suite and tags people gave the environment's scenarios when adding them,
+    by scenario key: one query, for the page's rows and the group totals."""
+    return {
+        label.scenario_key: label
+        for label in HarnessScenarioLabel.no_workspace_objects.filter(
+            environment=environment
+        )
     }
 
 
@@ -1451,7 +1474,7 @@ def apply_ordering(queryset: QuerySet, ordering: str) -> QuerySet:
 
 def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
     """Tag each row with its group and order the page by it."""
-    field = GROUP_BY.get(group_by)
+    field = GROUP_BY.get(group_by) or LABEL_GROUP_BY.get(group_by)
     if not field:
         return rows
     head, _, tail = field.partition(".")
@@ -1466,9 +1489,14 @@ def grouped(rows: list[dict[str, Any]], group_by: str) -> list[dict[str, Any]]:
 
 
 def group_counts(
-    rows: list[dict[str, Any]], queryset: QuerySet | None = None, group_by: str = ""
+    rows: list[dict[str, Any]],
+    queryset: QuerySet | None = None,
+    group_by: str = "",
+    labels: Mapping[str, HarnessScenarioLabel] | None = None,
+    tags: Mapping[str, list[str]] | None = None,
 ) -> list[dict[str, Any]]:
-    """The sections on this page: `count` on the page, `total` in the whole filtered suite."""
+    """The sections on this page: `count` on the page, `total` in the whole filtered suite.
+    A label grouping counts through ``labels`` (``scenario_labels``)."""
     sections: list[dict[str, Any]] = []
     for row in rows:
         name = row.get("group")
@@ -1482,10 +1510,22 @@ def group_counts(
         return sections
 
     field = GROUP_BY.get(group_by)
-    if not field:
+    if group_by == "tag" and tags is not None:
+        values: Iterable[Any] = (
+            tags.get(key) for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif group_by in LABEL_GROUP_BY:
+        found = labels or {}
+        values = (
+            getattr(found.get(key), LABEL_GROUP_BY[group_by], None)
+            for key in queryset.values_list("scenario_key", flat=True)
+        )
+    elif field:
+        values = queryset.values_list(_orm_path(field), flat=True)
+    else:
         return sections
     totals: dict[str, int] = {}
-    for held in queryset.values_list(_orm_path(field), flat=True):
+    for held in values:
         for value in (held if isinstance(held, list) else [held]) or [None]:
             name = value or "Ungrouped"
             totals[name] = totals.get(name, 0) + 1

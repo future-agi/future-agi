@@ -104,7 +104,8 @@ def grading_patches(monkeypatch):
         lambda _eval_type_id: FakeEvaluator,
     )
     monkeypatch.setattr(
-        "evaluations.engine.instance._get_api_key", lambda *_a, **_kw: "sk-org-key"
+        "evaluations.engine.instance._get_credentials",
+        lambda *_a, **_kw: ("sk-org-key", "openai"),
     )
     monkeypatch.setattr(
         "model_hub.views.eval_runner.EvaluationRunner.map_fields",

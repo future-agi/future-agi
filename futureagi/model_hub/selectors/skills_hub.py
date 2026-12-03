@@ -2,10 +2,23 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from uuid import UUID
 
-from django.db.models import Count, Prefetch, Q, QuerySet, Sum
+from django.db.models import (
+    Count,
+    Exists,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Sum,
+    TextField,
+    Value,
+)
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -17,7 +30,14 @@ from model_hub.models.skills_hub import (
     HubSkillUsageDaily,
     HubSkillVersion,
 )
+from model_hub.services.skills_hub import limits
 from model_hub.services.skills_hub.errors import SkillsHubError
+
+# Bounded search token: frontmatter.<key>:<value>, separated by whitespace.
+_FRONTMATTER_TERM = re.compile(
+    rf"(?<!\S)frontmatter\.([A-Za-z0-9_.-]{{1,{limits.MAX_FRONTMATTER_KEY}}})"
+    rf":(\S{{1,{limits.MAX_FRONTMATTER_VALUE}}})(?!\S)"
+)
 
 
 def skills_for_request_scope(
@@ -77,6 +97,70 @@ def version_for_skill(skill: HubSkill, number: int) -> HubSkillVersion:
         ) from exc
 
 
+def _frontmatter_q(key: str, op: str, value: str) -> Q:
+    """Match the latest version's frontmatter through one correlated EXISTS."""
+    *parents, last = key.split(".")
+    # Build transforms, never lookup strings: a key may itself contain "__".
+    parent: str | KeyTransform = "frontmatter"
+    for part in parents:
+        parent = KeyTransform(part, parent)
+    latest = HubSkillVersion.objects.filter(
+        skill_id=OuterRef("pk"), number=OuterRef("latest_version_number")
+    )
+    if op.removeprefix("not_") in {"equals", "contains"}:
+        # ->> / #>> yield SQL NULL for a JSON null; a present key compares by
+        # its JSON text "null" instead, while an absent key never matches.
+        present = latest.alias(fm_json=KeyTransform(last, parent)).filter(
+            fm_json__isnull=False
+        )
+        present = present.alias(
+            fm=Coalesce(
+                KeyTextTransform(last, parent),
+                Value("null"),
+                output_field=TextField(),
+            )
+        )
+        if op.removeprefix("not_") == "equals":
+            matched = Exists(present.filter(fm=value))
+        else:
+            matched = Exists(present.filter(fm__icontains=value))
+    elif op in {"is_set", "is_not_set"}:
+        # A present key whose YAML value is null still counts as set.
+        matched = Exists(
+            latest.alias(fm=KeyTransform(last, parent)).filter(fm__isnull=False)
+        )
+    else:
+        raise SkillsHubError(
+            "invalid_selector", "Choose a valid frontmatter match.", status=400
+        )
+    if op.startswith("not_") or op == "is_not_set":
+        # Skills without a published version never match a frontmatter filter.
+        return Q(latest_version_number__gt=0) & Q(~matched)
+    return Q(matched)
+
+
+def _split_frontmatter_terms(search: str) -> tuple[str, list[tuple[str, str]]]:
+    """Move valid frontmatter.<key>:<value> tokens out of the text search."""
+    terms: list[tuple[str, str]] = []
+
+    def take(match: re.Match[str]) -> str:
+        if not re.fullmatch(limits.FRONTMATTER_KEY_RE, match.group(1)):
+            return match.group(0)
+        terms.append((match.group(1), match.group(2)))
+        return " "
+
+    remaining = _FRONTMATTER_TERM.sub(take, search)
+    if not terms:
+        return search, terms
+    if len(terms) > limits.MAX_FRONTMATTER_TERMS:
+        raise SkillsHubError(
+            "invalid_selector",
+            f"Use up to {limits.MAX_FRONTMATTER_TERMS} frontmatter terms.",
+            status=400,
+        )
+    return " ".join(remaining.split()), terms
+
+
 def list_skills(
     organization: Organization | None,
     workspace: Workspace | None,
@@ -86,9 +170,19 @@ def list_skills(
     label: str = "",
     sort: str = "updated",
     order: str = "desc",
+    frontmatter_key: str = "",
+    frontmatter_op: str = "equals",
+    frontmatter_value: str = "",
 ) -> QuerySet[HubSkill]:
     """Filter the library; pagination stays at the API boundary."""
     queryset = skills_for_request_scope(organization, workspace)
+    if frontmatter_key:
+        queryset = queryset.filter(
+            _frontmatter_q(frontmatter_key, frontmatter_op, frontmatter_value)
+        )
+    search, terms = _split_frontmatter_terms(search)
+    for key, value in terms:
+        queryset = queryset.filter(_frontmatter_q(key, "contains", value))
     if search:
         queryset = queryset.filter(
             Q(name__icontains=search)
