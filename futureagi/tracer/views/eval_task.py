@@ -2846,15 +2846,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     "Cannot delete running eval tasks. Pause them first."
                 )
 
+            # Only the tasks found in the caller's scope, read before the update
+            # below hides them from this queryset.
+            scoped_task_ids = [
+                str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
+            ]
+
             eval_tasks.update(
                 deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
             )
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=eval_task_ids).update(
+            EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
                 deleted=True, deleted_at=timezone.now()
             )
             soft_delete_eval_results(
-                EvalLogger.objects.filter(eval_task_id__in=eval_task_ids)
+                EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
             )
 
             return self._gm.success_response(

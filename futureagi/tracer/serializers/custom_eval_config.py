@@ -41,6 +41,40 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
             "eval_group",
         ]
 
+    def get_fields(self):
+        fields = super().get_fields()
+        request = self.context.get("request")
+        if request is None:
+            return fields
+
+        # The class-level querysets are built once at import, with no request
+        # context. Narrow each related row to what the caller can see.
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            organization = getattr(getattr(request, "user", None), "organization", None)
+        if organization is None:
+            for name in ("project", "eval_template", "kb_id"):
+                fields[name].queryset = fields[name].queryset.none()
+            return fields
+
+        # Imported here: model_hub.services.eval_group imports this module.
+        from model_hub.services.eval_group import (
+            filter_eval_templates_for_group_scope,
+        )
+        from tracer.views.observation_span import _project_workspace_scope_q
+
+        workspace = getattr(request, "workspace", None)
+        fields["project"].queryset = Project.no_workspace_objects.filter(
+            _project_workspace_scope_q(request, project_prefix="")
+        )
+        fields["eval_template"].queryset = filter_eval_templates_for_group_scope(
+            EvalTemplate.no_workspace_objects.all(), organization, workspace
+        )
+        fields["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
+            organization=organization
+        )
+        return fields
+
     def get_eval_group(self, obj):
         if obj.eval_group:
             return obj.eval_group.name
