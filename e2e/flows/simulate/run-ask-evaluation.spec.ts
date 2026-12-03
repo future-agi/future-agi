@@ -264,7 +264,7 @@ test(
     expect(launched.status).toBe(201);
     const askId = launched.body.id;
     await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
-    const replayed = await send<{ id: string }>('post', asks(runId), { ...body, launch_key: randomUUID() });
+    const replayed = await send<{ id: string }>('post', asks(runId), body);
     expect([replayed.status, replayed.body.id]).toEqual([200, askId]);
     expect(await probe.pg<{ id: string }>(
       'SELECT id::text FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
@@ -274,6 +274,7 @@ test(
     });
     expect([reused.status, reused.body.code]).toEqual([409, 'launch_key_reused']);
 
+    await send('post', asks(runId), { ...body, launch_key: randomUUID() });
     // Check 4: the run's list of asks (run_ask.py AskListResponseSerializer, newest first; the question's
     // configured_eval is AskConfiguredEvalSummarySerializer, its eval_config_id null as the eval was chosen by name).
     const listed = await send<{ count: number; results: Summary[] }>('get', asks(runId));
