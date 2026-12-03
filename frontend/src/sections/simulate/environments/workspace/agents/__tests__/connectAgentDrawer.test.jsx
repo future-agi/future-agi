@@ -14,7 +14,7 @@ const listAgents = vi.hoisted(() =>
   })),
 );
 vi.mock("src/api/agents/connectedAgents", () => ({
-  useConnectedAgents: listAgents,
+  useConnectedAgentsInfinite: listAgents,
 }));
 // The agent's production version is v1; its paged select has its own tests.
 vi.mock("src/api/agents/agentDetail", () => ({
@@ -182,8 +182,26 @@ describe("ConnectAgentDrawer", () => {
     );
   });
 
-  it("opens Retell, a chat environment's only way, straight away and brings the new agent back picked", async () => {
+  it("opens Retell, a chat environment's only way, straight away and takes a new agent that fits straight to its review", async () => {
     agents.list = [];
+    fitOf.fit = {
+      total: 1,
+      unmeasured: [],
+      agent: { name: "Returns line", version: "v1" },
+      rows: [{ world: "lookup_booking", agent: "find_order", kind: "mapped" }],
+      platform_actions: [],
+      agent_tools: [{ name: "find_order" }],
+    };
+    connectInPlace.mockResolvedValueOnce({ job: { job_id: "adapt-2" } });
+    designOf.mockResolvedValue({
+      state: "awaiting_approval",
+      composition_id: null,
+      scenarios: [{ key: "a", title: "a" }],
+      fit: { rows: fitOf.fit.rows, unmeasured: [] },
+      conflicts: { checked: true, conflicts: [] },
+      world: { rules: [] },
+      check: null,
+    });
     render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     await userEvent.click(
       screen.getByRole("button", { name: /Connect a new chat agent/ }),
@@ -191,9 +209,11 @@ describe("ConnectAgentDrawer", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Connect on retell as text" }),
     );
-    expect(
-      await screen.findByRole("button", { name: "Use Returns line here" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Ready to connect")).toBeInTheDocument();
+    expect(connectInPlace.mock.lastCall[0]).toEqual(
+      expect.objectContaining({ agent_version_id: "ver-1" }),
+    );
+    fitOf.fit = null;
   });
 
   it("opens at GitHub when the install sends the browser back", async () => {
