@@ -939,7 +939,7 @@ def environment_detail(
     rows = _persona_rows(registrations)
     # Imported here: these modules load hosted_harness, whose import chain reaches back to this module.
     from simulate.services.harness_actor_rules import actor_rules
-    from simulate.services.harness_releases import connect_status
+    from simulate.services.harness_fit import connect_status
     from simulate.services.harness_tool_reach import door_targets
 
     call_actors = stage_output(job, "call_actors")

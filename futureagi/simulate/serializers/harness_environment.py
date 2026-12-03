@@ -9,6 +9,7 @@ from rest_framework import serializers
 from model_hub.serializers.contracts import JsonObjectRequestField
 from simulate.constants.harness_environment import (
     ACTORS_TABS,
+    ADAPTATION_STATES,
     AGENT_TYPE_CHAT,
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
@@ -301,16 +302,7 @@ class HarnessEnvironmentConnectSerializer(serializers.Serializer):
     """The newest connect of an agent onto the environment, ended or not."""
 
     job_id = serializers.UUIDField()
-    state = serializers.ChoiceField(
-        choices=[
-            "checking",
-            "awaiting_approval",
-            "building",
-            "ready",
-            "failed",
-            "canceled",
-        ]
-    )
+    state = serializers.ChoiceField(choices=ADAPTATION_STATES)
     agent = HarnessEnvironmentConnectAgentSerializer(allow_null=True)
     failure = serializers.JSONField(allow_null=True)
 

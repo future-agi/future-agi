@@ -171485,7 +171485,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "building",
             "ready",
             "failed",
-            "canceled",
           ],
         },
         agent: {

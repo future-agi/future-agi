@@ -193735,8 +193735,7 @@
                         "awaiting_approval",
                         "building",
                         "ready",
-                        "failed",
-                        "canceled"
+                        "failed"
                     ]
                 },
                 "agent": {

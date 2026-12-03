@@ -29594,7 +29594,6 @@ export const HarnessEnvironmentConnectApiState = {
   building: "building",
   ready: "ready",
   failed: "failed",
-  canceled: "canceled",
 } as const;
 
 export interface HarnessEnvironmentConnectAgentApi {

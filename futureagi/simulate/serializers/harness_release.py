@@ -2,7 +2,11 @@
 
 from rest_framework import serializers
 
-from simulate.constants.harness_environment import AGENT_TYPE_CHAT, AGENT_TYPE_VOICE
+from simulate.constants.harness_environment import (
+    ADAPTATION_STATES,
+    AGENT_TYPE_CHAT,
+    AGENT_TYPE_VOICE,
+)
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
     HOSTED_AGENT_MODELS,
@@ -349,7 +353,7 @@ class HarnessAdaptationDesignSerializer(serializers.Serializer):
     """An adaptation's design, as Review the design shows it before anything is built."""
 
     state = serializers.ChoiceField(
-        choices=("checking", "awaiting_approval", "building", "ready", "failed"),
+        choices=ADAPTATION_STATES,
         help_text=(
             "checking: the mapping is still being checked on every case; awaiting_approval: "
             "Approve and build may be pressed; building: approved; ready: the environment exists."

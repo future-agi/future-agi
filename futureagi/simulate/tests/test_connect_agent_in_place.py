@@ -10,9 +10,14 @@ from simulate.serializers.harness_release import HarnessReleaseAgentRequestSeria
 from simulate.services import harness_designs as designs
 from simulate.services import harness_releases as releases
 from simulate.services.harness_environment import _agent as environment_agent
+from simulate.services.harness_fit import connect_status
 from simulate.services.harness_provider import serialize_job
 from simulate.services.harness_versioning.read import versioning_flags
-from simulate.services.harness_versioning.versions import default_pair
+from simulate.services.harness_versioning.versions import (
+    default_agent_version_id,
+    default_pair,
+    move_agent_default,
+)
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.tests.test_harness_compositions import (  # noqa: F401 (fixture)
     _canonical,
@@ -306,6 +311,26 @@ class TestConnectInPlace:
         assert defaults[str(connected.id)] is True
         assert defaults[str(newer.id)] is False
 
+    def test_its_agent_default_moves_only_by_connecting(
+        self, organization, workspace, suite, built
+    ):
+        connected = _version(organization)
+        _connect(organization, workspace, suite, built, connected)
+        with pytest.raises(HostedHarnessError) as refused:
+            move_agent_default(built, connected.id, expected_default_id=connected.id)
+        assert refused.value.code == "version_not_pickable"
+
+    def test_a_later_agent_outranks_an_earlier_pin(
+        self, organization, workspace, suite, built
+    ):
+        built.agent_version = _version(organization)
+        built.save(update_fields=["agent_version"])
+        connected = _version(organization)
+        _connect(organization, workspace, suite, built, connected, "agent_other")
+        built.refresh_from_db()
+        assert built.agent_version_id is None
+        assert default_agent_version_id(built) == connected.id
+
     def test_no_agent_is_connected_while_a_run_is_in_flight(
         self, organization, workspace, suite, built
     ):
@@ -375,24 +400,17 @@ def _adapted(organization, suite, built, tmp_path):
     import json
 
     from simulate.tests.test_harness_compositions import RESULT
-    from simulate.tests.test_hosted_harness_conversation import _payload
 
     version = _version(organization)
-    connection = _connection()
-    payload = _payload()
-    payload["agent"] = connection
-    payload["metadata"] = {
-        "name": "Refund desk · ShopMate",
-        "adaptation": {
-            "mode": "review",
-            "approved_at": "2026-12-03T00:00:00Z",
-            "suite": {"digest": suite.digest},
-            "agent_version_id": str(version.id),
-            "target_id": str(built.id),
-        },
-    }
-    job, _ = create_hosted_job(organization, payload, idempotency_key="adapt-desk")
-    binding = _canonical(version, connection, suite.environment)
+    job = _pending(
+        organization,
+        suite,
+        built,
+        version,
+        key="adapt-desk",
+        approved_at="2026-12-03T00:00:00Z",
+    )
+    binding = _canonical(version, _connection(), suite.environment)
     (tmp_path / "result.json").write_text(
         json.dumps({**RESULT, "suite": {"digest": suite.digest, "derived": False}})
     )
@@ -404,8 +422,8 @@ def _adapted(organization, suite, built, tmp_path):
     return releases.complete_adaptation(job, tmp_path, verified)
 
 
-def _pending(organization, suite, built, version, key="pending-desk"):
-    """An adaptation still checking its agent against `built`."""
+def _pending(organization, suite, built, version, key="pending-desk", approved_at=None):
+    """An adaptation of `version` onto `built`, still checking it unless `approved_at`."""
     from simulate.tests.test_hosted_harness_conversation import _payload
 
     payload = _payload()
@@ -417,6 +435,7 @@ def _pending(organization, suite, built, version, key="pending-desk"):
             "suite": {"digest": suite.digest},
             "agent_version_id": str(version.id),
             "target_id": str(built.id),
+            **({"approved_at": approved_at} if approved_at else {}),
         },
     }
     job, _ = create_hosted_job(organization, payload, idempotency_key=key)
@@ -426,14 +445,14 @@ def _pending(organization, suite, built, version, key="pending-desk"):
 @pytest.mark.django_db
 class TestConnectStatus:
     def test_an_environment_never_connected_has_none(self, built):
-        assert releases.connect_status(built) is None
+        assert connect_status(built) is None
 
     def test_a_pending_connect_is_found_from_the_environment(
         self, organization, suite, built
     ):
         version = _version(organization)
         pending = _pending(organization, suite, built, version)
-        status = releases.connect_status(built)
+        status = connect_status(built)
         assert status["job_id"] == str(pending.id)
         assert status["state"] == "checking"
         assert status["agent"]["version_id"] == str(version.id)
@@ -441,13 +460,29 @@ class TestConnectStatus:
         pending.state = HostedHarnessJob.State.FAILED
         pending.failure = {"code": "adaptation_failed", "message": "no binding"}
         pending.save(update_fields=["state", "failure"])
-        status = releases.connect_status(built)
+        status = connect_status(built)
         assert status["state"] == "failed"
         assert status["failure"]["code"] == "adaptation_failed"
 
-    def test_a_completed_connect_is_ready(self, organization, suite, built, tmp_path):
+    def test_a_completed_connect_is_ready_and_lets_another_through(
+        self, organization, suite, built, tmp_path
+    ):
         _adapted(organization, suite, built, tmp_path)
-        assert releases.connect_status(built)["state"] == "ready"
+        assert connect_status(built)["state"] == "ready"
+        releases.refuse_pending_connect(built)
+
+    def test_a_binding_that_was_not_composed_reads_failed(
+        self, organization, suite, built
+    ):
+        pending = _pending(organization, suite, built, _version(organization))
+        pending.state = HostedHarnessJob.State.COMPLETED
+        pending.payload["metadata"]["adaptation_result"] = {
+            "compose": {"code": "compose_unsupported", "message": "no world tool"}
+        }
+        pending.save(update_fields=["state", "payload"])
+        status = connect_status(built)
+        assert status["state"] == "failed"
+        assert status["failure"]["code"] == "compose_unsupported"
 
 
 @pytest.mark.django_db

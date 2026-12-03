@@ -64232,7 +64232,6 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         "building",
         "ready",
         "failed",
-        "canceled",
       ]),
       agent: zod.object({
         id: zod.string().uuid(),
@@ -65184,7 +65183,6 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         "building",
         "ready",
         "failed",
-        "canceled",
       ]),
       agent: zod.object({
         id: zod.string().uuid(),
@@ -76486,7 +76484,6 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           "building",
           "ready",
           "failed",
-          "canceled",
         ]),
         agent: zod.object({
           id: zod.string().uuid(),
@@ -77681,7 +77678,6 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
           "building",
           "ready",
           "failed",
-          "canceled",
         ]),
         agent: zod.object({
           id: zod.string().uuid(),

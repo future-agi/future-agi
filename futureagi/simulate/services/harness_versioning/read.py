@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -679,7 +678,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             _agent_item(
                 version,
                 runtimes.get(version.id),
-                uuid.UUID(agent_default) if agent_default else None,
+                agent_default,
                 parents,
                 job,
                 lineage,

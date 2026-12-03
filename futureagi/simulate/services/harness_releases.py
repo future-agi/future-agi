@@ -1064,7 +1064,9 @@ def _compose_onto(
     }
     job.payload = payload
     job.scenario_count = composed["scenario_count"]
-    job.save(update_fields=["payload", "scenario_count", "updated_at"])
+    # An earlier agent's pin would outrank the version this one's binding was sealed for.
+    job.agent_version = None
+    job.save(update_fields=["payload", "scenario_count", "agent_version", "updated_at"])
     return job
 
 
@@ -1755,73 +1757,29 @@ _TERMINAL_STATES = frozenset(
 )
 
 
-def latest_connect(environment: HostedHarnessJob) -> HostedHarnessJob | None:
-    """The newest adaptation that connects an agent onto `environment`, ended or not."""
-    return (
-        HostedHarnessJob._base_manager.filter(
-            organization_id=environment.organization_id,
-            deleted=False,
-            payload__metadata__adaptation__target_id=str(environment.id),
-        )
-        .order_by("-created_at", "-id")
-        .first()
+def connects(environment: HostedHarnessJob):
+    """The adaptations that connect an agent onto `environment`, ended or not."""
+    return HostedHarnessJob._base_manager.filter(
+        organization_id=environment.organization_id,
+        environment__isnull=True,
+        created_at__gte=environment.created_at,
+        deleted=False,
+        payload__metadata__adaptation__target_id=str(environment.id),
     )
 
 
 def refuse_pending_connect(environment: HostedHarnessJob) -> None:
-    """Refuse a second agent while another is still being connected onto `environment`."""
-    pending = latest_connect(environment)
-    if pending is not None and pending.state not in _TERMINAL_STATES:
+    """Refuse a second agent while another is still being connected onto `environment`.
+
+    shortcut: checked, not locked, so two requests at the same instant can both pass; the
+    one that lands last replaces the other (`_compose_onto` locks the row). Lock the
+    environment around the check and the create if that ever matters."""
+    if connects(environment).exclude(state__in=_TERMINAL_STATES).exists():
         raise _error(
             "environment_connect_in_progress",
             "another agent is being connected to this environment; finish or cancel it first",
             409,
         )
-
-
-def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
-    """The newest connect onto `environment`, so a closed connect drawer can be found again:
-    checking, awaiting_approval, building, ready, failed or canceled."""
-    job = latest_connect(environment)
-    if job is None:
-        return None
-    adaptation = adaptation_of(job) or {}
-    refused = ((job.payload.get("metadata") or {}).get("adaptation_result") or {}).get(
-        "compose"
-    )
-    failure = job.failure or refused or None
-    if job.state == HostedHarnessJob.State.CANCELED:
-        state = "canceled"
-    elif job.state == HostedHarnessJob.State.FAILED or refused:
-        state = "failed"
-    elif job.state == HostedHarnessJob.State.COMPLETED:
-        state = "ready"
-    elif open_approval(job) is not None:
-        state = "awaiting_approval"
-    elif adaptation.get("approved_at"):
-        state = "building"
-    else:
-        state = "checking"
-    version = (
-        AgentVersion._base_manager.filter(id=adaptation.get("agent_version_id"))
-        .select_related("agent_definition")
-        .first()
-        if adaptation.get("agent_version_id")
-        else None
-    )
-    return {
-        "job_id": str(job.id),
-        "state": state,
-        "agent": {
-            "id": str(version.agent_definition_id),
-            "name": version.agent_definition.agent_name or None,
-            "version_id": str(version.id),
-            "version": f"v{version.version_number}",
-        }
-        if version is not None
-        else None,
-        "failure": failure if isinstance(failure, dict) else None,
-    }
 
 
 def adaptation_settled(job: HostedHarnessJob) -> bool:
