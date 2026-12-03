@@ -166,6 +166,7 @@ CALL_SCORING_OPEN_Q = (
     | Q(call_metadata__csat_status__in=CSAT_OPEN_STATUSES)
 )
 
+
 def call_errored(call: CallExecution) -> bool:
     metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
     outcome = str(metadata.get("harness_outcome_status") or "").strip().lower()
