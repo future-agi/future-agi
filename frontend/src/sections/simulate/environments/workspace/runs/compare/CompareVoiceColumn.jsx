@@ -72,7 +72,8 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
         : null,
     [data],
   );
-  if (isPending) return <CompareColumnSkeleton />;
+  // A chat call's strip has no interruption split or speaking rates.
+  if (isPending) return <CompareColumnSkeleton figures={transcript ? 9 : 12} />;
   if (isError || !call)
     return (
       <Typography sx={{ typography: "s2", color: "text.disabled", p: 2 }}>
@@ -81,6 +82,8 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
     );
   const provider = call.provider || call.call_metadata?.provider;
   const phone = call.phone_number;
+  // As the panel reads it: a recording alone needs no transcript's height.
+  const spoken = call.transcript.some((turn) => turn.speaker_role !== "system");
   return (
     <Stack spacing={2} sx={{ p: 2 }}>
       <Stack direction="row" flexWrap="wrap" gap={0.75}>
@@ -95,10 +98,20 @@ export default function CompareVoiceColumn({ callId, transcript = null }) {
         {phone && <Chip label="Phone" value={phone} />}
         {provider && <Chip label="Provider" value={provider} />}
       </Stack>
-      <CallAnalyticsView {...simulateAnalyticsProps(call)} kpiColumns={4} />
+      <CallAnalyticsView
+        {...simulateAnalyticsProps(call)}
+        kpiColumns={4}
+        hideEmpty
+      />
       {transcript ?? (
         <VoiceAudioScope>
-          <Box sx={{ minHeight: 480, display: "flex" }}>
+          <Box
+            sx={{
+              display: "flex",
+              "& > *": { flex: 1, minWidth: 0 },
+              ...(spoken && { minHeight: 480 }),
+            }}
+          >
             <VoiceLeftPanel data={call} embedded hidePathTabs />
           </Box>
         </VoiceAudioScope>

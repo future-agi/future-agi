@@ -1,9 +1,11 @@
 import PropTypes from "prop-types";
 import React, { memo, useState } from "react";
 import {
+  Box,
   ButtonBase,
   Chip,
   Fade,
+  Skeleton,
   Stack,
   Table,
   TableBody,
@@ -239,7 +241,8 @@ function CompareGrid({
     );
   };
 
-  const renderRow = (row) => {
+  // A folded group's rows fade out; the first load shows them without a fade.
+  const renderRow = (row, shown = true) => {
     let name =
       row.calls[runs[0]?.id]?.[0]?.sourceScenario ||
       runs.map((run) => row.calls[run.id]?.[0]?.sourceScenario).find(Boolean) ||
@@ -254,145 +257,163 @@ function CompareGrid({
     const hasTrials = row.trials?.length > 1;
     const open = openTrials.has(row.rowId);
     const lines = [
-      <TableRow
+      <Fade
         key={row.rowId}
-        hover
-        onClick={() => onOpenRow?.(row)}
-        sx={{
-          cursor: "pointer",
-          // An open scenario sits on its grey trial block with no line between.
-          ...(open && {
-            [`& > .${tableCellClasses.root}`]: { borderBottom: 0 },
-          }),
-        }}
+        in={shown}
+        appear={false}
+        timeout={reduceMotion ? 0 : undefined}
+        unmountOnExit
       >
-        <TableCell className="compare-lead" sx={leadSx}>
-          <Stack direction="row" alignItems="flex-start" spacing={1}>
-            {hasTrials ? (
-              <CustomTooltip
-                show
-                arrow
-                size="small"
-                title={open ? COMPARE_COPY.hideTrials : COMPARE_COPY.showTrials}
-              >
-                <ButtonBase
-                  disableRipple
-                  aria-expanded={open}
-                  aria-label={`${
-                    open ? COMPARE_COPY.hideTrials : COMPARE_COPY.showTrials
-                  }: ${name}`}
-                  onClick={ownClick(() => toggle(setOpenTrials, row.rowId))}
-                  sx={{ mt: 0.25, ...focusRingSx }}
-                >
-                  <Iconify
-                    icon="solar:alt-arrow-right-linear"
-                    width={14}
-                    sx={chevronSx(open)}
-                  />
-                </ButtonBase>
-              </CustomTooltip>
-            ) : (
-              <Stack sx={{ width: 14, flexShrink: 0 }} />
-            )}
-            <Stack sx={{ minWidth: 0 }}>
-              <ButtonBase
-                disableRipple
-                aria-label={COMPARE_COPY.openRow(name)}
-                onClick={ownClick(() => onOpenRow?.(row))}
-                sx={{ justifyContent: "flex-start", ...focusRingSx }}
-              >
-                <Typography
-                  noWrap
-                  title={name}
-                  sx={{
-                    typography: "s1",
-                    fontWeight: "fontWeightSemiBold",
-                    color: "text.primary",
-                  }}
-                >
-                  {name}
-                </Typography>
-              </ButtonBase>
-              {persona && (
-                <Typography
-                  noWrap
-                  sx={{ typography: "s2", color: "text.secondary" }}
-                >
-                  {persona}
-                </Typography>
-              )}
-              {row.editedRunIds?.length > 0 && (
+        <TableRow
+          hover
+          onClick={() => onOpenRow?.(row)}
+          sx={{
+            cursor: "pointer",
+            // An open scenario sits on its grey trial block with no line between.
+            ...(open && {
+              [`& > .${tableCellClasses.root}`]: { borderBottom: 0 },
+            }),
+          }}
+        >
+          <TableCell className="compare-lead" sx={leadSx}>
+            <Stack direction="row" alignItems="flex-start" spacing={1}>
+              {hasTrials ? (
                 <CustomTooltip
                   show
-                  describeChild
+                  arrow
+                  size="small"
                   title={
-                    namedRuns(
+                    open ? COMPARE_COPY.hideTrials : COMPARE_COPY.showTrials
+                  }
+                >
+                  <ButtonBase
+                    disableRipple
+                    aria-expanded={open}
+                    aria-label={`${
+                      open ? COMPARE_COPY.hideTrials : COMPARE_COPY.showTrials
+                    }: ${name}`}
+                    onClick={ownClick(() => toggle(setOpenTrials, row.rowId))}
+                    sx={{ mt: 0.25, ...focusRingSx }}
+                  >
+                    <Iconify
+                      icon="solar:alt-arrow-right-linear"
+                      width={14}
+                      sx={chevronSx(open)}
+                    />
+                  </ButtonBase>
+                </CustomTooltip>
+              ) : (
+                <Stack sx={{ width: 14, flexShrink: 0 }} />
+              )}
+              <Stack sx={{ minWidth: 0 }}>
+                <ButtonBase
+                  disableRipple
+                  aria-label={COMPARE_COPY.openRow(name)}
+                  onClick={ownClick(() => onOpenRow?.(row))}
+                  sx={{ justifyContent: "flex-start", ...focusRingSx }}
+                >
+                  <Typography
+                    noWrap
+                    title={name}
+                    sx={{
+                      typography: "s1",
+                      fontWeight: "fontWeightSemiBold",
+                      color: "text.primary",
+                    }}
+                  >
+                    {name}
+                  </Typography>
+                </ButtonBase>
+                {persona && (
+                  <Typography
+                    noWrap
+                    sx={{ typography: "s2", color: "text.secondary" }}
+                  >
+                    {persona}
+                  </Typography>
+                )}
+                {row.editedRunIds?.length > 0 && (
+                  <CustomTooltip
+                    show
+                    describeChild
+                    title={
+                      namedRuns(
+                        row.editedRunIds,
+                        runs,
+                        COMPARE_COPY.playedEdited,
+                      ) || COMPARE_COPY.editedHint
+                    }
+                  >
+                    <Chip
+                      size="small"
+                      label={COMPARE_COPY.edited}
+                      color="warning"
+                      tabIndex={0}
+                      sx={{ mt: 0.5, alignSelf: "flex-start" }}
+                    />
+                  </CustomTooltip>
+                )}
+                {namedRuns(
+                  row.editedRunIds ?? [],
+                  runs,
+                  COMPARE_COPY.playedEdited,
+                ) && (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    {namedRuns(
                       row.editedRunIds,
                       runs,
                       COMPARE_COPY.playedEdited,
-                    ) || COMPARE_COPY.editedHint
-                  }
-                >
-                  <Chip
-                    size="small"
-                    label={COMPARE_COPY.edited}
-                    color="warning"
-                    tabIndex={0}
-                    sx={{ mt: 0.5, alignSelf: "flex-start" }}
-                  />
-                </CustomTooltip>
-              )}
-              {namedRuns(
-                row.editedRunIds ?? [],
-                runs,
-                COMPARE_COPY.playedEdited,
-              ) && (
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {namedRuns(row.editedRunIds, runs, COMPARE_COPY.playedEdited)}
-                </Typography>
-              )}
-              {row.unverifiedRunIds?.length > 0 && (
-                <CustomTooltip
-                  show
-                  describeChild
-                  title={COMPARE_COPY.cantVerifyHint}
-                >
-                  <Chip
-                    size="small"
-                    label={COMPARE_COPY.cantVerify}
-                    tabIndex={0}
-                    sx={{ mt: 0.5, alignSelf: "flex-start" }}
-                  />
-                </CustomTooltip>
-              )}
-              {namedRuns(
-                row.unverifiedRunIds ?? [],
-                runs,
-                COMPARE_COPY.notPinned,
-              ) && (
-                <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                  {namedRuns(
-                    row.unverifiedRunIds,
-                    runs,
-                    COMPARE_COPY.notPinned,
-                  )}
-                </Typography>
-              )}
+                    )}
+                  </Typography>
+                )}
+                {row.unverifiedRunIds?.length > 0 && (
+                  <CustomTooltip
+                    show
+                    describeChild
+                    title={COMPARE_COPY.cantVerifyHint}
+                  >
+                    <Chip
+                      size="small"
+                      label={COMPARE_COPY.cantVerify}
+                      tabIndex={0}
+                      sx={{ mt: 0.5, alignSelf: "flex-start" }}
+                    />
+                  </CustomTooltip>
+                )}
+                {namedRuns(
+                  row.unverifiedRunIds ?? [],
+                  runs,
+                  COMPARE_COPY.notPinned,
+                ) && (
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
+                    {namedRuns(
+                      row.unverifiedRunIds,
+                      runs,
+                      COMPARE_COPY.notPinned,
+                    )}
+                  </Typography>
+                )}
+              </Stack>
             </Stack>
-          </Stack>
-        </TableCell>
-        {runs.map((run) => scenarioCell(row, run))}
-        {figures(
-          hasTrials
-            ? scenarioFigures(
-                row,
-                numbersFor,
-                baselineId,
-                runs.find((run) => run.id === numbersFor)?.comparable !== false,
-              )
-            : row.calls[numbersFor]?.[0],
-        )}
-      </TableRow>,
+          </TableCell>
+          {runs.map((run) => scenarioCell(row, run))}
+          {figures(
+            hasTrials
+              ? scenarioFigures(
+                  row,
+                  numbersFor,
+                  baselineId,
+                  runs.find((run) => run.id === numbersFor)?.comparable !==
+                    false,
+                )
+              : row.calls[numbersFor]?.[0],
+          )}
+        </TableRow>
+      </Fade>,
     ];
     if (!hasTrials) return lines;
     return [
@@ -400,7 +421,7 @@ function CompareGrid({
       ...row.trials.map((trial, trialPos) => (
         <Fade
           key={`${row.rowId}:t${trial.trialIndex}`}
-          in={open}
+          in={open && shown}
           timeout={reduceMotion ? 0 : undefined}
           unmountOnExit
         >
@@ -544,10 +565,12 @@ function CompareGrid({
                     <TableCell colSpan={width - 1 - runs.length} sx={groupSx} />
                   )}
                 </TableRow>
-                {!collapsed.has(g.key) && groupRows(g).map(renderRow)}
+                {groupRows(g).map((row) =>
+                  renderRow(row, !collapsed.has(g.key)),
+                )}
               </React.Fragment>
             ))
-          : rows.map(renderRow)}
+          : rows.map((row) => renderRow(row))}
       </TableBody>
     </Table>
   );
@@ -571,6 +594,59 @@ CompareGrid.propTypes = {
   baselineId: PropTypes.string,
   showDiff: PropTypes.bool,
   onOpenRow: PropTypes.func,
+};
+
+// Bars sit in the divider colour so they show in dark too.
+const skeletonBar = (sx) => (
+  <Skeleton
+    variant="rounded"
+    animation="wave"
+    sx={{ bgcolor: "divider", ...sx }}
+  />
+);
+
+/** The table loading: its head, then scenario lines with a bar per run. */
+export function CompareGridSkeleton({ runCount, rowCount = 6 }) {
+  const runCols = Array.from({ length: runCount }, (_, i) => i);
+  return (
+    <Box sx={{ minHeight: 0, overflow: "auto" }}>
+      <Table
+        size="small"
+        stickyHeader
+        sx={tableSx}
+        aria-label={COMPARE_COPY.loading}
+      >
+        <TableHead>
+          <TableRow>
+            <TableCell sx={headCellSx}>{COMPARE_COPY.scenarioColumn}</TableCell>
+            {runCols.map((i) => (
+              <TableCell key={i} sx={{ ...headCellSx, width: RUN_COL_WIDTH }}>
+                {skeletonBar({ width: 56, height: 12 })}
+              </TableCell>
+            ))}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {Array.from({ length: rowCount }, (_, row) => (
+            <TableRow key={row}>
+              <TableCell sx={leadSx}>
+                {skeletonBar({ width: row % 2 ? "45%" : "60%", height: 14 })}
+              </TableCell>
+              {runCols.map((i) => (
+                <TableCell key={i} sx={{ ...bodyCellSx, width: RUN_COL_WIDTH }}>
+                  {skeletonBar({ width: 72, height: 12 })}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+CompareGridSkeleton.propTypes = {
+  runCount: PropTypes.number.isRequired,
+  rowCount: PropTypes.number,
 };
 
 // Polls hand the page new run objects; the table redraws only on its own props.

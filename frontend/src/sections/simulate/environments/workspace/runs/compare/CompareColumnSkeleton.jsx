@@ -33,7 +33,8 @@ TranscriptSkeleton.propTypes = { turns: PropTypes.number };
  * A compare column loading, shaped like the call it becomes: its chips, its
  * figures four to a row, a section, then its transcript.
  */
-export default function CompareColumnSkeleton() {
+export default function CompareColumnSkeleton({ figures = 12 }) {
+  const lastRowStart = Math.floor((figures - 1) / 4) * 4;
   return (
     <Stack spacing={2} sx={{ p: 2 }} aria-label="Loading call">
       <Stack direction="row" spacing={0.75}>
@@ -50,14 +51,14 @@ export default function CompareColumnSkeleton() {
           borderRadius: 1,
         }}
       >
-        {Array.from({ length: 12 }, (_, i) => (
+        {Array.from({ length: figures }, (_, i) => (
           <Stack
             key={i}
             spacing={0.75}
             sx={{
               p: 1.5,
               borderRight: (i + 1) % 4 ? "1px solid" : 0,
-              borderBottom: i < 8 ? "1px solid" : 0,
+              borderBottom: i < lastRowStart ? "1px solid" : 0,
               borderColor: "divider",
             }}
           >
@@ -76,3 +77,4 @@ export default function CompareColumnSkeleton() {
     </Stack>
   );
 }
+CompareColumnSkeleton.propTypes = { figures: PropTypes.number };

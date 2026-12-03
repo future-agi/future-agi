@@ -165,7 +165,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
   const cells = [
     {
       label: "Duration",
-      value: fmtDuration(duration),
+      value: fmtDuration(duration ?? api.durationSeconds),
       hint: "Total call length",
     },
     { label: "Turns", value: fmtNumber(turnCount), hint: "Speech turns" },
@@ -721,14 +721,19 @@ const CallAnalyticsView = ({
   isLiveKit,
   apiMetrics,
   kpiColumns = null,
+  hideEmpty = false,
 }) => {
   const metrics = useMemo(() => {
     const turns = enrichTurns(transcript);
     return computeCallMetrics(turns);
   }, [transcript]);
 
+  // A length alone isn't analytics: it only fills the strip's Duration.
   const hasApiMetrics =
-    apiMetrics && Object.values(apiMetrics).some((v) => v != null);
+    apiMetrics &&
+    Object.entries(apiMetrics).some(
+      ([key, v]) => key !== "durationSeconds" && v != null,
+    );
 
   const hasAny =
     (transcript && transcript.length > 0) ||
@@ -738,6 +743,7 @@ const CallAnalyticsView = ({
     hasApiMetrics;
 
   if (!hasAny) {
+    if (hideEmpty) return null;
     return (
       <Box
         sx={{
@@ -808,6 +814,8 @@ CallAnalyticsView.propTypes = {
   costBreakdown: PropTypes.object,
   isLiveKit: PropTypes.bool,
   kpiColumns: PropTypes.number,
+  // Render nothing, not the empty note, when there's nothing to show.
+  hideEmpty: PropTypes.bool,
   apiMetrics: PropTypes.shape({
     turnCount: PropTypes.number,
     talkRatio: PropTypes.number,
@@ -818,6 +826,7 @@ CallAnalyticsView.propTypes = {
     userInterruptionCount: PropTypes.number,
     aiInterruptionCount: PropTypes.number,
     avgStopTimeAfterInterruptionMs: PropTypes.number,
+    durationSeconds: PropTypes.number,
   }),
 };
 

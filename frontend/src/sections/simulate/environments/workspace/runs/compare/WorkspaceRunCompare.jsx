@@ -52,7 +52,7 @@ import StatusFilterChips from "../detail/trace/StatusFilterChips";
 import CallDrawer from "../detail/CallDrawer";
 import CompareRunPills from "./CompareRunPills";
 import CompareScoreChart from "./CompareScoreChart";
-import CompareGrid from "./CompareGrid";
+import CompareGrid, { CompareGridSkeleton } from "./CompareGrid";
 import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
 import CompareRowDrawer from "./CompareRowDrawer";
@@ -440,9 +440,7 @@ export function RunCompare({ env, envState }) {
 
   let body;
   if (isPending) {
-    body = (
-      <EmptyState icon="solar:hourglass-linear" title={COMPARE_COPY.loading} />
-    );
+    body = <CompareGridSkeleton runCount={runIds.length} />;
   } else if (failed) {
     const left = runIds.filter((id) => id !== refused?.id);
     body = refused ? (
