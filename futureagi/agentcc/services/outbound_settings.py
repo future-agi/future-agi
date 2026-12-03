@@ -330,7 +330,7 @@ class _LookupThreads:
                 return
             try:
                 result = function(*args)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001 - handed to the waiting caller
                 future.set_exception(error)
             else:
                 future.set_result(result)
