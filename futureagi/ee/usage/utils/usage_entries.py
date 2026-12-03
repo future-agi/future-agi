@@ -2614,6 +2614,9 @@ def check_audio_in_mappings(config):
     try:
         if not config or "mappings" not in config:
             return False, 0.0
+        if config.get("inputs_as_text"):
+            # The meter reads this caller's inputs as text.
+            return False, 0.0
 
         mappings = config["mappings"]
         has_audio = False

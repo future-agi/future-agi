@@ -2,7 +2,7 @@
 
 The ask measured the text it sends, so the shared evaluator must send that text and
 nothing else: no value of a configured eval is taken for a picture, a recording or
-a file, fetched, or sent as one. Only the ask asks for it; every other caller of the
+a file, or sent as one. Only the ask asks for it; every other caller of the
 shared evaluator keeps what it had (the caller table below has one test for each).
 Only the agent evaluator's model call is faked, so the shared evaluator's entry, its
 media detection and its rendering are the real ones.
@@ -151,7 +151,7 @@ def test_an_asks_inputs_are_read_as_text_when_the_instructions_look_like_media(
     prompt,
 ):
     """The value reaches the model whole as words and the row is answered; the
-    evaluator neither looked for media in it nor fetched anything."""
+    evaluator did not look for media in it."""
     text = PROMPTS[prompt]
     _agent_instructions(agent_version, text)
     template = _agent_template(organization, workspace, user)
@@ -231,14 +231,107 @@ def test_an_ask_never_reaches_the_runners_type_detection(
     detection.runner_sniffed.assert_not_called()
 
 
+ADDRESS_HOST = "203.0.113.7"
+ADDRESS_VALUES = {
+    "a web address": f"http://{ADDRESS_HOST}/refund-policy",
+    "an audio address": f"http://{ADDRESS_HOST}/refund-call.mp3",
+}
+
+
+@pytest.fixture
+def connections(monkeypatch):
+    """Every name looked up and every address connected to, by any client of the
+    Python socket layer, plus every audio container opened by the meter."""
+    import socket
+
+    seen = []
+    real_lookup = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def lookup(host, *args, **kwargs):
+        seen.append(("lookup", str(host)))
+        return real_lookup(host, *args, **kwargs)
+
+    def connect(self, address, *args):
+        seen.append(("connect", str(address)))
+        return real_connect(self, address, *args)
+
+    def connect_ex(self, address, *args):
+        seen.append(("connect", str(address)))
+        return real_connect_ex(self, address, *args)
+
+    def opened(source, *args, **kwargs):
+        seen.append(("open", str(source)))
+        raise OSError("not opened in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    monkeypatch.setattr("ee.usage.utils.usage_entries.av.open", opened)
+    return seen
+
+
+def _reaching(seen):
+    return [entry for entry in seen if ADDRESS_HOST in entry[1]]
+
+
 @pytest.mark.django_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="The usage meter (ee/usage) classifies every value of an evaluation's "
-    "mappings, fetching an address and measuring one that is audio; it is outside "
-    "the evaluator and not changed here.",
+@pytest.mark.parametrize(
+    "value", list(ADDRESS_VALUES.values()), ids=list(ADDRESS_VALUES)
 )
-def test_an_asks_values_are_not_classified_by_the_usage_meter(
+def test_no_connection_is_opened_for_a_configured_asks_input_value(
+    organization,
+    workspace,
+    user,
+    selection,
+    agent_version,
+    gate_passes,
+    queued,
+    agent_model,
+    connections,
+    value,
+):
+    """A whole grading through the shared entry and the usage meter."""
+    _agent_instructions(agent_version, value)
+    template = _agent_template(organization, workspace, user)
+    ask, row = _ask_on_one_row(selection, organization, workspace, user, template)
+
+    grade_row(str(row.id))
+
+    assert _rows(ask)[0].state == STATE.ANSWERED
+    assert value in _sent_text(agent_model)
+    assert _reaching(connections) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "value", list(ADDRESS_VALUES.values()), ids=list(ADDRESS_VALUES)
+)
+def test_no_connection_is_opened_for_a_typed_asks_input_value(
+    organization,
+    workspace,
+    user,
+    selection,
+    agent_version,
+    gate_passes,
+    queued,
+    connections,
+    value,
+):
+    _agent_instructions(agent_version, value)
+    with _decision_model():
+        ask = _launch(selection, organization, workspace, user)
+        grade_row(str(_rows(ask)[0].id))
+
+    # The decision model's own evaluator may refuse an audio address; the meter
+    # has opened nothing either way.
+    assert _rows(ask)[0].state != STATE.PENDING
+    assert _reaching(connections) == []
+
+
+@pytest.mark.django_db
+def test_an_asks_input_values_are_metered_as_text(
     organization,
     workspace,
     user,
@@ -260,37 +353,93 @@ def test_an_asks_values_are_not_classified_by_the_usage_meter(
     classified.assert_not_called()
 
 
-# --- the ask's own call, and the typed question -------------------------------------
-
-
 @pytest.mark.django_db
-def test_a_typed_question_still_goes_to_the_decision_model_evaluator_unchanged(
+def test_a_typed_asks_input_values_are_metered_as_text(
     organization, workspace, user, selection, agent_version, gate_passes, queued
 ):
+    _agent_instructions(agent_version, PROMPTS["a value that is only a web address"])
     with (
-        patch.object(
-            typed.engine, "run_eval_func", wraps=evals_module.run_eval_func
-        ) as shared,
+        _decision_model(),
         patch(
-            "ee.jev.client.JevSystemOneClient._request",
-            autospec=True,
-            side_effect=typed.FakeDecisionModel(),
-        ) as decided,
-        patch("evaluations.engine.instance._get_typesafe_api_key", return_value="k"),
-        patch("tfc.capabilities.service.check_or_raise"),
-        patch(
-            "model_hub.views.eval_runner.EvaluationRunner.get_few_shot_examples",
-            return_value=[],
-        ),
+            "ee.usage.utils.usage_entries.detect_input_type",
+            return_value={"type": "text"},
+        ) as classified,
     ):
         ask = _launch(selection, organization, workspace, user)
         grade_row(str(_rows(ask)[0].id))
 
-    assert _rows(ask)[0].state == STATE.ANSWERED
-    decided.assert_called_once()
-    [call] = shared.call_args_list
-    assert call.kwargs["read_inputs_as_text"] is False
-    assert call.kwargs["with_examples"] is False
+    classified.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_the_meter_classifies_as_before_for_a_caller_that_does_not_set_the_mark(
+    organization, workspace, user, agent_model
+):
+    with patch(
+        "ee.usage.utils.usage_entries.detect_input_type", return_value={"type": "text"}
+    ) as classified:
+        _agent_run(
+            organization, workspace, user, PROMPTS["a value that is only a web address"]
+        )
+
+    classified.assert_called()
+
+
+def test_the_mark_is_set_in_one_place_from_the_keyword():
+    source = inspect.getsource(evals_module.run_eval_func)
+    assert source.count('source_config["inputs_as_text"] = True') == 1
+
+
+# --- the ask's own call, and the typed question -------------------------------------
+
+
+def _decision_model():
+    from contextlib import ExitStack
+
+    fake = typed.FakeDecisionModel()
+    stack = ExitStack()
+    stack.enter_context(
+        patch(
+            "ee.jev.client.JevSystemOneClient._request", autospec=True, side_effect=fake
+        )
+    )
+    stack.enter_context(
+        patch("evaluations.engine.instance._get_typesafe_api_key", return_value="k")
+    )
+    stack.enter_context(patch("tfc.capabilities.service.check_or_raise"))
+    stack.enter_context(
+        patch(
+            "model_hub.views.eval_runner.EvaluationRunner.get_few_shot_examples",
+            return_value=[],
+        )
+    )
+    stack.requests = fake.requests
+    return stack
+
+
+@pytest.mark.django_db
+def test_a_typed_questions_request_to_its_model_is_the_same_with_the_text_keyword_on_or_off(
+    organization, workspace, user, selection, agent_version, gate_passes, queued
+):
+    real = evals_module.run_eval_func
+    seen = []
+
+    def run(*args, **kwargs):
+        seen.append(kwargs["read_inputs_as_text"])
+        # The second grading is run as if the keyword were not passed at all.
+        if len(seen) == 2:
+            kwargs.pop("read_inputs_as_text")
+        return real(*args, **kwargs)
+
+    with _decision_model() as model, patch.object(typed.engine, "run_eval_func", run):
+        ask = _launch(selection, organization, workspace, user)
+        for row in _rows(ask):
+            grade_row(str(row.id))
+
+    assert seen == [True, True]
+    assert {row.state for row in _rows(ask)} == {STATE.ANSWERED}
+    first, second = model.requests
+    assert first == second
 
 
 @pytest.mark.django_db

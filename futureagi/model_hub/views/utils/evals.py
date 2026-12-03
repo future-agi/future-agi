@@ -288,6 +288,9 @@ def run_eval_func(
             source_config.update(config)
         if input_data_types:
             source_config.update({"input_data_types": input_data_types})
+        if kwargs.get("read_inputs_as_text"):
+            # The meter reads this caller's inputs as text too.
+            source_config["inputs_as_text"] = True
 
         # Stamp which eval version produced this result so the Usage tab can
         # show it per row. Callers that already resolved a version (e.g. a

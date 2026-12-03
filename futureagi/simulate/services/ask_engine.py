@@ -1371,9 +1371,8 @@ def _grade(row) -> dict[str, Any]:
             # measured is what is sent. An eval with examples can then answer
             # differently here than in a run.
             with_examples=False,
-            # A configured eval's inputs are read as text, so nothing in them is
-            # taken for media (a typed question's evaluator does not look).
-            read_inputs_as_text=bool(question.get("configured")),
+            # An ask's inputs are read as text, for either kind of question.
+            read_inputs_as_text=True,
         )
     except EvaluationDenied:
         raise
