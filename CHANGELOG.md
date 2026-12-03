@@ -11,6 +11,7 @@
 - **gateway:** Keep a provider out of routing until the cooldown from its latest failure has elapsed, including failures from calls already in flight. Existing readmission and recovery callbacks are unchanged.
 - **simulate:** For a score eval set to reverse its output, the Runs tab, trend graph and SDK analytics averages now use the reversed score, so they match the run results page instead of showing the raw score.
 - **simulate:** Version History Compare now shows a file as binary, with no line counts or hunks, when part of it past the first 64 KiB is not valid UTF-8, as the file viewer does. It no longer reports such a file as fully deleted or fully added, and no longer caches that diff.
+- **simulate:** Chat and prompt simulation runs no longer stay Running when ten or more older runs never finish. The run monitor now cycles through every open run, ten per minute, instead of only checking the ten oldest.
 - **observe:** When a cluster analysis produced no root cause at all, its generic last-resort summary no longer replaces an earlier finished analysis or gets posted to the linked Linear issue. A synthesis the model actually wrote - including one a budget ceiling pushed it to write - still saves and notifies as before.
 
 ### Epoch result labels during a rolling update
