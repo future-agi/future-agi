@@ -4,8 +4,9 @@ Open code (``simulate.services.ask_engine``, ``simulate.services.ask_selection``
 imports from HERE, never from ``ee.*``. Each function gives the open build's
 answer when the ``ee`` code it needs is absent, and says what that answer is.
 The question asked here is whether the code is present (the evaluator, the
-decision model's client, billing), not whether this install is licensed: the
-licence is checked by the views' Instant eval gate and the launch gate.
+decision model's client, billing), not whether this install is licensed. What
+may be asked is decided by the graders' own rules, asked through this module at
+the check and again at the launch (``ask_selection.launch_gate``).
 
 ``_ee`` is the only import of ``ee`` in this module; every function goes
 through it.
