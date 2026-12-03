@@ -41,6 +41,7 @@ export default function usePanelBuild() {
   // The create POST is a real network step, so the CTA shows a pending state
   // through it and the guard blocks a second submit until it resolves.
   const [committing, setCommitting] = useState(false);
+  const commitInFlight = useRef(false);
   // The redacted draft of the last successful run — reused verbatim at commit so
   // the built job is the one that passed preflight.
   const [prepared, setPrepared] = useState(null);
@@ -119,9 +120,11 @@ export default function usePanelBuild() {
       !preflight.data?.ready_to_submit ||
       !preflight.data?.credentials ||
       sources.blocked ||
-      committing
+      committing ||
+      commitInFlight.current
     )
       return;
+    commitInFlight.current = true;
     const agentName = preflight.data.credentials.probe?.find(
       (p) => p.ok && p.target_name,
     )?.target_name;
@@ -172,6 +175,9 @@ export default function usePanelBuild() {
           if (!handleCreditError(error)) {
             enqueueSnackbar(errorMessage(error), { variant: "error" });
           }
+        },
+        onSettled: () => {
+          commitInFlight.current = false;
         },
       },
     );

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { act, render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 const navigate = vi.fn();
 let keySeq = 0;
@@ -456,6 +456,25 @@ describe("PanelHostedPlatform", () => {
 
     await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
     expect(createdBody().credential_values).toEqual({ VAPI_API_KEY: "sk-new" });
+  });
+
+  it("builds once for two clicks in the same tick", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    createHarnessJob.mockReturnValue(new Promise(() => {}));
+    render(<PanelHostedPlatform />);
+    fillCreds();
+    runPreflight();
+    await waitFor(() => expect(buildBtn()).toBeEnabled());
+    const button = buildBtn();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
+    await act(async () => {});
+    expect(createHarnessJob).toHaveBeenCalledTimes(1);
   });
 
   it("shows a failed create's message and retries it under the same key", async () => {
