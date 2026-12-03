@@ -153,7 +153,7 @@ test(
 
     // Check 1: the check on the one call (simulate/services/ask_selection.py check_before_launch,
     // run_asks.py check_run_ask; shape run_ask.py AskCheckResponseSerializer). It writes nothing.
-    const checked = await send<Check>('post', checkRoute(runId), ask(question));
+    const checked = await send<Check>('post', checkRoute(runId), { selection, questions: [{ question, kinds: ['transcript'] }] });
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
     expect(checked.status).toBe(200);
     expect(checked.body).toMatchObject({ requested: 1, answers: 1, refusal: null });
