@@ -1,0 +1,410 @@
+"""PII redaction of traces sent to the Langfuse-compatible ingestion endpoint.
+
+Each case posts a batch through the view and reads back what was stored. The
+scrubber runs for real over stand-in engines that recognise only the planted
+email, so a test can tell a redacted value from an untouched one.
+"""
+
+import base64
+import json
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from structlog.testing import capture_logs
+
+from accounts.models.user import OrgApiKey
+from model_hub.models.ai_model import AIModel
+from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.models.project import Project
+from tracer.models.trace import Trace
+from tracer.utils import langfuse_upsert, pii_scrubber, pii_settings
+
+pytestmark = [pytest.mark.integration, pytest.mark.django_db]
+
+INGESTION_URL = "/api/public/ingestion"
+PROJECT_NAME = "Langfuse PII Project"
+EMAIL = "jane.roe@example.com"
+TOKEN = "<EMAIL_ADDRESS>"
+# A value the stand-in analyzer fails on, as a broken engine would.
+FAIL_MARKER = "zq7-scrub-fails"
+
+TRACE_INPUT = {"question": f"Write to me at {EMAIL}"}
+TRACE_OUTPUT = f"Sent a copy to {EMAIL}"
+TRACE_METADATA = {"contact": EMAIL, "channel": "chat"}
+OBS_INPUT = [{"role": "user", "content": f"My email is {EMAIL}"}]
+OBS_OUTPUT = {"role": "assistant", "content": f"Noted, {EMAIL}"}
+OBS_METADATA = {"note": f"reply to {EMAIL}"}
+SCORE_COMMENT = f"The answer quoted {EMAIL}"
+SCORE_STRING = f"resolved for {EMAIL}"
+
+
+# ---------------------------------------------------------------------------
+# Engines, project, client and payload
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _reset_engines():
+    """Reset module-level singletons between tests."""
+    pii_scrubber._analyzer = None
+    pii_scrubber._anonymizer = None
+    pii_scrubber._INIT_FAILED = False
+    yield
+    pii_scrubber._analyzer = None
+    pii_scrubber._anonymizer = None
+    pii_scrubber._INIT_FAILED = False
+
+
+def _engines(monkeypatch, *, fail_on: str | None = None) -> mock.Mock:
+    """Ready stand-in engines that recognise exactly ``EMAIL``. A text holding
+    *fail_on* makes the analyzer raise. Returns the analyzer."""
+
+    def find(*, text, **_kwargs):
+        if fail_on is not None and fail_on in text:
+            raise RuntimeError("analyzer failure")
+        return [object()] if EMAIL in text else []
+
+    def anonymize(*, text, **_kwargs):
+        return SimpleNamespace(text=text.replace(EMAIL, TOKEN))
+
+    analyzer = mock.Mock()
+    analyzer.analyze = mock.Mock(side_effect=find)
+    anonymizer = mock.Mock()
+    anonymizer.anonymize = mock.Mock(side_effect=anonymize)
+    monkeypatch.setattr(pii_scrubber, "_analyzer", analyzer)
+    monkeypatch.setattr(pii_scrubber, "_anonymizer", anonymizer)
+    monkeypatch.setattr(pii_scrubber, "_get_operator_config", lambda: {})
+    return analyzer
+
+
+def _project(organization, workspace, *, redact: bool) -> Project:
+    # The only observe project of the workspace, so the view ingests into it.
+    return Project.no_workspace_objects.create(
+        name=PROJECT_NAME,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={"pii_redaction_enabled": redact},
+    )
+
+
+def _client(api_client, organization, workspace):
+    """The client with a system key's pair in a Basic header, as the SDK sends."""
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        type="system",
+    )
+    encoded = base64.b64encode(f"{key.api_key}:{key.secret_key}".encode()).decode(
+        "ascii"
+    )
+    api_client.credentials(HTTP_AUTHORIZATION=f"Basic {encoded}")
+    return api_client
+
+
+def _trace_events(trace_id: str, obs_id: str, *, extra: str = "") -> list[dict]:
+    """A trace, one generation (create + update) and a score on it, each
+    carrying ``EMAIL``."""
+    return [
+        {
+            "id": f"{trace_id}-trace",
+            "type": "trace-create",
+            "body": {
+                "id": trace_id,
+                "name": "support-chat",
+                "input": {**TRACE_INPUT, "extra": extra} if extra else TRACE_INPUT,
+                "output": TRACE_OUTPUT,
+                "metadata": TRACE_METADATA,
+            },
+        },
+        {
+            "id": f"{obs_id}-create",
+            "type": "generation-create",
+            "body": {
+                "id": obs_id,
+                "traceId": trace_id,
+                "name": "llm-call",
+                "model": "gpt-4o",
+                "startTime": "2026-01-01T10:00:00Z",
+                "input": OBS_INPUT,
+                "metadata": OBS_METADATA,
+            },
+        },
+        {
+            "id": f"{obs_id}-update",
+            "type": "generation-update",
+            "body": {
+                "id": obs_id,
+                "traceId": trace_id,
+                "endTime": "2026-01-01T10:00:01Z",
+                "output": OBS_OUTPUT,
+            },
+        },
+        {
+            "id": f"{trace_id}-score-event",
+            "type": "score-create",
+            "body": {
+                "id": f"{trace_id}-score",
+                "traceId": trace_id,
+                "observationId": obs_id,
+                "name": "helpfulness",
+                "value": 0.9,
+                "dataType": "NUMERIC",
+                "stringValue": SCORE_STRING,
+                "comment": SCORE_COMMENT,
+            },
+        },
+    ]
+
+
+def _post(client, events: list[dict]):
+    return client.post(INGESTION_URL, {"batch": events}, format="json")
+
+
+def _stored(organization):
+    traces = list(Trace.no_workspace_objects.filter(project__organization=organization))
+    spans = list(
+        ObservationSpan.no_workspace_objects.filter(project__organization=organization)
+    )
+    return traces, spans
+
+
+def _stored_scores(traces) -> list[EvalLogger]:
+    return list(
+        EvalLogger.no_workspace_objects.filter(trace_id__in=[t.id for t in traces])
+    )
+
+
+def _stored_text(traces, spans) -> str:
+    rows = [
+        {"input": t.input, "output": t.output, "metadata": t.metadata} for t in traces
+    ]
+    rows += [
+        {
+            "input": s.input,
+            "output": s.output,
+            "metadata": s.metadata,
+            "span_attributes": s.span_attributes,
+            "eval_attributes": s.eval_attributes,
+        }
+        for s in spans
+    ]
+    rows += [
+        {"output_str": e.output_str, "eval_explanation": e.eval_explanation}
+        for e in _stored_scores(traces)
+    ]
+    return json.dumps(rows, default=str)
+
+
+def _assert_redacted(organization, project, response) -> None:
+    assert response.status_code == 207, response.content
+    traces, spans = _stored(organization)
+    assert len(traces) == 1
+    assert traces[0].project_id == project.id
+    assert {s.id for s in spans} == {"obs-1", "root-trace-1"}
+
+    trace = traces[0]
+    assert trace.input == {"question": f"Write to me at {TOKEN}"}
+    assert trace.output == f"Sent a copy to {TOKEN}"
+    assert trace.metadata["contact"] == TOKEN
+
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert obs.input == [{"role": "user", "content": f"My email is {TOKEN}"}]
+    assert obs.output == {"role": "assistant", "content": f"Noted, {TOKEN}"}
+    assert obs.metadata["note"] == f"reply to {TOKEN}"
+
+    scores = _stored_scores(traces)
+    assert len(scores) == 1
+    assert scores[0].eval_explanation == f"The answer quoted {TOKEN}"
+    assert scores[0].output_str == f"resolved for {TOKEN}"
+
+    # Trace, root span, observation, score and every attribute derived from them.
+    stored = _stored_text(traces, spans)
+    assert EMAIL not in stored
+    assert TOKEN in json.dumps(obs.span_attributes)
+    assert TOKEN in json.dumps(obs.eval_attributes)
+
+
+# ---------------------------------------------------------------------------
+# Redaction on
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("enabled_by", ["project_flag", "settings_lookup"])
+def test_redaction_on_stores_only_tokens(
+    monkeypatch, api_client, organization, workspace, enabled_by
+):
+    _engines(monkeypatch)
+    project = _project(organization, workspace, redact=enabled_by == "project_flag")
+    if enabled_by == "settings_lookup":
+
+        def enabled(projects, _org_id, _workspace_id=None):
+            return {name: True for name, _type in projects}
+
+        monkeypatch.setattr(langfuse_upsert, "get_pii_settings_for_projects", enabled)
+    client = _client(api_client, organization, workspace)
+
+    response = _post(client, _trace_events("trace-1", "obs-1"))
+
+    _assert_redacted(organization, project, response)
+
+
+# ---------------------------------------------------------------------------
+# Redaction off
+# ---------------------------------------------------------------------------
+
+
+def test_redaction_off_stores_the_payload_unchanged(
+    monkeypatch, api_client, organization, workspace
+):
+    analyzer = _engines(monkeypatch)
+    project = _project(organization, workspace, redact=False)
+    lookup = mock.Mock(wraps=langfuse_upsert.get_pii_settings_for_projects)
+    monkeypatch.setattr(langfuse_upsert, "get_pii_settings_for_projects", lookup)
+    client = _client(api_client, organization, workspace)
+
+    response = _post(client, _trace_events("trace-1", "obs-1"))
+
+    assert response.status_code == 207, response.content
+    # The batch ingest path's identity: name, trace type, organization, workspace.
+    lookup.assert_called_once_with(
+        {(PROJECT_NAME, "observe")}, str(organization.id), workspace.id
+    )
+    analyzer.analyze.assert_not_called()
+
+    traces, spans = _stored(organization)
+    assert len(traces) == 1
+    assert traces[0].project_id == project.id
+    trace = traces[0]
+    assert trace.input == TRACE_INPUT
+    assert trace.output == TRACE_OUTPUT
+    assert {k: trace.metadata[k] for k in TRACE_METADATA} == TRACE_METADATA
+    obs = next(s for s in spans if s.id == "obs-1")
+    assert obs.input == OBS_INPUT
+    assert obs.output == OBS_OUTPUT
+    assert obs.metadata == OBS_METADATA
+    scores = _stored_scores(traces)
+    assert len(scores) == 1
+    assert scores[0].eval_explanation == SCORE_COMMENT
+    assert scores[0].output_str == SCORE_STRING
+    assert TOKEN not in _stored_text(traces, spans)
+
+
+# ---------------------------------------------------------------------------
+# Scrub failure: nothing of the request is stored
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["scrub_raises", "engines_unavailable"])
+def test_scrub_failure_stores_nothing_and_returns_an_error(
+    monkeypatch, api_client, organization, workspace, failure
+):
+    _engines(monkeypatch, fail_on=FAIL_MARKER)
+    if failure == "engines_unavailable":
+        monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: False)
+    _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    # The first trace scrubs cleanly; only the second one fails.
+    events = _trace_events("trace-1", "obs-1")
+    events += _trace_events("trace-2", "obs-2", extra=f"{FAIL_MARKER} {EMAIL}")
+
+    with capture_logs() as logs:
+        response = _post(client, events)
+
+    assert response.status_code == 503
+    assert EMAIL not in response.content.decode()
+    assert FAIL_MARKER not in response.content.decode()
+    traces, spans = _stored(organization)
+    assert traces == []
+    assert spans == []
+    assert not EvalLogger.no_workspace_objects.filter(
+        eval_id__in=["trace-1-score", "trace-2-score"]
+    ).exists()
+
+    failed = [e for e in logs if e["event"] == "langfuse_ingestion_pii_scrub_failed"]
+    assert len(failed) == 1
+    assert "exc_info" not in failed[0]
+    logged = json.dumps(logs, default=str)
+    assert EMAIL not in logged
+    assert FAIL_MARKER not in logged
+
+
+def test_unexpected_scrub_error_stores_nothing_and_hides_the_value(
+    monkeypatch, api_client, organization, workspace
+):
+    """An error other than PIIScrubError is converted without its text."""
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=True)
+
+    def broken(_value, **_kwargs):
+        raise ValueError(f"cannot scrub {EMAIL}")
+
+    monkeypatch.setattr(langfuse_upsert, "scrub_pii_in_value", broken)
+    client = _client(api_client, organization, workspace)
+
+    with capture_logs() as logs:
+        response = _post(client, _trace_events("trace-1", "obs-1"))
+
+    assert response.status_code == 503
+    assert EMAIL not in response.content.decode()
+    traces, spans = _stored(organization)
+    assert traces == []
+    assert spans == []
+    logged = json.dumps(logs, default=str)
+    assert "langfuse_ingestion_pii_scrub_failed" in logged
+    assert EMAIL not in logged
+
+
+def test_unreadable_project_metadata_redacts():
+    """A project flag that cannot be read turns redaction on without a lookup."""
+    project = SimpleNamespace(metadata=["not", "a", "dict"])
+    with mock.patch.object(langfuse_upsert, "get_pii_settings_for_projects") as lookup:
+        assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
+    lookup.assert_not_called()
+
+
+def test_redact_langfuse_traces_drops_the_cause():
+    """The converted error has no cause or context that could quote the value."""
+    with (
+        mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+        mock.patch.object(
+            langfuse_upsert,
+            "scrub_pii_in_value",
+            side_effect=ValueError(f"cannot scrub {EMAIL}"),
+        ),
+        pytest.raises(pii_scrubber.PIIScrubError) as caught,
+    ):
+        langfuse_upsert.redact_langfuse_traces([{"id": "t", "input": EMAIL}])
+
+    assert EMAIL not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__suppress_context__ is True
+
+
+# ---------------------------------------------------------------------------
+# Settings lookup failure: unknown means redact
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["lookup_raises", "database_fails"])
+def test_settings_lookup_failure_redacts(
+    monkeypatch, api_client, organization, workspace, failure
+):
+    _engines(monkeypatch)
+    # The project's own flag is off: only the failure can turn redaction on.
+    project = _project(organization, workspace, redact=False)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("settings unavailable")
+
+    if failure == "lookup_raises":
+        monkeypatch.setattr(langfuse_upsert, "get_pii_settings_for_projects", fail)
+    else:
+        monkeypatch.setattr(pii_settings, "_lookup", fail)
+    client = _client(api_client, organization, workspace)
+
+    response = _post(client, _trace_events("trace-1", "obs-1"))
+
+    _assert_redacted(organization, project, response)

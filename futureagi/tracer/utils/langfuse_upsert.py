@@ -20,8 +20,23 @@ from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
+from tracer.utils.pii_settings import get_pii_settings_for_projects
 
 logger = structlog.get_logger(__name__)
+
+# The batch ingest path's message for the same failure (scrub_pii_in_span_batch).
+_PII_ENGINES_UNAVAILABLE = (
+    "PII redaction is enabled, but its engines are unavailable. "
+    "Rebuild the backend image with EXTRAS=pii."
+)
+# The trace and observation fields that carry content. Every span attribute the
+# upsert derives from them (input.value, raw.input, query, flattened messages,
+# metadata) is built after redaction, so it only ever holds redacted values.
+_PII_FIELDS = ("input", "output", "metadata")
+# A score's free-text fields, stored on its eval log.
+_SCORE_PII_FIELDS = ("comment", "stringValue")
 
 
 def parse_langfuse_timestamp(ts):
@@ -40,6 +55,76 @@ def parse_langfuse_timestamp(ts):
         return ts
     except (ValueError, TypeError):
         return None
+
+
+def langfuse_pii_redaction_enabled(project) -> bool:
+    """Whether traces ingested into *project* are redacted before they are stored.
+
+    Uses the lookup the batch ingest path uses: the project's name, trace type,
+    organization and workspace. The project's own flag also turns it on, and a
+    lookup that fails, including its cache, redacts.
+    """
+    metadata = project.metadata
+    if metadata is not None and not isinstance(metadata, dict):
+        return True  # the flag cannot be read: redact
+    if metadata and metadata.get("pii_redaction_enabled"):
+        return True
+    name = str(project.name)
+    try:
+        settings = get_pii_settings_for_projects(
+            {(name, project.trace_type)},
+            str(project.organization_id),
+            project.workspace_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
+        logger.warning(
+            "langfuse_pii_settings_lookup_failed", error_type=type(exc).__name__
+        )
+        return True
+    return bool(settings.get(name, True))
+
+
+def _redacted_fields(body: dict, fields: tuple[str, ...] = _PII_FIELDS) -> dict:
+    """A copy of *body* with its *fields* scrubbed (strict)."""
+    redacted = dict(body)
+    for field in fields:
+        if redacted.get(field) is not None:
+            redacted[field] = scrub_pii_in_value(redacted[field], strict=True)
+    return redacted
+
+
+def redact_langfuse_traces(assembled_traces: list[dict]) -> list[dict]:
+    """Copies of *assembled_traces* with PII redacted, made before any is stored.
+
+    Each trace's and each observation's input, output and metadata, and each
+    score's comment and string value, go through the batch ingest path's
+    scrubber (strict). Raises ``PIIScrubError`` when the engines are
+    unavailable or a value cannot be scrubbed, so the caller stores nothing of
+    the request. The error never carries a value.
+    """
+    if not pii_scrubber._ensure_engines():
+        raise PIIScrubError(_PII_ENGINES_UNAVAILABLE)
+    try:
+        redacted: list[dict] = []
+        for trace in assembled_traces:
+            scrubbed = _redacted_fields(trace)
+            scrubbed["observations"] = [
+                _redacted_fields(obs) if isinstance(obs, dict) else obs
+                for obs in trace.get("observations") or []
+            ]
+            scrubbed["scores"] = [
+                _redacted_fields(s, _SCORE_PII_FIELDS) if isinstance(s, dict) else s
+                for s in trace.get("scores") or []
+            ]
+            redacted.append(scrubbed)
+    except PIIScrubError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a value that fails is never stored
+        # `from None`: the original exception's text can quote the value.
+        raise PIIScrubError(
+            f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+        ) from None
+    return redacted
 
 
 def upsert_langfuse_trace(
