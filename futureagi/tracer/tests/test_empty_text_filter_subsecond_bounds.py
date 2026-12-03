@@ -387,6 +387,7 @@ def test_session_trace_leaves_route_by_request(monkeypatch, window, filters, exp
         start_date=window[0],
         end_date=window[1],
         include_trace_ids=False,
+        candidate_trace_ids_param="candidate_trace_ids",
     )
     assert routes == [expected]
 
@@ -474,10 +475,13 @@ def test_user_trace_membership_window_is_exact_only_when_fractional(filter_type)
 
 
 def _annotation_predicate(reader) -> tuple[str, dict]:
+    # An empty-text operand always takes the winner replay in production
+    # (``_needs_exact_trace_membership``), whatever the window.
     return exact_graph_reads._compile_membership_filter(
         project_id=PROJECT,
         filters=[_empty_text_filter()],
         observe_type=reader,
+        exact_trace_membership=True,
     )
 
 
