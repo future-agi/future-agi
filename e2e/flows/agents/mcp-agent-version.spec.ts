@@ -37,11 +37,11 @@ type RuntimeRow = {
 };
 
 test(
-  'AGENT-E2E-007: an MCP client makes a new agent version through the version engine, and it is recorded',
+  'AGENT-E2E-008: an MCP client makes a new agent version through the version engine, and it is recorded',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'AGENT-E2E-007',
+      id: 'AGENT-E2E-008',
       area: 'agents',
       userGoal: 'A developer\'s MCP client makes a new version of an agent, and the platform records it as a checked version on the agent\'s Versions page',
       steps: [
