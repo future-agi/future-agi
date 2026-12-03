@@ -11,7 +11,6 @@ import {
 } from "src/api/simulate-environments/codingAgent";
 import {
   isVerifyChange,
-  isVerifyMode,
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
 
@@ -245,12 +244,12 @@ export const winnerOf = (fix) =>
   [...(fix.candidates || [])].reverse().find((c) => c.outcome === "winner");
 
 // A regular Epoch is ready to ship when its state is "ready" with a winner.
-// A verify-mode chain keeps an earlier attempt's winner shippable even if a
+// A verify-change chain keeps an earlier attempt's winner shippable even if a
 // later attempt ended in no_improvement / failed / stopped.
 export const isReadyToShip = (fix) =>
   Boolean(winnerOf(fix)) &&
   (fix.state === "ready" ||
-    (isVerifyMode(fix) && !FIX_LIVE_STATES.has(fix.state)));
+    (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
 
 export const displayState = (fix) => (isReadyToShip(fix) ? "ready" : fix.state);
 
