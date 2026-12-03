@@ -196,7 +196,10 @@ describe("UseEvaluationComposer", () => {
     await user.click(screen.getByRole("option", { name: "Tool calls" }));
     await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
     const asked = checkAsk.mock.calls[1][1].questions[0];
-    expect(asked.mapping).toEqual({ output: "tool_calls", expected: "scenario" });
+    expect(asked.mapping).toEqual({
+      output: "tool_calls",
+      expected: "scenario",
+    });
     expect(asked.kinds).toBeUndefined();
   });
 

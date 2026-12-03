@@ -160,9 +160,6 @@ export const evaluationOfAsk = (ask) =>
  * it (its name, and its config id when the environment has applied it),
  * `mapping` says which evidence kind fills each of its inputs. The mapping is
  * the one source of an evaluation's kinds, so no `kinds` list is sent for it.
- *
- * `configured_eval` and `mapping` are not in the backend's contract yet
- * (KS-42 PR 3 report, "backend must add").
  */
 export function evaluationAskBody(selection, evaluation, mapping) {
   const { selection: chosen } = askBody(selection, []);

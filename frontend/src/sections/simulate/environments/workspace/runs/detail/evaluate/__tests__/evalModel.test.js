@@ -12,6 +12,7 @@ import {
   mappingSummaryOf,
   offeredEvaluationsOf,
 } from "../evalModel";
+import { READS } from "../askModel";
 
 const TASK = {
   id: "cfg-1",
@@ -65,15 +66,11 @@ describe("mapping", () => {
     expect(defaultReadOf(RECORDING.inputs[0])).toBe("");
     expect(mappingOf(RECORDING)).toEqual({ audio: "" });
     expect(isMapped(mappingOf(RECORDING))).toBe(false);
-    expect(isMapped(mappingOf(RECORDING, { audio: "transcript" }))).toBe(
-      true,
-    );
+    expect(isMapped(mappingOf(RECORDING, { audio: "transcript" }))).toBe(true);
   });
 
   it("takes the person's pick over the default", () => {
-    expect(mappingOf(TASK, { output: "tool_calls" }).output).toBe(
-      "tool_calls",
-    );
+    expect(mappingOf(TASK, { output: "tool_calls" }).output).toBe("tool_calls");
   });
 
   it("reads inputs from required_keys when an evaluation lists none", () => {
@@ -113,7 +110,9 @@ describe("EVAL_READS", () => {
       "world_changes",
       "world_state_end",
     ];
-    expect(EVAL_READS.map((one) => one.value).sort()).toEqual([...KINDS].sort());
+    expect(EVAL_READS.map((one) => one.value).sort()).toEqual(
+      [...KINDS].sort(),
+    );
     for (const one of EVAL_READS) {
       expect(one.kinds).toBeUndefined();
       expect(KINDS).toContain(one.value);
@@ -121,6 +120,12 @@ describe("EVAL_READS", () => {
     expect(EVAL_READS.some((one) => one.value === "conversation_tools")).toBe(
       false,
     );
+  });
+
+  it("leaves the combined read to typed questions", () => {
+    expect(
+      READS.find((one) => one.value === "conversation_tools")?.kinds,
+    ).toEqual(["transcript", "tool_calls"]);
   });
 });
 
