@@ -5,7 +5,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
-from django.db.models import Count, F, OuterRef, Q, Subquery
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
 
@@ -14,6 +14,7 @@ from accounts.models.workspace import Workspace
 from simulate.models import (  # SimulatorAgent
     AgentDefinition,
     CallExecution,
+    HostedHarnessJob,
     RunTest,
     TestExecution,
 )
@@ -59,6 +60,10 @@ logger = structlog.get_logger(__name__)
 # A started native chat with no activity for this long is failed by the sweep.
 CHAT_TIMEOUT_MINUTES = 30
 CHAT_TIMEOUT_ENDED_REASON = "Chat timed out: no activity for 30 minutes"
+# A native chat that never started is closed once its whole run has had no
+# activity for this long.
+ABANDONED_CHAT_RUN_MINUTES = 120
+ABANDONED_CHAT_ENDED_REASON = "Chat never started: its run had no activity for 2 hours"
 
 
 @temporal_activity(
@@ -491,73 +496,154 @@ def monitor_test_execution_for_chat(test_execution_id: str):
     queue="tasks_s",
 )
 def monitor_chat_timeout_call_executions():
-    """Fail native chats that started and then went quiet for 30 minutes.
+    """Fail native chats that started and then went quiet for 30 minutes, and
+    close native chats left unstarted by a run that has gone quiet.
 
-    Only a chat that actually started (ONGOING) is timed, from its last
-    activity: its newest chat message, else its start. A row still queued
-    (PENDING or REGISTERED) has not started, and a call an external runner
-    drives (hosted/ALK) is closed by that runner, so neither is touched.
+    A started chat (ONGOING) is timed from its last activity: its newest chat
+    message, else its start. A native SDK row that never started (PENDING) is
+    closed only when its whole run has had no activity for two hours, so a
+    batch the SDK works through one chat at a time is left alone. Prompt rows
+    waiting for the dispatcher (REGISTERED) and calls a hosted runner drives
+    are never touched: their own runner closes them.
     """
     try:
         now = timezone.now()
-        cutoff = now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)
-
-        latest_message_at = Subquery(
-            ChatMessageModel.objects.filter(call_execution_id=OuterRef("pk"))
-            .order_by("-created_at")
-            .values("created_at")[:1]
+        timed_out = _fail_native_chats(
+            _idle_started_chats(now - timedelta(minutes=CHAT_TIMEOUT_MINUTES)),
+            CHAT_TIMEOUT_ENDED_REASON,
+            now,
         )
-        # A chat claimed by the prompt dispatcher is ONGOING a moment before
-        # its worker stamps started_at; the claim stamps updated_at, so that
-        # is its start until then.
-        started = Coalesce(F("started_at"), F("updated_at"))
-        stale = (
-            CallExecution.objects.annotate(
-                last_activity_at=Greatest(started, Coalesce(latest_message_at, started))
-            )
-            .filter(
-                simulation_call_type=CallExecution.SimulationCallType.TEXT,
-                status=CallExecution.CallStatus.ONGOING,
-                completed_at__isnull=True,
-                last_activity_at__lte=cutoff,
-            )
-            .exclude(call_metadata__contains={"external_runner": "alk"})
+        abandoned = _fail_native_chats(
+            _abandoned_unstarted_chats(
+                now - timedelta(minutes=ABANDONED_CHAT_RUN_MINUTES)
+            ),
+            ABANDONED_CHAT_ENDED_REASON,
+            now,
         )
-        # Picked unlocked, with the run join, then locked by id alone and
-        # decided again, so a chat that moved on since is left alone.
-        candidate_ids = list(
-            stale.filter(test_execution__picked_up_by_executor=False)
-            .order_by("created_at", "id")
-            .values_list("id", flat=True)[:50]
-        )
-        if not candidate_ids:
-            return
 
-        with transaction.atomic():
-            # lock rows to avoid races if multiple workers run this
-            timed_out = list[Any](
-                stale.select_for_update(skip_locked=True)
-                .filter(id__in=candidate_ids)
-                .order_by("created_at", "id")
-                .values_list("id", "test_execution_id")
-            )
-
-            CallExecution.objects.filter(id__in=[row[0] for row in timed_out]).update(
-                status=CallExecution.CallStatus.FAILED,
-                completed_at=now,
-                ended_reason=CHAT_TIMEOUT_ENDED_REASON,
-                updated_at=now,  # because .update() won't auto-update updated_at
-            )
-
-        # Each run with a timed-out chat is rolled up, so a run whose last
-        # open chat timed out settles or fails instead of waiting.
-        for test_execution_id in dict.fromkeys(row[1] for row in timed_out):
+        # Each run with a failed chat is rolled up, so a run whose last open
+        # chat was failed settles or fails instead of waiting.
+        for test_execution_id in dict.fromkeys(
+            row[1] for row in [*timed_out, *abandoned]
+        ):
             _roll_up_chat_run(str(test_execution_id))
 
         return
     except Exception as e:
         logger.exception(f"Error monitoring chat call executions: {str(e)}")
         return
+
+
+def _native_text_calls():
+    """TEXT calls the platform itself drives. A hosted run (one that has a
+    hosted harness job) and a call marked for an external runner are closed
+    by that runner; the run link survives a rerun that clears call metadata."""
+    hosted_run = HostedHarnessJob.no_workspace_objects.filter(
+        test_execution_id=OuterRef("test_execution_id")
+    )
+    return (
+        CallExecution.objects.filter(
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            completed_at__isnull=True,
+        )
+        .exclude(call_metadata__contains={"external_runner": "alk"})
+        .exclude(Exists(hosted_run))
+    )
+
+
+def _idle_started_chats(cutoff):
+    latest_message_at = Subquery(
+        ChatMessageModel.objects.filter(call_execution_id=OuterRef("pk"))
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    # A chat claimed by the prompt dispatcher is ONGOING a moment before its
+    # worker stamps started_at; the claim stamps updated_at, so that is its
+    # start until then.
+    started = Coalesce(F("started_at"), F("updated_at"))
+    return (
+        _native_text_calls()
+        .annotate(
+            last_activity_at=Greatest(started, Coalesce(latest_message_at, started))
+        )
+        .filter(
+            status=CallExecution.CallStatus.ONGOING,
+            last_activity_at__lte=cutoff,
+        )
+    )
+
+
+def _abandoned_unstarted_chats(cutoff):
+    run_calls = CallExecution.objects.filter(
+        test_execution_id=OuterRef("test_execution_id")
+    )
+    # The run's last activity: its newest chat message, call start or new
+    # call. updated_at is left out, so the sweep's own writes do not count.
+    newest_created = Subquery(
+        run_calls.order_by("-created_at").values("created_at")[:1]
+    )
+    newest_start = Subquery(
+        run_calls.filter(started_at__isnull=False)
+        .order_by("-started_at")
+        .values("started_at")[:1]
+    )
+    newest_message = Subquery(
+        ChatMessageModel.objects.filter(
+            call_execution__test_execution_id=OuterRef("test_execution_id")
+        )
+        .order_by("-created_at")
+        .values("created_at")[:1]
+    )
+    return (
+        _native_text_calls()
+        .filter(
+            status=CallExecution.CallStatus.PENDING,
+            started_at__isnull=True,
+        )
+        .exclude(
+            test_execution__status__in=[
+                TestExecution.ExecutionStatus.CANCELLING,
+                TestExecution.ExecutionStatus.CANCELLED,
+                TestExecution.ExecutionStatus.COMPLETED,
+                TestExecution.ExecutionStatus.FAILED,
+            ]
+        )
+        .annotate(
+            run_last_activity_at=Greatest(
+                newest_created,
+                Coalesce(newest_start, newest_created),
+                Coalesce(newest_message, newest_created),
+            )
+        )
+        .filter(run_last_activity_at__lte=cutoff)
+    )
+
+
+def _fail_native_chats(stale, ended_reason: str, now) -> list[Any]:
+    """Fail up to 50 of ``stale`` and return their (id, test_execution_id)."""
+    # Picked unlocked, with the run join, then locked and decided again, so a
+    # chat that moved on since is left alone.
+    candidate_ids = list(
+        stale.order_by("created_at", "id").values_list("id", flat=True)[:50]
+    )
+    if not candidate_ids:
+        return []
+
+    with transaction.atomic():
+        # Lock only the call rows, not the runs they are filtered by.
+        failed = list[Any](
+            stale.select_for_update(skip_locked=True, of=("self",))
+            .filter(id__in=candidate_ids)
+            .order_by("created_at", "id")
+            .values_list("id", "test_execution_id")
+        )
+        CallExecution.objects.filter(id__in=[row[0] for row in failed]).update(
+            status=CallExecution.CallStatus.FAILED,
+            completed_at=now,
+            ended_reason=ended_reason,
+            updated_at=now,  # because .update() won't auto-update updated_at
+        )
+    return failed
 
 
 def _roll_up_chat_run(test_execution_id: str) -> None:
