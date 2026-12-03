@@ -116,10 +116,12 @@ export default function InsightsHubPage() {
     );
   }
 
+  // The picker can change the project in place, with its details cached, so
+  // the boundary resets on a project change as well as a tab change.
   return frame(
     requestedTab,
     <TabErrorBoundary
-      resetKey={requestedTab}
+      resetKey={`${observeId}:${requestedTab}`}
       logMessage="Insights hub tab render failed"
     >
       <Outlet />

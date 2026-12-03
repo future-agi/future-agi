@@ -1,7 +1,13 @@
 import React, { useEffect } from "react";
 import PropTypes from "prop-types";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  MemoryRouter,
+  Route,
+  Routes,
+  useLocation,
+  useParams,
+} from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +18,7 @@ const state = vi.hoisted(() => ({
   projects: { data: [], isLoading: false, isError: false },
   denied: new Set(),
   mounted: [],
+  broken: new Set(),
   refetch: null,
 }));
 
@@ -60,6 +67,13 @@ function Tab({ name }) {
 }
 Tab.propTypes = { name: PropTypes.string.isRequired };
 
+// The Reports tab, which throws while it renders for a project in state.broken.
+function ReportsTab() {
+  const { observeId } = useParams();
+  if (state.broken.has(observeId)) throw new Error("Reports tab broke");
+  return <Tab name="reports" />;
+}
+
 // What a page inside the hub reads about it.
 function HubReader() {
   const { inHub, projectId } = useInsightsHub();
@@ -71,37 +85,37 @@ function LocationProbe() {
   return <output data-testid="location">{`${pathname}${search}`}</output>;
 }
 
-const renderHub = (url) =>
-  render(
-    <HelmetProvider>
-      <ThemeProvider theme={theme}>
-        <MemoryRouter initialEntries={[url]}>
-          <Routes>
+const hubTree = (url) => (
+  <HelmetProvider>
+    <ThemeProvider theme={theme}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route
+            path="/dashboard/insights/reports"
+            element={<div>pick reports</div>}
+          />
+          <Route
+            path="/dashboard/insights/:observeId"
+            element={<InsightsHubPage />}
+          >
             <Route
-              path="/dashboard/insights/reports"
-              element={<div>pick reports</div>}
+              path="ask"
+              element={
+                <>
+                  <Tab name="ask" />
+                  <HubReader />
+                </>
+              }
             />
-            <Route
-              path="/dashboard/insights/:observeId"
-              element={<InsightsHubPage />}
-            >
-              <Route
-                path="ask"
-                element={
-                  <>
-                    <Tab name="ask" />
-                    <HubReader />
-                  </>
-                }
-              />
-              <Route path="reports" element={<Tab name="reports" />} />
-            </Route>
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </ThemeProvider>
-    </HelmetProvider>,
-  );
+            <Route path="reports" element={<ReportsTab />} />
+          </Route>
+        </Routes>
+        <LocationProbe />
+      </MemoryRouter>
+    </ThemeProvider>
+  </HelmetProvider>
+);
+const renderHub = (url) => render(hubTree(url));
 
 const location = () => screen.getByTestId("location").textContent;
 const loaded = (source = "observe") => ({
@@ -111,6 +125,12 @@ const loaded = (source = "observe") => ({
   refetch: state.refetch,
 });
 const tabRow = () => screen.getByRole("navigation", { name: "Insights tabs" });
+const eventCalls = (event) =>
+  vi.mocked(trackEvent).mock.calls.filter(([name]) => name === event);
+const pickProject = (label) => {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+  fireEvent.click(screen.getByRole("option", { name: label }));
+};
 
 beforeEach(() => {
   state.details = { p1: loaded(), p2: loaded() };
@@ -124,6 +144,7 @@ beforeEach(() => {
   };
   state.denied = new Set();
   state.mounted = [];
+  state.broken = new Set();
   state.refetch = vi.fn();
   vi.mocked(trackEvent).mockClear();
   window.localStorage.clear();
@@ -159,6 +180,7 @@ describe("InsightsHubPage", () => {
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.getByText("loading")).toBeInTheDocument();
     expect(state.mounted).toEqual([]);
+    expect(trackEvent).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -180,6 +202,8 @@ describe("InsightsHubPage", () => {
       expect(state.mounted).toEqual([]);
       // The nav item must not reopen it.
       expect(window.localStorage.getItem(LAST_PROJECT)).toBeNull();
+      // No view event carries the unverified id from the URL.
+      expect(trackEvent).not.toHaveBeenCalled();
     },
   );
 
@@ -262,11 +286,12 @@ describe("InsightsHubPage", () => {
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
     expect(location()).toBe("/dashboard/insights/p1/ask");
     expect(screen.getByText("ask page")).toBeInTheDocument();
-    expect(trackEvent).toHaveBeenCalledWith(Events.insightsHubTabChanged, {
-      project_id: "p1",
-      from_tab: "reports",
-      to_tab: "ask",
-    });
+    expect(eventCalls(Events.insightsHubTabChanged)).toEqual([
+      [
+        Events.insightsHubTabChanged,
+        { project_id: "p1", from_tab: "reports", to_tab: "ask" },
+      ],
+    ]);
     // Clicking the open tab again keeps its URL and sends nothing.
     vi.mocked(trackEvent).mockClear();
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
@@ -274,22 +299,71 @@ describe("InsightsHubPage", () => {
     expect(trackEvent).not.toHaveBeenCalled();
   });
 
-  it("records one view per project opened, after the project loads", () => {
+  it("records one view for a project, not another on a tab change", () => {
     renderHub("/dashboard/insights/p1/reports");
     fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
-    const views = vi
-      .mocked(trackEvent)
-      .mock.calls.filter(([name]) => name === Events.insightsHubViewed);
-    expect(views).toEqual([
+    expect(eventCalls(Events.insightsHubViewed)).toEqual([
       [Events.insightsHubViewed, { project_id: "p1", tab: "reports" }],
+    ]);
+  });
+
+  it("records the view only once the project loads", () => {
+    delete state.details.p1;
+    const url = "/dashboard/insights/p1/reports";
+    const { rerender } = renderHub(url);
+    expect(screen.getByText("loading")).toBeInTheDocument();
+    expect(trackEvent).not.toHaveBeenCalled();
+
+    state.details.p1 = loaded();
+    rerender(hubTree(url));
+    expect(screen.getByText("reports page")).toBeInTheDocument();
+    expect(eventCalls(Events.insightsHubViewed)).toEqual([
+      [Events.insightsHubViewed, { project_id: "p1", tab: "reports" }],
+    ]);
+  });
+
+  it("records a view for each project opened from the picker", () => {
+    renderHub("/dashboard/insights/p1/reports");
+    pickProject("Beta");
+    expect(location()).toBe("/dashboard/insights/p2/reports");
+    expect(eventCalls(Events.insightsHubViewed)).toEqual([
+      [Events.insightsHubViewed, { project_id: "p1", tab: "reports" }],
+      [Events.insightsHubViewed, { project_id: "p2", tab: "reports" }],
     ]);
   });
 
   it("opens the same tab for the project chosen in the picker", () => {
     renderHub("/dashboard/insights/p1/ask");
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
-    fireEvent.click(screen.getByRole("option", { name: "Beta" }));
+    pickProject("Beta");
     expect(location()).toBe("/dashboard/insights/p2/ask");
+  });
+
+  describe("a tab that fails to render", () => {
+    let consoleError;
+
+    beforeEach(() => {
+      // React reports the caught render error on the console.
+      consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      consoleError.mockRestore();
+    });
+
+    it("renders again when the picker returns to a project that worked", () => {
+      state.broken = new Set(["p2"]);
+      renderHub("/dashboard/insights/p1/reports");
+      expect(screen.getByText("reports page")).toBeInTheDocument();
+
+      pickProject("Beta");
+      expect(screen.getByText("Could not load this tab")).toBeInTheDocument();
+
+      // p1's details are cached, so the page does not pass through its loader.
+      pickProject("Alpha");
+      expect(location()).toBe("/dashboard/insights/p1/reports");
+      expect(screen.getByText("reports page")).toBeInTheDocument();
+      expect(screen.queryByText("Could not load this tab")).toBeNull();
+    });
   });
 
   it("marks a tab whose feature the organization does not have", () => {
