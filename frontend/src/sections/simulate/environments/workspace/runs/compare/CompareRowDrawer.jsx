@@ -14,6 +14,8 @@ import { RunBadge } from "./compareCells";
 import { TranscriptSkeleton } from "./CompareColumnSkeleton";
 import CompareVoiceColumn from "./CompareVoiceColumn";
 import { isVoiceCall } from "../detail/callRouting";
+import { SideNote } from "../detail/SimulatorNote";
+import { purple, sideNoteOf } from "../detail/sideNotes";
 
 function CallTranscript({ callId }) {
   const { callDetail, isLoading } = useCallDetail(callId);
@@ -29,71 +31,6 @@ function CallTranscript({ callId }) {
 }
 CallTranscript.propTypes = { callId: PropTypes.string.isRequired };
 
-// A call our side broke (the simulated caller or its environment) is no test
-// of the agent, so it isn't scored: the column says so and where to fix it.
-const SIDE_NOTES = {
-  simulator: {
-    tag: COMPARE_COPY.simulatorTag,
-    title: COMPARE_COPY.simulatorTitle,
-    fix: COMPARE_COPY.simulatorFix,
-  },
-  environment: {
-    tag: COMPARE_COPY.environmentTag,
-    title: COMPARE_COPY.environmentTitle,
-    fix: COMPARE_COPY.environmentFix,
-  },
-};
-const sideNoteOf = (task) => SIDE_NOTES[task?.failureDomain] ?? null;
-
-// The design's purple: dark mode keeps it in primary.darker, not primary.main.
-const purple = (theme) =>
-  theme.palette.mode === "dark"
-    ? theme.palette.primary.darker
-    : theme.palette.primary.main;
-
-const noteSx = {
-  border: "1px solid",
-  borderColor: "primary.light",
-  bgcolor: "primary.lighter",
-  borderRadius: 1,
-  px: 1.5,
-  py: 1.25,
-};
-
-function SideNote({ note, reason }) {
-  return (
-    <Stack direction="row" spacing={1} sx={noteSx}>
-      <Iconify
-        icon="solar:shield-warning-bold"
-        width={16}
-        sx={{ color: purple, flexShrink: 0, mt: 0.25 }}
-      />
-      <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-        <Typography
-          sx={{
-            typography: "s1",
-            fontWeight: "fontWeightSemiBold",
-            color: purple,
-          }}
-        >
-          {note.title}
-        </Typography>
-        {reason && (
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {reason}
-          </Typography>
-        )}
-        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {note.fix}
-        </Typography>
-      </Stack>
-    </Stack>
-  );
-}
-SideNote.propTypes = {
-  note: PropTypes.object.isRequired,
-  reason: PropTypes.string,
-};
 
 function CallColumn({
   run,

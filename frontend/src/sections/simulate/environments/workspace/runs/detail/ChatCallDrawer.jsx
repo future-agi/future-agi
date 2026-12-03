@@ -36,6 +36,8 @@ import {
   ownsArrowKeys,
 } from "./callTraces.constants";
 import TrialChangesPanel from "./TrialChangesPanel";
+import { SideNote } from "./SimulatorNote";
+import { sideNoteOf } from "./sideNotes";
 import {
   TRIAL_CHANGES_COPY,
   TRIAL_UNDER_WAY,
@@ -441,7 +443,11 @@ export default function ChatCallDrawer({
             </Stack>
           </Box>
 
-          {task.status === "error" && task.outcomeReason ? (
+          {sideNoteOf(task) ? (
+            <Box sx={{ mx: 2, mb: 1.5 }}>
+              <SideNote note={sideNoteOf(task)} reason={task.outcomeReason} />
+            </Box>
+          ) : task.status === "error" && task.outcomeReason ? (
             <Stack
               role="alert"
               direction="row"
