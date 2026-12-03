@@ -188,6 +188,7 @@ test(
     expect(before.run).toEqual([{ id: runId, status: 'completed' }]);
     expect(before.template).toEqual([expect.objectContaining({ id: offered, name: tpl, model: 'gpt-4o', deleted: false })]);
     expect(await resultsOfCall()).toBe(0);
+    await probe.pg("UPDATE simulate_call_execution SET eval_outputs = jsonb_build_object('e2e_break', true) WHERE id = $1", [callId]);
 
     // Check 1: the check on the one call (simulate/services/ask_selection.py check_before_launch,
     // run_asks.py check_run_ask; shape run_ask.py AskCheckResponseSerializer). It writes nothing. A configured eval
@@ -326,7 +327,7 @@ test(
     expect(TERMINAL_STATES).toContain(stored[0].state);
 
     // Check 7: a finished ask cannot be stopped (views/run_asks.py RunAskStopView: 409 ask_finished).
-    const stopped = await send<Refused>('post', stopRoute(runId, unknown), {});
+    const stopped = await send<Refused>('post', stopRoute(runId, askId), {});
     expect([stopped.status, stopped.body.code]).toEqual([409, 'ask_finished']);
     expect((await send<Detail>('get', askRoute(runId, askId))).body).toEqual(closed);
 
