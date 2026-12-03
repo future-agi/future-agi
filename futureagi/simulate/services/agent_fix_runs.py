@@ -28,7 +28,10 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    SplitHistory,
+    carried_held_back_keys,
     default_max_minutes,
+    environment_split_history,
     eval_review,
     fewest_failing_cases,
     held_back_keys,
@@ -42,7 +45,6 @@ from simulate.selectors.agent_fix import (
     recent_lost_models,
     scenario_results,
     source_run_usage,
-    split_held_back,
     variations_blocker,
     was_the_retry,
     written_variations,
@@ -73,9 +75,12 @@ logger = structlog.get_logger(__name__)
 
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
-    """The run's scenarios in its locked version's test split; none off one."""
+    """The run's scenarios that may never be must-pass: its locked version's test split,
+    or off a locked version, cases earlier Epochs on this environment held back."""
     locked_version = run_locked_version(source_run)
-    return locked_version.test_keys if locked_version else frozenset()
+    if locked_version is not None:
+        return locked_version.test_keys
+    return carried_held_back_keys(source_run.environment_id)
 
 
 def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
@@ -91,6 +96,21 @@ def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
     )
     return HostedHarnessError(
         "fix_targets_all_test", message, status_code=422, details={"cases": cases}
+    )
+
+
+def all_held_back(cases: int) -> HostedHarnessError:
+    """The refusal of an unlocked fix whose every failing case was held back by an earlier
+    Epoch on this environment: it would have nothing unseen to learn from."""
+    subject = (
+        "The only failing case was" if cases == 1 else f"All {cases} failing cases were"
+    )
+    return HostedHarnessError(
+        "fix_targets_held_back",
+        f"{subject} held back by an earlier Epoch on this environment, so this Epoch"
+        " has nothing to learn from.",
+        status_code=422,
+        details={"cases": cases},
     )
 
 
@@ -152,12 +172,25 @@ def launch_fix_run(
             status_code=400,
         )
     locked_version = run_locked_version(source_run)
-    # A must-pass case steers the search, so a test-split one would teach the fix.
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
+    # A must-pass case steers the search, so a test-split or carried held-back one
+    # would teach the fix.
     if locked_version and set(protected_scenario_keys) & locked_version.test_keys:
         raise HostedHarnessError(
             "fix_protected_in_test",
             "Cases in the test split can't be must-pass: the Epoch would learn from"
             " them.",
+            status_code=422,
+        )
+    if locked_version is None and set(protected_scenario_keys) & history.carried:
+        raise HostedHarnessError(
+            "fix_protected_in_held_back",
+            "Cases held back by an earlier Epoch on this environment can't be"
+            " must-pass: the Epoch would learn from them.",
             status_code=422,
         )
     by_scenario = {key: ran[key].failing_sub_goals for key in target_scenario_keys}
@@ -171,12 +204,12 @@ def launch_fix_run(
             status_code=422,
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
-    if locked_version is None:
-        held_back = split_held_back(str(source_run.id), by_scenario)
-    else:
-        held_back = held_back_keys(source_run, by_scenario, locked_version)
-        if len(held_back) == failing_cases:
+    held_back = held_back_keys(source_run, by_scenario, locked_version, history=history)
+    if len(held_back) == failing_cases:
+        if locked_version is not None:
             raise all_in_test_split(failing_cases)
+        if all(key in history.carried for key, names in by_scenario.items() if names):
+            raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
     if failing_cases < fewest_failing_cases():

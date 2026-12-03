@@ -50,6 +50,7 @@ from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     base_commit,
     default_max_minutes,
+    environment_split_history,
     fix_step,
     launch_options,
     measured_automatically,
@@ -58,6 +59,9 @@ from simulate.selectors.agent_fix import (
     scenario_results,
     source_failures,
     source_run_usage,
+    split_held_back,
+    split_seed,
+    unlocked_held_back,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -68,9 +72,9 @@ from simulate.services.agent_fix_engine import (
     archive_files,
     run_source_archive,
 )
-from simulate.services.agent_fix_runs import split_held_back
 from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.harness_verify import read_held_back, require_held_back
+from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 
 HELD_BACK_RULE = (
@@ -300,14 +304,22 @@ def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]
 
 
 def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> set[str]:
-    """Every case an Epoch on a run holds back, or might: the split of the run's failing
-    cases ``ran`` (its scenario_results), and the held-back cases of each Epoch and outside
-    attempt on it already, whoever started it. While the run is still going,
-    every failing case: the split changes as more cases fail."""
+    """Every case an Epoch on a run holds back, or might: of the run's failing cases
+    ``ran`` (its scenario_results), what a launch would hold back (off a locked version,
+    the environment-seeded split and any cases earlier Epochs on this environment held
+    back), and the held-back cases of each Epoch and outside attempt on it already,
+    whoever started it. While the run is still going, every failing case: the split
+    changes as more cases fail."""
     if source_run.state not in FINISHED_RUN_STATES:
         return {one.key for one in ran if one.failing_sub_goals}
-    seed = str(source_run.id)
-    held = set(split_held_back(seed, _failing_cases(ran, seed)))
+    failing = _failing_cases(ran, str(source_run.id))
+    seed = split_seed(source_run)
+    if run_locked_version(source_run) is not None:
+        held = set(split_held_back(seed, failing))
+    else:
+        history = environment_split_history(source_run.environment_id)
+        held = set(unlocked_held_back(seed, failing, history.carried, history.searched))
+        held.update(history.carried)
     for request in AgentFixRun.no_workspace_objects.filter(
         source_run=source_run
     ).values_list("request", flat=True):

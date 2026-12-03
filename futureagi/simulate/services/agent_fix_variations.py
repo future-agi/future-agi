@@ -44,8 +44,8 @@ from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
     VARIATIONS_LABEL,
     fresh_draft_pieces,
+    held_back_keys,
     scenario_results,
-    split_held_back,
     unsaved_changes,
     variations_minutes,
     variations_source_moved,
@@ -652,25 +652,8 @@ def _settle(
     results = {one.key: one.failing_sub_goals for one in scenario_results(run)}
     kept = {key: parent for key, parent in variations.items() if results.get(key)}
     failing = {**parents, **{key: results[key] for key in kept}}
-    if request.locked_version_id is None:
-        held_back = split_held_back(str(fix_run.source_run_id), failing, kept)
-    else:
-        # The launch held back the locked version's failing test cases. Their
-        # variations go with them, and an unlock since then changes nothing.
-        launched = set(request.held_back_scenario_keys)
-        held_back = [key for key in failing if kept.get(key, key) in launched]
+    source_run = _source_run(fix_run)
     floor = settings.AGENT_FIX_MIN_FAILING_CASES
-    settled = request.model_copy(
-        update={
-            "target_scenario_keys": [*request.target_scenario_keys, *kept],
-            "held_back_scenario_keys": held_back,
-            "failing_sub_goals": list(
-                dict.fromkeys(name for names in failing.values() for name in names)
-            ),
-            "variation_parents": kept,
-            "variations_pending": False,
-        }
-    )
     without = _without_variations(parents, variations)
     too_few = len(failing) < floor
     # One transaction: a fix whose request says the step is over is never left running
@@ -683,6 +666,34 @@ def _settle(
                 if locked.state == AgentFixRun.State.STOPPING
                 else VariationsStep.ENDED
             )
+        if request.locked_version_id is None:
+            # What earlier Epochs on this environment (or this launch) held back stays
+            # held back with its variations; new cases are sampled with the environment
+            # seed, never picking cases earlier Epochs already searched.
+            held_back = held_back_keys(
+                source_run,
+                failing,
+                None,
+                parents=kept,
+                exclude_fix_run_id=fix_run.id,
+                extra_held=request.held_back_scenario_keys,
+            )
+        else:
+            # The launch held back the locked version's failing test cases. Their
+            # variations go with them, and an unlock since then changes nothing.
+            launched = set(request.held_back_scenario_keys)
+            held_back = [key for key in failing if kept.get(key, key) in launched]
+        settled = request.model_copy(
+            update={
+                "target_scenario_keys": [*request.target_scenario_keys, *kept],
+                "held_back_scenario_keys": held_back,
+                "failing_sub_goals": list(
+                    dict.fromkeys(name for names in failing.values() for name in names)
+                ),
+                "variation_parents": kept,
+                "variations_pending": False,
+            }
+        )
         locked.request = settled.model_dump(mode="json")
         # The fix's minutes start now: the step's time is its own.
         locked.started_at = timezone.now()

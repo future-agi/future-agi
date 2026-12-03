@@ -62,6 +62,7 @@ from simulate.selectors.agent_fix import (
     fix_lineage,
     graded_check_runs,
     outside_attempt_hold_usd,
+    split_held_back,
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
@@ -82,7 +83,6 @@ from simulate.services.agent_fix_outside import submit_outside_attempt
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     refuse_outside_the_epoch,
-    split_held_back,
 )
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
@@ -3920,7 +3920,7 @@ class TestLaunchOptionsHoldBack:
     def _split(self, source_run):
         return set(
             split_held_back(
-                str(source_run.id),
+                str(source_run.environment_id),
                 {key: ["refunded", "greeted"] for key in self.FAILING},
             )
         )

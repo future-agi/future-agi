@@ -4,6 +4,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -1849,48 +1850,195 @@ def split_held_back(
     seed: str,
     failing: Mapping[str, list[str]],
     parents: Mapping[str, str] | None = None,
+    *,
+    held: Collection[str] = (),
+    excluded: Collection[str] = (),
 ) -> list[str]:
     """The failing cases the worker never sees, so the verdict can prove the fix holds beyond
     the cases it was made on: one in three, picked by a stable hash of ``seed`` and the key,
     and never the last cases left to search on for a failing sub-goal. None below twelve.
 
     A variation (a key of ``parents``) goes with the case it varies: a case and its
-    variations are held back together or not at all."""
+    variations are held back together or not at all.
+
+    ``held`` names cases already held back (with a case go its variations): they still count
+    toward the floor of twelve and the one in three, so the sample takes only what is left of
+    that share; it never picks them, and they are not left to search on. ``excluded`` names
+    cases earlier Epochs already searched (with their variations): they count toward the floor
+    and share and stay searchable for sub-goal coverage, but are never sampled into held-back."""
     parents = parents or {}
     cases = [key for key, names in failing.items() if names]
     if len(cases) < HELD_BACK_MIN_CASES:
         return []
+    already = {key for key in cases if key in held or parents.get(key, key) in held}
+    prior_searched = {
+        key for key in cases if key in excluded or parents.get(key, key) in excluded
+    }
+    quota = len(cases) // HELD_BACK_SHARE - len(already)
     families: dict[str, list[str]] = {}
     for key in cases:
-        families.setdefault(parents.get(key, key), []).append(key)
-    quota = len(cases) // HELD_BACK_SHARE
-    searched = Counter(name for key in cases for name in failing[key])
-    held: list[str] = []
+        if key not in already and key not in prior_searched:
+            families.setdefault(parents.get(key, key), []).append(key)
+    searched = Counter(
+        name for key in cases if key not in already for name in failing[key]
+    )
+    picked: list[str] = []
     for parent in sorted(
         families, key=lambda key: sha256(f"{seed}:{key}".encode()).hexdigest()
     ):
-        if len(held) == quota:
+        if len(picked) >= quota:
             break
         family = families[parent]
         names = Counter(name for key in family for name in failing[key])
-        if len(held) + len(family) <= quota and all(
+        if len(picked) + len(family) <= quota and all(
             searched[name] > count for name, count in names.items()
         ):
-            held.extend(family)
+            picked.extend(family)
             searched.subtract(names)
-    return held
+    return picked
+
+
+@dataclass(frozen=True)
+class SplitHistory:
+    """Scenario keys earlier Epochs on an environment held back or searched."""
+
+    held: frozenset[str] = frozenset()
+    searched: frozenset[str] = frozenset()
+
+    @property
+    def carried(self) -> frozenset[str]:
+        """Keys held back by an earlier Epoch that no earlier Epoch searched."""
+        return self.held - self.searched
+
+
+def split_seed(source_run: HostedHarnessJob) -> str:
+    """Stable hash seed for an unlocked run's held-back sample: its environment, so
+    different runs of the same environment pick the same split."""
+    return str(source_run.environment_id or source_run.id)
+
+
+def environment_split_history(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> SplitHistory:
+    """Every scenario key earlier Epochs on ``environment_id`` held back, and every key
+    they searched (normalized to parent keys when variations ran).
+
+    Uses ``_base_manager`` so soft-deleted Epochs still guard their held-back cases.
+    Outside attempts, verify-change runs, and Epochs that ended as ``TOO_FEW_CASES``
+    never ran the improver's search and are ignored. Settled ``FAILED``, ``STOPPED``,
+    and ``NOT_REPRODUCED`` Epochs conservatively keep their recorded split because
+    their engine may already have read searched targets; runs still in
+    ``variations_pending`` contribute only their held-back keys."""
+    if environment_id is None:
+        return SplitHistory()
+    rows = AgentFixRun._base_manager.filter(environment_id=environment_id)
+    if exclude_fix_run_id is not None:
+        rows = rows.exclude(id=exclude_fix_run_id)
+    held: set[str] = set()
+    searched: set[str] = set()
+    for state, request in rows.values_list("state", "request"):
+        if not isinstance(request, Mapping):
+            continue
+        if (
+            request.get("outside_candidate") is not None
+            or request.get("verify_change") is not None
+            or state == AgentFixRun.State.TOO_FEW_CASES
+        ):
+            continue
+        parents = request.get("variation_parents") or {}
+        run_held = {
+            parents.get(key, key)
+            for key in (request.get("held_back_scenario_keys") or ())
+        }
+        held.update(run_held)
+        if request.get("variations_pending"):
+            continue
+        run_targets = {
+            parents.get(key, key) for key in (request.get("target_scenario_keys") or ())
+        }
+        searched.update(run_targets - run_held)
+    return SplitHistory(held=frozenset(held), searched=frozenset(searched))
+
+
+def carried_held_back_keys(
+    environment_id: UUID | None, *, exclude_fix_run_id: UUID | None = None
+) -> frozenset[str]:
+    """Scenario keys held back by earlier Epochs on ``environment_id`` that no earlier
+    Epoch searched: a later unlocked Epoch never searches or protects them."""
+    return environment_split_history(
+        environment_id, exclude_fix_run_id=exclude_fix_run_id
+    ).carried
+
+
+def unlocked_held_back(
+    seed: str,
+    failing: Mapping[str, list[str]],
+    prior_held: Collection[str],
+    prior_searched: Collection[str] = (),
+    parents: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Off a locked version: every failing case in ``prior_held`` (with its variations),
+    however few, then ``split_held_back``'s sample of new failing cases (never sampling
+    ``prior_searched``). Both carried and previously searched cases count toward the floor
+    of twelve and the one-in-three share; only new cases fill what ``prior_held`` leaves.
+    When the carried cases and sample together would hold back every failing case, the
+    sample is dropped so something stays to search on."""
+    parents = parents or {}
+    held_set = set(prior_held) - set(prior_searched)
+    carried = [
+        key
+        for key, names in failing.items()
+        if names and (key in held_set or parents.get(key, key) in held_set)
+    ]
+    if not carried and not prior_searched:
+        return (
+            split_held_back(seed, failing, parents)
+            if parents
+            else split_held_back(seed, failing)
+        )
+    sample = split_held_back(
+        seed, failing, parents, held=carried, excluded=prior_searched
+    )
+    combined = list(dict.fromkeys([*carried, *sample]))
+    if all(key in combined for key, names in failing.items() if names):
+        return carried
+    return combined
 
 
 def held_back_keys(
     source_run: HostedHarnessJob,
     failing: Mapping[str, list[str]],
     locked_version: "LockedVersionSplits | None",
+    *,
+    parents: Mapping[str, str] | None = None,
+    exclude_fix_run_id: UUID | None = None,
+    extra_held: Collection[str] = (),
+    history: SplitHistory | None = None,
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
-    failing cases of its test split, however few. On any other run, split_held_back
-    samples them."""
+    failing cases of its test split, however few. On any other run, they are the failing
+    cases earlier Epochs on the same environment held back (carried forward so a later
+    Epoch never searches them), plus ``split_held_back``'s environment-seeded sample of
+    new failing cases (never sampling cases earlier Epochs searched)."""
     if locked_version is None:
-        return split_held_back(str(source_run.id), failing)
+        resolved = (
+            history
+            if history is not None
+            else environment_split_history(
+                source_run.environment_id, exclude_fix_run_id=exclude_fix_run_id
+            )
+        )
+        # Anything this launch explicitly held back stays held back even if an earlier
+        # run's history overlaps it.
+        extra = frozenset(extra_held)
+        forced = resolved.carried | extra
+        return unlocked_held_back(
+            split_seed(source_run),
+            failing,
+            forced,
+            resolved.searched - extra,
+            parents=parents,
+        )
     return [
         key
         for key, names in failing.items()
@@ -2257,6 +2405,11 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         key: origin.import_id for origin in origins for key in origin.scenario_keys
     }
     locked_version = run_locked_version(source_run)
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
     splits = locked_version.splits if locked_version else {}
     scenarios = [
         one.model_copy(
@@ -2316,11 +2469,14 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
             target_scenario_keys=[
                 one.key for one in scenarios if one.failing_sub_goals
             ],
-            # A test-split case can't be must-pass: the search would learn from it.
+            # A test-split or carried held-back case can't be must-pass: the search
+            # would learn from it.
             protected_scenario_keys=[
                 one.key
                 for one in scenarios
-                if one.passed and one.split != TaskSplit.TEST.value
+                if one.passed
+                and one.split != TaskSplit.TEST.value
+                and one.key not in history.carried
             ],
         ),
         surfaces=launch_surfaces(offered),
@@ -2358,9 +2514,12 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         else None,
         # As launch picks them for the suggested targets. On a locked pair they are the
         # failing cases of its test split, known now. Off one, with variations to write
-        # first, they are picked after, with the variations.
-        held_back_scenario_keys=held_back_keys(source_run, targets, locked_version)
-        if locked_version or not variations
+        # first, they are picked after with the variations unless earlier Epochs already
+        # held back some of these targets.
+        held_back_scenario_keys=held_back_keys(
+            source_run, targets, locked_version, history=history
+        )
+        if locked_version or not variations or bool(history.carried & set(targets))
         else None,
         held_back_from="locked_version" if locked_version else "sample",
         locked_version_label=locked_version.label if locked_version else None,
