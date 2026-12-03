@@ -59741,6 +59741,7 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
     reply_latency_margin_pct: zod.number(),
     cost_margin_pct: zod.number(),
   }),
+  diagnosis_override: zod.union([zod.string().min(1), zod.null()]),
 });
 
 /**
@@ -60215,6 +60216,7 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
     reply_latency_margin_pct: zod.number(),
     cost_margin_pct: zod.number(),
   }),
+  diagnosis_override: zod.union([zod.string().min(1), zod.null()]),
 });
 
 /**
@@ -60336,6 +60338,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
         .union([
           zod.object({
             id: zod.string().uuid(),
+            run_id: zod.union([zod.string().uuid(), zod.null()]),
             number: zod.union([zod.number(), zod.null()]),
             agent_version_id: zod.union([zod.string().uuid(), zod.null()]),
             agent_version_label: zod.union([zod.string().min(1), zod.null()]),
@@ -61435,6 +61438,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     .union([
       zod.object({
         id: zod.string().uuid(),
+        run_id: zod.union([zod.string().uuid(), zod.null()]),
         number: zod.union([zod.number(), zod.null()]),
         agent_version_id: zod.union([zod.string().uuid(), zod.null()]),
         agent_version_label: zod.union([zod.string().min(1), zod.null()]),
@@ -62013,6 +62017,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     .union([
       zod.object({
         id: zod.string().uuid(),
+        run_id: zod.union([zod.string().uuid(), zod.null()]),
         number: zod.union([zod.number(), zod.null()]),
         agent_version_id: zod.union([zod.string().uuid(), zod.null()]),
         agent_version_label: zod.union([zod.string().min(1), zod.null()]),

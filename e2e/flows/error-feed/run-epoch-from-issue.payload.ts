@@ -150,6 +150,7 @@ export function issueJobDetail(ids: Ids, phase: IssuePhase): Json {
   return {
     ...issueJob(ids, phase),
     defaults: DEFAULTS,
+    diagnosis_override: null,
     evidence_import: {
       id: IMPORT_ID,
       environment_id: ENV_UUID_FOR_IMPORT,
@@ -186,6 +187,16 @@ export function readyEpoch(ids: Ids): Json {
   return {
     id: ids.epoch,
     number: 3,
+    mode: 'epoch',
+    baseline_run: {
+      id: SOURCE_RUN_ID,
+      run_id: null,
+      number: 6,
+      agent_version_id: AGENT_VERSION_ID,
+      agent_version_label: 'v1',
+      agent_version_number: 1,
+    },
+    checked_version: null,
     environment_id: ENV_ID,
     environment: { name: ENV_NAME, version: 1, default_agent_version_id: AGENT_VERSION_ID },
     source_run_id: SOURCE_RUN_ID,
@@ -239,6 +250,7 @@ export function readyEpoch(ids: Ids): Json {
           tiers: [],
         },
         check_runs: [],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Held-back pass rate 25% → 75%. No must-pass scenario broke.',
@@ -266,6 +278,7 @@ export function readyEpoch(ids: Ids): Json {
           tiers: [],
         },
         check_runs: [],
+        cost_credits: null,
         pull_request_url: '',
         wording: {
           headline: 'Held-back pass rate 25% → 50%. No must-pass scenario broke.',

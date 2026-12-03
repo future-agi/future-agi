@@ -64875,6 +64875,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "created_at",
         "evidence_import",
         "defaults",
+        "diagnosis_override",
       ],
       type: "object",
       properties: {
@@ -64926,6 +64927,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         defaults: {
           $ref: "#/definitions/AgentFixIssueDefaults",
+        },
+        diagnosis_override: {
+          title: "Diagnosis override",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
         },
       },
     },
@@ -120467,6 +120474,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     AgentFixBaselineRun: {
       required: [
         "id",
+        "run_id",
         "number",
         "agent_version_id",
         "agent_version_label",
@@ -120478,6 +120486,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Id",
           type: "string",
           format: "uuid",
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         number: {
           title: "Number",

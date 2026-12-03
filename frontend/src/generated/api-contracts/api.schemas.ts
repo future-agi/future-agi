@@ -27290,6 +27290,7 @@ export interface AgentFixIssueJobDetailApi {
   created_at: string;
   evidence_import: EvidenceImportApi;
   defaults: AgentFixIssueDefaultsApi;
+  diagnosis_override: string | null;
 }
 
 export interface AgentFixIssueSampleApi {
@@ -27418,6 +27419,7 @@ export const AgentFixRunApiMode = {
 
 export interface AgentFixBaselineRunApi {
   id: string;
+  run_id: string | null;
   number: number | null;
   agent_version_id: string | null;
   agent_version_label: string | null;
