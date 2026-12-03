@@ -858,7 +858,8 @@ export function useCallBrowser(callExecutionId, { enabled = true } = {}) {
     queryFn: async () =>
       (await simulateV3CallExecutionBrowser(callExecutionId)).data,
     enabled: Boolean(callExecutionId) && enabled,
-    // The pictures' links are signed for a while; read again when the entry is opened later.
+    // Each read fetches the trial's stored file, so a reopened entry reuses it for a minute
+    // rather than the app's 5 s.
     staleTime: 60 * 1000,
   });
 }
