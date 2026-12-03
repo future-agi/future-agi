@@ -33,6 +33,17 @@ export function listSpecFiles(dir: string = E2E_DIR): string[] {
   return files.sort();
 }
 
+// Independently of the case manifest, select specs using the entitled auto-fixture
+// or an explicit stack guard. Importing the profile validator alone needs no stack.
+export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
+  return listSpecFiles(dir).filter(file => {
+    if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    return /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/.test(source)
+      || /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/.test(source);
+  });
+}
+
 /** Seconds of test time per spec file, as scripts/shard-report.mjs recorded them. */
 export function readDurations(file: string = DURATIONS_FILE): Record<string, number> {
   const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));

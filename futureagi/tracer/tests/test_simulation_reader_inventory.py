@@ -2790,6 +2790,7 @@ TOKEN_FILES = {
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
     "tracer/services/simulation_project.py": "creates the project, opens it for a run",
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
+    "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

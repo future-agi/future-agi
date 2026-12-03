@@ -14,6 +14,7 @@ import { useSnackbar } from "notistack";
 import { useSearchParams } from "react-router-dom";
 
 import Iconify from "src/components/iconify";
+import { filterKeyOf } from "src/components/filter-panel/filterKeys";
 import CustomTooltip from "src/components/tooltip";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import {
@@ -60,6 +61,7 @@ import {
 import { useDebounce } from "src/hooks/use-debounce";
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
+import BulkTagMenu from "./BulkTagMenu";
 
 // A seeded-from-template env is read-only until forked; every mutating control
 // carries this on its tooltip while locked.
@@ -127,6 +129,7 @@ export default function ScenariosStep({
   env,
   envState,
   locked = false,
+  lockReason = null,
   onStartRun,
   runDialogOpen = false,
   canRun = false,
@@ -157,11 +160,12 @@ export default function ScenariosStep({
   const { canEdit } = useSimulationAccess();
   // A composition's suite is a sealed release; the amend route cannot change it, its chat can.
   const editHint = env?.composition ? SCENARIOS_COPY.compositionEditHint : null;
+  const held = locked || Boolean(lockReason);
   // Its rows can still be selected, to run some of them.
-  const rowsLocked = locked || !canEdit;
+  const rowsLocked = held || !canEdit;
   const editLocked = rowsLocked || Boolean(editHint);
-  const rowsLockTooltip = locked
-    ? LOCK_TOOLTIP
+  const rowsLockTooltip = held
+    ? lockReason || LOCK_TOOLTIP
     : !canEdit
       ? WORKSPACE_COPY.viewer.scenarios
       : editHint;
@@ -224,6 +228,7 @@ export default function ScenariosStep({
   // no create route to restore from), so a drop is confirmed first, then run.
   // { count, resolve: () => Promise<string[]> } — resolve yields the names to drop.
   const [pendingDelete, setPendingDelete] = useState(null);
+  const [tagAnchor, setTagAnchor] = useState(null);
   // Grouping axis. Users read the scenarios differently depending on what
   // they're after: by goal for coverage, by persona to spot a caller type the
   // agent handles badly, by sub-goal to see which step everyone lands on. Left
@@ -352,6 +357,11 @@ export default function ScenariosStep({
     [pageData.scenarioEditing],
   );
 
+  const fieldTypes = useMemo(
+    () => Object.fromEntries(filterFields.map((f) => [f.value, f.type])),
+    [filterFields],
+  );
+
   const filterCount = Object.values(filters).reduce(
     (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
     0,
@@ -376,10 +386,7 @@ export default function ScenariosStep({
             ? [r.value]
             : [];
         if (!values.length) return;
-        const key =
-          r.operator === "is_not" || r.operator === "not_equals"
-            ? `${r.field}_not`
-            : r.field;
+        const key = filterKeyOf(r, fieldTypes[r.field], true);
         flat[key] = [...(flat[key] || []), ...values];
       });
       // The Query tab can add State twice; the last pick counts.
@@ -725,6 +732,7 @@ export default function ScenariosStep({
                           : undefined
                       }
                       onClear={sel.clear}
+                      onTag={held || !env?.id ? undefined : setTagAnchor}
                       onRun={
                         canRun && onStartRun ? handleRunSelected : undefined
                       }
@@ -741,6 +749,21 @@ export default function ScenariosStep({
                         onSelectAll: sel.selectAllMatching,
                       }}
                     />
+                    {env?.id && (
+                      <BulkTagMenu
+                        envId={env.id}
+                        anchorEl={tagAnchor}
+                        onClose={() => setTagAnchor(null)}
+                        count={sel.count}
+                        resolveKeys={() =>
+                          resolveSelection(runnableScenarioKey)
+                        }
+                        onDone={() => {
+                          setTagAnchor(null);
+                          sel.clear();
+                        }}
+                      />
+                    )}
                   </Box>
                 </Box>
               )}
@@ -957,6 +980,7 @@ export default function ScenariosStep({
 }
 
 ScenariosStep.propTypes = {
+  lockReason: PropTypes.string,
   env: ENV_SHAPE.isRequired,
   envState: ENV_STATE_SHAPE.isRequired,
   locked: PropTypes.bool,
