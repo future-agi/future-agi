@@ -126,11 +126,11 @@ const postTo = (path: string) => (response: Response) =>
   response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith(path);
 
 test(
-  'SIM-E2E-057: a person asks a Yes/No question about a finished run\'s failed trials on its Evaluate tab and reads each trial\'s answer',
+  'SIM-E2E-058: a person asks a Yes/No question about a finished run\'s failed trials on its Evaluate tab and reads each trial\'s answer',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'SIM-E2E-057',
+      id: 'SIM-E2E-058',
       area: 'simulate',
       userGoal:
         'A person on a finished run\'s Evaluate tab picks which trials to ask about, types a Yes/No question, sees how many can be read before anything runs, evaluates them, and reads each trial\'s answer (tiles, every-trial grid, per-trial table, against the run\'s task checks) while the run\'s own results stay as they were. Not claimed: Stop and the answering state.',
