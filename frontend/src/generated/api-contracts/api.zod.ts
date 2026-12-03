@@ -135740,6 +135740,12 @@ export const TracerProjectListProjectsResponse = zod.object({
           .number()
           .min(tracerProjectListProjectsResponseResultTableItemIssuesMin),
         tags: zod.array(zod.string().min(1)),
+        linked_agent: zod
+          .object({
+            id: zod.string().uuid(),
+            name: zod.string().min(1),
+          })
+          .optional(),
       }),
     ),
   }),
@@ -135989,6 +135995,13 @@ export const TracerProjectReadResponse = zod.object({
       .optional()
       .describe("Any valid JSON value."),
     sampling_rate: zod.number(),
+    linked_agent: zod
+      .object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+      })
+      .optional(),
+    has_traces: zod.boolean().optional(),
   }),
 });
 

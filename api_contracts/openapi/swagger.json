@@ -248893,6 +248893,26 @@
                 }
             }
         },
+        "LinkedAgentRef": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
         "ProjectListItem": {
             "required": [
                 "id",
@@ -248987,6 +249007,9 @@
                         "type": "string",
                         "minLength": 1
                     }
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
                 }
             }
         },
@@ -249170,6 +249193,14 @@
                 "sampling_rate": {
                     "title": "Sampling rate",
                     "type": "number"
+                },
+                "linked_agent": {
+                    "$ref": "#/definitions/LinkedAgentRef"
+                },
+                "has_traces": {
+                    "title": "Has traces",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },

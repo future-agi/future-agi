@@ -30,7 +30,10 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.project import Project
 from tracer.models.trace_scan import TraceScanConfig
-from tracer.queries.projects import apply_project_list_filters
+from tracer.queries.projects import (
+    annotate_linked_agent,
+    apply_project_list_filters,
+)
 from tracer.serializers.filters import (
     ObserveGraphDataQuerySerializer,
     ObserveGraphDataResponseSerializer,
@@ -189,6 +192,59 @@ _PROJECT_USER_GRAPH_READ_SETTINGS = {
 # fallback when the rollup cannot be read.
 _PROJECT_TRACE_COUNT_WINDOW_DAYS = 30
 
+_PROJECT_HAS_TRACES_TIMEOUT_MS = 2_000
+_PROJECT_HAS_TRACES_READ_SETTINGS = {
+    "max_threads": 1,
+    "max_memory_usage": 256 * 1024 * 1024,
+    "max_bytes_to_read": 256 * 1024 * 1024,
+    "max_result_rows": 1,
+    "read_overflow_mode": "throw",
+    "result_overflow_mode": "throw",
+    "timeout_overflow_mode": "throw",
+}
+
+
+def _project_has_traces(project_id: str) -> bool | None:
+    """Bounded ClickHouse presence check for a single project's traces.
+
+    Reads the lightweight ``trace_count_rollup`` first and falls back to
+    ``spans`` for older data (>90d rollup TTL). Fails open to ``None`` on
+    ClickHouse errors or budget exhaustion so callers render a neutral state.
+    """
+    try:
+        service = V2AnalyticsQueryService()
+        if not service.supports_per_query_read_settings:
+            raise RuntimeError("has_traces check requires enforced per-query limits")
+        deadline = ReadDeadline.start(_PROJECT_HAS_TRACES_TIMEOUT_MS)
+        remaining = deadline.remaining_ms()
+        rollup = service.execute_ch_query(
+            "SELECT 1 AS present FROM trace_count_rollup "
+            "PREWHERE project_id = %(pid)s LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        if rollup.data:
+            return True
+        remaining = deadline.remaining_ms()
+        fallback = service.execute_ch_query(
+            "SELECT 1 AS present FROM spans "
+            "PREWHERE project_id = %(pid)s WHERE is_deleted = 0 LIMIT 1",
+            {"pid": project_id},
+            timeout_ms=remaining,
+            server_execution_cap_ms=remaining,
+            settings=_PROJECT_HAS_TRACES_READ_SETTINGS,
+        )
+        return bool(fallback.data)
+    except Exception:
+        logger.warning(
+            "project_has_traces_unavailable",
+            project_id=project_id,
+            exc_info=True,
+        )
+        return None
+
 
 def _project_trace_counts(project_ids):
     """Return {project_id: distinct traces in the last 30 days}, or None."""
@@ -338,7 +394,10 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if project_id:
             # Validate before ORM filtering, which raises a non-DRF ValidationError.
             project_id = serializers.UUIDField().run_validation(project_id)
-            return queryset.filter(id=project_id)
+            qs = queryset.filter(id=project_id)
+            if getattr(self, "action", None) == "retrieve":
+                qs = annotate_linked_agent(qs)
+            return qs
 
         # Apply filters
         search_name = self.request.query_params.get("name")
@@ -499,6 +558,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["sampling_rate"] = scan_config.sampling_rate
         except TraceScanConfig.DoesNotExist:
             data["sampling_rate"] = 0
+
+        data["linked_agent"] = getattr(instance, "linked_agent_payload", None)
+        data["has_traces"] = _project_has_traces(str(instance.id))
 
         return self._gm.success_response(data)
 
@@ -749,11 +811,16 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            paginated_queryset = queryset[start:end]
+            paginated_queryset = annotate_linked_agent(queryset)[start:end]
 
             projects_data = list(
                 paginated_queryset.values(
-                    "id", "name", "created_at", "updated_at", "tags"
+                    "id",
+                    "name",
+                    "created_at",
+                    "updated_at",
+                    "tags",
+                    "linked_agent_payload",
                 )
             )
 
@@ -979,6 +1046,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "run_count": run_count_map.get(str(project["id"]), 0),
                     "issues": alert_count_map.get(str(project["id"]), 0),
                     "tags": project.get("tags") or [],
+                    "linked_agent": project.get("linked_agent_payload"),
                     "id": project["id"],
                 }
                 for project in projects_data

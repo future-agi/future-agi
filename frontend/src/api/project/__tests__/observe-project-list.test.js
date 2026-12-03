@@ -153,4 +153,23 @@ describe("fetchAllObserveProjects", () => {
       totalPages: 3,
     });
   });
+
+  it("preserves linked_agent on observe project rows", async () => {
+    const linkedRow = {
+      id: "project-linked",
+      name: "billing-prod",
+      linked_agent: { id: "agent-1", name: "Billing Agent" },
+    };
+    const unlinkedRow = {
+      id: "project-unlinked",
+      name: "sandbox",
+      linked_agent: null,
+    };
+    axios.get.mockResolvedValueOnce(
+      pageResponse(0, 1, 2, [linkedRow, unlinkedRow]),
+    );
+
+    const rows = await fetchAllObserveProjects();
+    expect(rows).toEqual([linkedRow, unlinkedRow]);
+  });
 });

@@ -9,9 +9,23 @@ unit-testable without HTTP (mirrors the other helpers in this package, e.g.
 import json
 
 import structlog
-from django.db.models import BooleanField, QuerySet
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    IntegerField,
+    JSONField,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Cast, JSONObject
 
+from simulate.models.agent_definition import AgentDefinition
 from tracer.models.project import Project
 from tracer.utils.filters import normalize_filter_item
 
@@ -115,3 +129,41 @@ def apply_project_list_filters(
                 )
 
     return queryset
+
+
+def annotate_linked_agent(queryset: QuerySet[Project]) -> QuerySet[Project]:
+    """Attach the deterministically chosen linked agent `{id, name}` via Subquery.
+
+    Explicit ``production_project`` links rank ahead of active hosted
+    ``observability_provider`` links; ties break deterministically by
+    ``-updated_at`` then ``-id``. Evaluated inside the project query (zero N+1).
+    """
+    linked_agents = (
+        AgentDefinition.no_workspace_objects.filter(
+            Q(production_project_id=OuterRef("id"))
+            | Q(
+                observability_provider__project_id=OuterRef("id"),
+                observability_provider__enabled=True,
+                observability_provider__deleted=False,
+            ),
+            organization_id=OuterRef("organization_id"),
+        )
+        .annotate(
+            _link_priority=Case(
+                When(production_project_id=OuterRef("id"), then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            _linked_agent_payload=JSONObject(
+                id=Cast("id", output_field=CharField()),
+                name="agent_name",
+            ),
+        )
+        .order_by("_link_priority", "-updated_at", "-id")
+    )
+    return queryset.annotate(
+        linked_agent_payload=Subquery(
+            linked_agents.values("_linked_agent_payload")[:1],
+            output_field=JSONField(),
+        )
+    )

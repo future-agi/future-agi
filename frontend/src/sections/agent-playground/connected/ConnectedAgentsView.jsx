@@ -1,10 +1,10 @@
 import PropTypes from "prop-types";
 import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
 import { CONNECTED_AGENTS_PATH } from "../agentsTabs";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Stack, Typography } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
 import { relativeTime } from "src/utils/format-time";
 import SvgColor from "src/components/svg-color";
@@ -30,9 +30,11 @@ import {
   modalityLabel,
   sourceLabel,
   rowsToFilters,
+  tracingProjectLabel,
   usedInLabel,
   versionsParts,
 } from "./connectedAgentLabels";
+import { observeProjectPath } from "./detail/observeProject";
 import ListToolbar from "src/components/list-toolbar/ListToolbar";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
@@ -129,6 +131,41 @@ const columns = [
             {rest}
           </Box>
         </CellText>
+      );
+    },
+  },
+  {
+    id: "tracingProject",
+    accessorKey: "observeProject",
+    header: "Tracing project",
+    size: 180,
+    enableSorting: false,
+    cell: ({ row }) => {
+      const { text, id, empty } = tracingProjectLabel(row.original);
+      if (empty) {
+        return <CellText color="text.disabled">{text}</CellText>;
+      }
+      return (
+        <Link
+          component={RouterLink}
+          to={observeProjectPath(id)}
+          onClick={(e) => e.stopPropagation()}
+          underline="hover"
+          color="text.primary"
+          title={text}
+          sx={{
+            display: "block",
+            typography: "s1",
+            fontWeight: 500,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            maxWidth: "100%",
+            "&:hover": { color: "primary.main" },
+          }}
+        >
+          {text}
+        </Link>
       );
     },
   },
