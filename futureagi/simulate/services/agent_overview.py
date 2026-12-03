@@ -146,6 +146,13 @@ def annotate_agent_rows(
                 then=F("_version_source_kind"),
             ),
             When(
+                _version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                    HarnessAgentVersionRuntime.SourceKind.PHONE,
+                ],
+                then=F("_version_source_kind"),
+            ),
+            When(
                 Q(provider__isnull=True) | Q(provider=""),
                 then=F("_build_source_kind"),
             ),

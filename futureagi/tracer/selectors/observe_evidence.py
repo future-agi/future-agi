@@ -24,7 +24,7 @@ from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
 from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.instant_eval_rows import message_text
+from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
 
 logger = structlog.get_logger(__name__)
@@ -50,7 +50,6 @@ MAX_TOOL_CALLS = 100
 _NO_MEDIA = (r"[^\s\S]", r"[^\s\S]")
 _DATA_URI = re.compile(r"data:[\w.+-]+/[\w.+-]+;base64,[A-Za-z0-9+/=]*")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]{200,}")
-_AGENT_ROLES = ("assistant", "ai", "agent", "model", "bot")
 
 
 @dataclass(frozen=True)
@@ -231,14 +230,14 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
 
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:
-    """A text session: each trace is one exchange, the user's input then the
-    agent's output, as Insights reads a session."""
+    """A text session: each trace is one exchange, the user's text in its input
+    (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
     for root in roots:
         attrs = root.attrs_string or {}
         for role, value in (
             ("user", message_text(attrs.get("input.value") or root.input)),
-            ("agent", _agent_text(attrs.get("output.value") or root.output)),
+            ("agent", agent_text(attrs.get("output.value") or root.output)),
         ):
             turn = recorded_turn(role, value, str(root.trace_id), root.start_time)
             if turn is not None:
@@ -301,31 +300,6 @@ def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn 
         trace_id=trace_id,
         at=at,
     )
-
-
-def _agent_text(value) -> str:
-    """The agent's reply in a root's output. A chat array, or an object holding
-    one under ``messages``, gives its last agent message, and nothing when it
-    holds none: ``message_text`` would read the user's message there."""
-    text = value if isinstance(value, str) else json.dumps(value)
-    stripped = (text or "").strip()
-    if stripped[:1] not in ("[", "{"):
-        return text or ""
-    try:
-        parsed = json.loads(stripped)
-    except ValueError:
-        return text
-    if isinstance(parsed, dict) and isinstance(parsed.get("messages"), list):
-        parsed = parsed["messages"]
-    if not isinstance(parsed, list):
-        return message_text(text)
-    for message in reversed(parsed):
-        if isinstance(message, dict) and message.get("role") in _AGENT_ROLES:
-            content = message.get("content")
-            if content is None:
-                return ""
-            return content if isinstance(content, str) else json.dumps(content)
-    return ""
 
 
 def _tool_calls(

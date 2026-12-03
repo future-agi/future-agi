@@ -151,15 +151,20 @@ jobs:
               git merge-base --is-ancestor "$file_base" "$trusted_ref"
             fi
             file_gate="$RUNNER_TEMP/check_committed_files.py"
+            bootstrap_args=()
             if git cat-file -e "$file_base:$file_gate_path" 2>/dev/null; then
               git show "$file_base:$file_gate_path" > "$file_gate"
             else
               # Bootstrap targets predating the checker with the reviewed
-              # initial bytes, not arbitrary code from the candidate.
+              # initial bytes, not arbitrary code from the candidate. Such a
+              # target has no allowlist either, so the checker may take the
+              # candidate's, but only the reviewed bytes pinned here; any other
+              # bytes fail. A target with the checker or an allowlist uses its own.
               git show "$HEAD_SHA:$file_gate_path" > "$file_gate"
-              printf '%s  %s\n' 105a7f084aaf17f6c178c995a9187799e35cf9dc26979a51608144b7c6ce71c5 "$file_gate" | sha256sum --check --status
+              printf '%s  %s\n' 87467b9a791af95f815479149c5f1dbdd511e09491ae7ee6f0b57603b556218a "$file_gate" | sha256sum --check --status
+              bootstrap_args=(--bootstrap-allowlist-sha256 ed9a063e434dc4aa62bef268e63db4ca9240554c7c0013c1d86dfb0756c3e843)
             fi
-            python3 -I "$file_gate" --base "$file_base" --head "$HEAD_SHA" || file_policy_rc=$?
+            python3 -I "$file_gate" --base "$file_base" --head "$HEAD_SHA" "${bootstrap_args[@]}" || file_policy_rc=$?
           fi
           # Take the gate AND its Ruff pin from the same base-branch commit.
           # Head self-tests run in a different job; an upgrade must not run the
