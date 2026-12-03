@@ -730,3 +730,50 @@ def test_a_door_trial_whose_browser_refusals_could_not_be_read_says_so_never_non
         {"who": "agent", "attempted": 1, "blocked": []}
     ]
     assert be.browser_evidence(call)["blocked_source"] == "record"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**_no_door_file(_browser()), "schema": [BROWSER_SCHEMA]},
+        _no_door_file({**_browser(), "state": {"not": "a word"}}),
+        _no_door_file({**_browser(), "state": ["used"]}),
+    ],
+    ids=["schema-a-list", "browser-state-an-object", "browser-state-a-list"],
+)
+def test_a_word_held_as_a_list_or_object_reads_as_unreadable_never_a_failed_page(
+    job, store, body
+):
+    end = _file(job, store, body)
+
+    shown = be.browser_evidence(_call(job, end))
+
+    assert shown["state"] == "unreadable"
+    assert shown["screenshots"] == []
+
+
+@pytest.mark.django_db
+def test_an_address_the_parser_rejects_is_text_and_not_a_link(job, store):
+    end = _file(job, store, _no_door_file(_browser(_shot(None, url="http://[::1"))))
+
+    (shot,) = be.browser_evidence(_call(job, end))["screenshots"]
+
+    assert (shot["url"], shot["link"]) == ("http://[::1", False)
+
+
+@pytest.mark.django_db
+def test_a_blocked_row_whose_kind_is_not_a_word_keeps_its_host_and_count(job, store):
+    blocked = [
+        {"host": "www.example.com", "via": "browser", "what": ["navigation"]},
+        {"host": "cdn.other.test", "via": "browser", "what": {"page": 1}, "count": 2},
+    ]
+    end = _file(job, store, _no_door_file(_browser(), blocked=blocked))
+
+    shown = be.browser_evidence(_call(job, end))
+
+    assert shown["blocked_source"] == "file"
+    assert shown["blocked"] == [
+        {"host": "www.example.com", "via": "browser", "count": 1},
+        {"host": "cdn.other.test", "via": "browser", "count": 2},
+    ]

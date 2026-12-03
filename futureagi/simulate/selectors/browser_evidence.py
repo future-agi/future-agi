@@ -111,6 +111,10 @@ def browser_evidence(call: CallExecution) -> BrowserEvidence:
     if not from_record:
         shown.update(_blocked(body))
     browser = body.get("browser")
+    said = browser.get("state") if isinstance(browser, Mapping) else None
+    if not isinstance(said, str | None):
+        shown["state"] = "unreadable"
+        return shown
     if not isinstance(browser, Mapping) or browser.get("state") in _NO_BROWSER:
         shown["state"] = "no_browser"
         return shown
@@ -180,7 +184,8 @@ def _read(stored: HostedHarnessArtifact) -> dict[str, Any]:
         body = json.loads(data)
     except (ValueError, RecursionError) as error:
         raise _Unreadable("not_json") from error
-    if not isinstance(body, dict) or body.get("schema") not in SCHEMAS:
+    schema = body.get("schema") if isinstance(body, dict) else None
+    if not isinstance(schema, str) or schema not in SCHEMAS:
         raise _Unreadable("unknown_schema")
     return body
 
@@ -246,12 +251,20 @@ def _screenshot(
     return {
         "when": _text(row.get("when"), 32),
         "url": url,
-        "link": urlsplit(url).scheme.lower() in {"http", "https"} if url else False,
+        "link": _is_link(url),
         "tab": tab if isinstance(tab, int) and not isinstance(tab, bool) else None,
         "at": _seconds(at),
         "kept": picture is not None,
         "picture_url": picture,
     }
+
+
+def _is_link(url: str) -> bool:
+    # An address the parser rejects (an unclosed bracket, say) is still shown, as text.
+    try:
+        return bool(url) and urlsplit(url).scheme.lower() in {"http", "https"}
+    except ValueError:
+        return False
 
 
 def _seconds(value: Any) -> float | None:
@@ -291,8 +304,9 @@ def _blocked_row(entry: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("method", "tool", "via"):
         if isinstance(entry.get(key), str) and entry[key]:
             row[key] = _text(entry[key], 64)
-    if entry.get("what") in {"navigation", "page_request"}:
-        row["what"] = entry["what"]
+    what = entry.get("what")
+    if isinstance(what, str) and what in {"navigation", "page_request"}:
+        row["what"] = what
     count = entry.get("count")
     row["count"] = (
         count
