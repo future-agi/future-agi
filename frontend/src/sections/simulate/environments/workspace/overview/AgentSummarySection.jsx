@@ -6,9 +6,7 @@ import StatusBadge from "src/components/status-badge/StatusBadge";
 import { VOICE_CHAT_PROVIDERS } from "src/sections/agents/constants";
 import { AGENT_SUMMARY_COPY, CONNECTOR_LABEL } from "./overview.constants";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
-import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import { useAgentDetail } from "src/api/agents/agentDetail";
-import UiOnlyFlag from "../../components/UiOnlyFlag";
 
 // The agent definition's provider, named the way the Agents pages name it;
 // harness connector names cover the rest.
@@ -17,7 +15,7 @@ const providerLabel = (provider) =>
   CONNECTOR_LABEL[provider] ||
   provider;
 
-// A picked agent with no tracing project gets a nudge to link one.
+// An agent with no tracing project gets a nudge to link one.
 function TracingNudge({ agentId }) {
   const { data } = useAgentDetail(agentId);
   if (!data || data.observeProject) return null;
@@ -30,25 +28,11 @@ function TracingNudge({ agentId }) {
 TracingNudge.propTypes = { agentId: PropTypes.string.isRequired };
 
 // With `onManageVersions`, a "Manage versions" action opens the agent versions.
-// Without a server-side subject, `pick` is the agent picked in Connect agent,
-// kept in this browser only, and `onChange` reopens the picker.
-export default function AgentSummarySection({
-  subject,
-  pick = null,
-  onChange,
-  onManageVersions,
-}) {
-  const picked = !subject && pick;
+export default function AgentSummarySection({ subject, onManageVersions }) {
   const title = subject
     ? AGENT_SUMMARY_COPY.agentTitle(subject.name, subject.active_version)
-    : picked
-      ? AGENT_SUMMARY_COPY.agentTitle(pick.name, pick.versionLabel)
-      : AGENT_SUMMARY_COPY.noAgentTitle;
-  const body = subject
-    ? null
-    : picked
-      ? AGENT_SUMMARY_COPY.readinessPending
-      : AGENT_SUMMARY_COPY.portableBody;
+    : AGENT_SUMMARY_COPY.noAgentTitle;
+  const body = subject ? null : AGENT_SUMMARY_COPY.portableBody;
   // Where the agent runs and how many versions it has, from the agent
   // definition the environment tests.
   const facts = subject
@@ -59,10 +43,8 @@ export default function AgentSummarySection({
       ]
         .filter(Boolean)
         .join(" · ")
-    : picked && pick.source
-      ? sourceLabel(pick.source)
-      : "";
-  const agentId = subject?.id || (picked && !pick.sample && pick.agentId);
+    : "";
+  const agentId = subject?.id;
 
   return (
     <Box
@@ -107,7 +89,6 @@ export default function AgentSummarySection({
                 size="sm"
               />
             )}
-            {picked && <UiOnlyFlag feature="connectAgent" />}
           </Stack>
           <Typography
             sx={{ typography: "s1", fontWeight: "fontWeightMedium", mt: 0.25 }}
@@ -128,7 +109,7 @@ export default function AgentSummarySection({
               {body}
             </Typography>
           )}
-          {picked && !pick.sample && <TracingNudge agentId={pick.agentId} />}
+          {agentId && <TracingNudge agentId={agentId} />}
         </Box>
         {agentId && (
           <Button
@@ -141,17 +122,6 @@ export default function AgentSummarySection({
             sx={{ flexShrink: 0 }}
           >
             {AGENT_SUMMARY_COPY.viewAgent}
-          </Button>
-        )}
-        {picked && onChange && (
-          <Button
-            variant="outlined"
-            size="small"
-            color="inherit"
-            onClick={onChange}
-            sx={{ flexShrink: 0 }}
-          >
-            {AGENT_SUMMARY_COPY.change}
           </Button>
         )}
         {onManageVersions && (
@@ -177,13 +147,5 @@ AgentSummarySection.propTypes = {
     versions_count: PropTypes.number,
     active_version: PropTypes.string,
   }),
-  pick: PropTypes.shape({
-    agentId: PropTypes.string,
-    name: PropTypes.string,
-    versionLabel: PropTypes.string,
-    source: PropTypes.string,
-    sample: PropTypes.bool,
-  }),
-  onChange: PropTypes.func,
   onManageVersions: PropTypes.func,
 };

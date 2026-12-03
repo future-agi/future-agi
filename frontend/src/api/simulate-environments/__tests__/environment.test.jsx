@@ -369,7 +369,7 @@ describe("harnessJobToEnvironment — only the real world, no fixture fill", () 
 });
 
 describe("harnessJobToEnvironment", () => {
-  it("does not expose environment versioning on a design job", () => {
+  it("does not expose environment versioning on a design job until an agent is connected", () => {
     const design = {
       ...COMPLETED_JOB,
       job: {
@@ -382,12 +382,24 @@ describe("harnessJobToEnvironment", () => {
       versioning: { enabled: true, nudges_enabled: true },
     };
 
-    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(false);
-    expect(harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports).toBe(true);
+    expect(harnessJobToEnvironment(design).env.supportsEvidenceImports).toBe(
+      false,
+    );
+    expect(
+      harnessJobToEnvironment(COMPLETED_JOB).env.supportsEvidenceImports,
+    ).toBe(true);
     expect(harnessJobToEnvironment(design).env.versioning).toEqual({
       enabled: false,
       nudges_enabled: true,
     });
+
+    design.job.metadata.release_composition = { suite: { id: "suite-1" } };
+    const { env: connected } = harnessJobToEnvironment(design);
+    expect(connected.versioning).toEqual({
+      enabled: true,
+      nudges_enabled: true,
+    });
+    expect(connected.supportsEvidenceImports).toBe(true);
   });
 
   it("reads platform from the top-level detail response", () => {
