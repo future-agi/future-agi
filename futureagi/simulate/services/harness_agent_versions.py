@@ -3564,7 +3564,22 @@ def _stored_values(
             )
         except HostedHarnessError:
             continue
+        except Exception as exc:
+            logger.warning(
+                "harness_credentials_unreadable job=%s alias=%s error=%s",
+                job.id,
+                alias,
+                type(exc).__name__,
+            )
     return secret_values
+
+
+def _filled(secret_values: Mapping[str, Any]) -> dict[str, str]:
+    return {
+        str(name): value
+        for name, value in secret_values.items()
+        if isinstance(value, str) and value.strip()
+    }
 
 
 def _environment_agent(job: HostedHarnessJob) -> Mapping[str, Any]:
@@ -3583,6 +3598,7 @@ def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[An
         AgentVersion.no_workspace_objects.filter(
             agent_definition_id=version.agent_definition_id,
             organization_id=job.organization_id,
+            workspace_id=job.workspace_id,
         )
         .exclude(id=version.id)
         .order_by("-version_number")
@@ -3620,34 +3636,36 @@ def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[An
                 ),
                 **_row_values(row),
             }
-        except (HostedHarnessError, ValueError):
+        except Exception as exc:
             logger.warning(
-                "harness_credentials_unreadable version=%s source=%s",
+                "harness_credentials_unreadable version=%s source=%s error=%s",
                 version.id,
                 version_id,
+                type(exc).__name__,
             )
             continue
         destination = (
             _destination(agent) if agent is not None else _row_destination(row)
         )
-        yield str(version_id), destination, secret_values
+        yield str(version_id), destination, _filled(secret_values)
     definition_row = ProviderCredentials.objects.filter(
         agent_definition_id=version.agent_definition_id, agent_version__isnull=True
     ).first()
     if definition_row is not None:
         try:
             secret_values = _row_values(definition_row)
-        except ValueError:
+        except Exception as exc:
             logger.warning(
-                "harness_credentials_unreadable version=%s source=definition:%s",
+                "harness_credentials_unreadable version=%s source=definition:%s error=%s",
                 version.id,
                 version.agent_definition_id,
+                type(exc).__name__,
             )
             return
         yield (
             f"definition:{version.agent_definition_id}",
             _row_destination(definition_row),
-            secret_values,
+            _filled(secret_values),
         )
 
 

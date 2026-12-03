@@ -2859,6 +2859,76 @@ class TestBorrowedValues:
         )
         assert "harness_credentials_borrowed" not in caplog.text
 
+    def test_a_newer_version_in_another_workspace_lends_nothing(
+        self, user, workspace, storage, scheduled
+    ):
+        from accounts.models.workspace import Workspace
+
+        environment = _environment(user, workspace, "av-borrow-workspace", storage)
+        a2 = _create(
+            _a1(environment),
+            environment,
+            secret_values={"OPENAI_API_KEY": "val-openai-new"},
+        )
+        elsewhere = Workspace.objects.create(
+            name="Elsewhere",
+            organization=user.organization,
+            is_active=True,
+            created_by=user,
+        )
+        _forget_stored_secrets(user.organization)
+        _pin_names_only(environment, ("OPENAI_API_KEY",))
+        AgentVersion.no_workspace_objects.filter(id=a2.id).update(workspace=elsewhere)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            PlatformSecretResolver().resolve(environment)
+
+        assert refused.value.code == "credential_unavailable"
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_stored_value_is_not_borrowed(
+        self, user, workspace, storage, scheduled, blank
+    ):
+        environment = _environment(user, workspace, "av-borrow-blank", storage)
+        _forget_stored_secrets(user.organization)
+        ProviderCredentials.objects.update_or_create(
+            agent_definition=_a1(environment).agent_definition,
+            defaults={
+                "provider_type": "livekit",
+                "server_url": "wss://definition.example.test",
+                "api_key": blank,
+                "api_secret": "val-lk-secret-old",
+            },
+        )
+        _pin_names_only(environment, LIVEKIT_NAMES)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            PlatformSecretResolver().resolve(environment)
+
+        assert refused.value.code == "credential_unavailable"
+
+    def test_a_vault_that_errors_is_skipped_and_named_in_the_log(
+        self, user, workspace, storage, scheduled, caplog
+    ):
+        environment = _environment(user, workspace, "av-borrow-vault", storage)
+        _names_only_refs(environment, LIVEKIT_NAMES)
+        assert _side(_a1(environment)).credential_blob is None
+
+        with (
+            patch(
+                "simulate.services.hosted_harness_gateway.resolve_secret_reference",
+                side_effect=RuntimeError("vault down"),
+            ),
+            caplog.at_level(logging.WARNING),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            PlatformSecretResolver().resolve(environment)
+
+        assert refused.value.code == "credential_unavailable"
+        assert "harness_credentials_unreadable" in caplog.text
+        assert "error=RuntimeError" in caplog.text
+        _no_values(caplog.text)
+
 
 class TestAgentPin:
     def _build(self, user, workspace, key):
