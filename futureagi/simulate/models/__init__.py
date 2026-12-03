@@ -18,18 +18,21 @@ from .chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
-from .evidence_import import EvidenceImport, EvidenceImportCase
+from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
 from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
 from .harness_release import (
     HarnessAgentBinding,
+    HarnessDesignDocument,
     HarnessEnvironmentRelease,
     HarnessRunManifest,
     HarnessSuiteRelease,
     HostedAgentSpec,
 )
+from .harness_scenario_tags import HarnessScenarioTags
+from .harness_source_review import HarnessSourceReview, HarnessSourceScenarioGeneration
 from .harness_versioning import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -85,6 +88,7 @@ __all__ = [
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
     "ProviderCredentials",
@@ -101,22 +105,26 @@ __all__ = [
     "ComponentEvaluation",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessAgentBinding",
+    "HarnessDesignDocument",
+    "HarnessEnvironmentRelease",
+    "HarnessRunManifest",
+    "HarnessSourceReview",
+    "HarnessSourceScenarioGeneration",
+    "HarnessSuiteRelease",
+    "HostedAgentSpec",
     "HarnessAgentVersionRuntime",
     "HarnessAssembledBundle",
     "HarnessEnvironmentVersion",
     "HarnessLockedVersion",
     "HarnessLockedVersionMember",
     "HarnessNudge",
+    "HarnessScenarioTags",
     "HarnessSuiteMember",
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "TaskSplit",
-    "HarnessAgentBinding",
-    "HarnessEnvironmentRelease",
-    "HarnessRunManifest",
-    "HarnessSuiteRelease",
-    "HostedAgentSpec",
     "PromptTrial",
     "SimulatorAgent",
     "RunTest",

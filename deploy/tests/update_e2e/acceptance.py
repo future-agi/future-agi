@@ -22,6 +22,7 @@ import json
 import time
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -34,7 +35,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 
-from deploy.tests.update_e2e.real_automatic import CONTEXT, home_path, native_ci, redacted_tail
+from deploy.tests.update_e2e.real_automatic import (
+    CONTEXT, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
@@ -53,6 +55,8 @@ BUILDS = (
     ('agentcc_gateway','agentcc-gateway','agentcc-gateway/Dockerfile', ()),
     ('standalone','deploy/standalone','deploy/standalone/Dockerfile', ()),
 )
+# Where fi-collector/Dockerfile installs the binary that deploy/standalone/Dockerfile copies.
+COLLECTOR_BINARY = 'usr/local/bin/fi-collector'
 
 
 RELEASE_API = 'https://api.github.com/repos/future-agi/future-agi/releases/'
@@ -119,6 +123,64 @@ def command_environment():
     return {key: value for key, value in os.environ.items() if key != RELEASE_TOKEN_ENV}
 
 
+def layout_file_sha256(layout, name):
+    """sha256 of one regular file in a single-image OCI layout, read from its layers.
+
+    Nothing is run. Layers are read from the top: the first layer holding the
+    path as a regular file wins, and a whiteout or opaque marker on the path or
+    an ancestor directory hides every lower layer. Base layers below the hit
+    are not read.
+    """
+    blobs = Path(layout)/'blobs/sha256'
+    def blob(descriptor):
+        digest = descriptor.get('digest') if isinstance(descriptor,dict) else None
+        if not isinstance(digest,str) or not re.fullmatch(r'sha256:[0-9a-f]{64}',digest):
+            raise ValueError('invalid OCI descriptor')
+        return blobs/digest[7:]
+    document = json.loads((Path(layout)/'index.json').read_bytes())
+    for _ in range(8):
+        if not isinstance(document,dict) or 'layers' in document:
+            break
+        manifests = document.get('manifests')
+        if not isinstance(manifests,list) or len(manifests) != 1:
+            raise ValueError('single-image OCI layout required')
+        document = json.loads(blob(manifests[0]).read_bytes())
+    if not isinstance(document,dict) or not isinstance(document.get('layers'),list):
+        raise ValueError('OCI image manifest required')
+    parts = name.split('/')
+    removed = {'/'.join(parts[:i]+['.wh.'+parts[i]]) for i in range(len(parts))}
+    removed |= {'/'.join(parts[:i]+['.wh..wh..opq']) for i in range(1,len(parts))}
+    for layer in reversed(document['layers']):
+        media = layer.get('mediaType','') if isinstance(layer,dict) else ''
+        if media.endswith(('.tar+gzip','.tar.gzip')):
+            mode = 'r|gz'
+        elif media.endswith('.tar'):
+            mode = 'r|'
+        else:
+            raise ValueError('unsupported OCI layer media type')
+        hit, cleared = None, False
+        with blob(layer).open('rb') as stream, tarfile.open(fileobj=stream,mode=mode) as archive:
+            for member in archive:
+                path = posixpath.normpath(member.name).lstrip('/')
+                if path in removed:
+                    cleared = True
+                elif path == name:
+                    if not member.isfile():
+                        raise ValueError('image path is not a regular file: '+name)
+                    digest = hashlib.sha256()
+                    with archive.extractfile(member) as source:
+                        chunk = source.read(1024*1024)
+                        while chunk:
+                            digest.update(chunk)
+                            chunk = source.read(1024*1024)
+                    hit = digest.hexdigest()
+        if hit is not None:
+            return hit
+        if cleared:
+            break
+    raise ValueError('image path is absent: '+name)
+
+
 def plan(mode):
     return dict(schema_version=1, mode=mode, platform='linux/amd64', context=CONTEXT,
         versions=['v1.53.0','v1.54.0','v1.55.0'] if mode == 'a-b-c' else ['latest-stable','PR-build'],
@@ -152,6 +214,8 @@ class NativeAcceptance:
                                if re.search(r'PASSWORD|SECRET|TOKEN|KEY', key, re.I)}
         # Shared by qualification, bootstrap, forward/restore cases and teardown.
         self.deadline = time.monotonic()+JOB_SECONDS
+        # Set by build_pr: the fi-collector binary each upgrade leg must run.
+        self.collector_binary = None
 
     def command(self,args,*,timeout=1800):
         index=len(self.commands)+1
@@ -179,10 +243,14 @@ class NativeAcceptance:
             raise
         finally:
             entry['seconds'] = round(time.monotonic()-started, 3)
-            if entry['outcome'] != 'passed' and stderr.is_file():
-                with stderr.open('rb') as source:
-                    source.seek(max(0, stderr.stat().st_size-32768))
-                    entry['stderr_tail'] = redacted_tail(source.read(32768), self._secret_values)
+            # This file is uploaded publicly, so it follows the real harness's rules
+            # (tail_operation): a tail only for a docker tool with a fixed operation
+            # other than exec or run, filtered, at most 20 lines and 4 KiB. Other
+            # failures, including env-wrapped commands, keep outcome and exit code.
+            if entry['outcome'] != 'passed' and tail_operation(args) is not None:
+                tail = failed_command_tail(stderr, self._secret_values)
+                if tail is not None:
+                    entry['stderr_tail'] = tail
             self.diagnostics.append(entry)
             (self.out/'command-diagnostics.json').write_bytes(canonical_json(dict(
                 schema_version=1, qualification_evidence=False, commands=self.diagnostics)))
@@ -517,6 +585,7 @@ class NativeAcceptance:
                         digest=previous['components'][name]['digest'],platforms=['linux/amd64'])
               for name,repo in COMPONENT_REPOSITORIES.items()}
         observations={}
+        collector_binary=None
         for component,context,dockerfile,extra in BUILDS:
             layout=self.out/('oci-'+component)
             args=['docker','--context',CONTEXT,'buildx','build','--builder',builder,'--platform','linux/amd64',
@@ -533,6 +602,12 @@ class NativeAcceptance:
             layouts[component]=layout
             repository=COMPONENT_REPOSITORIES[component]
             digest=mirror.publish(repository,version,pr_tag,layout)
+            if component == 'fi_collector':
+                # publish() has verified every blob of this layout. Without a
+                # layout there is no hash, and each leg's identity check fails.
+                if (layout/'index.json').is_file():
+                    collector_binary=layout_file_sha256(layout,COLLECTOR_BINARY)
+                print('fi-collector built binary sha256: %s' % collector_binary,flush=True)
             pins[component]['digest']=digest
             observations[component]=self.pull_pr_image(pins[component]['image'],digest,pr_tag)
             (self.out/'pr-image-transport.json').write_bytes(canonical_json(dict(schema_version=1,
@@ -546,12 +621,33 @@ class NativeAcceptance:
             deployment={'files':deployment_hashes(ROOT,read_deployment_file_list(ROOT))},
             migration={'requires_bootstrap':True,'rollback':'manual'})
         manifest=apply_release_policy(manifest,SimpleNamespace(schema_version=2))
+        # A copy: the binary hash is evidence only, never part of the signed manifest.
+        built={name:pins[name] for name,*_ in BUILDS}
+        built['fi_collector']=dict(built['fi_collector'],binary_sha256=collector_binary)
+        self.collector_binary=dict(version=version,sha256=collector_binary)
         (self.out/'pr-built-images.json').write_bytes(canonical_json(dict(source_sha=sha,version=version,
-            components={name:pins[name] for name,*_ in BUILDS},pr_tag=pr_tag,product_qualified=False,
+            components=built,pr_tag=pr_tag,product_qualified=False,
             unchanged_components={name:previous['components'][name] for name in pins if name not in observations},
             transport='runner-local-docker-hub-mirror')))
         (self.out/('test-candidate-'+version+'.json')).write_bytes(canonical_json(manifest))
         return manifest
+
+    def report_collector_identity(self):
+        """Print each leg's fi-collector identity record to the job log; never raises."""
+        try:
+            paths=sorted(self.out.glob('acceptance/fagi-upd-e2e-real-*/collector-identity-*.json'))
+        except OSError:
+            return
+        for path in paths:
+            try:
+                if path.is_symlink() or path.stat().st_size > 65536:
+                    continue
+                value=json.loads(path.read_bytes())
+                print('fi-collector identity %s/%s: built=%s app_image=%s running=%s match=%s' % (
+                    path.parent.name,path.name,value.get('built_binary_sha256'),value.get('image_id'),
+                    value.get('running_binary_sha256'),value.get('match')),flush=True)
+            except (OSError,ValueError,AttributeError):
+                continue
 
     def run_tests(self,mode,registry):
         versions=['v1.53.0','v1.54.0','v1.55.0']
@@ -577,12 +673,15 @@ class NativeAcceptance:
         config=self.out/'inputs.json'
         config.write_bytes(canonical_json(dict(mode=mode,versions=versions,candidates=candidates,deployment_dirs=deployments,
             base=str(self.out/'acceptance'),run_id=int(os.environ['GITHUB_RUN_ID']),
-            deadline_monotonic=self.deadline)))
+            deadline_monotonic=self.deadline,collector_binary=self.collector_binary)))
         config.chmod(0o600)
         env=dict(command_environment(),FUTURE_AGI_UPDATE_E2E='1',FAGI_UPDATE_ACCEPTANCE_INPUTS=str(config))
-        with (self.out/'test-output.log').open('wb') as output:
-            result=subprocess.run([sys.executable,'-m','unittest','discover','-s','deploy/tests',
-                '-p','test_update_e2e_automatic.py','-v'],cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,timeout=max(1,self.deadline-time.monotonic()))
+        try:
+            with (self.out/'test-output.log').open('wb') as output:
+                result=subprocess.run([sys.executable,'-m','unittest','discover','-s','deploy/tests',
+                    '-p','test_update_e2e_automatic.py','-v'],cwd=ROOT,env=env,stdout=output,stderr=subprocess.STDOUT,timeout=max(1,self.deadline-time.monotonic()))
+        finally:
+            self.report_collector_identity()
         if result.returncode == 0:
             if (self.out/'test-output.log').stat().st_size > 8*1024*1024:
                 raise RuntimeError('acceptance result output exceeds verification bound')

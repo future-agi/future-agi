@@ -23,6 +23,7 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -69,6 +70,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("create an environment")
     @validated_request(
         request_serializer=HarnessJobCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessJobReadSerializer},
         reject_unknown_fields=True,
     )
@@ -89,17 +91,24 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @swagger_auto_schema(
         manual_parameters=[
             openapi.Parameter(
+                "archive",
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                required=False,
+                description="One source ZIP, instead of files and paths.",
+            ),
+            openapi.Parameter(
                 "files",
                 openapi.IN_FORM,
                 type=openapi.TYPE_FILE,
-                required=True,
+                required=False,
                 description="Repeat this field once for every source file.",
             ),
             openapi.Parameter(
                 "paths",
                 openapi.IN_FORM,
                 type=openapi.TYPE_STRING,
-                required=True,
+                required=False,
                 description="Repeat in file order with each repository-relative path.",
             ),
             openapi.Parameter(

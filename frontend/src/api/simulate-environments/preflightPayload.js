@@ -66,7 +66,7 @@ export const PROVIDER_TO_CONNECTOR = {
 // that doesn't exist. Italy keeps its 0 in international form.
 const KEEPS_TRUNK_ZERO = new Set(["39"]);
 
-function e164(contact) {
+export function e164(contact) {
   const dial = String(contact?.countryCode || "").replace(/\D/g, "");
   const raw = String(contact?.number || "").trim();
   const local = raw.replace(/\D/g, "");
@@ -187,9 +187,13 @@ function repoPayload(draft, name) {
     source.installation_id = String(draft.installationId).trim();
   }
 
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source,
       // Source detection uses these refs to report credential readiness.
       agent: {

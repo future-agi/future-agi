@@ -49,6 +49,19 @@ const open = (apiRow = API_ROW, props = {}) =>
   );
 
 describe("ScenarioDrawer", () => {
+  it("places the source filename and its page or row beside the saved scenario", () => {
+    open({
+      ...API_ROW,
+      source_citations: [
+        { filename: "Returns.pdf", page: 2 },
+        { filename: "Orders.csv", row: 7 },
+      ],
+    });
+    expect(screen.getByText("Returns.pdf · Page 2")).toBeInTheDocument();
+    expect(screen.getByText("Orders.csv · Row 7")).toBeInTheDocument();
+    expect(screen.getByText(API_ROW.tests)).toBeInTheDocument();
+  });
+
   it("shows every table column, in the table's order, as the API sends it", () => {
     open();
     expect(screen.getByText("pricing_objection_handled")).toBeInTheDocument();
@@ -56,9 +69,9 @@ describe("ScenarioDrawer", () => {
     const labels = [
       "#",
       "Persona",
-      "Situation",
+      "Brief",
       "Sub-goals",
-      "Ideal outcome",
+      "Passes when",
     ].map((l) => screen.getByText(l));
     labels
       .slice(1)
@@ -111,9 +124,9 @@ describe("ScenarioDrawer", () => {
   it("drops a row the API left empty instead of filling it in", () => {
     open({ id: "s2", name: "bare", persona: {}, sub_goals: [] });
     expect(screen.queryByText("#")).toBeNull();
-    expect(screen.queryByText("Ideal outcome")).toBeNull();
+    expect(screen.queryByText("Passes when")).toBeNull();
     expect(screen.queryByText("Persona")).toBeNull();
-    expect(screen.queryByText("Situation")).toBeNull();
+    expect(screen.queryByText("Brief")).toBeNull();
     expect(screen.queryByText("Sub-goals")).toBeNull();
     // Without test conditions taken, a scenario that sets none shows no row for them.
     expect(screen.queryByText("Hidden · test conditions")).toBeNull();

@@ -98,8 +98,9 @@ class PushRequest(ReleaseRequest):
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
     )
+    # Omitted tags keep the skill's current tags; only a supplied list replaces them.
     tags = s.ListField(
-        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, default=list
+        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, required=False
     )
     acknowledge_warnings = s.BooleanField(default=False)
 
@@ -151,6 +152,74 @@ class LibraryQuery(PageQuery):
     label = s.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     sort = s.ChoiceField(choices=["updated", "name", "created"], default="updated")
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
+
+
+FRONTMATTER_VALUE_OPS = {"equals", "contains", "not_equals", "not_contains"}
+FRONTMATTER_PRESENCE_OPS = {"is_set", "is_not_set"}
+
+
+class SkillLibraryQuery(LibraryQuery):
+    """Skill-only filters; agent contexts share LibraryQuery but have no frontmatter."""
+
+    frontmatter_key = s.RegexField(
+        limits.FRONTMATTER_KEY_RE,
+        max_length=limits.MAX_FRONTMATTER_KEY,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "SKILL.md frontmatter key in the latest version. Use dots for nested "
+            "keys, such as metadata.owner: up to 4 segments of letters, digits, "
+            "_ or -."
+        ),
+    )
+    frontmatter_op = s.ChoiceField(
+        choices=[
+            "equals",
+            "contains",
+            "is_set",
+            "not_equals",
+            "not_contains",
+            "is_not_set",
+        ],
+        required=False,
+        help_text=(
+            "How frontmatter_key is matched; defaults to equals. contains ignores "
+            "case. not_equals and not_contains also match skills whose latest "
+            "frontmatter lacks the key. Skills without a published version never "
+            "match."
+        ),
+    )
+    frontmatter_value = s.CharField(
+        max_length=limits.MAX_FRONTMATTER_VALUE,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Value for equals, contains and their negations; omit it for is_set "
+            "and is_not_set. Non-text values compare by their JSON text."
+        ),
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        for field in ("frontmatter_key", "frontmatter_value"):
+            if attrs.get(field) == "":
+                attrs.pop(field)
+        if "frontmatter_key" not in attrs:
+            if "frontmatter_op" in attrs or "frontmatter_value" in attrs:
+                raise s.ValidationError(
+                    {"frontmatter_key": "Choose a frontmatter key to filter by."}
+                )
+            return attrs
+        op = attrs.get("frontmatter_op", "equals")
+        if op in FRONTMATTER_VALUE_OPS and "frontmatter_value" not in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Enter a value for this frontmatter match."}
+            )
+        if op in FRONTMATTER_PRESENCE_OPS and "frontmatter_value" in attrs:
+            raise s.ValidationError(
+                {"frontmatter_value": "Leave the value empty for presence matches."}
+            )
+        return attrs
 
 
 class SelectorQuery(HubSerializer):
