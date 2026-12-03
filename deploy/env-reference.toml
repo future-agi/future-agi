@@ -1033,8 +1033,10 @@ Distributed's `backend` read them too.
   body = '''
 Deployment telemetry is **on** by default, so Future AGI knows how many
 installs run which version. It never sends traces, prompts, completions,
-datasets or any other content. Product analytics and session replays
-(PostHog) are on by default too, and follow the same switch. What it sends and when, what the opt-out still
+datasets or any other content. Product analytics and session replays (PostHog)
+follow the same switch. They send to Future AGI's PostHog project starting with
+the release that includes its project key; this release does not, so they are
+sent only to your own project, and only if `POSTHOG_API_KEY` is set. What it sends and when, what the opt-out still
 sends, and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''

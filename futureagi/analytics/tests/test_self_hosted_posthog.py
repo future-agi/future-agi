@@ -325,6 +325,14 @@ class TestDisclosure:
         assert masks_everything
         assert MASKED_REPLAYS in _prose(path)
 
+    @pytest.mark.parametrize("path", DISCLOSURE_FILES)
+    def test_says_nothing_is_sent_while_the_release_has_no_key(self, path):
+        """The release that adds the project key also changes this sentence."""
+        not_yet = "so nothing is sent to Future AGI's PostHog project yet"
+        has_key = bool(self_hosted.SELF_HOSTED_POSTHOG_KEY.strip())
+
+        assert (not_yet in _prose(path)) is not has_key
+
 
 class TestScrubMatchesTheBrowser:
     """The cases of frontend/src/utils/__tests__/analytics-scrub.test.js."""
