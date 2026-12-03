@@ -20,8 +20,11 @@ from mcp_server.oauth_provider import (
     ACCESS_TTL,
     CODE_PREFIX,
     CODE_TTL,
+    REFRESH_PREFIX,
+    REVOKED_ACCESS_PREFIX,
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
+    FutureAGIRefreshToken,
     _revoked_access_key,
 )
 from mcp_server.oauth_utils import generate_oauth_token
@@ -332,3 +335,39 @@ class TestRevokedBearerTokens:
         load_refresh = async_to_sync(provider.load_refresh_token)
         assert load_refresh(CLIENT, pair.refresh_token) is None
         assert _authenticate(pair.access_token) is None
+
+    def test_refresh_record_stored_before_pairing_still_revokes(
+        self, monkeypatch, provider, user, workspace
+    ):
+        # A record written before pairs were recorded has neither pairing field.
+        refresh_value = "refresh-without-pairing"
+        record = FutureAGIRefreshToken(
+            token=refresh_value,
+            client_id=CLIENT.client_id,
+            scopes=["evaluations"],
+            user_id=str(user.id),
+            organization_id=str(user.organization_id),
+            workspace_id=str(workspace.id),
+        ).model_dump(mode="json")
+        record.pop("access_token_hash")
+        record.pop("access_expires_at")
+        cache.set(f"{REFRESH_PREFIX}{refresh_value}", record, ACCESS_TTL)
+        other_access = _token(user, user.organization, workspace)
+
+        load_refresh = async_to_sync(provider.load_refresh_token)
+        refresh = load_refresh(CLIENT, refresh_value)
+        assert refresh is not None
+        assert refresh.access_token_hash is None
+        assert refresh.access_expires_at is None
+
+        recording = _RecordingCache()
+        monkeypatch.setattr(oauth_provider, "cache", recording)
+        async_to_sync(provider.revoke_token)(refresh)
+
+        assert cache.get(f"{REFRESH_PREFIX}{refresh_value}") is None
+        assert load_refresh(CLIENT, refresh_value) is None
+        # No access token is named, so no access marker is written.
+        assert not [
+            key for key in recording.timeouts if key.startswith(REVOKED_ACCESS_PREFIX)
+        ]
+        assert _authenticate(other_access) is not None
