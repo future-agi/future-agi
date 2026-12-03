@@ -326,6 +326,9 @@ jobs:
         with:
           context: frontend
           file: frontend/Dockerfile
+          # The ordinary suite runs the Insights hub flows, as E2E CI's
+          # ordinary legs do (docker-bake.hcl, VITE_INSIGHTS_HUB).
+          build-args: VITE_INSIGHTS_HUB=on
           load: true
           tags: futureagi/frontend:${{ env.IMAGE_TAG }}
           cache-from: ${{ env.E2E_COLD_BUILD != 'true' && format('type=registry,ref={0}:frontend', env.CACHE_REPO) || '' }}

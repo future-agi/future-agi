@@ -20,6 +20,12 @@ variable "VITE_SKILL_TRACES" {
   default = ""
 }
 
+# The ordinary E2E legs set VITE_INSIGHTS_HUB=on to build the frontend with the
+# Insights hub; every other build keeps the Dockerfile's production default (off).
+variable "VITE_INSIGHTS_HUB" {
+  default = ""
+}
+
 variable "CACHE_REPO" {
   default = "ghcr.io/future-agi/future-agi/e2e-cache"
 }
@@ -74,6 +80,7 @@ target "frontend" {
   dockerfile = "Dockerfile"
   args = {
     VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" ? VITE_SKILL_TRACES : null
+    VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" ? VITE_INSIGHTS_HUB : null
   }
   tags       = ["futureagi/frontend:${IMAGE_TAG}"]
   cache-from = ["type=registry,ref=${CACHE_REPO}:frontend"]

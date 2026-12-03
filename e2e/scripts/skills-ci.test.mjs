@@ -66,6 +66,12 @@ test("cohort-only and ordinary-only steps stay where they belong", () => {
   assert.match(hcl, /^variable "VITE_SKILL_TRACES" \{\n {2}default = ""\n\}$/m);
   const frontend = hcl.match(/^target "frontend" \{([\s\S]*?)^\}/m)[1];
   assert.match(frontend, /VITE_SKILL_TRACES = VITE_SKILL_TRACES != "" \? VITE_SKILL_TRACES : null/);
+  // The ordinary leg builds the frontend with the Insights hub through the same bake step, so
+  // the hub flows run there. The cohorts and the report job leave it unset (Dockerfile default off).
+  assert.equal(jobs.e2e.env.VITE_INSIGHTS_HUB, "on");
+  for (const id of ["skills", "campaign-executor", "report"]) assert.equal(jobs[id].env?.VITE_INSIGHTS_HUB, undefined, id);
+  assert.match(hcl, /^variable "VITE_INSIGHTS_HUB" \{\n {2}default = ""\n\}$/m);
+  assert.match(frontend, /VITE_INSIGHTS_HUB = VITE_INSIGHTS_HUB != "" \? VITE_INSIGHTS_HUB : null/);
   assert.ok(!cohort.some((name) => /^Build .* image/.test(name) && !SHARED.includes(name)),
     "cohorts build only through the shared bake");
   for (const name of ["Install the local SAML IdP's dependencies", "Start Redis diagnostics", "Upload blob report",
