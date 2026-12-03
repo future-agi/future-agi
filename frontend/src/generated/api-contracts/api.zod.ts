@@ -55580,6 +55580,47 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
 });
 
 /**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const SimulateAgentDefinitionsTracingPrCreateParams = zod.object({
+  agent_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsTracingPrCreateBody = zod.object({});
+
+export const SimulateAgentDefinitionsTracingPrCreateResponse = zod.object({
+  pr_url: zod
+    .string()
+    .url()
+    .min(1)
+    .describe("GitHub URL of the opened or existing draft pull request."),
+  pr_number: zod
+    .number()
+    .min(1)
+    .describe("Pull request number on the agent's GitHub repository."),
+  branch: zod
+    .string()
+    .min(1)
+    .describe("Deterministic branch name holding the traceAI setup commit."),
+  created: zod
+    .boolean()
+    .describe(
+      "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+    ),
+  language: zod
+    .enum(["python", "node", "go", "java", "dotnet", "ruby", "unknown"])
+    .describe(
+      "Detected repository language used to tailor traceAI setup files.",
+    ),
+  files_changed: zod
+    .array(zod.string().min(1))
+    .describe(
+      "Repository-relative file paths included in the draft pull request.",
+    ),
+});
+
+/**
  * Get all versions of a specific agent definition.
  */
 export const SimulateAgentDefinitionsVersionsListParams = zod.object({

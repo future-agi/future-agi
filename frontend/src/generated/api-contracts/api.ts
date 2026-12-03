@@ -139,6 +139,8 @@ import type {
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
   AgentSourceRequestApi,
+  AgentTracingPullRequestForbiddenApi,
+  AgentTracingPullRequestResponseApi,
   AgentVersionActionResponseApi,
   AgentVersionActivateResponseApi,
   AgentVersionChangeRequestApi,
@@ -78098,6 +78100,114 @@ export const simulateAgentDefinitionsRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse200 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse201 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 201;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse403 = {
+  data: AgentTracingPullRequestForbiddenApi;
+  status: 403;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse422 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 422;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse429 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 429;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse502 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 502;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse503 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 503;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 429 | 502 | 503
+  >;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseSuccess = (
+  | simulateAgentDefinitionsTracingPrCreateResponse200
+  | simulateAgentDefinitionsTracingPrCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateAgentDefinitionsTracingPrCreateResponseError = (
+  | simulateAgentDefinitionsTracingPrCreateResponse400
+  | simulateAgentDefinitionsTracingPrCreateResponse403
+  | simulateAgentDefinitionsTracingPrCreateResponse404
+  | simulateAgentDefinitionsTracingPrCreateResponse409
+  | simulateAgentDefinitionsTracingPrCreateResponse422
+  | simulateAgentDefinitionsTracingPrCreateResponse429
+  | simulateAgentDefinitionsTracingPrCreateResponse502
+  | simulateAgentDefinitionsTracingPrCreateResponse503
+  | simulateAgentDefinitionsTracingPrCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse =
+  | simulateAgentDefinitionsTracingPrCreateResponseSuccess
+  | simulateAgentDefinitionsTracingPrCreateResponseError;
+
+export const getSimulateAgentDefinitionsTracingPrCreateUrl = (
+  agentId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/tracing-pr/`;
+};
+
+/**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const simulateAgentDefinitionsTracingPrCreate = async (
+  agentId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsTracingPrCreateResponse> => {
+  return apiMutator<simulateAgentDefinitionsTracingPrCreateResponse>(
+    getSimulateAgentDefinitionsTracingPrCreateUrl(agentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
