@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { render, screen } from "src/utils/test-utils";
 
 const useRunReliability = vi.fn();
@@ -11,40 +12,43 @@ const { default: ReliabilityHeadline } = await import(
 );
 
 describe("ReliabilityHeadline", () => {
-  const reliability = {
-    k: 2,
-    pass_hat_1: 100,
-    pass_hat_k: 100,
-    pass_hat_k_scenarios: 1,
-    pass_hat_k_passed: 1,
-    pass_hat_k_excluded: 0,
-    trials_passed: 2,
-    trials_evaluated: 2,
-    inconclusive: 0,
-    excluded_not_comparable: 0,
-    pass_rate_interval: null,
-    rows: [{ evaluated: 2 }],
-  };
   const serve = (fields) =>
-    useRunReliability.mockReturnValue({ data: { ...reliability, ...fields } });
+    useRunReliability.mockReturnValue({
+      data: {
+        k: 3,
+        scenario_pass_rate: 50,
+        scenario_result_counts: { passed: 2, failed: 1, flaky: 1, scored: 4 },
+        trials_passed: 9,
+        trials_evaluated: 12,
+        ...fields,
+      },
+    });
 
   beforeEach(() => useRunReliability.mockReset());
 
-  it("shows the served count of trials left out for not starting clean", () => {
-    serve({ excluded_not_comparable: 1 });
-    render(<ReliabilityHeadline executionId="execution-1" enabled />);
-
-    expect(screen.getByText("1 trial")).toBeInTheDocument();
-  });
-
-  it("labels the pooled trial count as reliability, never as the run's pass rate", () => {
+  it("shows one pass number, with the scenario and conversation counts on hover", async () => {
     serve({});
     render(<ReliabilityHeadline executionId="execution-1" enabled />);
 
+    expect(screen.getByText("50%")).toBeInTheDocument();
+    await userEvent.hover(screen.getByText("Passed"));
     expect(
-      screen.getByText("Reliability (errors excluded)"),
+      await screen.findByText("2 of 4 passed all 3 trials"),
     ).toBeInTheDocument();
-    expect(screen.getByText("2 / 2")).toBeInTheDocument();
-    expect(screen.queryByText("Trials passed")).not.toBeInTheDocument();
+    expect(screen.getByText("1 failed · 1 flaky")).toBeInTheDocument();
+    expect(screen.getByText("75% of conversations passed")).toBeInTheDocument();
+  });
+
+  it("reads plain passed and failed when each scenario ran once", async () => {
+    serve({
+      k: 1,
+      scenario_result_counts: { passed: 3, failed: 1, scored: 4 },
+    });
+    render(<ReliabilityHeadline executionId="execution-1" enabled />);
+
+    await userEvent.hover(screen.getByText("Passed"));
+    expect(
+      await screen.findByText("3 passed · 1 failed of 4 scored"),
+    ).toBeInTheDocument();
   });
 });
