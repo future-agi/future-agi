@@ -470,7 +470,7 @@
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
       "reason": "Inspected E2E seed: the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "1f40a478cc25f793892be3d34ce27a6b1d8497fa7010cc02f7ba4e022ca77168"
+      "sha256": "bcae3dfbc85ec3507921d7532781c4bc7ba3835838f46dfe9b658024b79a8dd6"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
