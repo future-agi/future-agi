@@ -52,11 +52,9 @@ class SkillListView(APIView):
         # where organization_id IS NULL, which would hide every global skill.
         skills = Skill.no_workspace_objects.select_related("created_by").filter(
             visible_skills_q(organization),
+            models_workspace_filter(workspace),
             is_active=True,
         )
-
-        if workspace:
-            skills = skills.filter(models_workspace_filter(workspace))
 
         serializer = SkillListSerializer(skills, many=True)
         return Response({"status": True, "results": serializer.data})
@@ -124,9 +122,11 @@ class SkillDetailView(APIView):
         if not organization:
             return None, _gm.forbidden_response("No organization context")
 
-        filters = visible_skills_q(organization) & Q(id=skill_id)
-        if workspace:
-            filters &= models_workspace_filter(workspace)
+        filters = (
+            visible_skills_q(organization)
+            & models_workspace_filter(workspace)
+            & Q(id=skill_id)
+        )
 
         try:
             skill = Skill.no_workspace_objects.select_related("created_by").get(
@@ -216,8 +216,9 @@ class SkillDetailView(APIView):
 def models_workspace_filter(workspace):
     """Return a Q filter for skills visible in a workspace.
 
-    Includes builtin (workspace=NULL) and workspace-scoped skills.
+    Includes builtin (workspace=NULL) and workspace-scoped skills. With no
+    workspace, only skills that belong to no workspace match.
     """
-    from django.db.models import Q
-
+    if workspace is None:
+        return Q(workspace__isnull=True)
     return Q(workspace=workspace) | Q(workspace__isnull=True)

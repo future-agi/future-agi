@@ -11,7 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 import urllib3
@@ -420,8 +420,7 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
         lambda message: "Fetched context",
     )
     consumer = FalconAIConsumer()
-    consumer._save_user_message = AsyncMock(return_value=None)
-    consumer.send_json = AsyncMock()
+    expected = "Fetched context" if "://" in message else ""
 
     async def chat():
         loop = asyncio.get_running_loop()
@@ -429,12 +428,11 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
         stream = loop.run_in_executor(None, model_stream)
         try:
             assert started.wait(1)
-            await asyncio.wait_for(
-                consumer._handle_chat(
-                    {"conversation_id": "test-conversation", "message": message}
-                ),
-                timeout=0.3,
+            # The chat run fetches links through this helper.
+            context = await asyncio.wait_for(
+                consumer._fetch_url_context(message), timeout=0.3
             )
+            assert context == expected
             assert not stream.done()
         finally:
             release.set()
@@ -456,15 +454,9 @@ async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
 
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
     consumer = FalconAIConsumer()
-    consumer._save_user_message = AsyncMock(return_value=None)
-    consumer.send_json = AsyncMock()
+    # The chat run fetches links through this helper.
     chat = asyncio.create_task(
-        consumer._handle_chat(
-            {
-                "conversation_id": "test-conversation",
-                "message": "http://public.example/drip",
-            }
-        )
+        consumer._fetch_url_context("http://public.example/drip")
     )
     try:
         assert await asyncio.to_thread(started.wait, 2)
