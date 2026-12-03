@@ -1476,3 +1476,28 @@ def test_only_a_persons_request_starts_the_summary():
     found = _users_of(set(ALLOWED_USERS))
     for name, allowed in ALLOWED_USERS.items():
         assert found[name] == allowed, name
+
+
+# The run page's two other kinds of paid work, and the only functions that may
+# start them: an ask's gradings, and the Debug failures diagnosis (one job per
+# call). Each is a person's POST.
+OTHER_PAID_WORK = {
+    "launch_ask": {
+        ("simulate/services/run_asks.py", "launch_run_ask"),
+    },
+    "launch_run_ask": {
+        # The run page's Ask button.
+        ("simulate/views/run_asks.py", "RunAsksView.post"),
+    },
+    "ensure_simulation_investigation": {
+        ("simulate/views/debug_analysis.py", "TestExecutionDebugAnalysisView.post"),
+    },
+}
+
+
+def test_only_a_persons_request_starts_an_ask_or_a_diagnosis():
+    """No completion, verdict, finalizer, monitor or page read starts an ask or
+    the Debug failures diagnosis: only their own POST views do."""
+    found = _users_of(set(OTHER_PAID_WORK))
+    for name, allowed in OTHER_PAID_WORK.items():
+        assert found[name] == allowed, name
