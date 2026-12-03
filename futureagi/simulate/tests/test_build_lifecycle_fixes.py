@@ -8,9 +8,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.utils import timezone
 
+from accounts.models import Workspace
+from accounts.models.organization import Organization
+from model_hub.models.choices import StatusType
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.constants.hosted_harness import USER_CANCELED
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob
 from simulate.services.agent_contracts import contract_bytes
+from simulate.services.agent_reading_sandbox import ReadOutcome
 from simulate.services.harness_build_retry import retry_failed_build, retryable
 from simulate.services.harness_design_review import (
     APPROVED,
@@ -22,10 +27,12 @@ from simulate.services.harness_design_review import (
     READING_STAGE,
     READING_TIMED_OUT,
     REVIEW_KEY,
+    _write,
     add_edit,
     approve,
     approved_contract_key,
     approved_seed_key,
+    design_document,
     fail_design_reading,
     fail_stale_reading,
     open_review_after_reading,
@@ -33,6 +40,7 @@ from simulate.services.harness_design_review import (
     stored_review,
     sweep_stale_readings,
 )
+from simulate.services.harness_design_review_sources import source_items
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
@@ -58,12 +66,14 @@ from simulate.tests.test_harness_design_review_reading import (  # noqa: F401
     SCHEDULE,
     SIDE_ROW,
     STORED,
+    _own_runtime,
     _reading,
     _runtime,
     client,
     review_on,
 )
 from simulate.tests.test_harness_provider import _v1_payload
+from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 from simulate.tests.test_hosted_harness_gateway import _Daytona, _Stopped
 
 GATEWAY = "simulate.services.hosted_harness_gateway"
@@ -409,6 +419,200 @@ def test_a_client_cannot_send_its_own_design_review(
 
 
 @pytest.mark.django_db
+def test_a_client_cannot_send_its_own_design_edits(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    settings,
+):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_PROVIDER = "hosted"
+    edits = {
+        "question_id": None,
+        "proposal_digest": "sha256:" + "0" * 64,
+        "edits": [{"op": "remove", "section": "tools", "id": "refund"}],
+        "status": "approved",
+    }
+
+    response = _create(
+        client, workspace, _create_body(metadata={"name": "x", "design_edits": edits})
+    )
+
+    assert response.status_code == 400
+    assert b"metadata contains reserved execution-control keys" in response.content
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        workspace=workspace
+    ).exists()
+    gates.start.assert_not_called()
+
+
+ELSEWHERE = ("another workspace", "another organization")
+
+
+def _workspace_beside(user, workspace):
+    return Workspace.objects.create(
+        name="Other",
+        organization=workspace.organization,
+        is_active=True,
+        created_by=user,
+    )
+
+
+def _version_in(user, workspace, where):
+    if where == "own":
+        return _agent_version(_definition(user, workspace, name="Billing agent"))
+    if where == "another workspace":
+        other = _workspace_beside(user, workspace)
+        return _agent_version(_definition(user, other, name="Hidden agent"))
+    owner = SimpleNamespace(organization=Organization.objects.create(name="Elsewhere"))
+    return _agent_version(_definition(owner, None, name="Hidden agent"))
+
+
+def _review_naming(user, workspace, version, *, status=AWAITING_APPROVAL):
+    job, _ = create_hosted_job(
+        user.organization,
+        _v1_payload(scenario_count=4),
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=HostedHarnessJob.State.RECEIVED,
+    )
+    _write(
+        job,
+        {
+            "status": status,
+            "agent_version_id": str(version.id),
+            "source_contract_key": (
+                f"agent-contracts/{version.organization_id}/"
+                f"{version.agent_definition_id}/{version.id}/read.json"
+            ),
+            "proposal": {},
+            "edits": [],
+            "created_at": timezone.now().isoformat(),
+        },
+    )
+    job.save(update_fields=["payload", "updated_at"])
+    return job
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("review_on")
+class TestReviewedVersionScope:
+    def test_the_environments_own_version_is_named(self, user, workspace):
+        version = _version_in(user, workspace, "own")
+
+        document = design_document(_review_naming(user, workspace, version))
+
+        assert document["brief"]["agent"]["name"] == "Billing agent"
+
+    @pytest.mark.parametrize("where", ELSEWHERE)
+    def test_a_version_outside_the_environment_is_neither_named_nor_read(
+        self, user, workspace, where
+    ):
+        job = _review_naming(user, workspace, _version_in(user, workspace, where))
+
+        with (
+            patch("simulate.services.agent_contracts.version_contract_key") as key,
+            patch(STORED) as stored,
+        ):
+            document = design_document(job)
+
+        assert document["brief"]["agent"] is None
+        assert document["agent_changed"] is False
+        assert "Hidden agent" not in json.dumps(document)
+        key.assert_not_called()
+        stored.assert_not_called()
+
+    @pytest.mark.parametrize("where", ELSEWHERE)
+    def test_a_reading_of_a_version_outside_the_environment_never_runs(
+        self, user, workspace, where, keep_connection
+    ):
+        version = _version_in(user, workspace, where)
+        job = _review_naming(user, workspace, version, status=READING)
+
+        with (
+            patch(READ, return_value=ReadOutcome("stored")) as read,
+            patch(ACTIVITY_INFO, return_value=None),
+        ):
+            run_reading(str(job.id))
+
+        read.assert_not_called()
+        job.refresh_from_db()
+        assert job.state == HostedHarnessJob.State.FAILED
+        assert (job.failure["code"], job.failure["retryable"]) == (
+            "agent_design_missing",
+            False,
+        )
+        assert stored_review(job)["status"] == READING_FAILED
+
+    @pytest.mark.parametrize("where", ELSEWHERE)
+    def test_a_finished_reading_never_opens_another_workspaces_design(
+        self, user, workspace, where
+    ):
+        version = _version_in(user, workspace, where)
+        job = _review_naming(user, workspace, version, status=READING)
+
+        with (
+            patch(SIDE_ROW, return_value=_runtime(version_id=version.id)) as side,
+            patch(STORED, return_value=copy.deepcopy(CONTRACT)),
+        ):
+            opened = open_review_after_reading(str(job.id))
+
+        assert opened == "failed"
+        side.assert_not_called()
+        job.refresh_from_db()
+        assert stored_review(job)["proposal"] == {}
+        assert stored_review(job)["status"] == READING_FAILED
+        assert job.failure["code"] == "agent_design_missing"
+
+
+def _knowledge_base_build(user, workspace, kb):
+    payload = _v1_payload(scenario_count=3)
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "build_source_selection": {
+            "document_ids": [],
+            "document_purposes": {},
+            "knowledge_base": [{"kb_id": str(kb.id), "file_ids": []}],
+        },
+    }
+    job, _ = create_hosted_job(
+        user.organization,
+        payload,
+        idempotency_key=uuid.uuid4().hex,
+        workspace=workspace,
+        state=HostedHarnessJob.State.RECEIVED,
+    )
+    return job
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("where", "named"),
+    [
+        ("own", "Payroll handbook"),
+        ("none", "Payroll handbook"),
+        ("another workspace", "Knowledge Base"),
+    ],
+)
+def test_review_sources_name_only_knowledge_bases_of_the_environments_workspace(
+    user, workspace, where, named
+):
+    kb_workspace = workspace if where == "own" else None
+    if where == "another workspace":
+        kb_workspace = _workspace_beside(user, workspace)
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name="Payroll handbook",
+        organization=user.organization,
+        workspace=kb_workspace,
+        status=StatusType.COMPLETED.value,
+    )
+
+    items = source_items(_knowledge_base_build(user, workspace, kb))
+
+    assert items == [{"key": f"kb:{kb.id}", "kind": "knowledge_base", "name": named}]
+
+
+@pytest.mark.django_db
 def test_a_build_that_did_not_use_its_approved_design_fails(organization, monkeypatch):
     from simulate.services.hosted_harness import record_cleanup
 
@@ -487,7 +691,7 @@ class TestOpenReviewAfterReading:
     def test_a_reading_that_left_no_record_fails_instead_of_opening(
         self, user, workspace, django_capture_on_commit_callbacks
     ):
-        runtime = _runtime()
+        runtime = _own_runtime(user, workspace)
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
 
         with (
@@ -513,7 +717,7 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        runtime = _runtime()
+        runtime = _own_runtime(user, workspace)
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
         refusal = HostedHarnessError(
             "repository_unreachable", "The repository is gone.", retryable=False
@@ -542,7 +746,7 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        runtime = _runtime()
+        runtime = _own_runtime(user, workspace)
         job = _reading(user, workspace, runtime, django_capture_on_commit_callbacks)
         refusal = HostedHarnessError(
             "repository_unreachable", "The repository is gone.", retryable=False
@@ -570,7 +774,12 @@ class TestReadingThatDies:
         keep_connection,
         django_capture_on_commit_callbacks,
     ):
-        job = _reading(user, workspace, _runtime(), django_capture_on_commit_callbacks)
+        job = _reading(
+            user,
+            workspace,
+            _own_runtime(user, workspace),
+            django_capture_on_commit_callbacks,
+        )
 
         with (
             patch(READ, side_effect=RuntimeError("sandbox died")),
