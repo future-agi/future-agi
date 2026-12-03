@@ -811,12 +811,6 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     text = "The RL front door's switch for new work: `false` refuses new trainer sessions, first episodes and runs with a retryable 503, while sessions already running finish. Anything other than true or false stops the backend at startup."
 
     [[part.section.row]]
-    keys = ["RL_ALLOWED_ORGANIZATIONS"]
-    default = "empty: no organization"
-    setups = ["S", "D", "H"]
-    text = "Organizations RL training is turned on for: comma-separated organization ids, or `*` for all. Every other organization is refused on the RL routes."
-
-    [[part.section.row]]
     keys = ["RL_MAX_LIVE_SANDBOXES"]
     default = "`20`"
     setups = ["S", "D", "H"]

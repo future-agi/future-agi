@@ -79,10 +79,6 @@ class _TrainerView(APIView):
     permission_classes = [IsAuthenticated]
     content_negotiation_class = _ProtocolReply
 
-    def initial(self, request, *args, **kwargs):
-        super().initial(request, *args, **kwargs)
-        rl_sessions.require_rl_enabled(request)
-
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
             response = Response(exc.as_dict(), status=exc.status_code)
@@ -326,7 +322,6 @@ class ReadyRlAccessView(APIView):
     def get(self, request, suite_release_id):
         from simulate.services.harness_provider import request_organization, scope_jobs
 
-        rl_sessions.require_rl_enabled(request)
         suite = next(
             (
                 suite

@@ -176,11 +176,6 @@ class TestTrainingWithoutACopy:
 
         assert client.get(f"{BASE}/list_environments").json() == []
 
-    def test_an_organization_not_allowed_is_refused(self, trainer, ready, settings):
-        settings.RL_ALLOWED_ORGANIZATIONS = ""
-
-        assert trainer.get(f"{BASE}/list_environments").status_code == 403
-
 
 class TestReadyAccessScreen:
     def test_the_catalogue_tab_reads_the_release_split_and_this_organization_s_sessions(

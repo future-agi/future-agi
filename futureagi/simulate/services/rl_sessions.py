@@ -135,27 +135,6 @@ def _bound_environment_id(request):
     return None
 
 
-def rl_enabled(organization) -> bool:
-    """Whether RL access is on for an organization (``RL_ALLOWED_ORGANIZATIONS``:
-    comma-separated organization ids, or ``*`` for all), so sandboxes cannot run up cost for
-    an organization that has not been let in."""
-    allowed = str(getattr(settings, "RL_ALLOWED_ORGANIZATIONS", "") or "").strip()
-    if allowed == "*":
-        return True
-    ids = {part.strip() for part in allowed.split(",") if part.strip()}
-    return organization is not None and str(organization.id) in ids
-
-
-def require_rl_enabled(request) -> None:
-    """Refuse a caller whose organization does not have RL access turned on."""
-    if not rl_enabled(request_organization(request)):
-        raise _refuse(
-            "rl_not_enabled",
-            "RL access is not turned on for this organization.",
-            403,
-        )
-
-
 # --- what a trainer may play -------------------------------------------------------------
 
 
@@ -1518,12 +1497,9 @@ def rl_access(
     extra_attempts: Callable[[HostedHarnessJob], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
     """What the RL access tab shows for one of the caller's environments, or None if it
-    cannot see it: whether RL is on for the organization, the active lock with its train and
-    test task counts, the address and names a trainer uses, and its attempts, newest first.
-
-    An organization without RL access is told so (``rl_enabled`` false) and offered no
-    address or names, since every trainer call it made would be refused. ``extra_attempts``
-    adds rows of another kind ("train my model" episodes) for the same environment."""
+    cannot see it: the active lock with its train and test task counts, the address and names
+    a trainer uses, and its attempts, newest first. ``extra_attempts`` adds rows of another
+    kind ("train my model" episodes) for the same environment."""
     from simulate.services.harness_environment import environment_name
 
     organization = request_organization(request)
@@ -1535,7 +1511,6 @@ def rl_access(
     ).first()
     if environment is None:
         return None
-    enabled = rl_enabled(organization)
     lock = (
         HarnessLockedVersion.no_workspace_objects.filter(
             environment=environment, unlocked_at__isnull=True
@@ -1546,7 +1521,6 @@ def rl_access(
     )
     body: dict[str, Any] = {
         "environment_id": str(environment.id),
-        "rl_enabled": enabled,
         "locked": lock is not None,
         "lock": None,
         "sessions": [],
@@ -1562,13 +1536,11 @@ def rl_access(
         "test_tasks": splits.count("test"),
         # A sealed release is what "train my whole agent" serves; without one only
         # "train my model" can run this environment.
-        "served_to_trainers": enabled and served,
-        "env_name": playable.environment_release.name if enabled and served else None,
+        "served_to_trainers": served,
+        "env_name": playable.environment_release.name if served else None,
         # "Train my model" names the environment itself, released or not.
-        "model_env_name": environment_name(environment) if enabled else None,
-        "base_url": request.build_absolute_uri("/simulate/api/rl/v1")
-        if enabled
-        else None,
+        "model_env_name": environment_name(environment),
+        "base_url": request.build_absolute_uri("/simulate/api/rl/v1"),
         "reward_version": REWARD_VERSION,
     }
     # A session that ended without ever starting an episode (opened to list tasks, say) is no

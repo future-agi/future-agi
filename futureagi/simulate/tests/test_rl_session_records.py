@@ -221,14 +221,11 @@ class TestSessionsEnd:
 
 
 class TestAccess:
-    def test_an_organization_not_on_the_allow_list_is_refused(
-        self, trainer, lock, settings
+    def test_any_organization_can_list_and_open_a_session_with_no_setting(
+        self, trainer, lock
     ):
-        settings.RL_ALLOWED_ORGANIZATIONS = ""
-        refused = trainer.get(f"{BASE}/list_environments")
-        assert (refused.status_code, refused.json()["error"]) == (403, "rl_not_enabled")
-        settings.RL_ALLOWED_ORGANIZATIONS = str(lock.environment.organization_id)
         assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
+        assert _open(trainer)
 
     def test_a_key_bound_to_another_environment_sees_nothing_here(
         self, lock, user, workspace
@@ -359,10 +356,7 @@ class TestRlAccessScreen:
         shown = [row["session_id"] for row in body.get("result", body)["sessions"]]
         assert played in shown and idle not in shown
 
-    def test_an_organization_without_rl_access_is_told_so_and_offered_no_way_in(
-        self, lock, user, settings
-    ):
-        settings.RL_ALLOWED_ORGANIZATIONS = ""
+    def test_any_organization_is_offered_the_way_in_with_no_setting(self, lock, user):
         client = _Client()
         client.force_authenticate(user=user)
         body = client.get(
@@ -370,26 +364,12 @@ class TestRlAccessScreen:
             HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
         ).json()
         body = body.get("result", body)
-        assert body["rl_enabled"] is False
-        assert body["lock"]["served_to_trainers"] is False
-        assert (
+        assert "rl_enabled" not in body
+        assert body["lock"]["served_to_trainers"] is True
+        assert None not in (
             body["lock"]["env_name"],
             body["lock"]["model_env_name"],
             body["lock"]["base_url"],
-        ) == (
-            None,
-            None,
-            None,
-        )
-        settings.RL_ALLOWED_ORGANIZATIONS = str(lock.environment.organization_id)
-        allowed = client.get(
-            f"/simulate/api/rl-access/{lock.environment_id}/",
-            HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
-        ).json()
-        allowed = allowed.get("result", allowed)
-        assert (
-            allowed["rl_enabled"] is True
-            and allowed["lock"]["served_to_trainers"] is True
         )
 
     def test_another_organizations_user_gets_not_found(self, lock):

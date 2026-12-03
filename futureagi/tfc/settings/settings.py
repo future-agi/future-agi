@@ -1306,9 +1306,6 @@ def _rl_admissions_open() -> bool:
 
 
 RL_ADMISSIONS_OPEN = _rl_admissions_open()
-# Organizations RL access is turned on for: comma-separated ids, or "*" for all. Empty (the
-# default) turns it on for none, so no organization runs sandboxes before credits charge them.
-RL_ALLOWED_ORGANIZATIONS = os.getenv("RL_ALLOWED_ORGANIZATIONS", "").strip()
 # Sandboxes one organization's trainers may hold at once.
 RL_MAX_LIVE_SANDBOXES = int(os.getenv("RL_MAX_LIVE_SANDBOXES", "20"))
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the

@@ -46,16 +46,6 @@ class TestCheckKey:
             "environment_not_found",
         )
 
-    def test_an_organization_not_allowed_is_refused(self, trainer, lock, settings):
-        settings.RL_ALLOWED_ORGANIZATIONS = ""
-
-        response = trainer.get(f"{BASE}/check_key")
-
-        assert (response.status_code, response.json()["error"]) == (
-            403,
-            "rl_not_enabled",
-        )
-
     def test_a_disabled_key_is_refused(self, lock, user, workspace):
         key = _key(workspace.organization, workspace, user)
         key.enabled = False
