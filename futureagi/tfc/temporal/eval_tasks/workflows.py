@@ -318,14 +318,21 @@ async def _fail_task(task_id: str, exc: Exception | None = None) -> None:
         # Only fixed selector messages may reach task Logs. Other reconcile
         # failures can contain filter values, query text or internal details.
         cause = exc.cause
-        if isinstance(cause, ApplicationError) and cause.type in {
-            "EvalTaskSelectionRejected",
-            "EvalTaskReadBudgetExceeded",
-        }:
+        if isinstance(cause, ApplicationError):
             try:
-                reason = SelectionFailure(cause.message).name
+                selection = SelectionFailure(cause.message)
             except ValueError:
-                reason = SelectionFailure.SELECTOR_ERROR.name
+                selection = None
+            if cause.type == "EvalTaskSelectionRejected":
+                # A rejected selection always gets a reason; text outside the
+                # catalog becomes the generic filters message.
+                reason = (selection or SelectionFailure.SELECTOR_ERROR).name
+            elif cause.type == "EvalTaskReadBudgetExceeded" and selection is not None:
+                # The same type also carries a busy or lost sampling lease and
+                # read pressure (their exceptions subclass the budget error).
+                # Only a catalog message names the cause; anything else has no
+                # reason rather than a wrong "check the filters".
+                reason = selection.name
     _set_status(STATUS_FAILED)
     await _set_db_status(task_id, STATUS_FAILED, failure_reason=reason)
 

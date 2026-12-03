@@ -16,6 +16,11 @@ from tracer.selectors.eval_tasks.row_resolver import (
     EvalTaskReadBudgetExceeded,
     EvalTaskSelectionRejected,
 )
+from tracer.services.eval_tasks.sampling.errors import (
+    SamplingLeaseLost,
+    SamplingReadPressure,
+    SamplingReconcileBusy,
+)
 
 GENERIC_REASON = (
     "The evaluation task could not select rows. Check the task filters and retry."
@@ -43,11 +48,12 @@ BUDGET_REASON = (
             ApplicationError(BUDGET_REASON, type="EvalTaskDatabaseUnavailable"),
             None,
         ),
-        (
-            RunType.HISTORICAL,
-            ApplicationError("lease in use", type="SamplingReconcileBusy"),
-            None,
-        ),
+        # The sampling lease and pressure errors subclass the read-budget error,
+        # so the activity reports them as EvalTaskReadBudgetExceeded. With no
+        # catalog message they leave no reason (not "check the filters").
+        (RunType.HISTORICAL, SamplingReconcileBusy("cohort lease held"), None),
+        (RunType.HISTORICAL, SamplingLeaseLost("lease revision changed"), None),
+        (RunType.HISTORICAL, SamplingReadPressure("statement timeout"), None),
         (
             RunType.HISTORICAL,
             ActivityTimeoutError(
@@ -94,6 +100,11 @@ def test_failed_selection_reason_in_empty_logs(
             ) from exc
 
     monkeypatch.setattr(activities, "_reconcile_sync", reject)
+    # A busy lease is waited out until the lease deadline; jump the clock past
+    # it so the real busy path raises at once.
+    clock = iter([0.0] + [1e12] * 10)
+    monkeypatch.setattr(activities, "_busy_clock", lambda: next(clock))
+    monkeypatch.setattr(activities, "_busy_wait", AsyncMock())
     monkeypatch.setattr(activities, "notify_eval_task_failed", AsyncMock())
     monkeypatch.setattr(workflows.workflow, "execute_activity", execute)
     monkeypatch.setattr(workflows.workflow, "patched", lambda _: True)
@@ -115,9 +126,13 @@ def test_failed_selection_reason_in_empty_logs(
         assert isinstance(caught.value.cause, ActivityTimeoutError)
     else:
         assert isinstance(caught.value.cause, ApplicationError)
-        assert caught.value.cause.type == (
-            error.type if isinstance(error, ApplicationError) else type(error).__name__
-        )
+        if isinstance(error, ApplicationError):
+            expected_type = error.type
+        elif isinstance(error, EvalTaskReadBudgetExceeded):
+            expected_type = "EvalTaskReadBudgetExceeded"
+        else:
+            expected_type = "EvalTaskSelectionRejected"
+        assert caught.value.cause.type == expected_type
 
     def logs():
         response = auth_client.get(

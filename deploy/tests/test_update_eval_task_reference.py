@@ -417,7 +417,11 @@ class EvalTaskReferenceTests(unittest.TestCase):
         self.assertLess(t.PREPARE.index('PostgreSQL required'),t.PREPARE.index('with transaction.atomic():'))
 
     def test_schema_rejects_wrong_source_inventory_and_latest_check_drift(self):
-        for version in ('v1.58.0','v1.60.0'):
+        # An older reviewed inventory, and a release with no reviewed inventory
+        # (it falls back to the legacy schema), are both refused against the
+        # latest source. v0.0.0 never gets a review, so this cannot go stale.
+        self.assertNotIn('v0.0.0',t.SOURCE_FIELD_OVERRIDES)
+        for version in ('v1.58.0','v0.0.0'):
             env,_,_=schema_env(LATEST_SOURCE)
             env['SOURCE_FIELDS']=payload_env(version)['SOURCE_FIELDS']
             with (
