@@ -28,12 +28,11 @@ const RUN = (env: string) => `${ENVIRONMENTS}/${env}/run/`;
 const RUN_PLAN = (env: string) => `${ENVIRONMENTS}/${env}/run-plan/`;
 const READINESS = (env: string) => `${ENVIRONMENTS}/${env}/capabilities/`;
 // Copy, pinned from frontend/src/sections/simulate/environments/workspace: SelectionBar.jsx ("Select all N
-// matching", "Run simulation (N)"), scenarios.constants.js (openRow), workspace.constants.js (WORKSPACE_COPY.runHere)
-// and run/readiness/readiness.constants.js (READY_TO_RUN_COPY.summary.willRunOf). The run button reads Run, Run anyway
+// matching", "Run simulation (N)"), scenarios.constants.js (openRow) and run/readiness/readiness.constants.js (READY_TO_RUN_COPY.summary.willRunOf). The run button reads Run, Run anyway
 // or "Run <n> scenarios" (RUN_DIALOG_COPY.run, runAnyway, runCount), as readiness has it.
 const SELECT_ALL_MATCHING = /^Select all \d+ matching$/;
-const RUN_SELECTED = /^Run simulation \(\d+\)$/;
-const RUN_HERE = /^Run here/;
+// The selection bar's Run reads "Run simulation (N)" but is named for what it runs: "<n> scenarios × <k> repeat · ~<t>".
+const RUN_SELECTED = /^\d+ scenarios? × \d+ repeats?/;
 const DIALOG_TITLE = 'Run plan';
 const RUN_ACTION = /^Run( anyway| \d+ scenarios?)?$/;
 const openRow = (name: string) => `Open ${name}`;
@@ -61,7 +60,7 @@ test(
         'seed a built, versioned environment with 30 proved scenarios (e2e/lib/harness_environment_seed.py)',
         'open the environment\'s Scenarios tab, tick the header, and choose "Select all 30 matching"',
         'untick one scenario\'s row',
-        'choose Run simulation (29), then Run here',
+        'choose Run simulation (29) in the selection bar, which opens the run plan',
         'in the run plan, read the unticked scenario and the count, and choose Run',
       ],
       backendChecks: [
@@ -99,12 +98,14 @@ test(
 
     await test.step('select every scenario in the table, then untick one', async () => {
       await page.goto(`/dashboard/simulate/environments/${env}?tab=scenarios`);
+      const row = page.getByRole('row', { name: openRow(leftOut), exact: true });
+      // Ticking the header before the rows load selects nothing.
+      await expect(row).toBeVisible({ timeout: UI_READY });
       // The header checkbox has no name of its own: it is the select column's header cell.
       await page.locator('table thead').getByRole('checkbox').first().check({ timeout: UI_READY });
       await page.getByRole('button', { name: SELECT_ALL_MATCHING }).click({ timeout: UI_READY });
       await expect(page.getByText(`All ${SUITE} matching scenarios selected`)).toBeVisible({ timeout: UI_READY });
-      await page.getByRole('row', { name: openRow(leftOut), exact: true }).getByRole('checkbox')
-        .uncheck({ timeout: UI_READY });
+      await row.getByRole('checkbox').uncheck({ timeout: UI_READY });
       await expect(page.getByText(`All ${SUITE - 1} matching scenarios selected`)).toBeVisible({ timeout: UI_READY });
     });
 
@@ -113,7 +114,6 @@ test(
     await test.step('open the run plan from the table', async () => {
       page.on('request', readOf);
       await page.getByRole('button', { name: RUN_SELECTED }).click({ timeout: UI_READY });
-      await page.getByRole('menuitem', { name: RUN_HERE }).click({ timeout: UI_READY });
       await expect(dialog).toBeVisible({ timeout: UI_READY });
       await expect(list.getByTestId('run-scenarios-count')).toHaveText(new RegExp(`^\\d+ of ${SUITE - 1} will run`),
         { timeout: UI_READY });
