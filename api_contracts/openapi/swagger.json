@@ -70030,6 +70030,103 @@
                 }
             ]
         },
+        "/simulate/agent-definitions/{agent_id}/tracing-pr/": {
+            "post": {
+                "operationId": "simulate_agent-definitions_tracing-pr_create",
+                "description": "POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires\ntraceAI auto-tracing for a connected GitHub code agent.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestForbidden"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentTracingPullRequestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorWithDetailsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "agent_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/agent-definitions/{agent_id}/versions/": {
             "get": {
                 "operationId": "simulate_agent-definitions_versions_list",
@@ -183480,6 +183577,148 @@
                         "$ref": "#/definitions/HarnessRunSummary"
                     },
                     "readOnly": true
+                }
+            }
+        },
+        "AgentTracingPullRequestForbidden": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": false
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "enum": [
+                        "validation_error",
+                        "authentication_error",
+                        "payment_required",
+                        "entitlement_error",
+                        "permission_error",
+                        "not_found",
+                        "conflict",
+                        "client_error",
+                        "rate_limit",
+                        "server_error",
+                        "service_unavailable",
+                        "timeout",
+                        "api_error"
+                    ],
+                    "x-nullable": true
+                },
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "enum": [
+                        "viewer_read_only",
+                        "tracing_pr_github_no_write_access"
+                    ]
+                },
+                "detail": {
+                    "title": "Detail",
+                    "type": "string"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "attr": {
+                    "title": "Attr",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "action": {
+                    "title": "Action",
+                    "type": "string"
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AgentTracingPullRequestResponse": {
+            "required": [
+                "pr_url",
+                "pr_number",
+                "branch",
+                "created",
+                "language",
+                "files_changed"
+            ],
+            "type": "object",
+            "properties": {
+                "pr_url": {
+                    "title": "Pr url",
+                    "description": "GitHub URL of the opened or existing draft pull request.",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                },
+                "pr_number": {
+                    "title": "Pr number",
+                    "description": "Pull request number on the agent's GitHub repository.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "branch": {
+                    "title": "Branch",
+                    "description": "Deterministic branch name holding the traceAI setup commit.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created": {
+                    "title": "Created",
+                    "description": "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+                    "type": "boolean"
+                },
+                "language": {
+                    "title": "Language",
+                    "description": "Detected repository language used to tailor traceAI setup files.",
+                    "type": "string",
+                    "enum": [
+                        "python",
+                        "node",
+                        "go",
+                        "java",
+                        "dotnet",
+                        "ruby",
+                        "unknown"
+                    ]
+                },
+                "files_changed": {
+                    "description": "Repository-relative file paths included in the draft pull request.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },

@@ -25193,6 +25193,94 @@ export interface AgentRunsResponseApi {
 }
 
 /**
+ * Detected repository language used to tailor traceAI setup files.
+ */
+export type AgentTracingPullRequestResponseApiLanguage =
+  (typeof AgentTracingPullRequestResponseApiLanguage)[keyof typeof AgentTracingPullRequestResponseApiLanguage];
+
+export const AgentTracingPullRequestResponseApiLanguage = {
+  python: "python",
+  node: "node",
+  go: "go",
+  java: "java",
+  dotnet: "dotnet",
+  ruby: "ruby",
+  unknown: "unknown",
+} as const;
+
+export interface AgentTracingPullRequestResponseApi {
+  /**
+   * GitHub URL of the opened or existing draft pull request.
+   * @minLength 1
+   */
+  pr_url: string;
+  /**
+   * Pull request number on the agent's GitHub repository.
+   * @minimum 1
+   */
+  pr_number: number;
+  /**
+   * Deterministic branch name holding the traceAI setup commit.
+   * @minLength 1
+   */
+  branch: string;
+  /** True when a new pull request was opened; false when an existing open PR on the branch was returned. */
+  created: boolean;
+  /** Detected repository language used to tailor traceAI setup files. */
+  language: AgentTracingPullRequestResponseApiLanguage;
+  /** Repository-relative file paths included in the draft pull request. */
+  files_changed: string[];
+}
+
+export type AgentTracingPullRequestForbiddenApiType =
+  (typeof AgentTracingPullRequestForbiddenApiType)[keyof typeof AgentTracingPullRequestForbiddenApiType];
+
+export const AgentTracingPullRequestForbiddenApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type AgentTracingPullRequestForbiddenApiCode =
+  (typeof AgentTracingPullRequestForbiddenApiCode)[keyof typeof AgentTracingPullRequestForbiddenApiCode];
+
+export const AgentTracingPullRequestForbiddenApiCode = {
+  viewer_read_only: "viewer_read_only",
+  tracing_pr_github_no_write_access: "tracing_pr_github_no_write_access",
+} as const;
+
+export type AgentTracingPullRequestForbiddenApiDetails = {
+  [key: string]: string[];
+};
+
+export interface AgentTracingPullRequestForbiddenApi {
+  status?: boolean;
+  type?: AgentTracingPullRequestForbiddenApiType;
+  code?: AgentTracingPullRequestForbiddenApiCode;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  /** @minLength 1 */
+  error?: string;
+  attr?: string;
+  details?: AgentTracingPullRequestForbiddenApiDetails;
+  action?: string;
+  retryable?: boolean;
+}
+
+/**
  * Current status of this version
  */
 export type AgentVersionListResponseApiStatus =
