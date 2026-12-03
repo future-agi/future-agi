@@ -419,6 +419,8 @@ def test_bulk_archive_validates_bounds_and_versioning_and_viewer_role(
         404,
         "versioning_disabled",
     )
+
+
 def test_archive_discards_prepacked_snapshot_when_suite_changes_before_lock(
     user, workspace, storage, auth_client
 ):
@@ -459,7 +461,11 @@ def test_bulk_archive_reports_duplicate_token_and_echoes_caller_key(
 ):
     environment = _built(user, workspace, "ar-bulk-token-dup")
     first = _key(NAMES[0])
-    alias = first.upper().replace("_", "-") if "_" in first else first.upper().replace("-", "_")
+    alias = (
+        first.upper().replace("_", "-")
+        if "_" in first
+        else first.upper().replace("-", "_")
+    )
     assert alias != first
 
     response = _bulk_archive(auth_client, environment, [first, alias], reason="dedup")

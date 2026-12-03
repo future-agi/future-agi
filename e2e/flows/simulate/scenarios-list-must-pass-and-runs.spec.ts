@@ -66,11 +66,11 @@ async function scrollClearOfStickyEdges(locator: import("@playwright/test").Loca
 }
 
 test(
-  "SIM-E2E-056: a person reads recent run dots on the Scenarios list, toggles must-pass inline and via the row menu, and archives a scenario",
+  "SIM-E2E-062: a person reads recent run dots on the Scenarios list, toggles must-pass inline and via the row menu, and archives a scenario",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
-      id: "SIM-E2E-056",
+      id: "SIM-E2E-062",
       area: "simulate",
       userGoal:
         "A developer inspects per-scenario recent run health, marks critical scenarios as must-pass inline and from the row action menu, and archives an obsolete scenario while watching protection counts update",

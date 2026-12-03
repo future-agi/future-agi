@@ -6,10 +6,10 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
-from simulate.models import HarnessSuiteValidation, HostedHarnessScenario
+from simulate.models import HarnessSuiteValidation
+from simulate.services.harness_scenarios import index_scenarios
 from simulate.tests.test_harness_amend_archive import NAMES, _key
 from simulate.tests.test_harness_scenario_amend import SUITE, _job
-from simulate.services.harness_scenarios import index_scenarios
 from simulate.tests.test_harness_scenario_archive_api import _archive, _save
 from simulate.tests.test_harness_scenario_runs import _complete_run
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
@@ -172,6 +172,8 @@ def test_unversioned_environment_omits_must_pass_summary(user, workspace, auth_c
     response = auth_client.get(f"{JOBS_BASE}/{job.id}/scenarios/", {"group_by": ""})
     assert response.status_code == 200, response.content
     assert "must_pass_summary" not in response.json()
+
+
 def test_must_pass_summary_treats_stale_pass_as_not_protected():
     from simulate.selectors.harness_scenario_runs import (
         ScenarioRecentRun,

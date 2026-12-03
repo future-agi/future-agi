@@ -721,7 +721,9 @@ def _prepare_archive_snapshots(
         else:
             folder = scenario_folder_files(files, row.scenario_key)
         body = archives.pack_archive(folder)
-        folder_key = archives.suite_key(environment.organization_id, environment.id, body)
+        folder_key = archives.suite_key(
+            environment.organization_id, environment.id, body
+        )
         archives.put_archive(folder_key, body)
         snapshots[row.scenario_key] = [content, folder_key]
     return snapshots
@@ -853,9 +855,7 @@ def archive_scenarios(
     pre_marker = _suite_snapshot_marker(environment)
     wanted_tokens = {scenario_token(key) for key in wanted}
     pre_rows = _rows_by_token(environment, wanted_tokens)
-    live_candidates = [
-        row for row in pre_rows.values() if row.archived_at is None
-    ]
+    live_candidates = [row for row in pre_rows.values() if row.archived_at is None]
     prepacked = _prepare_archive_snapshots(environment, live_candidates)
 
     archived_keys: list[str] = []

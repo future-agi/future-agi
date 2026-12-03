@@ -500,7 +500,9 @@ class TestLabelTagParity:
         self._label(
             environment,
             first,
-            tags=[f"imp-{index}" for index in range(tags_service.MAX_TAGS_PER_SCENARIO)],
+            tags=[
+                f"imp-{index}" for index in range(tags_service.MAX_TAGS_PER_SCENARIO)
+            ],
         )
 
         with pytest.raises(HostedHarnessError) as refused:
@@ -517,7 +519,9 @@ class TestLabelTagParity:
             first,
             tags=[f" imp-{index} " for index in range(15)],
         )
-        tags_service.set_tags(environment, first, [f"usr-{index}" for index in range(10)])
+        tags_service.set_tags(
+            environment, first, [f"usr-{index}" for index in range(10)]
+        )
         HarnessScenarioLabel.no_workspace_objects.filter(
             environment=environment, scenario_key=first
         ).update(tags=[f" imp-{index} " for index in range(15)])
@@ -529,6 +533,7 @@ class TestLabelTagParity:
         assert "imp-0" not in updated[first]
         assert "usr-0" not in updated[first]
         assert len(updated[first]) == 23
+
     def test_tags_by_key_normalizes_stored_label_tags_to_match_environment_tags(
         self, environment
     ):

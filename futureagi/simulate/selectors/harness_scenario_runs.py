@@ -248,9 +248,7 @@ def _stale_map(
     if not current_suite_version_id or not scenario_keys:
         return {}
     other_suite_ids = {
-        suite_id
-        for suite_id in run_suite_ids
-        if suite_id != current_suite_version_id
+        suite_id for suite_id in run_suite_ids if suite_id != current_suite_version_id
     }
     if not other_suite_ids:
         return {}
@@ -499,15 +497,11 @@ def scenario_run_history(
         )
 
     page_exec_ids = [
-        run.test_execution_id
-        for run in page_runs
-        if run.test_execution_id is not None
+        run.test_execution_id for run in page_runs if run.test_execution_id is not None
     ]
     numbers = _run_numbers(page_exec_ids)
     suite_ids = {
-        run.suite_version_id
-        for run in page_runs
-        if run.suite_version_id is not None
+        run.suite_version_id for run in page_runs if run.suite_version_id is not None
     }
     stale = _stale_map(
         current_suite_version_id=target_suite_version_id,

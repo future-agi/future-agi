@@ -1514,10 +1514,19 @@ def require_source_scenario_pair(
             409,
             piece="suite",
         )
-    latest = (
-        generations.order_by("-basis__environment__revision")
-        .values("state", "basis", "result")
-        .first()
+    from simulate.services.harness_source_generation import refused_before_generation
+
+    # A generation refused for unsaved scenario edits before any paid call generated
+    # nothing to pair with, so Save of those edits is not held for it.
+    latest = next(
+        (
+            one
+            for one in generations.order_by("-basis__environment__revision").values(
+                "state", "error", "basis", "result"
+            )
+            if not refused_before_generation(one)
+        ),
+        None,
     )
     if latest is None:
         return

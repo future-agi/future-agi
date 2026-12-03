@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0033_merge_workspace_admins_and_api_key_expiry"),
         ("model_hub", "0129_skill_usage_sdk_language"),
-        ("simulate", "0139_release_backed_versions"),
+        ("simulate", "0140_simulate_ask_and_eval_result"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

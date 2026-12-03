@@ -155,8 +155,12 @@ def test_history_compound_cursor_preserves_same_timestamp_entries_and_excludes_d
     environment = _built(user, workspace, "hist-cursor-eq")
     first = _key(NAMES[0])
     same_ts = timezone.now() - timedelta(minutes=30)
-    run_a = _complete_run(environment, {first: ["passed"]}, key="eq-a", completed_at=same_ts)
-    run_b = _complete_run(environment, {first: ["failed"]}, key="eq-b", completed_at=same_ts)
+    run_a = _complete_run(
+        environment, {first: ["passed"]}, key="eq-a", completed_at=same_ts
+    )
+    run_b = _complete_run(
+        environment, {first: ["failed"]}, key="eq-b", completed_at=same_ts
+    )
 
     page1 = environment_history(environment, kinds=[HistoryKind.RUN], limit=1)
     assert len(page1["results"]) == 1

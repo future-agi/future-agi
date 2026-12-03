@@ -134,9 +134,7 @@ def _store(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
         _rows(environment).filter(scenario_key=key).delete()
 
 
-def _store_label_tags(
-    environment: HostedHarnessJob, key: str, tags: list[str]
-) -> None:
+def _store_label_tags(environment: HostedHarnessJob, key: str, tags: list[str]) -> None:
     _labels(environment).filter(scenario_key=key).update(tags=tags)
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -14,6 +15,8 @@ from simulate.models import (
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
+    RunTest,
+    Scenarios,
 )
 from simulate.models import TestExecution as Execution
 from simulate.models.test_execution import CallExecution
@@ -27,9 +30,6 @@ from simulate.tests.test_harness_versioning_drafts import (  # noqa: F401 - fixt
     versioning_on as versioning_on,
 )
 from simulate.tests.test_harness_versioning_rollback import _built
-import uuid
-
-from simulate.models import RunTest, Scenarios
 
 pytestmark = pytest.mark.django_db
 JOBS_BASE = "/simulate/api/harness-jobs"
@@ -66,7 +66,9 @@ def _complete_run(
         status=exec_status,
         trials=trials,
         started_at=when,
-        completed_at=when if exec_status == Execution.ExecutionStatus.COMPLETED else None,
+        completed_at=when
+        if exec_status == Execution.ExecutionStatus.COMPLETED
+        else None,
     )
     Execution.no_workspace_objects.filter(id=execution.id).update(created_at=when)
 
@@ -205,7 +207,10 @@ def test_list_scenarios_includes_last_three_recent_runs_with_flaky_and_stale(
     assert [one["stale"] for one in first_runs] == [False, True, True]
     assert first_runs[0]["passed_trials"] == 1
     assert first_runs[0]["failed_trials"] == 0
-    assert first_runs[0]["suite_version_label"] == f"v{environment.suite_version.version_number}"
+    assert (
+        first_runs[0]["suite_version_label"]
+        == f"v{environment.suite_version.version_number}"
+    )
     assert first_runs[1]["passed_trials"] == 1
     assert first_runs[1]["failed_trials"] == 1
     assert first_runs[1]["total_trials"] == 2
@@ -334,6 +339,8 @@ def test_null_completed_at_ranks_after_dated_completed_runs(
         str(dated.test_execution_id),
         str(undated.test_execution_id),
     ]
+
+
 def test_recent_runs_and_detail_handle_environment_without_run_test(
     user, workspace, storage, auth_client
 ):
@@ -346,9 +353,7 @@ def test_recent_runs_and_detail_handle_environment_without_run_test(
 
     assert recent_runs_by_scenario(environment, [first]) == {first: []}
 
-    response = auth_client.get(
-        f"{ENVS_BASE}/{environment.id}/scenarios/{first}/runs/"
-    )
+    response = auth_client.get(f"{ENVS_BASE}/{environment.id}/scenarios/{first}/runs/")
     assert response.status_code == 200, response.content
     assert response.json() == {
         "scenario_key": first,
@@ -396,9 +401,7 @@ def test_scenario_runs_rejects_foreign_suite_version_id_and_accepts_own_version(
     assert against_v2.json()["runs"][0]["stale"] is True
 
 
-def test_list_and_drawer_agree_on_zero_trial_run(
-    user, workspace, storage
-):
+def test_list_and_drawer_agree_on_zero_trial_run(user, workspace, storage):
     from unittest.mock import patch
 
     from simulate.selectors import harness_scenario_runs as runs_selector

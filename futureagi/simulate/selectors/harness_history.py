@@ -201,9 +201,7 @@ def _run_entries(
     runs = list(queryset.order_by("-created_at", "-id")[:fetch_limit])
     if not runs:
         return []
-    executions = [
-        run.test_execution for run in runs if run.test_execution is not None
-    ]
+    executions = [run.test_execution for run in runs if run.test_execution is not None]
     summaries = run_summaries(executions)
     entries: list[tuple[datetime, HistoryEntry]] = []
     for run in runs:
