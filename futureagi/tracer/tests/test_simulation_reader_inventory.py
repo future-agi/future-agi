@@ -1365,6 +1365,13 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "chart's project ids"
             ),
         ),
+        "with_simulation_filter": filed(
+            PROJECT_SET,
+            why=(
+                "trace-level simulation-mark exclusion/isolation subquery appended to "
+                "legacy trace-list/count queries for the request's project scope"
+            ),
+        ),
     },
     "tracer.services.clickhouse.query_builders.monitor_metrics": {
         "MonitorMetricsQueryBuilder._bounded_spans_subquery": filed(

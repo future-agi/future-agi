@@ -104673,6 +104673,19 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ],
+                        "default": "exclude"
                     }
                 ],
                 "responses": {
@@ -104830,6 +104843,18 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "simulation_filter",
+                        "in": "query",
+                        "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "exclude",
+                            "include",
+                            "only"
+                        ]
                     },
                     {
                         "name": "cursor",
@@ -253303,6 +253328,16 @@
                     "description": "Voice graphs only: exclude calls placed by a simulator phone, exactly as list_voice_calls' remove_simulation_calls does.",
                     "type": "boolean",
                     "default": false
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ]
                 }
             }
         },
@@ -253739,6 +253774,17 @@
                 "interval": {
                     "title": "Interval",
                     "type": "string"
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ],
+                    "default": "exclude"
                 }
             }
         },
@@ -253915,6 +253961,16 @@
                     "title": "Remove simulation calls",
                     "type": "boolean",
                     "default": false
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ]
                 },
                 "cursor": {
                     "title": "Cursor",

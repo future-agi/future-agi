@@ -57418,6 +57418,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          simulation_filter: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["exclude", "include", "only"],
+              default: "exclude",
+            },
+          },
         },
         responses: {
           200: {
@@ -57521,6 +57529,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             schema: {
               type: "boolean",
               default: false,
+            },
+          },
+          simulation_filter: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["exclude", "include", "only"],
             },
           },
           cursor: {
@@ -113384,6 +113399,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           default: false,
         },
+        simulation_filter: {
+          title: "Simulation filter",
+          description:
+            "Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.",
+          type: "string",
+          enum: ["exclude", "include", "only"],
+        },
       },
     },
     TraceIndexQuery: {
@@ -113601,6 +113623,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         interval: {
           title: "Interval",
           type: "string",
+        },
+        simulation_filter: {
+          title: "Simulation filter",
+          description:
+            "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+          type: "string",
+          enum: ["exclude", "include", "only"],
+          default: "exclude",
         },
       },
     },
@@ -114227,6 +114257,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Remove simulation calls",
           type: "boolean",
           default: false,
+        },
+        simulation_filter: {
+          title: "Simulation filter",
+          description:
+            "Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.",
+          type: "string",
+          enum: ["exclude", "include", "only"],
         },
         cursor: {
           title: "Cursor",
