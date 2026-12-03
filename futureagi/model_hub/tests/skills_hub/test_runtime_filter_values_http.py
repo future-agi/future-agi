@@ -373,3 +373,24 @@ def test_failed_names_are_unverified(user, organization, workspace, query, monke
         {"value": "not-published", "label": "not-published"}
     ]
     assert_skill_span_source(statements[0][0], failed=True)
+
+
+@pytest.mark.parametrize(
+    "extra,failed",
+    [({}, False), ({"field": "skill.name", "load_result": "failed"}, True)],
+)
+def test_picker_omits_values_seen_only_on_denied_loads(
+    user, organization, workspace, query, project, monkeypatch, settings, extra, failed
+):
+    # The stub service returns no rows; the pin is on the statement sent.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {str(workspace.pk): ["host.codex"]}
+    statements = service(monkeypatch, [])
+    response = get(user, organization, workspace, {**query, **extra})
+    assert response.status_code == 200, response.data
+    assert_skill_span_source(statements[0][0], failed=failed)
+    sql = " ".join(statements[0][0].split())
+    for column in ("load_via", "attrs_string['fi.skill.load.via']"):
+        assert (
+            f"AND NOT (toString(project_id) IN ('{project.pk}') "
+            f"AND {column} IN ('host.codex'))"
+        ) in sql
