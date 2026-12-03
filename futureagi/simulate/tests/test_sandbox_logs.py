@@ -148,46 +148,79 @@ def _as_key(api_client, key, path, **params):
 
 def _make_other_org_client():
     from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
 
     other_org = Organization.objects.create(name=f"Other Org {uuid.uuid4().hex[:6]}")
+    other_user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@example.test",
+        password="testpassword123",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+        is_active=True,
+    )
     other_ws = Workspace.no_workspace_objects.create(
         name="Other Default",
         organization=other_org,
         is_default=True,
         is_active=True,
+        created_by=other_user,
     )
-    other_user = User.objects.create(
-        email=f"other-{uuid.uuid4().hex[:8]}@example.test",
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=other_user,
         organization=other_org,
-        workspace=other_ws,
-        is_active=True,
-        email_verified=True,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
     )
     WorkspaceMembership.no_workspace_objects.create(
         user=other_user,
         workspace=other_ws,
         role=OrganizationRoles.WORKSPACE_ADMIN,
         level=Level.WORKSPACE_ADMIN,
+        organization_membership=org_membership,
         is_active=True,
     )
-    return _jwt_client(other_user, other_ws), other_org, other_ws
+    return _jwt_client(other_user, other_org, other_ws), other_org, other_ws
 
 
 def _make_second_workspace_client(organization, user):
+    from accounts.models import User
+    from accounts.models.organization_membership import OrganizationMembership
+
     second_ws = Workspace.no_workspace_objects.create(
         name=f"Second WS {uuid.uuid4().hex[:6]}",
         organization=organization,
         is_default=False,
         is_active=True,
+        created_by=user,
+    )
+    ws2_user = User.objects.create_user(
+        email=f"ws2-{uuid.uuid4().hex[:8]}@example.test",
+        password="testpassword123",
+        organization=organization,
+        organization_role=OrganizationRoles.WORKSPACE_ADMIN,
+        is_active=True,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=ws2_user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_ADMIN,
+            "level": Level.WORKSPACE_ADMIN,
+            "is_active": True,
+        },
     )
     WorkspaceMembership.no_workspace_objects.create(
-        user=user,
+        user=ws2_user,
         workspace=second_ws,
         role=OrganizationRoles.WORKSPACE_ADMIN,
         level=Level.WORKSPACE_ADMIN,
+        organization_membership=org_membership,
         is_active=True,
     )
-    return _jwt_client(user, second_ws), second_ws
+    return _jwt_client(ws2_user, organization, second_ws), second_ws
 
 
 # ---------------------------------------------------------------------------
@@ -565,22 +598,33 @@ class TestEphemeralSandboxCapture:
         long_log = ("diagnostic-line\n" * 250) + "Bearer secret-scan-tok-12345\nDONE"
         assert len(long_log) > 2500
 
+        from simulate.services.hosted_sandbox import SandboxFileNotFoundError
+
+        def _fake_download_file(path, _t=None):
+            if str(path).endswith("failure.json"):
+                raise SandboxFileNotFoundError(str(path))
+            return json.dumps(
+                {
+                    "schema_version": "futureagi.agent-scan.v1",
+                    "status": "none",
+                    "commit_sha": "a" * 40,
+                    "agents": [],
+                    "truncated": False,
+                    "error": None,
+                }
+            ).encode()
+
         class _FakeSandbox:
             id = "sbx-scan-cap"
             process = SimpleNamespace(
                 exec=lambda *_a, **_kw: SimpleNamespace(exit_code=0, result=long_log)
             )
             fs = SimpleNamespace(
-                download_file=lambda path, _t=None: json.dumps(
-                    {
-                        "schema_version": "futureagi.agent-scan.v1",
-                        "status": "none",
-                        "commit_sha": "a" * 40,
-                        "agents": [],
-                        "truncated": False,
-                        "error": None,
-                    }
-                ).encode()
+                download_file=_fake_download_file,
+                download_file_stream=lambda path, _t=None: iter(
+                    [_fake_download_file(path)]
+                ),
+                upload_file=lambda *_a, **_kw: None,
             )
 
         from contextlib import contextmanager
@@ -633,6 +677,9 @@ class TestEphemeralSandboxCapture:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         fix_run = AgentFixRun.no_workspace_objects.create(
             organization=organization,
@@ -711,15 +758,15 @@ class TestSandboxLogsEndpoints:
             idempotency_key=f"env-logs-{uuid.uuid4().hex[:8]}",
             workspace=workspace,
         )
-        env_job.state = HostedHarnessJob.State.COMPLETED
-        env_job.terminal_at = timezone.now()
-        env_job.save(update_fields=["state", "terminal_at", "updated_at"])
-
         attempt = register_attempt(
             env_job.id,
             endpoint_base_url="https://platform.example",
             provider_ref="sbx-build-1",
         ).attempt
+        env_job.refresh_from_db()
+        env_job.state = HostedHarnessJob.State.COMPLETED
+        env_job.terminal_at = timezone.now()
+        env_job.save(update_fields=["state", "terminal_at", "updated_at"])
         now = timezone.now()
         HostedHarnessEvent.no_workspace_objects.create(
             event_id=f"ev-{uuid.uuid4().hex[:12]}",
@@ -1151,6 +1198,9 @@ class TestSandboxLogsEndpoints:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         pf_meta = persist_ephemeral_diagnostics(
             scope="connect",
@@ -1242,12 +1292,18 @@ class TestSandboxLogsEndpoints:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         cand_ver = AgentVersion.objects.create(
             agent_definition=agent_def,
             version_number=2,
             version_name="v2",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         fix_run = AgentFixRun.no_workspace_objects.create(
             organization=organization,
@@ -1358,6 +1414,9 @@ class TestRound1AuditRegressions:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         diag_meta = persist_ephemeral_diagnostics(
             scope="connect",
@@ -1445,6 +1504,9 @@ class TestRound1AuditRegressions:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         fix_run = AgentFixRun.no_workspace_objects.create(
             organization=organization,
@@ -1919,6 +1981,9 @@ class TestRound1AuditRegressions:
             version_number=1,
             version_name="v1",
             configuration_snapshot={},
+            commit_message="test",
+            organization=organization,
+            workspace=workspace,
         )
         fix_run = AgentFixRun.no_workspace_objects.create(
             organization=organization,
@@ -2028,31 +2093,40 @@ class TestRound1AuditRegressions:
             workspace=workspace,
         )
         test_exec = TestExecution.objects.create(
-            run_test=run_test, status=TestExecution.STATUS_COMPLETED
+            run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+        )
+        scenario = Scenarios.objects.create(
+            name="Refund Policy",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+            organization=organization,
+            workspace=workspace,
         )
         call0 = CallExecution.objects.create(
             test_execution=test_exec,
-            status=CallExecution.STATUS_COMPLETED,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
             started_at=now,
             ended_at=now + timedelta(seconds=10),
         )
         call1 = CallExecution.objects.create(
             test_execution=test_exec,
-            status=CallExecution.STATUS_FAILED,
+            scenario=scenario,
+            status=CallExecution.CallStatus.FAILED,
             started_at=now,
             ended_at=now + timedelta(seconds=10),
         )
         CallTranscript.objects.create(
             call_execution=call0,
-            speaker_role="assistant",
-            message="Trial 0 reply",
+            speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+            content="Trial 0 reply",
             start_time_ms=1000,
             end_time_ms=5000,
         )
         CallTranscript.objects.create(
             call_execution=call1,
-            speaker_role="assistant",
-            message="Trial 1 reply",
+            speaker_role=CallTranscript.SpeakerRole.ASSISTANT,
+            content="Trial 1 reply",
             start_time_ms=1000,
             end_time_ms=5000,
         )
@@ -2063,20 +2137,22 @@ class TestRound1AuditRegressions:
             idempotency_key=f"sib-env-{uuid.uuid4().hex[:8]}",
             workspace=workspace,
         )
-        run_job = HostedHarnessJob.no_workspace_objects.create(
-            organization=organization,
+        run_job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"sib-run-{uuid.uuid4().hex[:8]}",
             workspace=workspace,
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
             environment=env_job,
             run_test=run_test,
             test_execution=test_exec,
-            state=HostedHarnessJob.State.COMPLETED,
-            idempotency_key=f"sib-run-{uuid.uuid4().hex[:8]}",
-            spec=_payload(),
         )
+        run_job.refresh_from_db()
         scen = HostedHarnessScenario.no_workspace_objects.create(
-            job=run_job,
+            job=env_job,
             scenario_key="refund_policy",
-            name="Refund Policy",
+            scenario=scenario,
         )
         HostedHarnessExecution.no_workspace_objects.create(
             job=run_job,
@@ -2097,6 +2173,10 @@ class TestRound1AuditRegressions:
             endpoint_base_url="https://platform.example",
             provider_ref="sbx_siblings",
         ).attempt
+        HostedHarnessJob.no_workspace_objects.filter(id=run_job.id).update(
+            state=HostedHarnessJob.State.COMPLETED,
+        )
+        run_job.refresh_from_db()
         attempt.sandbox_runtime = {"started_at": now.isoformat()}
         # Lines include: bare scenario_key error (ambiguous across siblings),
         # execution_key-scoped line for trial 0, and execution_key-scoped error for trial 1.

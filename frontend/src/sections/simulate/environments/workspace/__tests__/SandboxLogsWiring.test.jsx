@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, within } from "@testing-library/react";
 import { render, userEvent } from "src/utils/test-utils";
-import { MemoryRouter } from "react-router-dom";
 
 const logHooks = vi.hoisted(() => ({
   run: vi.fn(),
@@ -552,20 +551,18 @@ describe("Epoch / Improvements wiring", () => {
       error: null,
     });
     render(
-      <MemoryRouter>
-        <FixFinishedView
-          fix={{
-            id: "fix-5",
-            number: 5,
-            state: "no_improvement",
-            candidates: [],
-            environment_id: "env-1",
-          }}
-          tab="logs"
-          onTab={vi.fn()}
-          renderTab={() => null}
-        />
-      </MemoryRouter>,
+      <FixFinishedView
+        fix={{
+          id: "fix-5",
+          number: 5,
+          state: "no_improvement",
+          candidates: [],
+          environment_id: "env-1",
+        }}
+        tab="logs"
+        onTab={vi.fn()}
+        renderTab={() => null}
+      />,
     );
     expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute(
       "aria-selected",

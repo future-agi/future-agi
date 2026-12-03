@@ -242,28 +242,30 @@ describe("sandboxLogUtils", () => {
       "2026-11-28T10:00:30.100Z ERROR [agent] KeyError: 'amount'",
     );
 
-    const createObjectURL = vi
-      .spyOn(URL, "createObjectURL")
-      .mockReturnValue("blob:sandbox-log");
-    const revokeObjectURL = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => {});
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURL = vi.fn(() => "blob:sandbox-log");
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
 
-    triggerTextDownload(text, "sbx-run.log");
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
-    expect(clickSpy).toHaveBeenCalledTimes(1);
-    expect(revokeObjectURL).not.toHaveBeenCalled();
+    try {
+      triggerTextDownload(text, "sbx-run.log");
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).not.toHaveBeenCalled();
 
-    vi.advanceTimersByTime(1000);
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:sandbox-log");
-
-    createObjectURL.mockRestore();
-    revokeObjectURL.mockRestore();
-    clickSpy.mockRestore();
-    vi.useRealTimers();
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:sandbox-log");
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -295,7 +297,6 @@ describe("endpoints.sandboxLogs contract coverage", () => {
 
 describe("mapSandboxLog and downloadSandboxLog", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 
@@ -423,12 +424,12 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
 
   it("fetches backend text download when truncated, else downloads client text", async () => {
     vi.useFakeTimers();
-    const createObjectURL = vi
-      .spyOn(URL, "createObjectURL")
-      .mockReturnValue("blob:dl");
-    const revokeObjectURL = vi
-      .spyOn(URL, "revokeObjectURL")
-      .mockImplementation(() => {});
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    const createObjectURL = vi.fn(() => "blob:dl");
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
     const clickSpy = vi
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
@@ -436,21 +437,28 @@ describe("mapSandboxLog and downloadSandboxLog", () => {
       .spyOn(axios, "get")
       .mockResolvedValue({ data: "## Full server log\nline 1" });
 
-    const truncatedLog = makeSampleLog({ truncated: true });
-    await downloadSandboxLog("/simulate/api/logs/1/", truncatedLog);
-    expect(getSpy).toHaveBeenCalledWith("/simulate/api/logs/1/", {
-      params: { download: "text" },
-      responseType: "text",
-    });
+    try {
+      const truncatedLog = makeSampleLog({ truncated: true });
+      await downloadSandboxLog("/simulate/api/logs/1/", truncatedLog);
+      expect(getSpy).toHaveBeenCalledWith("/simulate/api/logs/1/", {
+        params: { download: "text" },
+        responseType: "text",
+      });
 
-    getSpy.mockClear();
-    const fullLog = makeSampleLog({ truncated: false });
-    await downloadSandboxLog("/simulate/api/logs/1/", fullLog);
-    expect(getSpy).not.toHaveBeenCalled();
-    expect(clickSpy).toHaveBeenCalledTimes(2);
-    expect(createObjectURL).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(1000);
-    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+      getSpy.mockClear();
+      const fullLog = makeSampleLog({ truncated: false });
+      await downloadSandboxLog("/simulate/api/logs/1/", fullLog);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+      expect(createObjectURL).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+      getSpy.mockRestore();
+    }
   });
 });
 
@@ -513,7 +521,9 @@ describe("LogViewer", () => {
     expect(screen.getByText("sbx_abc1234567")).toBeInTheDocument();
 
     // Failed step auto-opens and shows its lines; consecutive error lines count as 1 error.
-    expect(screen.getByText("KeyError: 'amount'")).toBeInTheDocument();
+    expect(document.querySelector('[data-line-id="run-4"]')).toHaveTextContent(
+      "KeyError: 'amount'",
+    );
     expect(screen.getByText("1 error")).toBeInTheDocument();
     expect(screen.getByText("1 warning")).toBeInTheDocument();
 

@@ -763,7 +763,10 @@ export default function LogViewer({
           >
             First error
           </Button>
-          <Tooltip title={`Kept ${keptDays} days · secrets are hidden`}>
+          <Tooltip
+            describeChild
+            title={`Kept ${keptDays} days · secrets are hidden`}
+          >
             <Button
               size="small"
               variant="outlined"
@@ -873,7 +876,20 @@ export default function LogViewer({
                     visibility: s.status === "pending" ? "hidden" : "visible",
                   }}
                 />
-                <Box sx={{ width: 14, display: "grid", placeItems: "center" }}>
+                <Box
+                  data-step-icon={
+                    s.status === "running"
+                      ? "running"
+                      : s.status === "pending"
+                        ? "pending"
+                        : s.status === "failed"
+                          ? "failed"
+                          : s.status === "warning" || s.endedOnWarning
+                            ? "warning"
+                            : "done"
+                  }
+                  sx={{ width: 14, display: "grid", placeItems: "center" }}
+                >
                   <StepIcon
                     status={s.status}
                     endedOnWarning={s.endedOnWarning}
