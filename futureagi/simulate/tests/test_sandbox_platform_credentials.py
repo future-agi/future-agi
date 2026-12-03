@@ -1,0 +1,813 @@
+"""Each hosted sandbox gets only the platform credentials its job needs.
+
+Every platform credential is configured with an obvious sentinel value. Each sandbox
+builder is driven against a sandbox that keeps everything handed to it: uploaded
+files, command environments, command strings and the launch spec. Those are searched
+for the sentinel values, not for names, because a sandbox receives values under names
+of its own.
+
+Archives the builders upload (the source, a suite) are searched as bytes, not
+unpacked; in these tests they hold only test content.
+
+The Observe keys and the internal API secret never reach a sandbox, on any
+deployment. The internal gateway key and the interim harness-key check apply on a
+hosted deployment (``CLOUD_DEPLOYMENT`` set), which the sweep is parametrised over.
+With it unset a sandbox may still fall back to the internal key; one test pins that.
+
+The in-attempt chat, the agent reading and the reviewed scenario writer already
+copied only named AgentCC and ALK values from the shared material; their sweeps are
+regression guards for that.
+
+Validation launches are driven in their reading-only variant (``certify_only`` with
+``agent_reading="only"``), which takes the same branch as proving-only. A validation
+that certifies an assembled pair is not driven here.
+
+The Daytona command-string check covers execution and both chat paths. Authoring, the
+agent reading and the scenario writer hand their environment over as ``env=``, not
+in a command string.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sys
+import uuid
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+from simulate.services import (
+    agent_reading_sandbox,
+    harness_source_writer,
+    hosted_harness_gateway,
+)
+from simulate.services.harness_capacity import SandboxCapacity
+from simulate.services.harness_reviewed_builds import ReviewedLaunch
+from simulate.services.harness_versioning import archives
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    register_attempt,
+)
+from simulate.services.hosted_harness_gateway import (
+    _SIMULATOR_SECRETS_PATH,
+    HostedHarnessGateway,
+    _platform_simulator_material,
+)
+from simulate.services.hosted_sandbox.daytona import DaytonaSandbox
+from simulate.services.phone_telephony import sandbox_phone_telephony
+from simulate.tests.e2b_commands import E2BBackedSandbox, fake_e2b_module
+from simulate.tests.hosted_job_payloads import hosted_job_payload
+
+_GATEWAY = "simulate.services.hosted_harness_gateway"
+
+LIVEKIT_HOST = "sentinel-livekit-url.example.test"
+SENTINELS = {
+    # Never in any sandbox, on any deployment.
+    "FI_API_KEY": "sentinel-fi-api-key",
+    "FI_SECRET_KEY": "sentinel-fi-secret-key",
+    "INTERNAL_API_SECRET": "sentinel-internal-api-secret",
+    # Never in a sandbox on a hosted deployment; see NEVER_HOSTED.
+    "AGENTCC_INTERNAL_API_KEY": "sentinel-agentcc-internal-api-key",
+    # Platform telephony: only for a job whose simulated caller uses it.
+    "LIVEKIT_URL": f"wss://{LIVEKIT_HOST}",
+    "LIVEKIT_API_KEY": "sentinel-livekit-api-key",
+    "LIVEKIT_API_SECRET": "sentinel-livekit-api-secret",
+    "LIVEKIT_OUTBOUND_TRUNK_ID": "sentinel-livekit-outbound-trunk-id",
+    "SIP_OUTBOUND_TRUNK_ID": "sentinel-sip-outbound-trunk-id",
+    "PSTN_CALLER_NUMBER": "sentinel-pstn-caller-number",
+    "SIP_OUTBOUND_FROM_NUMBER": "sentinel-sip-outbound-from-number",
+    # The harness's gateway key; see _assert_harness_key_interim.
+    "AGENTCC_HARNESS_API_KEY": "sentinel-agentcc-harness-api-key",
+}
+# Never in any sandbox, on any deployment.
+NEVER = ("FI_API_KEY", "FI_SECRET_KEY", "INTERNAL_API_SECRET")
+# Never in a sandbox on a hosted deployment (CLOUD_DEPLOYMENT set). With it unset a
+# sandbox may still fall back to the internal key; see
+# test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key.
+NEVER_HOSTED = (*NEVER, "AGENTCC_INTERNAL_API_KEY")
+# The hosted deployments the sweep runs on.
+HOSTED_DEPLOYMENTS = ("US",)
+LIVEKIT =("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+# Each configured dialer name, with the name the sandbox receives its value under.
+DIALER = {
+    "LIVEKIT_OUTBOUND_TRUNK_ID": "SIP_OUTBOUND_TRUNK_ID",
+    "SIP_OUTBOUND_TRUNK_ID": "SIP_OUTBOUND_TRUNK_ID",
+    "PSTN_CALLER_NUMBER": "SIP_OUTBOUND_FROM_NUMBER",
+    "SIP_OUTBOUND_FROM_NUMBER": "SIP_OUTBOUND_FROM_NUMBER",
+}
+TELEPHONY = (*LIVEKIT, *DIALER)
+# The fallback dialer names, read only when the first name of their pair is unset.
+FALLBACKS = {
+    "SIP_OUTBOUND_TRUNK_ID": "LIVEKIT_OUTBOUND_TRUNK_ID",
+    "SIP_OUTBOUND_FROM_NUMBER": "PSTN_CALLER_NUMBER",
+}
+
+_PHONE_NUMBER = "+15555550100"
+_AGENTS: dict[str, dict[str, Any]] = {
+    # Dials a number on the platform trunk.
+    "phone": {
+        "connector": "phone",
+        "mode": "connect_only",
+        "config": {
+            "phone_number": _PHONE_NUMBER,
+            "target_system_prompt": "Answer billing questions.",
+        },
+    },
+    "vapi_phone": {
+        "connector": "vapi",
+        "mode": "connect_only",
+        "config": {"assistant_id": "assistant-1", "phone_number": _PHONE_NUMBER},
+    },
+    # The simulated caller joins the platform LiveKit project and dials nothing.
+    "vapi_web": {"connector": "vapi", "config": {}},
+    "retell_web": {"connector": "retell", "config": {}},
+    # No platform telephony: the customer's own LiveKit project, or text.
+    "livekit": {
+        "connector": "livekit",
+        "mode": "connect_only",
+        "config": {"agent_name": "support"},
+    },
+    "retell_chat": {"connector": "retell_chat", "config": {}},
+    "auto": {"connector": "auto", "config": {}},
+}
+_LIVEKIT_JOBS = frozenset({"phone", "vapi_phone", "vapi_web", "retell_web"})
+_DIALING_JOBS = frozenset({"phone", "vapi_phone"})
+
+_HARNESS_KEY_NAMES = frozenset({"AGENTCC_API_KEY", "ALK_CLAUDE_GATEWAY_API_KEY"})
+_HARNESS_KEY_EXPORT = re.compile(
+    r"(?<![A-Za-z0-9_])(?:AGENTCC_API_KEY|ALK_CLAUDE_GATEWAY_API_KEY)="
+    + re.escape(SENTINELS["AGENTCC_HARNESS_API_KEY"])
+)
+_CAPACITY = SandboxCapacity("selected", 6, 12_288, 20, 1)
+
+
+@pytest.fixture(params=HOSTED_DEPLOYMENTS)
+def deployment(request) -> str:
+    """The deployment a test runs on: a hosted one (``CLOUD_DEPLOYMENT`` set) unless
+    the test parametrizes ``deployment`` itself."""
+    return request.param
+
+
+@pytest.fixture(autouse=True)
+def platform(settings, monkeypatch, deployment):
+    """Every platform credential is configured with a sentinel value, as a setting and
+    in the environment, on the test's deployment."""
+    settings.CLOUD_DEPLOYMENT = deployment
+    settings.ALK_HOSTED_SIMULATOR_SECRET_ENV = {}
+    for name in (
+        "ALK_HOSTED_AGENTCC_BASE_URL",
+        "ALK_HOSTED_AGENTCC_MODEL",
+        "ALK_HARNESS",
+        "ALK_HARNESS_MODEL",
+        "SIMULATOR_STT_PROVIDER",
+        "SIMULATOR_TTS_PROVIDER",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+    monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
+    # The deployment asks for self-tracing; a hosted sandbox still never traces.
+    monkeypatch.setenv("HARNESS_OBSERVABILITY", "on")
+    for name, value in SENTINELS.items():
+        monkeypatch.setenv(name, value)
+        setattr(settings, name, value)
+
+
+@pytest.fixture
+def fallback_dialer(settings, monkeypatch):
+    """Only the fallback trunk and caller ID names are configured."""
+    for name in FALLBACKS.values():
+        monkeypatch.delenv(name, raising=False)
+        setattr(settings, name, "")
+
+
+@pytest.fixture(autouse=True)
+def _no_conversation_runtime(monkeypatch):
+    """A launch asks for the conversation's harness; these tests never start one."""
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_conversation.schedule_conversation_runtime",
+        lambda conversation_id, _base_url: None,
+    )
+
+
+def _expected(kind: str, *, fallback: bool = False) -> set[str]:
+    """The configured names whose values a sandbox of this job receives."""
+    names: set[str] = set()
+    if kind in _LIVEKIT_JOBS:
+        names.update(LIVEKIT)
+    if kind in _DIALING_JOBS:
+        names.update(FALLBACKS if fallback else FALLBACKS.values())
+    return names
+
+
+def _token(name: str) -> str:
+    """What is searched for: a URL is re-derived as its host, so the host is."""
+    return LIVEKIT_HOST if name == "LIVEKIT_URL" else SENTINELS[name]
+
+
+def _deployment_id(deployment: str) -> str:
+    return deployment or "unset"
+
+
+# ---------------------------------------------------------------------------
+# A sandbox that keeps everything handed to it
+# ---------------------------------------------------------------------------
+
+
+class _Handed:
+    """Everything one builder handed its sandbox."""
+
+    def __init__(self) -> None:
+        self.uploads: list[tuple[str, bytes]] = []
+        self.envs: list[dict[str, Any]] = []
+        self.commands: list[str] = []
+        self.specs: list[Any] = []
+        # Daytona runs a session command as one string, its environment written in.
+        self.daytona_commands: list[str] = []
+
+    def everything(self) -> list[tuple[str, str]]:
+        return [
+            *(
+                (f"upload {path}", body.decode("utf-8", "replace"))
+                for path, body in self.uploads
+            ),
+            *(
+                ("environment", json.dumps(env, sort_keys=True, default=str))
+                for env in self.envs
+            ),
+            *(("command", command) for command in self.commands),
+            *(("launch spec", repr(spec)) for spec in self.specs),
+        ]
+
+
+class _Stop(Exception):
+    """Raised once the command a test waits for has been handed over."""
+
+
+class _SessionExecuteRequest:
+    """Daytona's session request: one command string, all the provider runs."""
+
+    def __init__(self, *, command, run_async=False, suppress_input_echo=False):
+        self.command = command
+        self.run_async = run_async
+        self.suppress_input_echo = suppress_input_echo
+
+
+def _fake_daytona_module() -> SimpleNamespace:
+    error = type("DaytonaError", (Exception,), {})
+    return SimpleNamespace(
+        DaytonaError=error,
+        DaytonaConflictError=type("DaytonaConflictError", (error,), {}),
+        DaytonaNotFoundError=type("DaytonaNotFoundError", (error,), {}),
+        SessionExecuteRequest=_SessionExecuteRequest,
+    )
+
+
+class _Files:
+    def __init__(self, handed: _Handed, download: bytes) -> None:
+        self.handed = handed
+        self.download = download
+
+    def upload_file(self, content, path):
+        body = content if isinstance(content, bytes) else str(content).encode()
+        self.handed.uploads.append((str(path), body))
+
+    def download_file(self, path, timeout=None):
+        del path, timeout
+        return self.download
+
+
+class _Process:
+    def __init__(self, handed: _Handed, stop_at: str | None) -> None:
+        self.handed = handed
+        self.stop_at = stop_at
+
+    def exec(self, command, **kwargs):
+        self.handed.commands.append(command)
+        if kwargs.get("env") is not None:
+            self.handed.envs.append(dict(kwargs["env"]))
+        if self.stop_at is not None and self.stop_at in command:
+            raise _Stop(self.stop_at)
+        return SimpleNamespace(exit_code=0, result="")
+
+    def create_session(self, session_id):
+        del session_id
+
+    def execute_session_command(self, session_id, request):
+        del session_id
+        self.handed.commands.append(request.command)
+        self.handed.commands.extend(
+            step.command for step in getattr(request, "steps", None) or ()
+        )
+        if getattr(request, "env", None) is not None:
+            self.handed.envs.append(dict(request.env))
+        if isinstance(request, _SessionExecuteRequest):
+            self.handed.daytona_commands.append(request.command)
+        return SimpleNamespace(cmd_id="command-1")
+
+
+class _Sandbox:
+    def __init__(
+        self,
+        handed: _Handed,
+        *,
+        stop_at: str | None = None,
+        download: bytes = b"command-1",
+    ) -> None:
+        self.id = "sandbox-sweep"
+        self.fs = _Files(handed, download)
+        self.process = _Process(handed, stop_at)
+
+    def delete(self):
+        return None
+
+
+class _Client:
+    """The sandbox provider: hands out one sandbox and keeps each launch spec."""
+
+    runtime_name = "alk-hosted-v1"
+    create_timeout_seconds = 300
+    supports_adjustments = True
+
+    def __init__(self, handed: _Handed, sandbox: Any, *, name: str = "daytona"):
+        self.handed = handed
+        self.sandbox = sandbox
+        self.name = name
+        self.runtime_digest = "build-1" if name == "e2b" else ""
+        self.max_egress_domains = None if name == "e2b" else 20
+
+    def create(self, spec, **_kwargs):
+        self.handed.specs.append(spec)
+        return self.sandbox
+
+    def get(self, _sandbox_id, **_kwargs):
+        return self.sandbox
+
+    def renew_ttl(self, _sandbox, _ttl_seconds):
+        return None
+
+    def delete(self, _sandbox, **_kwargs):
+        return True
+
+
+def _client(provider: str, handed: _Handed, monkeypatch) -> _Client:
+    """``recording`` keeps what the gateway hands its provider. ``e2b`` and
+    ``daytona`` run the real adapter and keep what it hands the provider's SDK."""
+    box = _Sandbox(handed)
+    if provider == "e2b":
+        monkeypatch.setitem(sys.modules, "e2b", fake_e2b_module())
+        return _Client(handed, E2BBackedSandbox(box), name="e2b")
+    if provider == "daytona":
+        monkeypatch.setitem(sys.modules, "daytona", _fake_daytona_module())
+        return _Client(handed, DaytonaSandbox(box))
+    return _Client(handed, box)
+
+
+def _collect_sdk_calls(client: _Client, handed: _Handed) -> None:
+    """Add what the E2B adapter handed the SDK, environments included."""
+    if isinstance(client.sandbox, E2BBackedSandbox):
+        handed.commands.extend(command for command, _ in client.sandbox.commands.calls)
+        handed.envs.extend(env for env in client.sandbox.all_envs() if env is not None)
+
+
+def _gateway(client: _Client) -> HostedHarnessGateway:
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    return gateway
+
+
+def _payload(kind: str, **metadata: Any) -> dict[str, Any]:
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {**copy.deepcopy(_AGENTS[kind]), "secret_refs": {}}
+    payload["metadata"] = dict(metadata)
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Assertions
+# ---------------------------------------------------------------------------
+
+
+def _assert_absent(handed: _Handed, names) -> None:
+    for name in names:
+        hits = [where for where, text in handed.everything() if _token(name) in text]
+        assert not hits, f"{name} was handed to the sandbox in {hits}"
+
+
+def _assert_simulator_file_holds(handed: _Handed, names) -> None:
+    """The job's simulator file holds each value under the name the sandbox reads."""
+    [body] = [body for path, body in handed.uploads if path == _SIMULATOR_SECRETS_PATH]
+    sent = json.loads(body)
+    for name in names:
+        assert sent.get(DIALER.get(name, name)) == SENTINELS[name], name
+
+
+def _json_object(body: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(body)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _assert_harness_key_only_named(where: str, mapping, text: str) -> None:
+    key = SENTINELS["AGENTCC_HARNESS_API_KEY"]
+    if mapping is None:
+        assert key not in text, where
+        return
+    named = {name for name, value in mapping.items() if value == key}
+    assert named <= _HARNESS_KEY_NAMES, (where, named)
+    rest = {name: value for name, value in mapping.items() if name not in named}
+    assert key not in json.dumps(rest, sort_keys=True, default=str), where
+
+
+def _assert_harness_key_interim(handed: _Handed) -> None:
+    """INTERIM, not the goal: on a hosted deployment (``CLOUD_DEPLOYMENT`` set) the
+    platform harness key still reaches a sandbox, only under the two names its
+    gateway clients read. The internal key never does: without a harness key a
+    hosted sandbox refuses to start.
+
+    A later change gives each attempt its own short-lived gateway key; this assertion
+    then flips to the harness key never reaching any sandbox.
+    """
+    key = SENTINELS["AGENTCC_HARNESS_API_KEY"]
+    for path, body in handed.uploads:
+        _assert_harness_key_only_named(
+            f"upload {path}", _json_object(body), body.decode("utf-8", "replace")
+        )
+    for env in handed.envs:
+        _assert_harness_key_only_named("environment", env, "")
+    for command in handed.commands:
+        assert key not in _HARNESS_KEY_EXPORT.sub("", command), command
+    for spec in handed.specs:
+        assert key not in repr(spec)
+
+
+def _assert_daytona_command_strings(handed: _Handed) -> None:
+    """No credential sentinel is written into a Daytona session command string."""
+    key = SENTINELS["AGENTCC_HARNESS_API_KEY"]
+    assert handed.daytona_commands
+    for command in handed.daytona_commands:
+        for name in (*NEVER_HOSTED, *TELEPHONY):
+            assert _token(name) not in command, name
+        # INTERIM: the harness key is still written in as an export, until Daytona
+        # receives its environment through a file; that change flips this to never.
+        assert key not in _HARNESS_KEY_EXPORT.sub("", command), command
+
+
+# ---------------------------------------------------------------------------
+# What every sandbox may receive, and what each job adds
+# ---------------------------------------------------------------------------
+
+
+def test_the_shared_material_holds_only_what_every_sandbox_may_receive():
+    values = _platform_simulator_material()
+    handed = _Handed()
+    handed.uploads.append((_SIMULATOR_SECRETS_PATH, json.dumps(values).encode()))
+
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
+    assert values["AGENTCC_API_KEY"] == SENTINELS["AGENTCC_HARNESS_API_KEY"]
+    # Self-tracing would need the Observe keys, so it stays off.
+    assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+@pytest.mark.parametrize("deployment", ["", *HOSTED_DEPLOYMENTS], ids=_deployment_id)
+def test_the_shared_material_never_holds_the_observe_keys_on_any_deployment(
+    settings, deployment
+):
+    settings.CLOUD_DEPLOYMENT = deployment
+
+    values = _platform_simulator_material()
+    handed = _Handed()
+    handed.uploads.append((_SIMULATOR_SECRETS_PATH, json.dumps(values).encode()))
+
+    _assert_absent(handed, (*NEVER, *TELEPHONY))
+    assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+def test_a_hosted_sandbox_never_gets_the_internal_gateway_key(monkeypatch):
+    monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _platform_simulator_material()
+
+    assert refused.value.code == "agentcc_not_configured"
+    assert SENTINELS["AGENTCC_INTERNAL_API_KEY"] not in str(refused.value)
+
+
+@pytest.mark.parametrize("deployment", [""], ids=_deployment_id)
+def test_a_self_hosted_sandbox_still_falls_back_to_the_internal_key(
+    settings, monkeypatch, deployment
+):
+    # INTERIM: with CLOUD_DEPLOYMENT unset and no harness key, a sandbox still gets
+    # the internal key as its gateway key. The fallback is removed together with
+    # per-attempt gateway keys; this test then flips to a refusal, as on a hosted
+    # deployment.
+    settings.CLOUD_DEPLOYMENT = deployment
+    monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
+
+    values = _platform_simulator_material()
+
+    internal = SENTINELS["AGENTCC_INTERNAL_API_KEY"]
+    assert values["AGENTCC_API_KEY"] == internal
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == internal
+
+
+@pytest.mark.parametrize("kind", sorted(_AGENTS))
+def test_each_job_gets_only_its_own_telephony(kind):
+    sent = sandbox_phone_telephony({"agent": _AGENTS[kind]})
+
+    assert sent == {DIALER.get(name, name): SENTINELS[name] for name in _expected(kind)}
+
+
+@pytest.mark.parametrize("kind", sorted(_DIALING_JOBS))
+def test_a_dialing_job_gets_the_fallback_dialer_names(kind, fallback_dialer):
+    sent = sandbox_phone_telephony({"agent": _AGENTS[kind]})
+
+    assert sent == {
+        DIALER.get(name, name): SENTINELS[name]
+        for name in _expected(kind, fallback=True)
+    }
+
+
+@pytest.mark.parametrize(
+    "connector, names",
+    [("vapi", LIVEKIT), ("retell", LIVEKIT), ("livekit", ()), ("auto", ())],
+)
+def test_an_auto_job_follows_the_connector_it_resolves_to(connector, names):
+    sent = sandbox_phone_telephony({"agent": _AGENTS["auto"]}, connector=connector)
+
+    assert sent == {name: SENTINELS[name] for name in names}
+
+
+# ---------------------------------------------------------------------------
+# Execution: normal, validation and reviewed launches
+# ---------------------------------------------------------------------------
+
+
+def _launch(
+    organization,
+    settings,
+    monkeypatch,
+    kind: str,
+    *,
+    mode: str = "normal",
+    provider: str = "recording",
+) -> _Handed:
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    metadata: dict[str, Any] = {}
+    if mode == "validation":
+        # A validation of a pairing certified already: it only reads its agent.
+        metadata = {"certify_only": True, "agent_reading": "only"}
+    elif mode == "reviewed":
+        monkeypatch.setattr(
+            "simulate.services.harness_reviewed_builds.launch_material",
+            lambda _job: ReviewedLaunch(
+                b"reviewed-snapshot", {"snapshot_id": "snapshot-1"}, []
+            ),
+        )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_args, **_kwargs: _CAPACITY,
+    )
+    job, _ = create_hosted_job(
+        organization,
+        _payload(kind, **metadata),
+        idempotency_key=f"sweep-{kind}-{mode}-{provider}",
+    )
+    handed = _Handed()
+    client = _client(provider, handed, monkeypatch)
+
+    attempt = _gateway(client).launch(
+        job, endpoint_base_url="https://platform.example.com"
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING, attempt.terminal_failure
+    _collect_sdk_calls(client, handed)
+    return handed
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["normal", "validation", "reviewed"])
+@pytest.mark.parametrize("kind", sorted(_AGENTS))
+def test_a_launch_sends_only_the_credentials_its_job_needs(
+    organization, settings, monkeypatch, kind, mode
+):
+    handed = _launch(organization, settings, monkeypatch, kind, mode=mode)
+
+    expected = _expected(kind)
+    _assert_absent(handed, NEVER_HOSTED)
+    _assert_absent(handed, set(TELEPHONY) - expected)
+    # A job whose simulated caller uses platform telephony still gets it.
+    _assert_simulator_file_holds(handed, expected)
+    _assert_harness_key_interim(handed)
+
+
+@pytest.mark.django_db
+def test_a_phone_launch_gets_the_fallback_dialer_names(
+    organization, settings, monkeypatch, fallback_dialer
+):
+    handed = _launch(organization, settings, monkeypatch, "phone")
+
+    expected = _expected("phone", fallback=True)
+    _assert_absent(handed, NEVER_HOSTED)
+    _assert_absent(handed, set(TELEPHONY) - expected)
+    _assert_simulator_file_holds(handed, expected)
+    _assert_harness_key_interim(handed)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("deployment", ["", *HOSTED_DEPLOYMENTS], ids=_deployment_id)
+def test_a_launch_on_any_deployment_sends_no_observe_keys(
+    organization, settings, monkeypatch, deployment
+):
+    settings.CLOUD_DEPLOYMENT = deployment
+
+    handed = _launch(organization, settings, monkeypatch, "retell_chat")
+
+    _assert_absent(handed, (*NEVER, *TELEPHONY))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["e2b", "daytona"])
+@pytest.mark.parametrize("kind", ["phone", "retell_chat"])
+def test_a_launch_through_each_provider_adapter_sends_only_what_its_job_needs(
+    organization, settings, monkeypatch, kind, provider
+):
+    handed = _launch(organization, settings, monkeypatch, kind, provider=provider)
+
+    expected = _expected(kind)
+    _assert_absent(handed, NEVER_HOSTED)
+    _assert_absent(handed, set(TELEPHONY) - expected)
+    _assert_simulator_file_holds(handed, expected)
+    _assert_harness_key_interim(handed)
+    if provider == "daytona":
+        _assert_daytona_command_strings(handed)
+
+
+# ---------------------------------------------------------------------------
+# Authoring, chat, the agent reading and the reviewed scenario writer
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_authoring_gets_no_telephony_even_for_a_phone_job(monkeypatch):
+    handed = _Handed()
+    client = _Client(handed, _Sandbox(handed, stop_at="authoring_entrypoint"))
+    monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._provider_import_authoring_material", lambda *_: ({}, "")
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        run_id=uuid.uuid4(),
+        run_test_id=None,
+        test_execution_id=None,
+        payload=_payload("phone"),
+        environment=None,
+    )
+
+    with pytest.raises(_Stop):
+        _gateway(client).author(job)
+
+    # The authoring command was handed its environment before the stop.
+    assert handed.envs
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("provider", ["recording", "e2b", "daytona"])
+def test_chat_beside_a_phone_run_gets_no_platform_telephony(
+    organization, monkeypatch, provider
+):
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    job, _ = create_hosted_job(
+        organization, _payload("phone"), idempotency_key=f"sweep-chat-{provider}"
+    )
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    attempt.provider_ref = "sandbox-sweep"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    job.refresh_from_db()
+    conversation = ensure_conversation(job)
+    handed = _Handed()
+    client = _client(provider, handed, monkeypatch)
+
+    lease = _gateway(client).ensure_conversation_runtime(
+        job,
+        conversation=conversation,
+        endpoint_base_url="https://platform.example.com",
+    )
+
+    assert lease.state == "starting"
+    _collect_sdk_calls(client, handed)
+    assert handed.envs or handed.daytona_commands
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
+    if provider == "daytona":
+        _assert_daytona_command_strings(handed)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", ["recording", "e2b", "daytona"])
+def test_a_chat_sandbox_of_its_own_gets_no_telephony(
+    organization, monkeypatch, provider
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload("phone"),
+        idempotency_key=f"sweep-own-chat-{provider}",
+    )
+    job.state = HostedHarnessJob.State.FAILED
+    job.current_stage = "failed"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _chat: None)
+    monkeypatch.setattr(f"{_GATEWAY}._authoring_archive_for", lambda _job: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        lambda _self, _job: (b"source", None),
+    )
+    handed = _Handed()
+    client = _client(provider, handed, monkeypatch)
+
+    lease = _gateway(client).ensure_conversation_runtime(
+        job,
+        conversation=job.conversation,
+        endpoint_base_url="https://platform.example.com",
+    )
+
+    assert lease.state == "starting"
+    _collect_sdk_calls(client, handed)
+    assert handed.specs
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
+    if provider == "daytona":
+        _assert_daytona_command_strings(handed)
+
+
+@pytest.mark.django_db
+def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
+    handed = _Handed()
+    client = _Client(handed, _Sandbox(handed))
+    monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: client)
+    monkeypatch.setattr(agent_reading_sandbox, "_alk_source_overlay", lambda: None)
+
+    run = agent_reading_sandbox.run_reading(
+        b"source",
+        {"job_id": "job-1", "agent": _AGENTS["phone"]},
+        args=agent_reading_sandbox.READ_ARGS,
+        labels={},
+        collect=lambda run: run,
+    )
+
+    assert run.exit_code == 0
+    assert handed.envs
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
+
+
+@pytest.mark.django_db
+def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
+    files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
+    handed = _Handed()
+    client = _Client(handed, _Sandbox(handed, download=archives.pack_archive(files)))
+    monkeypatch.setattr(
+        hosted_harness_gateway,
+        "HostedHarnessGateway",
+        lambda: SimpleNamespace(client=client),
+    )
+    monkeypatch.setattr(hosted_harness_gateway, "_alk_source_overlay", lambda: None)
+    owner = SimpleNamespace(
+        pk="owner-1",
+        payload={
+            "runtime": {"cpu_units": 2, "memory_mb": 2048},
+            "agent": _AGENTS["phone"],
+        },
+    )
+
+    assert harness_source_writer.author_additions(owner, files, {}, []) == files
+
+    assert handed.envs
+    _assert_absent(handed, (*NEVER_HOSTED, *TELEPHONY))
+    _assert_harness_key_interim(handed)
