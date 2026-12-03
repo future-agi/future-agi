@@ -21,6 +21,10 @@ type Config struct {
 	WarmTTL     time.Duration `yaml:"warm_ttl"`
 	PGPoolRead  int           `yaml:"pg_pool_read"`
 	PGPoolWrite int           `yaml:"pg_pool_write"`
+	// PIIMaxAge is the longest a project's PII redaction setting is served
+	// after it was read from the primary; an older reading is not fresh, and
+	// callers redact. 0 → 30s.
+	PIIMaxAge time.Duration `yaml:"pii_max_age"`
 	// UsageEvents controls billing events on the usage:events Redis stream
 	// (USAGE_EVENTS_ENABLED). Unset means on, as before this setting existed.
 	// Only Future AGI Cloud runs their consumer, so self-hosted installs set
@@ -104,5 +108,17 @@ func (c *Config) defaults() {
 	}
 	if c.PGRead == "" {
 		c.PGRead = c.PGWrite
+	}
+	if c.PIIMaxAge == 0 {
+		c.PIIMaxAge = defaultPIIMaxAge
+	}
+	// defaults cannot refuse a value, so an out-of-range PIIMaxAge is clamped
+	// to [minPIIMaxAge, CacheTTL] instead. The floor wins when CacheTTL is
+	// below it, so the refresh loop never runs more often than every 500ms.
+	if c.PIIMaxAge > c.CacheTTL {
+		c.PIIMaxAge = c.CacheTTL
+	}
+	if c.PIIMaxAge < minPIIMaxAge {
+		c.PIIMaxAge = minPIIMaxAge
 	}
 }
