@@ -768,9 +768,26 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     },
     "additionalProperties": True,
 }
+# A populated evaluation bucket can have traffic but no resolved verdict.
+_FETCH_NULLABLE_SERIES_SCHEMA = {
+    **_FETCH_GRAPH_SERIES_SCHEMA,
+    "properties": {
+        **_FETCH_GRAPH_SERIES_SCHEMA["properties"],
+        "data": {
+            "type": "array",
+            "items": {
+                **_FETCH_GRAPH_POINT_SCHEMA,
+                "properties": {
+                    **_FETCH_GRAPH_POINT_SCHEMA["properties"],
+                    "value": {"type": "number", "x-nullable": True},
+                },
+            },
+        },
+    },
+}
 _FETCH_EVAL_GRAPH_SERIES_SCHEMA = {
     "type": "array",
-    "items": _FETCH_GRAPH_SERIES_SCHEMA,
+    "items": _FETCH_NULLABLE_SERIES_SCHEMA,
 }
 
 
@@ -779,7 +796,7 @@ class FetchGraphResultField(serializers.JSONField):
 
     class Meta:
         swagger_schema_fields = {
-            **_FETCH_GRAPH_SERIES_SCHEMA,
+            **_FETCH_NULLABLE_SERIES_SCHEMA,
             "description": (
                 "A single system-metric series, an all-system-metrics bundle, "
                 "or an array of evaluation series."

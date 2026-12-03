@@ -79352,6 +79352,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                   },
                   value: {
                     type: "number",
+                    "x-nullable": true,
                   },
                   primary_traffic: {
                     type: "number",
@@ -79624,6 +79625,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
                         },
                         value: {
                           type: "number",
+                          "x-nullable": true,
                         },
                         primary_traffic: {
                           type: "number",

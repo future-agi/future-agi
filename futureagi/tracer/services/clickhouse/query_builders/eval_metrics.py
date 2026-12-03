@@ -22,7 +22,10 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
-from tracer.services.clickhouse.eval_logger_table import eval_logger_source
+from tracer.services.clickhouse.eval_logger_table import (
+    EVAL_COMPLETED_PREDICATE,
+    eval_logger_source,
+)
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder, _parse_dt
 
 # Eval output type constants (mirrors EvalOutputType from Django models)
@@ -306,7 +309,8 @@ class EvalMetricsQueryBuilder(BaseQueryBuilder):
         SELECT
             {bucket_fn}(created_at) AS time_bucket,
             ifNotFinite(
-                avgIf(if(output_bool = 1, 100.0, 0.0), output_bool IS NOT NULL),
+                avgIf(if(output_bool = 1, 100.0, 0.0),
+                      output_bool IS NOT NULL AND {EVAL_COMPLETED_PREDICATE}),
                 NULL
             )
                 AS value,

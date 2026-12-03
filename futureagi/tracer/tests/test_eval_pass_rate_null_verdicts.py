@@ -31,7 +31,7 @@ def eval_store(settings, custom_eval_config):
         try:
             _ensure_ch_eval_logger_table(http)
 
-            def seed(verdicts, *, hour=0):
+            def seed(verdicts, *, hour=0, **lifecycle):
                 created_at = START + timedelta(hours=hour, minutes=5)
                 seed_ch_eval_loggers(
                     [
@@ -39,6 +39,7 @@ def eval_store(settings, custom_eval_config):
                             custom_eval_config=custom_eval_config,
                             output_bool=verdict,
                             created_at=created_at,
+                            **lifecycle,
                         )
                         for verdict in verdicts
                     ],
@@ -116,6 +117,32 @@ def test_all_null_bucket_has_traffic_but_no_pass_rate(eval_store, custom_eval_co
     assert graph["query_complete"] is True
     assert graph["data"][0]["value"] is None
     assert graph["data"][0]["primary_traffic"] == 2
+
+
+def test_error_placeholders_are_not_failed_verdicts(eval_store, custom_eval_config):
+    seed, analytics = eval_store
+    seed([True, True, True, False])
+    seed([False, False], error=True, output_str="ERROR")
+    seed([False], hour=1, error=True)
+    seed([False], hour=1, output_str="ERROR")
+    seed([False], hour=2)
+
+    assert _fetch_graph(custom_eval_config, analytics)["data"] == [
+        {"timestamp": _bucket(0), "value": 75.0, "primary_traffic": 6},
+        {"timestamp": _bucket(1), "value": None, "primary_traffic": 2},
+        {"timestamp": _bucket(2), "value": 0.0, "primary_traffic": 1},
+    ]
+
+
+@pytest.mark.parametrize("status", ["pending", "running", "skipped", "errored"])
+def test_unresolved_status_counts_only_toward_traffic(
+    eval_store, custom_eval_config, status
+):
+    seed, analytics = eval_store
+    seed([True, False], status=status)
+
+    point = _fetch_graph(custom_eval_config, analytics)["data"][0]
+    assert point == {"timestamp": _bucket(0), "value": None, "primary_traffic": 2}
 
 
 def test_no_rows_keeps_existing_zero_filled_series(eval_store, custom_eval_config):

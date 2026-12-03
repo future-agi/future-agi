@@ -220836,7 +220836,8 @@
                                         "type": "string"
                                     },
                                     "value": {
-                                        "type": "number"
+                                        "type": "number",
+                                        "x-nullable": true
                                     },
                                     "primary_traffic": {
                                         "type": "number"
@@ -221155,7 +221156,8 @@
                                                     "type": "string"
                                                 },
                                                 "value": {
-                                                    "type": "number"
+                                                    "type": "number",
+                                                    "x-nullable": true
                                                 },
                                                 "primary_traffic": {
                                                     "type": "number"
