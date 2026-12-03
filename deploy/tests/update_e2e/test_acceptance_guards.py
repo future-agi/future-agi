@@ -592,6 +592,33 @@ class CIDiagnosticTests(unittest.TestCase):
             self.assertNotIn('private stdout', path.read_text())
             self.assertFalse(data['qualification_evidence'])
 
+    def test_acceptance_diagnostics_drop_credential_lines_and_skip_other_tools(self):
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            driver = acceptance.NativeAcceptance(Path(temp))
+            def fail(argv, **kwargs):
+                kwargs['stderr'].write(b'ENV FOO_SECRET=abc\n'
+                                       b'pulling https://u:p@host/repo\n'
+                                       b'Error: manifest unknown\n')
+                return subprocess.CompletedProcess(argv, 1, b'')
+            with patch.object(acceptance.subprocess, 'run', side_effect=fail):
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'manifest', 'inspect', 'x'])
+                # git and other tools are not docker tools: no tail at all.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['git', 'rev-parse', 'HEAD'])
+                # A failed pull keeps its filtered tail, as in the real harness.
+                with self.assertRaises(RuntimeError):
+                    driver.command(['docker', '--context', real.CONTEXT, 'pull', 'x'])
+            path = Path(temp)/'command-diagnostics.json'
+            text = path.read_text()
+            docker_row, git_row, pull_row = json.loads(text)['commands']
+            self.assertEqual(docker_row['stderr_tail'], 'Error: manifest unknown\n')
+            self.assertEqual(pull_row['stderr_tail'], 'Error: manifest unknown\n')
+            for leaked in ('FOO_SECRET', 'abc', 'u:p@', 'https://u:p@host'):
+                self.assertNotIn(leaked, text)
+            self.assertEqual((git_row['operation'], git_row['exit_code']), ('rev-parse', 1))
+            self.assertNotIn('stderr_tail', git_row)
+
     def test_product_diagnostics_are_bounded_read_only_owned_and_scrub_generated_credentials(self):
         h = real.ProductHarness(Path.home()/'fagi-unit-diagnostics', ROOT, 'fagi-upd-e2e-real-unit')
         h._secret_values.add('actual-generated-secret')
