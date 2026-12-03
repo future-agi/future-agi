@@ -318,6 +318,45 @@ def test_a_configured_eval_asks_for_text_and_nothing_else_in_its_keywords(
     assert call.kwargs["input_data_types"] == {"agent_prompt": "text"}
 
 
+@pytest.mark.django_db
+def test_the_evaluator_runs_once_for_one_grading(
+    organization,
+    workspace,
+    user,
+    selection,
+    agent_version,
+    gate_passes,
+    queued,
+    agent_model,
+):
+    """One claim, one call of the shared entry, one run of the evaluator, one
+    request to its model: a grading is charged once."""
+    from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+    template = _agent_template(organization, workspace, user)
+    ask, row = _ask_on_one_row(selection, organization, workspace, user, template)
+
+    with (
+        patch.object(
+            typed.engine, "run_eval_func", wraps=evals_module.run_eval_func
+        ) as shared,
+        patch.object(
+            AgentEvaluator, "run", autospec=True, side_effect=AgentEvaluator.run
+        ) as ran,
+        patch.object(
+            AgentEvaluator,
+            "_evaluate",
+            autospec=True,
+            side_effect=AgentEvaluator._evaluate,
+        ) as evaluated,
+    ):
+        grade_row(str(row.id))
+
+    assert _rows(ask)[0].state == STATE.ANSWERED
+    assert shared.call_count == ran.call_count == evaluated.call_count == 1
+    assert len(agent_model.requests) == 1
+
+
 # --- ground truth is looked up only for a caller that wants examples ----------------
 
 
@@ -491,6 +530,42 @@ def test_caller_the_error_localizer_does_not_read_the_switch():
         )
     ).read_text()
     assert "read_inputs_as_text" not in localizer
+
+
+# Every place that runs the shared evaluator, and the call it makes. Each keeps the
+# evaluator's own behaviour: none sets the switch, so each reads media as before.
+CALLERS = [
+    ("model_hub/utils/composite_execution.py", "run_eval_func("),
+    ("model_hub/views/separate_evals.py", "run_eval_func("),
+    ("model_hub/views/separate_evals.py", "run_eval_func_task.delay("),
+    ("model_hub/views/utils/evals.py", "eval_instance.run(**_run_kwargs)"),
+    ("model_hub/views/utils/evals.py", "eval_instance.run(**eval_inputs)"),
+    ("model_hub/views/eval_runner.py", "eval_instance.run(**_mapped)"),
+    ("model_hub/views/prompt_template.py", "eval_instance.run(**_mapped_kwargs)"),
+    ("evaluations/engine/runner.py", "eval_instance.run(**run_params)"),
+    ("evaluations/engine/runner.py", "eval_instance.run_protect_runtime("),
+    ("ee/agenthub/fix_your_agent/fix_your_agent.py", "run_eval_func("),
+    ("ee/agenthub/fix_your_agent/direct_evaluator.py", "run_eval_func("),
+    ("simulate/temporal/activities/xl.py", "run_eval_func("),
+    (
+        "ee/evals/localizer/error_localizer.py",
+        "AgentEvaluator.build_eval_input_blocks(",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("path", "call"), CALLERS, ids=[f"{p}:{c}" for p, c in CALLERS]
+)
+def test_caller_each_known_caller_of_the_shared_evaluator_leaves_the_switch_off(
+    path, call
+):
+    root = pathlib.Path(evals_module.__file__).resolve().parents[3]
+    source = (root / path).read_text()
+
+    assert call in source, "the caller moved: update the table"
+    # None passes the keyword (the shared entry reads it, and does not pass it on).
+    assert "read_inputs_as_text=" not in source
 
 
 def test_only_the_asks_engine_passes_the_switch():
