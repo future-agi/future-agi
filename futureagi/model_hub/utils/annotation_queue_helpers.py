@@ -3333,14 +3333,12 @@ def evaluate_rule(
 def _source_organization_q(source_type, model, organization):
     """A filter that keeps only ``organization``'s rows of a source, or None.
 
-    Follows the same paths as ``_get_source_organization``. Call executions
-    have no organization, project or dataset of their own; they belong to an
-    organization through their test execution.
+    Call executions have no organization, project or dataset of their own.
+    They belong to the organization of their test execution's run test, the
+    same owner the per-item check and the filtered selection use.
     """
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
-        return Q(test_execution__run_test__organization=organization) | Q(
-            test_execution__agent_definition__organization=organization
-        )
+        return Q(test_execution__run_test__organization=organization)
     if hasattr(model, "organization"):
         return Q(organization=organization)
     if hasattr(model, "project"):

@@ -212,16 +212,15 @@ def test_call_execution_rule_preview_counts_only_own_organization_rows(
     assert _queued_call_execution_ids(seed["queue"]) == set()
 
 
-def test_call_execution_rule_matches_row_owned_through_agent_definition(
+def test_call_execution_rule_skips_row_whose_run_test_is_elsewhere(
     organization, workspace, user
 ):
-    # TestExecution.run_test and RunTest.organization are both required, so
-    # a call execution cannot be owned through agent_definition alone. Put
-    # the run test in a third organization so only the agent_definition
-    # branch links the row to the rule's organization.
+    # A call execution belongs to its run test's organization. Using this
+    # organization's agent definition under another organization's run test
+    # does not bring the row into this organization's rules.
     org_c, workspace_c = _create_other_org(user, "Third Organization")
     agent_a = _create_agent_definition(organization=organization, workspace=workspace)
-    call = _create_call_execution(
+    _create_call_execution(
         run_test_organization=org_c,
         run_test_workspace=workspace_c,
         agent_definition=agent_a,
@@ -234,9 +233,9 @@ def test_call_execution_rule_matches_row_owned_through_agent_definition(
     result = evaluate_rule(rule, user=rule.created_by)
 
     assert "error" not in result, result
-    assert result["matched"] == 1
-    assert result["added"] == 1
-    assert _queued_call_execution_ids(queue) == {str(call.id)}
+    assert result["matched"] == 0
+    assert result["added"] == 0
+    assert _queued_call_execution_ids(queue) == set()
 
 
 def test_call_execution_rule_matches_row_without_agent_definition(
