@@ -33,6 +33,7 @@ from mcp_server.api_executor import (
     MCPRequestContext,
 )
 from mcp_server.generated_registry import registry
+from model_hub.models.ai_model import AIModel
 from simulate.authentication import CODING_AGENT_ROUTES
 from simulate.models import (
     AgentDefinition,
@@ -90,7 +91,9 @@ from simulate.services.evidence_drafts import scenario_key_for
 from simulate.services.evidence_import import (
     ImportSettings,
     TranscriptInput,
+    create_evidence_import,
     create_transcript_import,
+    discard_evidence_import,
 )
 from simulate.services.harness_run_evals import EVAL_QUEUE_STAMP_WINDOW
 from simulate.services.harness_verify import ensure_held_back, start_verify
@@ -147,6 +150,8 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_picks import _second_agent
 from simulate.tests.test_harness_versioning_record import _authoring
+from tracer.models.project import Project
+from tracer.selectors.observe_evidence import SourceEvidence, Turn
 
 pytestmark = pytest.mark.django_db
 
@@ -3273,7 +3278,8 @@ READS_OF_NO_CASE = {
     "get_workspace": "one workspace",
     "get_epoch_candidate_patch": "a candidate's change to the agent's own files",
     # A sample pick is an Observe trace or session by id (SamplePick); importing one a
-    # held-back case came from makes a repeat, which the import reads leave out.
+    # held-back case came from makes a case of the same source, which the import reads
+    # leave out, linked or not.
     "get_issue_epoch_plan": "the issue's sampled traces by id and a count of its cases",
     "list_issue_epochs": "each job's phase, counts and Epoch state",
     "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
@@ -3605,6 +3611,50 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
         key = _added(user, environment, persons)
         assert key not in ensure_held_back(environment).scenario_keys
 
+    def test_a_repeat_of_a_case_it_read_stays_shown_once_it_takes_its_place(
+        self, auth_client, user, workspace, environment
+    ):
+        """It reads a person's import, and another import of theirs repeats that case.
+        The first import is discarded, so the repeat waits in its place: once added, it
+        is not held back, as the sign-in already read its conversation."""
+        imports = (
+            f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
+        )
+        made = []
+        for _ in range(2):
+            response = auth_client.post(
+                imports,
+                {"source_kind": "transcript", "transcripts": [TRANSCRIPT]},
+                format="json",
+            )
+            assert response.status_code == 201, response.content
+            made.append(response.json()["id"])
+        read, repeating = made
+        repeat = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=repeating
+        )
+        assert repeat.status == EvidenceImportCase.Status.DUPLICATE
+
+        _tool(
+            user,
+            workspace,
+            "get_evidence_import",
+            _grant(),
+            id=str(environment.id),
+            import_id=read,
+        )
+        discard_evidence_import(EvidenceImport.no_workspace_objects.get(id=read))
+        repeat.refresh_from_db()
+        assert (repeat.status, repeat.duplicate_of_id) == (
+            EvidenceImportCase.Status.PENDING,
+            None,
+        )
+        key = _added(user, environment, repeat)
+
+        chosen = ensure_held_back(environment)
+        assert key in chosen.seen_keys
+        assert key not in chosen.scenario_keys
+
     def test_its_verdict_keeps_a_check_on_it(
         self, user, workspace, environment, source_run
     ):
@@ -3765,12 +3815,50 @@ def _source_of_a_held_variant(user, environment):
     return _variants_of(user, environment, held_variant=1)
 
 
+def _repeated_by_a_held_variants_source(user, environment, *, read_repeated):
+    """A person's waiting case, and another import's source repeating it, whose first
+    variant was added as HELD. Their texts differ, so the waiting case is tied to HELD
+    only through the variant's source, which repeats it. Reads the import of the case
+    repeated, else the variants import."""
+    first = _transcripts(user, environment, [f"repeated by {HELD}", "first waiting"])
+    repeated, waiting = first.cases.order_by("position")
+    variants = _transcripts(
+        user,
+        environment,
+        [f"chat about {HELD}", "second waiting"],
+        goal=EvidenceImport.Goal.VARIANTS,
+    )
+    _set_case(
+        variants.cases.get(position=0, variant=0),
+        status=EvidenceImportCase.Status.DUPLICATE,
+        duplicate_of_id=repeated.id,
+    )
+    _added_as_held(variants.cases.get(position=0, variant=1))
+    if read_repeated:
+        return _tied_cases(first, [repeated], [waiting])
+    return _tied_cases(
+        variants,
+        variants.cases.filter(position=0),
+        variants.cases.filter(position=1).order_by("variant"),
+    )
+
+
+def _a_case_a_held_variants_source_repeats(user, environment):
+    return _repeated_by_a_held_variants_source(user, environment, read_repeated=True)
+
+
+def _a_held_variants_source_repeating_a_case(user, environment):
+    return _repeated_by_a_held_variants_source(user, environment, read_repeated=False)
+
+
 # Each import whose cases hold the same evidence as a case held back, by name.
 TIED_IMPORTS = {
     "repeat": _a_repeat,
     "merge-chain": _a_merge_chain,
     "variants-of-a-held-source": _variants_of_a_held_source,
     "source-of-a-held-variant": _source_of_a_held_variant,
+    "case-a-held-variants-source-repeats": _a_case_a_held_variants_source_repeats,
+    "held-variants-source-repeating-a-case": _a_held_variants_source_repeating_a_case,
 }
 
 
@@ -3949,35 +4037,94 @@ class TestADraftAnswersAsTheImportReads:
         for case_id in tied_import.tied:
             assert case_id not in text
 
-    def test_the_import_list_counts_and_names_only_the_cases_shown(
+    def _listed(self, user, workspace, environment, scopes):
+        """The environment's import list as read with ``scopes``, by import id."""
+        body = _tool(
+            user, workspace, "list_evidence_imports", scopes, id=str(environment.id)
+        )
+        return {str(one["id"]): one for one in body}
+
+    def test_the_import_list_counts_only_the_cases_shown_and_names_none_waiting(
         self, user, workspace, environment, tied_import
     ):
-        def listed(scopes):
-            body = _tool(
-                user,
-                workspace,
-                "list_evidence_imports",
-                scopes,
-                id=str(environment.id),
-            )
-            [one] = [
-                one
-                for one in body
-                if str(one["id"]) == str(tied_import.evidence_import.id)
-            ]
-            return json.dumps(body, default=str), one
+        environment.refresh_from_db()
+        before = set(held_back(environment).seen_keys)
 
-        full_text, full = listed(None)
-        shown_text, shown = listed(_grant())
+        full = self._listed(user, workspace, environment, None)
+        shown = self._listed(user, workspace, environment, _grant())
 
-        assert full["case_count"] == len(tied_import.tied | tied_import.shown)
-        assert HELD in full["source_name"]
-        assert HELD in full_text
-        assert shown["case_count"] == len(tied_import.shown)
-        assert shown["added_count"] == 0
-        assert shown["drafted_count"] == 0
-        assert shown["source_name"] == tied_import.shown_name
-        assert HELD not in shown_text
+        # Every import listed has a case shown, so both list the same imports.
+        assert list(shown) == list(full)
+        one = str(tied_import.evidence_import.id)
+        assert full[one]["case_count"] == len(tied_import.tied | tied_import.shown)
+        assert HELD in full[one]["source_name"]
+        assert HELD in json.dumps(full, default=str)
+        assert shown[one]["case_count"] == len(tied_import.shown)
+        assert shown[one]["added_count"] == 0
+        assert shown[one]["drafted_count"] == 0
+        assert shown[one]["queued_count"] == 0
+        assert shown[one]["status"] == "waiting"
+        # Its first case shown is waiting, and the list marks no case as shown.
+        assert shown[one]["source_name"] is None
+        assert tied_import.shown_name not in json.dumps(shown, default=str)
+        assert HELD not in json.dumps(shown, default=str)
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) == before
+
+    def test_an_import_whose_open_cases_are_all_tied_is_not_listed(
+        self, user, workspace, environment
+    ):
+        """A variants import of one source, added as HELD, with one variant drafted
+        and one waiting."""
+        _key_holds_back(environment, [HELD])
+        made = _transcripts(
+            user, environment, [f"chat about {HELD}"], goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=0))
+        _set_case(made.cases.get(variant=1), status=EvidenceImportCase.Status.DRAFTED)
+
+        full = self._listed(user, workspace, environment, None)
+        shown = self._listed(user, workspace, environment, _grant())
+
+        one = full[str(made.id)]
+        assert [one["status"], one["case_count"], one["drafted_count"]] == [
+            "partly_added",
+            3,
+            1,
+        ]
+        assert str(made.id) not in shown
+        assert HELD not in json.dumps(shown, default=str)
+
+    def test_the_list_counts_and_status_leave_out_tied_drafts_and_queued_cases(
+        self, user, workspace, environment
+    ):
+        """A variants import of two sources: the first added as HELD, one of its
+        variants drafted and the other queued; the second source and its variants
+        waiting."""
+        _key_holds_back(environment, [HELD])
+        made = _transcripts(
+            user,
+            environment,
+            [f"chat about {HELD}", "first waiting"],
+            goal=EvidenceImport.Goal.VARIANTS,
+        )
+        _added_as_held(made.cases.get(position=0, variant=0))
+        _set_case(
+            made.cases.get(position=0, variant=1),
+            status=EvidenceImportCase.Status.DRAFTED,
+        )
+        _set_case(
+            made.cases.get(position=0, variant=2),
+            status=EvidenceImportCase.Status.QUEUED,
+        )
+
+        full = self._listed(user, workspace, environment, None)[str(made.id)]
+        shown = self._listed(user, workspace, environment, _grant())[str(made.id)]
+
+        names = ("status", "case_count", "added_count", "drafted_count", "queued_count")
+        assert [full[name] for name in names] == ["drafting", 6, 1, 1, 1]
+        assert [shown[name] for name in names] == ["waiting", 3, 0, 0, 0]
+        assert shown["source_name"] is None
 
     def test_a_persons_draft_still_reads_every_case_tied_to_a_held_back_case(
         self, auth_client, environment, tied_import
@@ -3999,6 +4146,194 @@ class TestADraftAnswersAsTheImportReads:
         assert HELD in drafted.content.decode()
         environment.refresh_from_db()
         assert held_back(environment) == before
+
+
+def _session(source_id, said):
+    """What Observe holds for session ``source_id``: one user turn saying ``said``."""
+    return SourceEvidence(
+        source_id=source_id,
+        trace_ids=("t",),
+        started_at=None,
+        ended_at=None,
+        turns=(Turn("user", said, False, "t", None),),
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+
+
+def _observe(found):
+    """Observe holds ``found`` for every read."""
+    return patch(
+        "simulate.selectors.evidence_import.observe_evidence", return_value=found
+    )
+
+
+class TestAnImportOfTheSourceOfAHeldBackCase:
+    """A case of the same Observe session as a case added as HELD, which the
+    environment holds back, is left out of an epoch-only sign-in's reads even when no
+    stored link ties the two: the session's own case was discarded or rejected, or
+    the session changed since it was added. It is not marked as shown either. A
+    case of a session whose added case the sign-in may read and reads is marked."""
+
+    SAID = "Where is my blue parcel"
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    @pytest.fixture
+    def project(self, user, workspace):
+        return Project.objects.create(
+            name="Support agent",
+            organization=user.organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+
+    def _persons(self, user, environment, project, found, **settings):
+        """A person's import of the sessions in ``found``."""
+        with _observe(found):
+            made, _ = create_evidence_import(
+                environment=environment,
+                project=project,
+                source_kind="session",
+                source_ids=list(found),
+                user=user,
+                evidence=found,
+                settings=ImportSettings(**settings),
+            )
+        return made
+
+    def _read(self, user, workspace, environment, import_id, scopes, found):
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(import_id),
+            )
+
+    def _imported_again_is_left_out(self, user, workspace, environment, project, found):
+        """The sign-in imports the sessions in ``found`` again: the import stores a
+        case with no link to any other, and neither its reply nor a later read shows
+        it."""
+        with _observe(found):
+            body = _tool(
+                user,
+                workspace,
+                "create_evidence_import",
+                _grant(),
+                id=str(environment.id),
+                project_id=str(project.id),
+                source_kind="session",
+                ids=list(found),
+            )
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown = self._read(user, workspace, environment, body["id"], _grant(), found)
+        full = self._read(user, workspace, environment, body["id"], None, found)
+
+        for read in (body, shown):
+            assert read["cases"] == []
+            assert self.SAID not in json.dumps(read, default=str)
+        # A person's read shows it: the case is really there to leave out.
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.SAID in json.dumps(full, default=str)
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    def test_after_the_import_of_its_held_variant_was_discarded(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        found = {source: _session(source, self.SAID)}
+        made = self._persons(
+            user, environment, project, found, goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=1))
+        discard_evidence_import(made)
+        assert set(made.cases.values_list("status", flat=True)) == {
+            EvidenceImportCase.Status.ADDED,
+            EvidenceImportCase.Status.DISCARDED,
+        }
+
+        self._imported_again_is_left_out(user, workspace, environment, project, found)
+
+    def test_after_the_session_changed_since_its_case_was_added(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        _added_as_held(self._persons(user, environment, project, before).cases.get())
+
+        self._imported_again_is_left_out(
+            user,
+            workspace,
+            environment,
+            project,
+            {source: _session(source, self.SAID)},
+        )
+
+    def test_a_rejected_case_of_a_session_imported_again_and_added(
+        self, user, workspace, environment, project
+    ):
+        source = str(uuid4())
+        found = {source: _session(source, self.SAID)}
+        rejected = self._persons(user, environment, project, found)
+        _set_case(rejected.cases.get(), status=EvidenceImportCase.Status.REJECTED)
+        added = self._persons(user, environment, project, found).cases.get()
+        assert added.duplicate_of_id is None
+        _added_as_held(added)
+
+        shown = self._read(user, workspace, environment, rejected.id, _grant(), found)
+        full = self._read(user, workspace, environment, rejected.id, None, found)
+
+        [case] = rejected.cases.all()
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.SAID in json.dumps(full, default=str)
+        assert shown["cases"] == []
+        assert self.SAID not in json.dumps(shown, default=str)
+
+    def test_reading_an_added_case_marks_a_later_unlinked_case_of_its_session(
+        self, user, workspace, environment, project
+    ):
+        """A person's case of a session is added as SEEN, which the sign-in may read,
+        and the session is imported again after it changed, so nothing links the two.
+        A read of the first import shows the added case, and marks the later case of
+        the same session as shown: once added, it is not held back."""
+        source = str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        first = self._persons(user, environment, project, before)
+        added = first.cases.get()
+        _set_case(
+            added,
+            status=EvidenceImportCase.Status.ADDED,
+            scenario_key=SEEN,
+            scenario_name=f"named {SEEN}",
+        )
+        found = {source: _session(source, self.SAID)}
+        later = self._persons(user, environment, project, found).cases.get()
+        assert later.status == EvidenceImportCase.Status.PENDING
+        assert later.duplicate_of_id is None
+        environment.refresh_from_db()
+        assert scenario_key_for(later) not in held_back(environment).seen_keys
+
+        read = self._read(user, workspace, environment, first.id, _grant(), found)
+
+        assert [str(one["id"]) for one in read["cases"]] == [str(added.id)]
+        environment.refresh_from_db()
+        assert scenario_key_for(later) in held_back(environment).seen_keys
 
 
 def _lock(environment, *, test, train):

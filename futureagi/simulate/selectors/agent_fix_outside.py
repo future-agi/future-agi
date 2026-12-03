@@ -60,7 +60,11 @@ from simulate.selectors.agent_fix import (
     source_run_usage,
     verdict_tiers,
 )
-from simulate.selectors.evidence_import import evidence_origins, unreadable_case_ids
+from simulate.selectors.evidence_import import (
+    evidence_origins,
+    tied_case_ids,
+    unreadable_case_ids,
+)
 from simulate.selectors.held_back import coding_agent_reader
 from simulate.services.agent_fix_agents import agent_kind
 from simulate.services.agent_fix_engine import (
@@ -173,31 +177,29 @@ def import_readable(
     request: Any, environment: HostedHarnessJob, evidence_import: EvidenceImport
 ) -> Readable | None:
     """cases_readable for a read of ``evidence_import``. A coding agent reads each case
-    not added yet, one it made itself or a person's, so each joins the cases its
-    environment shows it (require_held_back) before the read is served: no suite it is
-    added to later holds it back, and no verdict claims a check on it. Its scenario key
-    is set when the case is made (scenario_key_for), so the first read marks it: the
-    create that made it, or a read of a person's import. A case that repeats another
-    import's case holds the same conversation, so that case is marked too. With no
-    suite version nothing can be marked, so the read is refused."""
+    of it but those held back, added or not. Each not added yet, one it made itself or
+    a person's, joins the cases its environment shows it (require_held_back) before
+    the read is served: no suite it is added to later holds it back, and no verdict
+    claims a check on it. Its scenario key is set when the case is made
+    (scenario_key_for), so the first read marks it: the create that made it, or a read
+    of a person's import. Every case not added yet that holds the same evidence as one
+    it reads, added or not, in any import (tied_case_ids, as the read hides them), is
+    marked too. With no suite version nothing can be marked, so the read is
+    refused."""
     if coding_agent_reader(request) is None:
         return None
     # A case tied to a held-back one (a variant of its source, a repeat, a case
-    # merged into it) is never shown, so it is never marked either: marking it
-    # would make it readable once it is added.
+    # merged into it, the same source or conversation) is never shown, so it is
+    # never marked either: marking it would make it readable once it is added.
     hidden = unreadable_case_ids(
         environment.id, frozenset(require_held_back(environment).seen_keys)
     )
-    pending = evidence_import.cases.exclude(
+    # The read shows every case of the import but the hidden ones, added cases too.
+    shown = tied_case_ids(environment.id, evidence_import.cases.all(), apart=hidden)
+    pending = EvidenceImportCase.no_workspace_objects.filter(id__in=shown).exclude(
         status=EvidenceImportCase.Status.ADDED
-    ).select_related("duplicate_of")
-    keys = [
-        scenario_key_for(one)
-        for case in pending
-        if case.id not in hidden
-        for one in (case, case.duplicate_of)
-        if one is not None and one.id not in hidden
-    ]
+    )
+    keys = [scenario_key_for(case) for case in pending.only("id")]
     return frozenset(require_held_back(environment, keys).seen_keys)
 
 

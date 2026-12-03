@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
@@ -352,13 +353,18 @@ def open_evidence_imports(
     import stores only: no source is read again and nothing is redacted.
     ``readable``: for a coding agent, as import_bundle; which imports are listed, and
     their counts, statuses and names, leave out the cases it may not read
-    (readable_import_cases)."""
+    (readable_import_cases). A transcript import is named to it only by a case added
+    to the suite: listing marks no case as shown (import_readable), so a waiting
+    case's name stays unread until it reads the import."""
     hidden = (
         unreadable_case_ids(environment.id, readable)
         if readable is not None
         else frozenset()
     )
     counted = _shown_cases(hidden, "cases__")
+    named = _shown_cases(hidden)
+    if readable is not None:
+        named &= Q(status=EvidenceImportCase.Status.ADDED)
     imports = (
         EvidenceImport.no_workspace_objects.filter(
             environment=environment, deleted=False, source_issue__isnull=True
@@ -387,7 +393,7 @@ def open_evidence_imports(
             # The first transcript's name, as the person gave it (redacted).
             transcript_name=Subquery(
                 EvidenceImportCase.no_workspace_objects.filter(
-                    _shown_cases(hidden), evidence_import=OuterRef("pk")
+                    named, evidence_import=OuterRef("pk")
                 )
                 .order_by("position")
                 .annotate(given=KeyTextTransform("name", "transcript"))
@@ -861,43 +867,104 @@ def readable_import_cases(
 def unreadable_case_ids(environment_id, readable: frozenset[str]) -> frozenset[UUID]:
     """The environment's cases a coding agent may not read: each added to the suite
     as a scenario outside ``readable``, and every case holding the same evidence as
-    one of those, followed link by link until no further case is found:
+    one of those (tied_case_ids)."""
+    return tied_case_ids(
+        environment_id,
+        EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import__environment_id=environment_id,
+            status=EvidenceImportCase.Status.ADDED,
+        ).exclude(scenario_key__in=readable),
+    )
+
+
+# What a case is read as when following what ties it to other cases.
+_TIE_FIELDS = (
+    "id",
+    "variant_of_id",
+    "duplicate_of_id",
+    "source_id",
+    "content_digest",
+    "evidence_import__source_kind",
+    "evidence_import__project_id",
+    "evidence_import__dataset_id",
+)
+
+
+def tied_case_ids(
+    environment_id,
+    cases: QuerySet[EvidenceImportCase],
+    *,
+    apart: frozenset[UUID] = frozenset(),
+) -> frozenset[UUID]:
+    """``cases`` and every case holding the same evidence as one of them, followed
+    case by case until no further case is found:
 
     - a case repeating it (``duplicate_of``), and the case it repeats: both hold the
       same source or conversation;
     - a case merged into it (``merged_into``): it is one more source of that case;
     - the other cases of its source in its import: a source and its generated
       variants (``variant_of``), which share its source id, reference and stored
-      transcript.
+      transcript;
+    - any case of the environment with the same source (its import's kind, project
+      or dataset, and source id) or the same conversation (a content digest), as an
+      import tells a repeat, whatever its status or variant and however stale its
+      fingerprint: an import does not link every such case, so no stored link is
+      needed.
 
-    Read from the database, so a link through a case the caller leaves out of its
-    own list is still followed."""
-    fields = ("id", "variant_of_id", "duplicate_of_id")
-    found = list(
-        EvidenceImportCase.no_workspace_objects.filter(
-            evidence_import__environment_id=environment_id,
-            status=EvidenceImportCase.Status.ADDED,
-        )
-        .exclude(scenario_key__in=readable)
-        .values_list(*fields)
-    )
-    hidden: set[UUID] = set()
+    Never passes through a case in ``apart``. Read from the database, so a case the
+    caller leaves out of its own list is still followed."""
+    found = list(cases.exclude(id__in=apart).values_list(*_TIE_FIELDS))
+    tied: set[UUID] = set()
     while found:
-        ids = {case_id for case_id, _, _ in found}
-        hidden |= ids
-        sources = {variant_of_id or case_id for case_id, variant_of_id, _ in found}
-        repeated = {duplicate_of_id for *_, duplicate_of_id in found if duplicate_of_id}
-        found = list(
-            EvidenceImportCase.no_workspace_objects.filter(
-                Q(duplicate_of_id__in=ids)
-                | Q(merged_into_id__in=ids)
-                | Q(id__in=sources | repeated)
-                | Q(variant_of_id__in=sources)
-            )
-            .exclude(id__in=hidden)
-            .values_list(*fields)
+        ids = {row[0] for row in found}
+        tied |= ids
+        sources = {variant_of_id or case_id for case_id, variant_of_id, *_ in found}
+        repeated = {row[2] for row in found if row[2]}
+        links = (
+            Q(duplicate_of_id__in=ids)
+            | Q(merged_into_id__in=ids)
+            | Q(id__in=sources | repeated)
+            | Q(variant_of_id__in=sources)
         )
-    return frozenset(hidden)
+        same = _same_evidence(environment_id, found)
+        if same:
+            links |= same
+        found = list(
+            EvidenceImportCase.no_workspace_objects.filter(links)
+            .exclude(id__in=tied | apart)
+            .values_list(*_TIE_FIELDS)
+        )
+    return frozenset(tied)
+
+
+def _same_evidence(environment_id, found: list[tuple]) -> Q:
+    """The environment's cases with the source or the conversation of a case in
+    ``found`` (rows of _TIE_FIELDS); empty when none of them names either. A
+    transcript has no source to name, and a blank digest says nothing."""
+    by_scope: dict[tuple[str, str, UUID], set[str]] = defaultdict(set)
+    digests: set[str] = set()
+    for row in found:
+        source_id, digest, kind, project_id, dataset_id = row[3:]
+        if digest:
+            digests.add(digest)
+        if kind == EvidenceImport.SourceKind.TRANSCRIPT:
+            continue
+        if kind == EvidenceImport.SourceKind.DATASET:
+            field, scope = "evidence_import__dataset_id", dataset_id
+        else:
+            field, scope = "evidence_import__project_id", project_id
+        if scope is not None:
+            by_scope[(kind, field, scope)].add(source_id)
+    same = Q(content_digest__in=digests) if digests else Q()
+    for (kind, field, scope), source_ids in by_scope.items():
+        same |= Q(
+            evidence_import__source_kind=kind,
+            source_id__in=source_ids,
+            **{field: scope},
+        )
+    if not same:
+        return same
+    return same & Q(evidence_import__environment_id=environment_id)
 
 
 def _provenance(
