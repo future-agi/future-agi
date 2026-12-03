@@ -25,6 +25,8 @@ UNUSABLE = [
 
 class _Job:
     id = "11111111-1111-1111-1111-111111111111"
+    # Past "received" and with no design review, so dispatch starts the workflow.
+    state = "queued"
     payload = {
         "retry": {
             "max_infrastructure_attempts": 2,
