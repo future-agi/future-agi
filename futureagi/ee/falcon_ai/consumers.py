@@ -189,15 +189,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
-                slash_skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        slug=slug,
-                        is_active=True,
-                    ).first()
-                )()
+                skills = Skill.no_workspace_objects.filter(
+                    Q(organization=self.organization)
+                    | Q(organization__isnull=True, is_builtin=True),
+                    slug=slug,
+                    is_active=True,
+                )
+                # Same workspace scope as the skills REST endpoints.
+                if self.workspace:
+                    skills = skills.filter(models_workspace_filter(self.workspace))
+                slash_skill = await database_sync_to_async(skills.first)()
                 if slash_skill:
                     skill_id = str(slash_skill.id)
                     # Strip the slash command from the message, keep the rest
@@ -228,6 +231,22 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         if not conversation_id:
             await self.send_json(
                 {"type": "error", "data": {"error": "conversation_id is required"}}
+            )
+            return
+
+        # The gate above covers the socket's workspace only. The conversation
+        # must belong to that workspace too, as for reconnect and REST; anything
+        # else gets the reply for an unknown id, before file or URL work, any
+        # write and any run.
+        if not await self._owns_conversation(conversation_id):
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": "Conversation not found",
+                        "conversation_id": conversation_id,
+                    },
+                }
             )
             return
 
@@ -515,14 +534,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 from django.db.models import Q
 
                 from ee.falcon_ai.models import Skill
+                from ee.falcon_ai.views_skills import models_workspace_filter
 
-                skill = await database_sync_to_async(
-                    lambda: Skill.no_workspace_objects.filter(
-                        Q(organization=self.organization)
-                        | Q(organization__isnull=True, is_builtin=True),
-                        id=skill_id,
-                    ).first()
-                )()
+                skills = Skill.no_workspace_objects.filter(
+                    Q(organization=self.organization)
+                    | Q(organization__isnull=True, is_builtin=True),
+                    id=skill_id,
+                )
+                # Same workspace scope as the skills REST endpoints.
+                if self.workspace:
+                    skills = skills.filter(models_workspace_filter(self.workspace))
+                skill = await database_sync_to_async(skills.first)()
 
             # If files attached, combine user message + file content for the agent
             # (file content goes to LLM but is NOT saved in the message DB)
@@ -828,6 +850,21 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         allowed = user.can_access_workspace(self.workspace)
         return allowed
 
+    def _conversation_filters(self, conversation_id):
+        """Lookup filters for a conversation this socket may use.
+
+        Same user and organization, and the socket's workspace when one was
+        resolved. Without one (an organization-wide role), any workspace.
+        """
+        filters = {
+            "id": conversation_id,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
+
     @database_sync_to_async
     def _owns_conversation(self, conversation_id):
         """Whether this socket's user owns the conversation.
@@ -837,13 +874,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         """
         from ee.falcon_ai.models import Conversation
 
-        filters = {
-            "id": conversation_id,
-            "user": self.user,
-            "organization": self.organization,
-        }
-        if self.workspace:
-            filters["workspace"] = self.workspace
+        filters = self._conversation_filters(conversation_id)
         try:
             return Conversation.no_workspace_objects.filter(**filters).exists()
         except (ValueError, ValidationError):
@@ -853,12 +884,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _save_user_message(self, conversation_id, content, files_metadata=None):
         from ee.falcon_ai.models import Conversation, Message
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             message = Message(
                 conversation=conversation,
                 role="user",
@@ -876,13 +904,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         from ee.falcon_ai.models import Conversation, Message
 
+        filters = self._conversation_filters(conversation_id)
         try:
             with transaction.atomic():
-                conversation = Conversation.no_workspace_objects.get(
-                    id=conversation_id,
-                    user=self.user,
-                    organization=self.organization,
-                )
+                conversation = Conversation.no_workspace_objects.get(**filters)
                 message = Message(
                     id=result["id"],
                     conversation=conversation,
@@ -907,12 +932,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _get_conversation_and_history(self, conversation_id):
         from ee.falcon_ai.models import Conversation
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             # Get recent messages for context (last 30), include tool_calls
             # so the agent remembers what tools it used in previous turns
             messages = list(
@@ -931,7 +953,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
         from ee.falcon_ai.models import Conversation
 
-        Conversation.objects.filter(id=conversation_id).update(
+        filters = self._conversation_filters(conversation_id)
+        Conversation.no_workspace_objects.filter(**filters).update(
             total_tokens=F("total_tokens") + turn_tokens
         )
 
@@ -1014,12 +1037,9 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
     def _update_conversation_mode(self, conversation_id, mode):
         from ee.falcon_ai.models import Conversation
 
+        filters = self._conversation_filters(conversation_id)
         try:
-            conversation = Conversation.no_workspace_objects.get(
-                id=conversation_id,
-                user=self.user,
-                organization=self.organization,
-            )
+            conversation = Conversation.no_workspace_objects.get(**filters)
             conversation.mode = mode
             conversation.save(update_fields=["mode", "updated_at"])
         except Conversation.DoesNotExist:
@@ -1132,13 +1152,24 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _update_message_feedback(self, message_id, feedback):
+        """Set feedback on one of this user's messages.
+
+        Same scope as the REST feedback endpoint: the user's own conversation
+        in this organization, and in the socket's workspace when one was
+        resolved.
+        """
         from ee.falcon_ai.models import Message
 
+        filters = {
+            "id": message_id,
+            "conversation__user": self.user,
+            "conversation__organization": self.organization,
+        }
+        if self.workspace:
+            filters["conversation__workspace"] = self.workspace
         try:
             message = Message.no_workspace_objects.select_related("conversation").get(
-                id=message_id,
-                conversation__user=self.user,
-                conversation__organization=self.organization,
+                **filters
             )
             message.feedback = feedback
             message.save(update_fields=["feedback", "updated_at"])

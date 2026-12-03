@@ -17,7 +17,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from ai_tools.base import ToolContext
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.consumers import FalconAIConsumer
-from ee.falcon_ai.models import Conversation, FalconMemory, Message
+from ee.falcon_ai.models import Conversation, FalconMemory, Message, Skill
 from ee.falcon_ai.prompt_builder import PromptBuilder
 from tfc.constants.levels import Level
 
@@ -97,6 +97,29 @@ def _connect(member):
     with patch("ee.falcon_ai.consumers.check_ee_feature"):
         async_to_sync(consumer.connect)()
     return consumer
+
+
+def _conversation(member, organization, workspace):
+    return Conversation.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        workspace=workspace,
+        title="Synthetic conversation",
+    )
+
+
+def _chat(consumer, conversation, message):
+    """Send one chat frame. The agent run is a stub: no model, no task."""
+    consumer.send_json = AsyncMock()
+    consumer._run_agent = MagicMock()
+    consumer._start_agent_run = MagicMock()
+    async_to_sync(consumer._handle_chat)(
+        {
+            "type": "chat",
+            "conversation_id": str(conversation.id),
+            "message": message,
+        }
+    )
 
 
 def _load_memories(member, organization, workspace):
@@ -203,6 +226,170 @@ def test_chat_after_workspace_access_ends_closes_socket(user, organization, work
     consumer.close.assert_called_once_with(code=4003)
     assert not consumer._agent_runs
     assert not Message.no_workspace_objects.filter(conversation=conversation).exists()
+
+
+def test_chat_in_a_conversation_of_a_lost_workspace_is_refused(
+    user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [workspace, private])
+    earlier = _conversation(member, organization, workspace)
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=workspace
+    ).update(is_active=False)
+
+    consumer = _connect(member)
+    consumer.accept.assert_called_once()
+    consumer.close.assert_not_called()
+    assert consumer.workspace == private
+    # A spy, so the test fails if only the save's own lookup refuses the frame.
+    consumer._save_user_message = AsyncMock(return_value=None)
+
+    _chat(consumer, earlier, "synthetic chat in a lost workspace")
+
+    consumer.send_json.assert_awaited_once_with(
+        {
+            "type": "error",
+            "data": {
+                "error": "Conversation not found",
+                "conversation_id": str(earlier.id),
+            },
+        }
+    )
+    consumer._save_user_message.assert_not_awaited()
+    consumer._run_agent.assert_not_called()
+    consumer._start_agent_run.assert_not_called()
+    consumer.close.assert_not_called()
+    assert not consumer._agent_runs
+    assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
+
+
+def test_chat_in_a_conversation_of_the_socket_workspace_is_saved(
+    user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [private])
+    current = _conversation(member, organization, private)
+    consumer = _connect(member)
+    assert consumer.workspace == private
+
+    _chat(consumer, current, "synthetic chat in the current workspace")
+
+    consumer.send_json.assert_not_awaited()
+    consumer._start_agent_run.assert_called_once()
+    saved = Message.no_workspace_objects.filter(conversation=current)
+    assert [(m.role, m.content) for m in saved] == [
+        ("user", "synthetic chat in the current workspace")
+    ]
+
+
+def test_conversation_lookups_are_scoped_to_the_socket_workspace(
+    user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [workspace, private])
+    earlier = _conversation(member, organization, workspace)
+    cid = str(earlier.id)
+    consumer = FalconAIConsumer()
+    consumer.user = member
+    consumer.organization = organization
+    consumer.organization_id = str(organization.id)
+    consumer.workspace = private
+
+    reply = {"id": str(uuid.uuid4()), "content": "synthetic reply"}
+    assert async_to_sync(consumer._owns_conversation)(cid) is False
+    assert async_to_sync(consumer._save_user_message)(cid, "synthetic") is None
+    assert async_to_sync(consumer._get_conversation_and_history)(cid) == (None, [])
+    saved = async_to_sync(consumer._save_assistant_message)(cid, reply, "general")
+    assert saved is None
+    async_to_sync(consumer._update_conversation_mode)(cid, "general")
+    async_to_sync(consumer._update_conversation_tokens)(cid, 50)
+
+    earlier.refresh_from_db()
+    assert earlier.mode == ""
+    assert earlier.total_tokens == 0
+    assert not Message.no_workspace_objects.filter(conversation=earlier).exists()
+
+    # The conversation's own workspace finds it, and so does a socket with no
+    # workspace (organization-wide roles only).
+    for socket_workspace in (workspace, None):
+        consumer.workspace = socket_workspace
+        assert async_to_sync(consumer._owns_conversation)(cid) is True
+
+
+def _reply(conversation):
+    return Message.no_workspace_objects.create(
+        conversation=conversation, role="assistant", content="synthetic reply"
+    )
+
+
+def _feedback(consumer, message, value):
+    consumer.send_json = AsyncMock()
+    async_to_sync(consumer._handle_feedback)(
+        {"type": "feedback", "message_id": str(message.id), "feedback": value}
+    )
+
+
+def test_feedback_is_scoped_to_the_socket_workspace(user, organization, workspace):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [workspace, private])
+    earlier = _reply(_conversation(member, organization, workspace))
+    current = _reply(_conversation(member, organization, private))
+    consumer = FalconAIConsumer()
+    consumer.user = member
+    consumer.organization = organization
+    consumer.organization_id = str(organization.id)
+    consumer.workspace = private
+
+    _feedback(consumer, earlier, "thumbs_down")
+
+    consumer.send_json.assert_awaited_once_with(
+        {"type": "error", "data": {"error": "Message not found"}}
+    )
+    earlier.refresh_from_db()
+    assert earlier.feedback == ""
+
+    _feedback(consumer, current, "thumbs_up")
+
+    consumer.send_json.assert_awaited_once_with(
+        {"type": "feedback_updated", "message_id": str(current.id)}
+    )
+    current.refresh_from_db()
+    assert current.feedback == "thumbs_up"
+
+    # The message's own workspace finds it, and so does a socket with no
+    # workspace (organization-wide roles only).
+    for socket_workspace, value in ((workspace, "thumbs_up"), (None, "thumbs_down")):
+        consumer.workspace = socket_workspace
+        updated = async_to_sync(consumer._update_message_feedback)(earlier.id, value)
+        assert updated is True
+        earlier.refresh_from_db()
+        assert earlier.feedback == value
+
+
+@pytest.mark.parametrize("skill_home", ["current", "other"])
+def test_slash_skill_resolves_only_in_the_socket_workspace(
+    skill_home, user, organization, workspace
+):
+    private = _private_workspace(organization, user)
+    member = _member(organization, [private])
+    slug = f"synthetic-skill-{uuid.uuid4().hex[:8]}"
+    skill = Skill.no_workspace_objects.create(
+        organization=organization,
+        workspace=private if skill_home == "current" else workspace,
+        name="Synthetic skill",
+        slug=slug,
+        instructions="synthetic skill instructions",
+    )
+    current = _conversation(member, organization, private)
+    consumer = _connect(member)
+    assert consumer.workspace == private
+
+    _chat(consumer, current, f"/{slug} synthetic question")
+
+    consumer._start_agent_run.assert_called_once()
+    resolved = consumer._run_agent.call_args.kwargs["skill_id"]
+    assert resolved == (str(skill.id) if skill_home == "current" else None)
 
 
 def test_member_of_default_workspace_gets_it(user, organization, workspace):
