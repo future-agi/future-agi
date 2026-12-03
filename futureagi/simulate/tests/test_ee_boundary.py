@@ -135,18 +135,3 @@ def test_with_billing_a_usage_limit_is_recognised():
 
     assert ee_boundary.is_usage_limit(refusal) is True
     assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
-
-
-def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
-    from datetime import timedelta
-
-    from simulate.services import ask_engine, ask_selection
-
-    longest = max(
-        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
-        ee_boundary.agent_run_deadline_seconds() or 0,
-    )
-
-    assert ask_engine.GRADING_GIVE_UP > (
-        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
-    )

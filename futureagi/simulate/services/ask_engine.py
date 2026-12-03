@@ -64,6 +64,7 @@ from simulate.services.ask_selection import (
     LaunchRefused,
     Question,
     check_before_launch,
+    grading_deadline_seconds,
     launch_gate,
     refuse_without_agent_evaluator,
 )
@@ -983,17 +984,48 @@ def _grade_one(row_id: str, deadline: float) -> str:
     """One row, isolated: a failure here is logged and leaves the others running;
     the job's close and settle still run."""
     try:
-        return _grade_when_free(row_id, deadline)
+        return _grade_when_free(
+            row_id, deadline, longest=_longest_grading_seconds(row_id)
+        )
     except Exception:  # noqa: BLE001 - logged; one row must not end the job
         logger.exception("simulate_ask_row_failed", row_id=row_id)
         return "failed"
 
 
-def _grade_when_free(row_id: str, deadline: float) -> str:
+def _longest_grading_seconds(row_id: str) -> float:
+    """The longest this row's grading can take, from its question: read where the
+    gate reads it (``grading_deadline_seconds``), never copied."""
+    question = (
+        _results()
+        .filter(id=row_id)
+        .values_list("question_definition", flat=True)
+        .first()
+    )
+    configured = isinstance(question, Mapping) and bool(question.get("configured"))
+    return grading_deadline_seconds(
+        Question(name="", kinds=(), decision_model="", priced_by_use=configured)
+    )
+
+
+def _grade_when_free(
+    row_id: str, deadline: float, longest: float = GRADING_DEADLINE_SECONDS
+) -> str:
+    """Grade the row once the organisation has a place for it, unless it would end
+    too late. The job's time is worked out from a typed grading: one starts only
+    before ``deadline`` and ends within ``GRADING_DEADLINE_SECONDS`` after it. A row
+    whose longest grading is longer (a configured eval) starts only while it would
+    still end by then: ``now + longest < deadline + GRADING_DEADLINE_SECONDS``. The
+    test comes before each try at the claim, so a row that waited for a place is
+    tested again at the time it would start. A row that does not fit is not claimed,
+    is not sent to the evaluator and costs nothing; it ends as one past the deadline
+    does (closed by the settle). For a typed row ``longest`` is the typed deadline,
+    so the latest start is ``deadline`` itself."""
+    latest_start = deadline + (GRADING_DEADLINE_SECONDS - longest)
     wait = BUSY_WAIT_SECONDS
     while True:
-        if time.monotonic() >= deadline:
-            # Past the job's time, nothing more is graded or charged.
+        if time.monotonic() >= latest_start:
+            # Too late for this row to end in the job's time: nothing more is
+            # graded or charged.
             return "not_run"
         outcome = grade_row(row_id)
         if outcome != "busy":

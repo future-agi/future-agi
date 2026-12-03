@@ -263,7 +263,18 @@ def grading_deadline_seconds(question: Question) -> float:
     if question.priced_by_use:
         from simulate.ee_boundary import agent_run_deadline_seconds
 
-        return agent_run_deadline_seconds() or TYPED_GRADING_DEADLINE_SECONDS
+        seconds = agent_run_deadline_seconds()
+        if not seconds or seconds <= 0:
+            # No deadline to hold the ask to: the evaluator is absent (a configured
+            # eval is not offered then) or reports none. A shorter typed one would
+            # let the ask over-run, so there is no fallback: the ask is refused.
+            refuse_without_agent_evaluator()
+            raise LaunchRefused(
+                AGENT_EVALUATOR_UNAVAILABLE,
+                "The agent evaluator reports no time limit, so a configured "
+                "evaluation can't be held to the ask's time.",
+            )
+        return seconds
     return TYPED_GRADING_DEADLINE_SECONDS
 
 
