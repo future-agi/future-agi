@@ -59,6 +59,14 @@ def is_usage_limit(denied: Exception) -> bool:
 # --- the agent evaluator ----------------------------------------------------------------
 
 
+def agent_evaluator_present() -> bool:
+    """Whether the agent evaluator's code is in this build. It asks about the module
+    the evaluators' package (``agentic_eval.core_evals.fi_evals``) imports before it
+    falls back to a stub, so this answer and the stub cannot disagree. A build
+    without it grades a configured eval's every row on that stub."""
+    return _ee("ee.evals.llm.agent_evaluator.evaluator") is not None
+
+
 def agent_message_too_large(
     criteria: str, values: Mapping[str, str], template_format: str
 ) -> bool:

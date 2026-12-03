@@ -115,6 +115,7 @@ from .views.agent_connect import (
     ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
+from .views.agent_tracing_pr import AgentTracingPullRequestView
 from .views.agent_version import (
     ActivateAgentVersionView,
     AgentVersionCallExecutionView,
@@ -164,6 +165,7 @@ from .views.persona import PersonaDuplicateView, PersonaViewSet
 from .views.run_asks import (
     RunAskCheckView,
     RunAskDetailView,
+    RunAskEvaluationsView,
     RunAskStopView,
     RunAsksView,
 )
@@ -296,6 +298,11 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/check/",
         RunAskCheckView.as_view(),
         name="v3-test-execution-ask-check",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/asks/evaluations/",
+        RunAskEvaluationsView.as_view(),
+        name="v3-test-execution-ask-evaluations",
     ),
     path(
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/",
@@ -463,6 +470,11 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/found-check/",
         AgentFoundCheckView.as_view(),
         name="agent-found-check",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/tracing-pr/",
+        AgentTracingPullRequestView.as_view(),
+        name="agent-tracing-pr",
     ),
     path("agents/scan/", AgentScanView.as_view(), name="agents-scan"),
     path(

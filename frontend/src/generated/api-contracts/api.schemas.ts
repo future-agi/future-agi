@@ -24584,6 +24584,14 @@ export type AgentDefinitionCreateRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionCreateRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   /**
    * @minLength 1
    * @maxLength 255
@@ -24798,6 +24806,51 @@ export interface AgentDefinitionCreateResponseApi {
   readonly exists?: boolean;
 }
 
+export type ProductionProjectConflictResponseApiType =
+  (typeof ProductionProjectConflictResponseApiType)[keyof typeof ProductionProjectConflictResponseApiType];
+
+export const ProductionProjectConflictResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type ProductionProjectConflictResponseApiDetails = {
+  [key: string]: string[];
+};
+
+export interface ProductionProjectLinkedAgentApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  readonly name?: string;
+}
+
+export interface ProductionProjectConflictResponseApi {
+  status?: boolean;
+  type?: ProductionProjectConflictResponseApiType;
+  code?: string;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: ProductionProjectConflictResponseApiDetails;
+  linked_agent?: ProductionProjectLinkedAgentApi;
+  readonly active_poller?: boolean;
+}
+
 export type AgentDefinitionDetailResponseApiAgentType =
   (typeof AgentDefinitionDetailResponseApiAgentType)[keyof typeof AgentDefinitionDetailResponseApiAgentType];
 
@@ -24907,6 +24960,13 @@ export type AgentDefinitionDetailResponseApiActiveVersion = {
   [key: string]: string;
 };
 
+export interface ObserveProjectDetailRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  readonly has_traces?: boolean;
+}
+
 export interface AgentFoundCheckApi {
   required: boolean;
   done_at: string;
@@ -24985,7 +25045,7 @@ export interface AgentDefinitionDetailResponseApi {
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
   readonly observability_enabled?: boolean;
-  observe_project?: ObserveProjectRefApi;
+  observe_project?: ObserveProjectDetailRefApi;
   readonly connected?: boolean;
   managed_by?: RunEnvironmentRefApi;
   readonly managed_by_environment?: boolean;
@@ -25051,9 +25111,16 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionEditRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   source_version_id?: string;
   observability_enabled?: boolean;
-  production_project_id?: string;
   /**
    * @minLength 1
    * @maxLength 255
@@ -25185,6 +25252,94 @@ export interface HarnessRunSummaryApi {
 
 export interface AgentRunsResponseApi {
   readonly results?: readonly HarnessRunSummaryApi[];
+}
+
+/**
+ * Detected repository language used to tailor traceAI setup files.
+ */
+export type AgentTracingPullRequestResponseApiLanguage =
+  (typeof AgentTracingPullRequestResponseApiLanguage)[keyof typeof AgentTracingPullRequestResponseApiLanguage];
+
+export const AgentTracingPullRequestResponseApiLanguage = {
+  python: "python",
+  node: "node",
+  go: "go",
+  java: "java",
+  dotnet: "dotnet",
+  ruby: "ruby",
+  unknown: "unknown",
+} as const;
+
+export interface AgentTracingPullRequestResponseApi {
+  /**
+   * GitHub URL of the opened or existing draft pull request.
+   * @minLength 1
+   */
+  pr_url: string;
+  /**
+   * Pull request number on the agent's GitHub repository.
+   * @minimum 1
+   */
+  pr_number: number;
+  /**
+   * Deterministic branch name holding the traceAI setup commit.
+   * @minLength 1
+   */
+  branch: string;
+  /** True when a new pull request was opened; false when an existing open PR on the branch was returned. */
+  created: boolean;
+  /** Detected repository language used to tailor traceAI setup files. */
+  language: AgentTracingPullRequestResponseApiLanguage;
+  /** Repository-relative file paths included in the draft pull request. */
+  files_changed: string[];
+}
+
+export type AgentTracingPullRequestForbiddenApiType =
+  (typeof AgentTracingPullRequestForbiddenApiType)[keyof typeof AgentTracingPullRequestForbiddenApiType];
+
+export const AgentTracingPullRequestForbiddenApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type AgentTracingPullRequestForbiddenApiCode =
+  (typeof AgentTracingPullRequestForbiddenApiCode)[keyof typeof AgentTracingPullRequestForbiddenApiCode];
+
+export const AgentTracingPullRequestForbiddenApiCode = {
+  viewer_read_only: "viewer_read_only",
+  tracing_pr_github_no_write_access: "tracing_pr_github_no_write_access",
+} as const;
+
+export type AgentTracingPullRequestForbiddenApiDetails = {
+  [key: string]: string[];
+};
+
+export interface AgentTracingPullRequestForbiddenApi {
+  status?: boolean;
+  type?: AgentTracingPullRequestForbiddenApiType;
+  code?: AgentTracingPullRequestForbiddenApiCode;
+  detail?: string;
+  /** @minLength 1 */
+  result?: string;
+  /** @minLength 1 */
+  message?: string;
+  /** @minLength 1 */
+  error?: string;
+  attr?: string;
+  details?: AgentTracingPullRequestForbiddenApiDetails;
+  action?: string;
+  retryable?: boolean;
 }
 
 /**
@@ -26186,6 +26341,14 @@ export const AgentConnectRequestApiVisibility = {
 export type AgentConnectRequestApiEnvValues = { [key: string]: string };
 
 export interface AgentConnectRequestApi {
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
   kind: AgentConnectRequestApiKind;
   /**
    * @minLength 1
@@ -43909,6 +44072,15 @@ export interface RunAnalyticsV3ResponseApi {
   trends: TrendApi[];
 }
 
+export type AskConfiguredEvalSummaryApiMapping = { [key: string]: string };
+
+export interface AskConfiguredEvalSummaryApi {
+  /** @minLength 1 */
+  name: string;
+  eval_config_id: string;
+  mapping: AskConfiguredEvalSummaryApiMapping;
+}
+
 export type AskRateApiLabels = { [key: string]: number };
 
 export interface AskRateApi {
@@ -43938,6 +44110,7 @@ export interface AskQuestionSummaryApi {
   answer_type: string;
   labels: string[];
   kinds: string[];
+  configured_eval: AskConfiguredEvalSummaryApi;
   counts: AskCountsApi;
 }
 
@@ -44009,26 +44182,41 @@ export const AskQuestionApiKindsItem = {
   agent_traces: "agent_traces",
 } as const;
 
+export interface AskConfiguredEvalRefApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  eval_config_id?: string;
+}
+
 export type AskQuestionApiDescriptions = { [key: string]: string };
+
+export type AskQuestionApiMapping = { [key: string]: string };
 
 export interface AskQuestionApi {
   /**
    * @minLength 1
    * @maxLength 2000
    */
-  question: string;
+  question?: string;
   answer_type?: AskQuestionApiAnswerType;
   /** @maxItems 8 */
   labels?: string[];
   descriptions?: AskQuestionApiDescriptions;
   /** @minItems 1 */
-  kinds: AskQuestionApiKindsItem[];
+  kinds?: AskQuestionApiKindsItem[];
+  configured_eval?: AskConfiguredEvalRefApi;
+  mapping?: AskQuestionApiMapping;
 }
 
 export interface AskAcceptedApi {
   /** @minimum 1 */
   requested: number;
   credits_estimate: number;
+  /** @minimum 0 */
+  answers?: number;
 }
 
 export interface AskLaunchRequestApi {
@@ -44091,6 +44279,42 @@ export interface AskCheckResponseApi {
   credits_estimate: number;
   priced_by_use?: string[];
   refusal: AskRefusalApi;
+}
+
+export type AskEvaluationInputApiKind =
+  (typeof AskEvaluationInputApiKind)[keyof typeof AskEvaluationInputApiKind];
+
+export const AskEvaluationInputApiKind = {
+  transcript: "transcript",
+  agent_instructions: "agent_instructions",
+  scenario: "scenario",
+  tool_calls: "tool_calls",
+  world_changes: "world_changes",
+  world_state_end: "world_state_end",
+  world_state_start: "world_state_start",
+  check_results: "check_results",
+  agent_traces: "agent_traces",
+} as const;
+
+export interface AskEvaluationInputApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  label: string;
+  kind: AskEvaluationInputApiKind;
+}
+
+export interface AskEvaluationApi {
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  eval_config_id: string;
+  inputs: AskEvaluationInputApi[];
+}
+
+export interface AskEvaluationsResponseApi {
+  evaluations: AskEvaluationApi[];
+  unavailable: AskRefusalApi;
 }
 
 export interface AskResultRowApi {
@@ -49594,6 +49818,7 @@ export interface TrendPointApi {
 export interface FeedListRowApi {
   status_origin?: FeedListRowApiStatusOrigin;
   status_revision?: number;
+  status_changed_at?: string;
   escalation?: FeedEscalationApi;
   /** Why the latest automatic escalation check failed; null when it succeeded. */
   escalation_error?: FeedListRowApiEscalationError;
@@ -49658,6 +49883,7 @@ export interface FeedStatsApi {
   total_errors: number;
   escalating: number;
   for_review: number;
+  reopened: number;
   acknowledged: number;
   resolved: number;
   affected_users: number;
@@ -49734,6 +49960,7 @@ export type FeedUpdateBodyApiStatus =
 export const FeedUpdateBodyApiStatus = {
   escalating: "escalating",
   for_review: "for_review",
+  reopened: "reopened",
   acknowledged: "acknowledged",
   resolved: "resolved",
 } as const;
@@ -55732,6 +55959,18 @@ export const TraceGraphDataRequestApiObserveType = {
   voice: "voice",
 } as const;
 
+/**
+ * Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set.
+ */
+export type TraceGraphDataRequestApiSimulationFilter =
+  (typeof TraceGraphDataRequestApiSimulationFilter)[keyof typeof TraceGraphDataRequestApiSimulationFilter];
+
+export const TraceGraphDataRequestApiSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
+
 export interface TraceGraphDataRequestApi {
   project_id: string;
   /** On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result. */
@@ -55745,6 +55984,8 @@ export interface TraceGraphDataRequestApi {
   observe_type?: TraceGraphDataRequestApiObserveType;
   /** Voice graphs only: exclude calls placed by a simulator phone, exactly as list_voice_calls' remove_simulation_calls does. */
   remove_simulation_calls?: boolean;
+  /** Controls visibility of simulated traces/calls in graph counts ('exclude', 'include', or 'only'). Defaults to 'exclude' for trace/span graphs and 'include' for voice graphs (preserving remove_simulation_calls). Takes precedence over remove_simulation_calls when set. */
+  simulation_filter?: TraceGraphDataRequestApiSimulationFilter;
 }
 
 export interface TracePropertiesResponseApi {
@@ -55890,6 +56131,18 @@ export interface TraceObserveListResponseApi {
   result: TraceObserveListResultApi;
 }
 
+/**
+ * Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
+ */
+export type TraceObserveListQueryApiSimulationFilter =
+  (typeof TraceObserveListQueryApiSimulationFilter)[keyof typeof TraceObserveListQueryApiSimulationFilter];
+
+export const TraceObserveListQueryApiSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
+
 export interface TraceObserveListQueryApi {
   include_skill_links?: boolean;
   /**
@@ -55927,6 +56180,8 @@ export interface TraceObserveListQueryApi {
   /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
   allow_sampled?: boolean;
   interval?: string;
+  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
+  simulation_filter?: TraceObserveListQueryApiSimulationFilter;
 }
 
 export type TraceVoiceCallListResponseApiResultsItem = {
@@ -55988,6 +56243,18 @@ export interface TraceVoiceCallListResponseApi {
   query_applied_filter_count?: number;
 }
 
+/**
+ * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
+ */
+export type TraceVoiceCallListQueryApiSimulationFilter =
+  (typeof TraceVoiceCallListQueryApiSimulationFilter)[keyof typeof TraceVoiceCallListQueryApiSimulationFilter];
+
+export const TraceVoiceCallListQueryApiSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
+
 export interface TraceVoiceCallListQueryApi {
   project_id: string;
   /**
@@ -56008,6 +56275,8 @@ export interface TraceVoiceCallListQueryApi {
    */
   page_size?: number;
   remove_simulation_calls?: boolean;
+  /** Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls. */
+  simulation_filter?: TraceVoiceCallListQueryApiSimulationFilter;
   /**
    * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
    * @minLength 1
@@ -63571,6 +63840,7 @@ export type TracerFeedIssuesListStatus =
 export const TracerFeedIssuesListStatus = {
   escalating: "escalating",
   for_review: "for_review",
+  reopened: "reopened",
   acknowledged: "acknowledged",
   resolved: "resolved",
 } as const;
@@ -64956,7 +65226,20 @@ export type TracerTraceListTracesOfSessionParams = {
    */
   allow_sampled?: boolean;
   interval?: string;
+  /**
+   * Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.
+   */
+  simulation_filter?: TracerTraceListTracesOfSessionSimulationFilter;
 };
+
+export type TracerTraceListTracesOfSessionSimulationFilter =
+  (typeof TracerTraceListTracesOfSessionSimulationFilter)[keyof typeof TracerTraceListTracesOfSessionSimulationFilter];
+
+export const TracerTraceListTracesOfSessionSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
 
 export type TracerTraceListVoiceCallsParams = {
   project_id: string;
@@ -64980,6 +65263,10 @@ export type TracerTraceListVoiceCallsParams = {
   page_size?: number;
   remove_simulation_calls?: boolean;
   /**
+   * Controls visibility of simulated calls ('exclude', 'include', or 'only'). When set, takes precedence over remove_simulation_calls.
+   */
+  simulation_filter?: TracerTraceListVoiceCallsSimulationFilter;
+  /**
    * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
    * @minLength 1
    * @maxLength 4096
@@ -64991,6 +65278,15 @@ export type TracerTraceListVoiceCallsParams = {
    */
   allow_sampled?: boolean;
 };
+
+export type TracerTraceListVoiceCallsSimulationFilter =
+  (typeof TracerTraceListVoiceCallsSimulationFilter)[keyof typeof TracerTraceListVoiceCallsSimulationFilter];
+
+export const TracerTraceListVoiceCallsSimulationFilter = {
+  exclude: "exclude",
+  include: "include",
+  only: "only",
+} as const;
 
 export type TracerTraceVoiceCallDetailParams = {
   /**

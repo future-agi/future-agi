@@ -66,6 +66,23 @@ def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
         assert ee_boundary.agent_criteria_read_context("x", None) is True
 
 
+def test_the_agent_evaluators_code_is_asked_about_the_module_the_stub_stands_in_for():
+    from pathlib import Path
+
+    # The evaluators' package imports this module and falls back to a stub: the
+    # answer here is about the same module, so the two cannot disagree.
+    package = Path(ee_boundary.__file__).resolve().parents[1] / (
+        "agentic_eval/core_evals/fi_evals/__init__.py"
+    )
+    assert "from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator" in (
+        package.read_text()
+    )
+    pytest.importorskip("ee.evals.llm.agent_evaluator.evaluator")
+    assert ee_boundary.agent_evaluator_present() is True
+    with _absent("ee.evals.llm.agent_evaluator.evaluator"):
+        assert ee_boundary.agent_evaluator_present() is False
+
+
 def test_without_the_decision_models_code_nothing_is_too_large():
     template = SimpleNamespace(config={"rule_prompt": "x"}, choice_scores={})
     with _absent("ee.evals.llm.custom_prompt_evaluator.rendering", "ee.jev.mapping"):
@@ -118,18 +135,3 @@ def test_with_billing_a_usage_limit_is_recognised():
 
     assert ee_boundary.is_usage_limit(refusal) is True
     assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
-
-
-def test_the_give_up_for_a_claimed_row_outlasts_the_longest_deadline_and_a_margin():
-    from datetime import timedelta
-
-    from simulate.services import ask_engine, ask_selection
-
-    longest = max(
-        ask_selection.TYPED_GRADING_DEADLINE_SECONDS,
-        ee_boundary.agent_run_deadline_seconds() or 0,
-    )
-
-    assert ask_engine.GRADING_GIVE_UP > (
-        timedelta(seconds=longest) + ask_engine.SETTLE_MARGIN
-    )

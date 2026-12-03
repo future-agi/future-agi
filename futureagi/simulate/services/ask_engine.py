@@ -64,7 +64,9 @@ from simulate.services.ask_selection import (
     LaunchRefused,
     Question,
     check_before_launch,
+    grading_deadline_seconds,
     launch_gate,
+    refuse_without_agent_evaluator,
 )
 from simulate.services.call_evidence import (
     READER_VERSION,
@@ -187,6 +189,8 @@ class Definition:
     # The run's modality a configured eval's keys were read for, so the launch can
     # offer it again on what the library holds then.
     modality: str | None = None
+    # The run's own eval config the person chose it through, when they sent one.
+    eval_config_id: str | None = None
 
     @property
     def kinds(self) -> tuple[Kind, ...]:
@@ -199,6 +203,12 @@ class Definition:
     @property
     def priced_by_use(self) -> bool:
         # A configured eval runs on a platform model, billed on what it uses.
+        return self.eval_template_id is not None
+
+    @property
+    def configured(self) -> bool:
+        """A configured eval, not a typed question (the launch saves a template for
+        a typed one, so a stored question's template id does not tell them apart)."""
         return self.eval_template_id is not None
 
     def as_question(self) -> Question:
@@ -221,6 +231,8 @@ class Definition:
                 self.criteria if self.own_criteria is None else self.own_criteria
             ),
             "modality": self.modality,
+            "eval_config_id": self.eval_config_id,
+            "configured": self.configured,
         }
 
 
@@ -298,17 +310,118 @@ def typed_question(
 # --- a configured eval ----------------------------------------------------------------
 
 AGENT_EVALUATOR = "AgentEvaluator"
+# Stands for "not read yet": None is a template that has no current version.
+_READ_VERSION: Any = object()
 # The head of the one block added after a configured eval's own criteria, naming each
 # input they don't name, so the evaluator passes it whole.
 CONFIGURED_BLOCK_HEAD = "The inputs to judge, each given in full:"
 _NOT_OFFERED = "This eval can't be asked over saved calls yet."
 
 
-def configured_eval(key: str, template, *, modality: str) -> Definition:
-    """A configured eval as a definition: its own keys, each read as one kind; its own
-    criteria, with one block after them naming any input they don't name; its model
-    and labels. Only an agent evaluator with a choice answer is offered here, whose
-    limits the step checks before sending. The template is not changed."""
+# What an input of a configured eval may read: every kind the step can send, which is
+# every kind but the recording (it sends text only). The same rule a typed question
+# has, kept here once for the mapping's one validator.
+SENDABLE_KINDS: tuple[Kind, ...] = tuple(kind for kind in Kind if kind != Kind.AUDIO)
+
+
+def _required_keys(template) -> list[str]:
+    """The eval's own inputs, sorted: a save in the library rebuilds required_keys
+    from a set, so the same keys can come back in another order, and that is the
+    same question."""
+    keys = (template.config or {}).get("required_keys")
+    return sorted(str(k) for k in keys) if isinstance(keys, list) else []
+
+
+def suggested_kind(key: str, modality: str) -> Kind | None:
+    """The kind an eval's key starts on, on a run of this modality: the one table's
+    answer, never the recording (the step sends text only). None where no kind is a
+    sure suggestion, and the person chooses what the key reads."""
+    kind = kind_for_key(key, modality)
+    return None if kind is None or kind == Kind.AUDIO else kind
+
+
+def proposed_mapping(template, modality: str) -> dict[str, Kind]:
+    """The mapping the check proposes: each of the eval's own keys read as the kind
+    the one table gives it on a run of this modality. A key no kind fills, or that
+    only the recording fills, is left out: the person chooses what it reads."""
+    proposed: dict[str, Kind] = {}
+    for key in _required_keys(template):
+        kind = suggested_kind(key, modality)
+        if kind is not None:
+            proposed[key] = kind
+    return proposed
+
+
+def validate_mapping(
+    keys: Sequence[str], mapping: Mapping[str, Any]
+) -> tuple[tuple[str, Kind], ...]:
+    """The inputs a mapping gives an eval whose own inputs are ``keys``: one kind for
+    each, in the eval's own order. The one validator, used by the check and by the
+    launch. The mapping's keys are exactly the eval's own: an unknown key and a
+    missing key are each refused with a code of their own, and each value must be a
+    kind the step can send. Only the eval's own keys are ever returned, so nothing a
+    request names reaches the criteria."""
+    own = set(keys)
+    if unknown := sum(1 for sent in mapping if sent not in own):
+        raise LaunchRefused(
+            "mapping_unknown_key",
+            "The mapping names an input this eval does not have.",
+            unknown=unknown,
+        )
+    if missing := [key for key in keys if key not in mapping]:
+        raise LaunchRefused(
+            "mapping_missing_key",
+            f"Choose what each input reads. Missing: {', '.join(missing)}.",
+            missing=len(missing),
+        )
+    read: list[tuple[str, Kind]] = []
+    for key in keys:
+        value = mapping[key]
+        kind = _sendable_kind(value)
+        if kind is None:
+            raise LaunchRefused(
+                "mapping_kind_invalid",
+                f"An input can read one of: {', '.join(k.value for k in SENDABLE_KINDS)}.",
+                input=key,
+            )
+        read.append((key, kind))
+    return tuple(read)
+
+
+def _sendable_kind(value: Any) -> Kind | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        kind = Kind(value)
+    except ValueError:
+        return None
+    return kind if kind in SENDABLE_KINDS else None
+
+
+def configured_eval(
+    key: str,
+    template,
+    *,
+    modality: str,
+    mapping: Mapping[str, Any] | None = None,
+    eval_config_id: str | None = None,
+    current_version: Any = _READ_VERSION,
+) -> Definition:
+    """A configured eval as a definition: its own keys, each read as the one kind the
+    ``mapping`` gives it; its own criteria, with one block after them naming any input
+    they don't name; its model and labels. Only an agent evaluator with a choice answer
+    is offered here, whose limits the step checks before sending. The template is not
+    changed.
+
+    There is one path and it takes a mapping. With none, the mapping the check
+    proposes is used, and an eval it cannot map every key of is not offered.
+
+    ``current_version`` is the template's current version when the caller has read
+    it already (a caller of many templates reads them all at once); left out, it is
+    read here."""
+    # The code first: without it every check below that asks the evaluator answers
+    # "not offered", which would hide why.
+    refuse_without_agent_evaluator()
     config = template.config or {}
     labels = _labels_of(template)
     if (
@@ -322,27 +435,22 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         # A decision model is billed per answer and keyed per organisation, which
         # the gate checks only for a typed question.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    keys = config.get("required_keys")
-    # Sorted: a save in the library rebuilds required_keys from a set, so the same
-    # keys can come back in another order, and that is the same question.
-    keys = sorted(str(k) for k in keys) if isinstance(keys, list) else []
-    read: list[tuple[str, Kind]] = []
-    for k in keys:
-        kind = kind_for_key(k, modality)
-        if kind is None or kind == Kind.AUDIO:
-            # A key no kind fills, or the recording: the step sends text only.
-            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-        read.append((k, kind))
-    if not read:
+    keys = _required_keys(template)
+    if not keys:
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    inputs = tuple(read)
-    own, held_by_version = _own_criteria(template)
+    own, held_by_version = _own_criteria(template, current_version)
     if not own or not own.strip():
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
     if agent_criteria_read_context(own, config.get("data_injection")):
         # The evaluator fills these from context its caller passes; an ask passes
         # none, so they would be graded with that context missing.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    if mapping is None:
+        mapping = proposed_mapping(template, modality)
+        if set(mapping) != set(keys):
+            # A key no kind fills: with no mapping from a person, it is not offered.
+            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    inputs = validate_mapping(keys, mapping)
     unnamed = [(k, kind) for k, kind in inputs if not _names(own, k)]
     if unnamed and held_by_version:
         # The version's own text replaces what the step sends, so a block added
@@ -367,6 +475,7 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         eval_template_id=str(template.id),
         own_criteria=own,
         modality=modality,
+        eval_config_id=eval_config_id,
     )
 
 
@@ -385,13 +494,15 @@ def _labels_of(template) -> tuple[str, ...]:
     return tuple(template.choices or list((template.choice_scores or {}).keys()))
 
 
-def _own_criteria(template) -> tuple[str | None, bool]:
+def _own_criteria(template, current: Any = _READ_VERSION) -> tuple[str | None, bool]:
     """The criteria the evaluator reads for this template, and whether its current
-    version holds them (that text then replaces whatever is sent)."""
+    version holds them (that text then replaces whatever is sent). ``current`` is the
+    version when the caller has it; otherwise it is read."""
     from model_hub.models.evals_metric import EvalTemplateVersion
     from model_hub.utils.prompt_migration import prompt_messages_to_flat_config
 
-    current = EvalTemplateVersion.objects.get_default(template)
+    if current is _READ_VERSION:
+        current = EvalTemplateVersion.objects.get_default(template)
     if current is not None:
         held = prompt_messages_to_flat_config(current.prompt_messages or [])
         if held.get("rule_prompt") is not None:
@@ -611,11 +722,15 @@ def launch_ask(
     workspace_id,
     asked_by,
     accepted_credits: float | None,
+    accepted_answers: int | None = None,
+    answers_required: bool = False,
     launch_key: uuid.UUID | None = None,
 ) -> SimulateAsk:
     """Launch an ask the person has seen and accepted. The check before launch and
-    its gate run again here; a cost that changed since it was shown is refused.
-    Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
+    its gate run again here; a cost that changed since it was shown is refused, and
+    so is a number of answers that is not the one shown (``accepted_answers``, which
+    ``answers_required`` makes mandatory: a question priced by use has no cost to hold
+    the launch to). Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
     unique in the organisation, so a second launch under it fails to save
     (IntegrityError) before anything is queued."""
     definitions = list(definitions)
@@ -644,6 +759,20 @@ def launch_ask(
             if not question.priced_by_use
         ),
     )
+    if accepted_answers is None:
+        if answers_required:
+            raise LaunchRefused(
+                "answers_required",
+                "Say how many answers you accepted: check this ask again.",
+                answers=shown["answers"],
+            )
+    elif shown["answers"] != accepted_answers:
+        raise LaunchRefused(
+            "answers_changed",
+            "The number of answers this ask would make changed since it was shown. "
+            "Check it again.",
+            answers=shown["answers"],
+        )
     if shown["credits_estimate"] != accepted_credits:
         raise LaunchRefused(
             "cost_changed",
@@ -726,8 +855,14 @@ def _configured_template(definition: Definition, organization, workspace_id):
         "question_changed", "This eval was changed. Choose it again."
     )
     try:
+        # Rebuilt from the mapping the question holds, by the same function the check
+        # used, so a mapping that is not the table's proposal is not "changed".
         offered = configured_eval(
-            definition.key, template, modality=definition.modality or ""
+            definition.key,
+            template,
+            modality=definition.modality or "",
+            mapping=dict(definition.inputs),
+            eval_config_id=definition.eval_config_id,
         )
     except LaunchRefused:
         raise changed from None
@@ -866,17 +1001,48 @@ def _grade_one(row_id: str, deadline: float) -> str:
     """One row, isolated: a failure here is logged and leaves the others running;
     the job's close and settle still run."""
     try:
-        return _grade_when_free(row_id, deadline)
+        return _grade_when_free(
+            row_id, deadline, longest=_longest_grading_seconds(row_id)
+        )
     except Exception:  # noqa: BLE001 - logged; one row must not end the job
         logger.exception("simulate_ask_row_failed", row_id=row_id)
         return "failed"
 
 
-def _grade_when_free(row_id: str, deadline: float) -> str:
+def _longest_grading_seconds(row_id: str) -> float:
+    """The longest this row's grading can take, from its question: read where the
+    gate reads it (``grading_deadline_seconds``), never copied."""
+    question = (
+        _results()
+        .filter(id=row_id)
+        .values_list("question_definition", flat=True)
+        .first()
+    )
+    configured = isinstance(question, Mapping) and bool(question.get("configured"))
+    return grading_deadline_seconds(
+        Question(name="", kinds=(), decision_model="", priced_by_use=configured)
+    )
+
+
+def _grade_when_free(
+    row_id: str, deadline: float, longest: float = GRADING_DEADLINE_SECONDS
+) -> str:
+    """Grade the row once the organisation has a place for it, unless it would end
+    too late. The job's time is worked out from a typed grading: one starts only
+    before ``deadline`` and ends within ``GRADING_DEADLINE_SECONDS`` after it. A row
+    whose longest grading is longer (a configured eval) starts only while it would
+    still end by then: ``now + longest < deadline + GRADING_DEADLINE_SECONDS``. The
+    test comes before each try at the claim, so a row that waited for a place is
+    tested again at the time it would start. A row that does not fit is not claimed,
+    is not sent to the evaluator and costs nothing; it ends as one past the deadline
+    does (closed by the settle). For a typed row ``longest`` is the typed deadline,
+    so the latest start is ``deadline`` itself."""
+    latest_start = deadline + (GRADING_DEADLINE_SECONDS - longest)
     wait = BUSY_WAIT_SECONDS
     while True:
-        if time.monotonic() >= deadline:
-            # Past the job's time, nothing more is graded or charged.
+        if time.monotonic() >= latest_start:
+            # Too late for this row to end in the job's time: nothing more is
+            # graded or charged.
             return "not_run"
         outcome = grade_row(row_id)
         if outcome != "busy":
@@ -1222,6 +1388,8 @@ def _grade(row) -> dict[str, Any]:
             # measured is what is sent. An eval with examples can then answer
             # differently here than in a run.
             with_examples=False,
+            # An ask's inputs are read as text, for either kind of question.
+            read_inputs_as_text=True,
         )
     except EvaluationDenied:
         raise

@@ -139,6 +139,8 @@ import type {
   AgentScanResponseApi,
   AgentScanStartedResponseApi,
   AgentSourceRequestApi,
+  AgentTracingPullRequestForbiddenApi,
+  AgentTracingPullRequestResponseApi,
   AgentVersionActionResponseApi,
   AgentVersionActivateResponseApi,
   AgentVersionChangeRequestApi,
@@ -264,6 +266,7 @@ import type {
   AskCheckRequestApi,
   AskCheckResponseApi,
   AskDetailResponseApi,
+  AskEvaluationsResponseApi,
   AskLaunchRequestApi,
   AskLaunchResponseApi,
   AskListResponseApi,
@@ -1219,6 +1222,7 @@ import type {
   PreviewRunPromptApi,
   PricingCalculationResponseApi,
   PricingCardDetailsResponseApi,
+  ProductionProjectConflictResponseApi,
   ProjectApi,
   ProjectDetailResponseApi,
   ProjectGraphDataResponseApi,
@@ -77621,6 +77625,11 @@ export type simulateAgentDefinitionsCreateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -77640,7 +77649,7 @@ export type simulateAgentDefinitionsCreateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 201 | 400 | 403 | 404 | 422 | 500 | 503
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -77654,6 +77663,7 @@ export type simulateAgentDefinitionsCreateCreateResponseError = (
   | simulateAgentDefinitionsCreateCreateResponse400
   | simulateAgentDefinitionsCreateCreateResponse403
   | simulateAgentDefinitionsCreateCreateResponse404
+  | simulateAgentDefinitionsCreateCreateResponse409
   | simulateAgentDefinitionsCreateCreateResponse422
   | simulateAgentDefinitionsCreateCreateResponse500
   | simulateAgentDefinitionsCreateCreateResponse503
@@ -77916,6 +77926,11 @@ export type simulateAgentDefinitionsEditUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsEditUpdateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentDefinitionsEditUpdateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
@@ -77923,7 +77938,7 @@ export type simulateAgentDefinitionsEditUpdateResponse500 = {
 
 export type simulateAgentDefinitionsEditUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
 };
 
 export type simulateAgentDefinitionsEditUpdateResponseSuccess =
@@ -77934,6 +77949,7 @@ export type simulateAgentDefinitionsEditUpdateResponseError = (
   | simulateAgentDefinitionsEditUpdateResponse400
   | simulateAgentDefinitionsEditUpdateResponse403
   | simulateAgentDefinitionsEditUpdateResponse404
+  | simulateAgentDefinitionsEditUpdateResponse409
   | simulateAgentDefinitionsEditUpdateResponse500
   | simulateAgentDefinitionsEditUpdateResponseDefault
 ) & {
@@ -78098,6 +78114,114 @@ export const simulateAgentDefinitionsRunsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse200 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse201 = {
+  data: AgentTracingPullRequestResponseApi;
+  status: 201;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse403 = {
+  data: AgentTracingPullRequestForbiddenApi;
+  status: 403;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse409 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 409;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse422 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 422;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse429 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 429;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse502 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 502;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse503 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 503;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 403 | 404 | 409 | 422 | 429 | 502 | 503
+  >;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponseSuccess = (
+  | simulateAgentDefinitionsTracingPrCreateResponse200
+  | simulateAgentDefinitionsTracingPrCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type simulateAgentDefinitionsTracingPrCreateResponseError = (
+  | simulateAgentDefinitionsTracingPrCreateResponse400
+  | simulateAgentDefinitionsTracingPrCreateResponse403
+  | simulateAgentDefinitionsTracingPrCreateResponse404
+  | simulateAgentDefinitionsTracingPrCreateResponse409
+  | simulateAgentDefinitionsTracingPrCreateResponse422
+  | simulateAgentDefinitionsTracingPrCreateResponse429
+  | simulateAgentDefinitionsTracingPrCreateResponse502
+  | simulateAgentDefinitionsTracingPrCreateResponse503
+  | simulateAgentDefinitionsTracingPrCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsTracingPrCreateResponse =
+  | simulateAgentDefinitionsTracingPrCreateResponseSuccess
+  | simulateAgentDefinitionsTracingPrCreateResponseError;
+
+export const getSimulateAgentDefinitionsTracingPrCreateUrl = (
+  agentId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/tracing-pr/`;
+};
+
+/**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const simulateAgentDefinitionsTracingPrCreate = async (
+  agentId: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsTracingPrCreateResponse> => {
+  return apiMutator<simulateAgentDefinitionsTracingPrCreateResponse>(
+    getSimulateAgentDefinitionsTracingPrCreateUrl(agentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -79571,6 +79695,11 @@ export type simulateAgentsConnectCreateResponse403 = {
   status: 403;
 };
 
+export type simulateAgentsConnectCreateResponse409 = {
+  data: ProductionProjectConflictResponseApi;
+  status: 409;
+};
+
 export type simulateAgentsConnectCreateResponse422 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 422;
@@ -79578,7 +79707,7 @@ export type simulateAgentsConnectCreateResponse422 = {
 
 export type simulateAgentsConnectCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 422>;
+  status: Exclude<HTTPStatusCodes, 200 | 201 | 400 | 403 | 409 | 422>;
 };
 
 export type simulateAgentsConnectCreateResponseSuccess = (
@@ -79590,6 +79719,7 @@ export type simulateAgentsConnectCreateResponseSuccess = (
 export type simulateAgentsConnectCreateResponseError = (
   | simulateAgentsConnectCreateResponse400
   | simulateAgentsConnectCreateResponse403
+  | simulateAgentsConnectCreateResponse409
   | simulateAgentsConnectCreateResponse422
   | simulateAgentsConnectCreateResponseDefault
 ) & {
@@ -98637,6 +98767,55 @@ export const simulateV3TestExecutionAskCheck = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(askCheckRequestApi),
+    },
+  );
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse200 = {
+  data: AskEvaluationsResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponseSuccess =
+  simulateV3TestExecutionAskEvaluationsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionAskEvaluationsResponseError = (
+  | simulateV3TestExecutionAskEvaluationsResponse404
+  | simulateV3TestExecutionAskEvaluationsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionAskEvaluationsResponse =
+  | simulateV3TestExecutionAskEvaluationsResponseSuccess
+  | simulateV3TestExecutionAskEvaluationsResponseError;
+
+export const getSimulateV3TestExecutionAskEvaluationsUrl = (
+  testExecutionId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/asks/evaluations/`;
+};
+
+export const simulateV3TestExecutionAskEvaluations = async (
+  testExecutionId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionAskEvaluationsResponse> => {
+  return apiMutator<simulateV3TestExecutionAskEvaluationsResponse>(
+    getSimulateV3TestExecutionAskEvaluationsUrl(testExecutionId),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
