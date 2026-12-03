@@ -136178,6 +136178,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "evaluations_count",
         "run",
         "agent",
+        "connect",
       ],
       type: "object",
       properties: {
@@ -136296,6 +136297,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         agent: {
           $ref: "#/definitions/HarnessEnvironmentAgent",
+        },
+        connect: {
+          $ref: "#/definitions/HarnessEnvironmentConnect",
         },
       },
     },
@@ -171463,6 +171467,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
       "x-nullable": true,
     },
+    HarnessEnvironmentConnect: {
+      required: ["job_id", "state", "agent", "failure"],
+      type: "object",
+      properties: {
+        job_id: {
+          title: "Job id",
+          type: "string",
+          format: "uuid",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          enum: [
+            "checking",
+            "awaiting_approval",
+            "building",
+            "ready",
+            "failed",
+            "canceled",
+          ],
+        },
+        agent: {
+          $ref: "#/definitions/HarnessEnvironmentConnectAgent",
+        },
+        failure: {
+          title: "Failure",
+          type: "object",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     HarnessEnvironmentRunLink: {
       required: ["run_test_id", "test_execution_id", "simulation_url"],
       type: "object",
@@ -188090,6 +188126,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
+    },
+    HarnessEnvironmentConnectAgent: {
+      required: ["id", "name", "version_id", "version"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        version_id: {
+          title: "Version id",
+          type: "string",
+          format: "uuid",
+        },
+        version: {
+          title: "Version",
+          type: "string",
+          minLength: 1,
+        },
+      },
+      "x-nullable": true,
     },
     HarnessEnvironmentScenarioActorAction: {
       required: ["action", "when_label"],

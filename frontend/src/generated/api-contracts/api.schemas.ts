@@ -29585,6 +29585,36 @@ export interface HarnessEnvironmentAgentApi {
   active_version: string;
 }
 
+export type HarnessEnvironmentConnectApiState =
+  (typeof HarnessEnvironmentConnectApiState)[keyof typeof HarnessEnvironmentConnectApiState];
+
+export const HarnessEnvironmentConnectApiState = {
+  checking: "checking",
+  awaiting_approval: "awaiting_approval",
+  building: "building",
+  ready: "ready",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
+export interface HarnessEnvironmentConnectAgentApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  version_id: string;
+  /** @minLength 1 */
+  version: string;
+}
+
+export type HarnessEnvironmentConnectApiFailure = { [key: string]: unknown };
+
+export interface HarnessEnvironmentConnectApi {
+  job_id: string;
+  state: HarnessEnvironmentConnectApiState;
+  agent: HarnessEnvironmentConnectAgentApi;
+  failure: HarnessEnvironmentConnectApiFailure;
+}
+
 export interface HarnessEnvironmentOverviewApi {
   id: string;
   /** @minLength 1 */
@@ -29614,6 +29644,7 @@ export interface HarnessEnvironmentOverviewApi {
   evaluations_count: number;
   run: HarnessEnvironmentRunLinkApi;
   agent: HarnessEnvironmentAgentApi;
+  connect: HarnessEnvironmentConnectApi;
 }
 
 export interface HarnessEnvironmentOriginApi {

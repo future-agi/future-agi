@@ -193680,6 +193680,76 @@
             },
             "x-nullable": true
         },
+        "HarnessEnvironmentConnectAgent": {
+            "required": [
+                "id",
+                "name",
+                "version_id",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessEnvironmentConnect": {
+            "required": [
+                "job_id",
+                "state",
+                "agent",
+                "failure"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "checking",
+                        "awaiting_approval",
+                        "building",
+                        "ready",
+                        "failed",
+                        "canceled"
+                    ]
+                },
+                "agent": {
+                    "$ref": "#/definitions/HarnessEnvironmentConnectAgent"
+                },
+                "failure": {
+                    "title": "Failure",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessEnvironmentOverview": {
             "required": [
                 "id",
@@ -193704,7 +193774,8 @@
                 "personas_count",
                 "evaluations_count",
                 "run",
-                "agent"
+                "agent",
+                "connect"
             ],
             "type": "object",
             "properties": {
@@ -193829,6 +193900,9 @@
                 },
                 "agent": {
                     "$ref": "#/definitions/HarnessEnvironmentAgent"
+                },
+                "connect": {
+                    "$ref": "#/definitions/HarnessEnvironmentConnect"
                 }
             }
         },

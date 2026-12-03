@@ -171,6 +171,18 @@ class DefaultPair(NamedTuple):
     suite: HarnessSuiteVersion
 
 
+def default_agent_version_id(job: HostedHarnessJob) -> str | None:
+    """The agent version ``job`` runs: its pin, else for an environment started from
+    released parts the version its binding was sealed for. Like its other defaults,
+    that is read from its composition, never written as a pointer."""
+    if job.agent_version_id is not None:
+        return str(job.agent_version_id)
+    from simulate.services.harness_releases import composition_of
+
+    binding = (composition_of(job) or {}).get("binding") or {}
+    return (binding.get("agent") or {}).get("agent_version_id") or None
+
+
 def default_pair(job: HostedHarnessJob) -> DefaultPair | None:
     """The pair a lock of ``job`` freezes, or None when it has none yet.
 

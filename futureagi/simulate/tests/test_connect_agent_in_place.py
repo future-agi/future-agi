@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import pytest
 
-from simulate.models import HostedHarnessJob, HostedHarnessScenario
+from simulate.models import AgentVersion, HostedHarnessJob, HostedHarnessScenario
 from simulate.serializers.harness_release import HarnessReleaseAgentRequestSerializer
 from simulate.services import harness_designs as designs
 from simulate.services import harness_releases as releases
+from simulate.services.harness_environment import _agent as environment_agent
 from simulate.services.harness_provider import serialize_job
 from simulate.services.harness_versioning.read import versioning_flags
 from simulate.services.harness_versioning.versions import default_pair
@@ -281,6 +282,30 @@ class TestConnectInPlace:
             "refund",
         ]
 
+    def test_the_connected_version_is_the_environments_agent(
+        self, auth_client, settings, organization, workspace, suite, built
+    ):
+        settings.HARNESS_VERSIONING_ENABLED = True
+        connected = _version(organization)
+        newer = AgentVersion.no_workspace_objects.create(
+            agent_definition=connected.agent_definition,
+            version_number=3,
+            version_name="v3",
+            status="active",
+            organization=organization,
+            description="",
+            commit_message="",
+        )
+        _connect(organization, workspace, suite, built, connected)
+        built.refresh_from_db()
+        assert environment_agent(built)["active_version"] == "v1"
+        listed = auth_client.get(
+            f"/simulate/api/harness-environments/{built.id}/versions/"
+        ).json()
+        defaults = {one["id"]: one["is_default"] for one in listed["agent"]}
+        assert defaults[str(connected.id)] is True
+        assert defaults[str(newer.id)] is False
+
     def test_no_agent_is_connected_while_a_run_is_in_flight(
         self, organization, workspace, suite, built
     ):
@@ -379,6 +404,52 @@ def _adapted(organization, suite, built, tmp_path):
     return releases.complete_adaptation(job, tmp_path, verified)
 
 
+def _pending(organization, suite, built, version, key="pending-desk"):
+    """An adaptation still checking its agent against `built`."""
+    from simulate.tests.test_hosted_harness_conversation import _payload
+
+    payload = _payload()
+    payload["agent"] = _connection()
+    payload["metadata"] = {
+        "name": "Refund desk · ShopMate",
+        "adaptation": {
+            "mode": "review",
+            "suite": {"digest": suite.digest},
+            "agent_version_id": str(version.id),
+            "target_id": str(built.id),
+        },
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    return job
+
+
+@pytest.mark.django_db
+class TestConnectStatus:
+    def test_an_environment_never_connected_has_none(self, built):
+        assert releases.connect_status(built) is None
+
+    def test_a_pending_connect_is_found_from_the_environment(
+        self, organization, suite, built
+    ):
+        version = _version(organization)
+        pending = _pending(organization, suite, built, version)
+        status = releases.connect_status(built)
+        assert status["job_id"] == str(pending.id)
+        assert status["state"] == "checking"
+        assert status["agent"]["version_id"] == str(version.id)
+        assert status["agent"]["version"] == "v1"
+        pending.state = HostedHarnessJob.State.FAILED
+        pending.failure = {"code": "adaptation_failed", "message": "no binding"}
+        pending.save(update_fields=["state", "failure"])
+        status = releases.connect_status(built)
+        assert status["state"] == "failed"
+        assert status["failure"]["code"] == "adaptation_failed"
+
+    def test_a_completed_connect_is_ready(self, organization, suite, built, tmp_path):
+        _adapted(organization, suite, built, tmp_path)
+        assert releases.connect_status(built)["state"] == "ready"
+
+
 @pytest.mark.django_db
 class TestAdaptationOnto:
     def test_a_completed_adaptation_lands_on_the_environment(
@@ -441,6 +512,20 @@ class TestConnectRequest:
 
         response = self._post(auth_client, shopmate, uuid.uuid4())
         assert response.status_code == 404, response.content
+
+    def test_a_second_connect_waits_for_the_first(
+        self,
+        auth_client,
+        organization,
+        shopmate,  # noqa: F811
+        fitted,  # noqa: F811
+        retail,  # noqa: F811
+    ):
+        environment = _built(organization, retail, key="pending-api")
+        _pending(organization, retail, environment, shopmate)
+        response = self._post(auth_client, shopmate, environment.id)
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "environment_connect_in_progress"
 
     def test_an_unfinished_design_is_refused(
         self,

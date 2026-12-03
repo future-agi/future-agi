@@ -1909,6 +1909,7 @@ class HostedHarnessProvider:
             connect_target,
             connected_agent_connection,
             organization_agent_version,
+            refuse_pending_connect,
             visible_suite,
         )
         from simulate.services.hosted_harness import (
@@ -1949,6 +1950,7 @@ class HostedHarnessProvider:
             if data.get("environment_id"):
                 target = self._job(request, data["environment_id"])
                 suite = connect_target(target, data.get("suite_id"))
+                refuse_pending_connect(target)
             else:
                 suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})

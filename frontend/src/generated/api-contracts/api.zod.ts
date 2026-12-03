@@ -64224,6 +64224,24 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       versions_count: zod.number(),
       active_version: zod.string().min(1),
     }),
+    connect: zod.object({
+      job_id: zod.string().uuid(),
+      state: zod.enum([
+        "checking",
+        "awaiting_approval",
+        "building",
+        "ready",
+        "failed",
+        "canceled",
+      ]),
+      agent: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        version_id: zod.string().uuid(),
+        version: zod.string().min(1),
+      }),
+      failure: zod.object({}).passthrough(),
+    }),
   }),
   contract: zod.object({
     agent: zod.string().optional(),
@@ -65157,6 +65175,24 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       provider: zod.string().min(1),
       versions_count: zod.number(),
       active_version: zod.string().min(1),
+    }),
+    connect: zod.object({
+      job_id: zod.string().uuid(),
+      state: zod.enum([
+        "checking",
+        "awaiting_approval",
+        "building",
+        "ready",
+        "failed",
+        "canceled",
+      ]),
+      agent: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        version_id: zod.string().uuid(),
+        version: zod.string().min(1),
+      }),
+      failure: zod.object({}).passthrough(),
     }),
   }),
   contract: zod.object({
@@ -76442,6 +76478,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         versions_count: zod.number(),
         active_version: zod.string().min(1),
       }),
+      connect: zod.object({
+        job_id: zod.string().uuid(),
+        state: zod.enum([
+          "checking",
+          "awaiting_approval",
+          "building",
+          "ready",
+          "failed",
+          "canceled",
+        ]),
+        agent: zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          version_id: zod.string().uuid(),
+          version: zod.string().min(1),
+        }),
+        failure: zod.object({}).passthrough(),
+      }),
     }),
     contract: zod.object({
       agent: zod.string().optional(),
@@ -77618,6 +77672,24 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         provider: zod.string().min(1),
         versions_count: zod.number(),
         active_version: zod.string().min(1),
+      }),
+      connect: zod.object({
+        job_id: zod.string().uuid(),
+        state: zod.enum([
+          "checking",
+          "awaiting_approval",
+          "building",
+          "ready",
+          "failed",
+          "canceled",
+        ]),
+        agent: zod.object({
+          id: zod.string().uuid(),
+          name: zod.string().min(1),
+          version_id: zod.string().uuid(),
+          version: zod.string().min(1),
+        }),
+        failure: zod.object({}).passthrough(),
       }),
     }),
     contract: zod.object({

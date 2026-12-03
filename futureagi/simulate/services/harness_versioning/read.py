@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -32,6 +33,7 @@ from simulate.services.harness_releases import composition_of
 from simulate.services.harness_versioning import diffs
 from simulate.services.harness_versioning.versions import (
     actors_enabled,
+    default_agent_version_id,
     default_pair,
     versioning_enabled,
     with_actor_digests,
@@ -671,12 +673,13 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
+    agent_default = default_agent_version_id(job)
     return {
         "agent": [
             _agent_item(
                 version,
                 runtimes.get(version.id),
-                job.agent_version_id,
+                uuid.UUID(agent_default) if agent_default else None,
                 parents,
                 job,
                 lineage,

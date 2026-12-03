@@ -1755,6 +1755,75 @@ _TERMINAL_STATES = frozenset(
 )
 
 
+def latest_connect(environment: HostedHarnessJob) -> HostedHarnessJob | None:
+    """The newest adaptation that connects an agent onto `environment`, ended or not."""
+    return (
+        HostedHarnessJob._base_manager.filter(
+            organization_id=environment.organization_id,
+            deleted=False,
+            payload__metadata__adaptation__target_id=str(environment.id),
+        )
+        .order_by("-created_at", "-id")
+        .first()
+    )
+
+
+def refuse_pending_connect(environment: HostedHarnessJob) -> None:
+    """Refuse a second agent while another is still being connected onto `environment`."""
+    pending = latest_connect(environment)
+    if pending is not None and pending.state not in _TERMINAL_STATES:
+        raise _error(
+            "environment_connect_in_progress",
+            "another agent is being connected to this environment; finish or cancel it first",
+            409,
+        )
+
+
+def connect_status(environment: HostedHarnessJob) -> dict[str, Any] | None:
+    """The newest connect onto `environment`, so a closed connect drawer can be found again:
+    checking, awaiting_approval, building, ready, failed or canceled."""
+    job = latest_connect(environment)
+    if job is None:
+        return None
+    adaptation = adaptation_of(job) or {}
+    refused = ((job.payload.get("metadata") or {}).get("adaptation_result") or {}).get(
+        "compose"
+    )
+    failure = job.failure or refused or None
+    if job.state == HostedHarnessJob.State.CANCELED:
+        state = "canceled"
+    elif job.state == HostedHarnessJob.State.FAILED or refused:
+        state = "failed"
+    elif job.state == HostedHarnessJob.State.COMPLETED:
+        state = "ready"
+    elif open_approval(job) is not None:
+        state = "awaiting_approval"
+    elif adaptation.get("approved_at"):
+        state = "building"
+    else:
+        state = "checking"
+    version = (
+        AgentVersion._base_manager.filter(id=adaptation.get("agent_version_id"))
+        .select_related("agent_definition")
+        .first()
+        if adaptation.get("agent_version_id")
+        else None
+    )
+    return {
+        "job_id": str(job.id),
+        "state": state,
+        "agent": {
+            "id": str(version.agent_definition_id),
+            "name": version.agent_definition.agent_name or None,
+            "version_id": str(version.id),
+            "version": f"v{version.version_number}",
+        }
+        if version is not None
+        else None,
+        "failure": failure if isinstance(failure, dict) else None,
+    }
+
+
 def adaptation_settled(job: HostedHarnessJob) -> bool:
     """An adaptation whose outcome is recorded: how its sandbox ends no longer changes it."""
     return adaptation_of(job) is not None and job.state in _TERMINAL_STATES

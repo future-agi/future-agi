@@ -290,6 +290,31 @@ class HarnessEnvironmentAgentSerializer(serializers.Serializer):
     active_version = serializers.CharField(allow_null=True)
 
 
+class HarnessEnvironmentConnectAgentSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True)
+    version_id = serializers.UUIDField()
+    version = serializers.CharField()
+
+
+class HarnessEnvironmentConnectSerializer(serializers.Serializer):
+    """The newest connect of an agent onto the environment, ended or not."""
+
+    job_id = serializers.UUIDField()
+    state = serializers.ChoiceField(
+        choices=[
+            "checking",
+            "awaiting_approval",
+            "building",
+            "ready",
+            "failed",
+            "canceled",
+        ]
+    )
+    agent = HarnessEnvironmentConnectAgentSerializer(allow_null=True)
+    failure = serializers.JSONField(allow_null=True)
+
+
 class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     """The list row plus the counts the overview draws; each null until authored."""
 
@@ -299,6 +324,7 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    connect = HarnessEnvironmentConnectSerializer(allow_null=True)
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):
