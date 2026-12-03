@@ -140,7 +140,7 @@ function LinkAgentPickerDialog({
         );
       }
       await Promise.all(invalidations);
-      enqueueSnackbar(`${displayName} is linked to ${agentName}.`, {
+      enqueueSnackbar(`Linked to ${agentName}.`, {
         variant: "success",
       });
     },
@@ -199,7 +199,7 @@ function LinkAgentPickerDialog({
       <DialogTitle sx={{ pb: 1, typography: "m1" }}>
         {`Link an agent to ${displayName}`}
       </DialogTitle>
-      <DialogContent sx={{ pt: 0 }}>
+      <DialogContent sx={{ pt: 0, pb: 2.5 }}>
         <Typography sx={{ typography: "s3", color: "text.secondary", mb: 1.5 }}>
           {`Pick the agent that sends ${displayName}'s traces.`}
         </Typography>
@@ -276,7 +276,7 @@ function LinkAgentPickerDialog({
                   : "No tracing project yet";
                 const notLinkableReason =
                   agent.agentKind === "hosted"
-                    ? "Hosted agent — turn on observability on its page"
+                    ? "Hosted — turn on observability on its page"
                     : "Link from the agent's page";
                 const meta = linkable
                   ? [
@@ -323,7 +323,7 @@ function LinkAgentPickerDialog({
                         !linkable || linkMutation.isPending
                           ? "not-allowed"
                           : "pointer",
-                      opacity: linkable ? 1 : 0.6,
+                      opacity: linkable ? 1 : 0.45,
                       borderTop: index > 0 ? "1px solid" : "none",
                       borderColor: "divider",
                       bgcolor: selected ? "action.selected" : "transparent",
@@ -345,7 +345,7 @@ function LinkAgentPickerDialog({
                         sx={{
                           typography: "s1",
                           fontWeight: 500,
-                          color: "text.primary",
+                          color: linkable ? "text.primary" : "text.disabled",
                         }}
                       >
                         {agent.name}
@@ -387,7 +387,7 @@ function LinkAgentPickerDialog({
 
         {previousProject && pickedRow && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
-            {`${pickedRow.agent.name} is already linked to ${previousProject.name}. Linking here replaces that project, and ${previousProject.name} will have no linked agent.`}
+            {`${pickedRow.agent.name} is already linked to ${previousProject.name}. Linking moves it here, leaving ${previousProject.name} with no linked agent.`}
           </Alert>
         )}
 
@@ -396,32 +396,6 @@ function LinkAgentPickerDialog({
             {linkError}
           </Alert>
         )}
-
-        <Stack
-          direction="row"
-          justifyContent="flex-end"
-          spacing={1}
-          sx={{ mt: 2 }}
-        >
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={handleClose}
-            disabled={linkMutation.isPending}
-          >
-            Cancel
-          </Button>
-          <LoadingButton
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={!pickedRow}
-            loading={linkMutation.isPending}
-            onClick={handleConfirmLink}
-          >
-            {pickedRow ? `Link to ${pickedRow.agent.name}` : "Link agent"}
-          </LoadingButton>
-        </Stack>
 
         <Divider sx={{ my: 2 }} />
 
@@ -442,8 +416,7 @@ function LinkAgentPickerDialog({
               Or connect a new agent
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              Not in Agents yet — connect its code, platform, or endpoint, then
-              link it to this project.
+              Not in Agents yet? Connect it, then link it here.
             </Typography>
           </Box>
           <Button
@@ -455,6 +428,32 @@ function LinkAgentPickerDialog({
           >
             Connect agent
           </Button>
+        </Stack>
+
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
+          spacing={1}
+          sx={{ mt: 2.5 }}
+        >
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={handleClose}
+            disabled={linkMutation.isPending}
+          >
+            Cancel
+          </Button>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!pickedRow}
+            loading={linkMutation.isPending}
+            onClick={handleConfirmLink}
+          >
+            {pickedRow ? `Link to ${pickedRow.agent.name}` : "Link agent"}
+          </LoadingButton>
         </Stack>
       </DialogContent>
     </ClosableDialog>
@@ -509,8 +508,10 @@ export default function ProjectAgentLink({
         <Box
           component="span"
           sx={{
-            color: "text.primary",
+            color: "primary.main",
             fontWeight: 500,
+            textDecoration: "underline",
+            textUnderlineOffset: "3px",
             minWidth: 0,
             overflow: "hidden",
             textOverflow: "ellipsis",

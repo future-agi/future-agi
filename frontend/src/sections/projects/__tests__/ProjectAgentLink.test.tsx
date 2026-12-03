@@ -251,7 +251,7 @@ describe("ProjectAgentLink", () => {
     expect(hostedOption).toHaveAttribute("aria-disabled", "true");
     expect(
       within(hostedOption).getByText(
-        /Hosted agent — turn on observability on its page/,
+        /Hosted — turn on observability on its page/,
       ),
     ).toBeInTheDocument();
     fireEvent.click(hostedOption);
@@ -263,7 +263,7 @@ describe("ProjectAgentLink", () => {
     fireEvent.click(within(dialog).getByText("Support Bot"));
     expect(
       within(dialog).getByText(
-        /Support Bot is already linked to support-prod\. Linking here replaces that project/i,
+        /Support Bot is already linked to support-prod\. Linking moves it here, leaving support-prod with no linked agent\./i,
       ),
     ).toBeInTheDocument();
 
@@ -278,10 +278,9 @@ describe("ProjectAgentLink", () => {
       ),
     );
     await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "billing-assistant is linked to Support Bot.",
-        { variant: "success" },
-      ),
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Linked to Support Bot.", {
+        variant: "success",
+      }),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["project-detail", "proj-billing"],
