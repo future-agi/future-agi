@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
 import {
   Alert,
   Box,
@@ -65,6 +66,7 @@ import UploadDropZone from "src/sections/agent-playground/connect/UploadDropZone
 import { saveConnectDraft } from "src/sections/agent-playground/connect/connectDraft";
 import { UPLOAD_SOURCE } from "src/sections/agent-playground/connect/connectSources";
 import { AGENT_TYPES } from "src/sections/agents/constants";
+import { CONNECT_PARAM } from "../helpers/useWorkspaceTab";
 
 // The ways that save a real agent here, each through the Agents page's own flow. A code agent is
 // a chat agent, so GitHub and upload are live for a chat environment only. Every other way still
@@ -460,7 +462,15 @@ const refusalCopy = (error, word) =>
  * Retell, Vapi, GitHub and upload; the other ways are still UI only and add a
  * sample agent.
  */
-export default function ConnectAgentDrawer({ open, env, onClose }) {
+// Where the GitHub install sends the browser back: this page, with the drawer open at GitHub.
+const githubReturnTo = ({ pathname, search }) => {
+  const query = new URLSearchParams(search);
+  query.delete("github");
+  query.set(CONNECT_PARAM, "github");
+  return `${pathname}?${query}`;
+};
+
+export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   const reduce = usePrefersReducedMotion();
   const modality =
     (env?.agentType || env?.surface) === "voice" ? "voice" : "text";
@@ -607,6 +617,13 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
   // With one way to connect there's nothing to choose: its form opens straight away.
   const onlyWay =
     !ways.pending && connectWays.length === 1 ? connectWays[0] : null;
+  // Back from the GitHub install, the drawer opens at the way it left from.
+  const location = useLocation();
+  const resumeItem =
+    open && resumeWay ? connectWays.find((it) => it.id === resumeWay) : null;
+  useEffect(() => {
+    if (resumeItem) setConnecting((c) => c || { item: resumeItem });
+  }, [resumeItem]);
   const wayItem = connecting && (connecting.item || onlyWay);
   const liveFlow = liveFlowOf(wayItem, modality);
   const Form =
@@ -715,7 +732,17 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
                   unmountOnExit
                 >
                   <Box ref={fitRef} sx={{ pt: 2.5, scrollMarginBottom: 16 }}>
-                    {fitQuery.error ? (
+                    {fitQuery.reading ? (
+                      <Stack spacing={1.5}>
+                        <Typography sx={{ ...T12, color: "text.secondary" }}>
+                          {`Reading ${picked.name}'s code. This takes a few minutes.`}
+                        </Typography>
+                        <ContentSkeleton
+                          rows={3}
+                          label={`Reading ${picked.name}'s code`}
+                        />
+                      </Stack>
+                    ) : fitQuery.error ? (
                       <Alert
                         severity="error"
                         sx={T12}
@@ -830,7 +857,11 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
               {liveFlow.kind === "github" && (
                 <GitHubConnectFlow
                   draftKey={DRAFT_KEY}
-                  returnTo={window.location.pathname}
+                  outcome={
+                    new URLSearchParams(location.search).get("github") ||
+                    undefined
+                  }
+                  returnTo={githubReturnTo(location)}
                   onConnected={onLiveConnected}
                 />
               )}
@@ -885,6 +916,7 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
   );
 }
 ConnectAgentDrawer.propTypes = {
+  resumeWay: PropTypes.string,
   open: PropTypes.bool,
   env: PropTypes.shape({
     id: PropTypes.string.isRequired,
