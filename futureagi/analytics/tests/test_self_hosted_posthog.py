@@ -286,6 +286,29 @@ class TestHelpers:
         assert route_pattern(None) is None
         assert route_pattern(SimpleNamespace(route="")) is None
 
+    def test_current_install_key_waits_for_the_row_then_caches(self, monkeypatch):
+        from tfc.deployment_telemetry import models
+
+        instance_id = uuid.uuid4()
+        rows = [None, instance_id]
+        reads = []
+
+        def first():
+            reads.append(1)
+            return rows[min(len(reads) - 1, 1)]
+
+        query = MagicMock()
+        query.values_list.return_value.first.side_effect = first
+        manager = MagicMock()
+        manager.filter.return_value = query
+        monkeypatch.setattr(models.DeploymentTelemetryState, "objects", manager)
+        monkeypatch.setattr(self_hosted, "_install_key_cache", {})
+
+        assert self_hosted.current_install_key() is None
+        assert self_hosted.current_install_key() == install_key(instance_id)
+        assert self_hosted.current_install_key() == install_key(instance_id)
+        assert len(reads) == 2
+
     def test_install_key_is_stable_and_does_not_reveal_the_instance_id(self):
         instance_id = uuid.uuid4()
 

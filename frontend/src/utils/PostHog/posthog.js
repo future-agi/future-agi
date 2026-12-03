@@ -23,10 +23,28 @@ let pendingIdentify = null;
 const currentPath = () =>
   typeof window === "undefined" ? "/" : window.location.pathname;
 
+// Do Not Track set in the browser: a self-hosted install starts nothing, so
+// no event, replay, identification or feature-flag request is sent.
+const doNotTrack = () => {
+  if (typeof navigator === "undefined" && typeof window === "undefined") {
+    return false;
+  }
+  const values = [
+    typeof navigator !== "undefined" && navigator.doNotTrack,
+    typeof navigator !== "undefined" && navigator.msDoNotTrack,
+    typeof window !== "undefined" && window.doNotTrack,
+  ];
+  return values.some((value) => value === "1" || value === "yes" || value === 1);
+};
+
 // A self-hosted image is built without VITE_POSTHOG_KEY: the server decides
 // (see ./selfHosted.js). Nothing is sent unless it answers that analytics are
 // on; a failed request means off.
 const initSelfHostedPostHog = async () => {
+  if (doNotTrack()) {
+    logger.debug("PostHog: off, the browser asks not to be tracked");
+    return false;
+  }
   let analytics;
   try {
     // Loaded here: src/utils/axios imports this module.
@@ -44,7 +62,11 @@ const initSelfHostedPostHog = async () => {
   }
   try {
     posthog.init(key, {
-      ...selfHostedPostHogOptions({ host }),
+      ...selfHostedPostHogOptions({
+        host,
+        isBlockedPath: isSessionReplayBlockedPath,
+        currentPath,
+      }),
       // Started below, once the first page is known not to be blocked.
       disable_session_recording: true,
     });
@@ -53,11 +75,15 @@ const initSelfHostedPostHog = async () => {
     logger.error("Failed to initialize PostHog:", error);
     return false;
   }
-  const guardReplay = replayPathGuard(posthog, isSessionReplayBlockedPath);
-  guardReplay(currentPath());
-  posthog.on("eventCaptured", (event) => {
-    if (event?.event === "$pageview") guardReplay(currentPath());
-  });
+  const guardReplay = replayPathGuard(
+    posthog,
+    isSessionReplayBlockedPath,
+    currentPath,
+  );
+  guardReplay();
+  // Every captured event (page views, clicks, replay batches) re-applies the
+  // rule for the page now showing.
+  posthog.on("eventCaptured", () => guardReplay());
   if (pendingIdentify) {
     const userData = pendingIdentify;
     pendingIdentify = null;
@@ -203,6 +229,8 @@ export const identifyPostHogUser = (userData = {}) => {
  * Reset on logout
  */
 export const resetPostHogUser = () => {
+  // A user who signs out while the settings are loading is not identified.
+  pendingIdentify = null;
   if (!initialized) return;
   try {
     posthog.reset();

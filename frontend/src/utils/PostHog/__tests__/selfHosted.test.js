@@ -111,7 +111,31 @@ describe("selfHostedPostHogOptions", () => {
   });
 
   it("cleans every event before it is sent", () => {
-    expect(options.before_send).toBe(cleanSelfHostedEvent);
+    const event = {
+      event: "$pageview",
+      properties: { $current_url: "https://ai.example.test/shared/secret-x" },
+    };
+    expect(options.before_send(event)).toEqual(cleanSelfHostedEvent(event));
+  });
+
+  it("drops replay data captured while a blocked page is showing", () => {
+    const guarded = selfHostedPostHogOptions({
+      host: HOST,
+      isBlockedPath: (path) => path.startsWith("/blocked"),
+      currentPath: () => "/blocked/page",
+    });
+    expect(guarded.before_send({ event: "$snapshot", properties: {} })).toBeNull();
+    expect(guarded.before_send({ event: "$pageview", properties: {} })).not.toBeNull();
+  });
+
+  it("stores no raw first address and pins off tours, conversations and logs", () => {
+    expect(options).toMatchObject({
+      save_referrer: false,
+      save_campaign_params: false,
+      disable_product_tours: true,
+      disable_conversations: true,
+      logs: { captureConsoleLogs: false },
+    });
   });
 
   it("sets no futureagi.com cookie domain, honours Do Not Track, no debug", () => {
@@ -199,6 +223,15 @@ describe("cleanSelfHostedEvent", () => {
 });
 
 describe("maskReplayRequest", () => {
+  it("never records a network or resource timing entry", () => {
+    expect(
+      maskReplayRequest({
+        name: "https://api.example.test/model-hub/x?token=secret-q",
+        entryType: "resource",
+      }),
+    ).toBeUndefined();
+  });
+
   it("drops the query string and link codes from a recorded request", () => {
     expect(
       maskReplayRequest({
@@ -210,21 +243,57 @@ describe("maskReplayRequest", () => {
 });
 
 describe("replayPathGuard", () => {
-  it("pauses replay on blocked pages and resumes it elsewhere", () => {
-    let recording = true;
-    const ph = {
+  const recorder = () => {
+    let recording = false;
+    return {
       sessionRecordingStarted: () => recording,
       stopSessionRecording: vi.fn(() => (recording = false)),
       startSessionRecording: vi.fn(() => (recording = true)),
     };
-    const guard = replayPathGuard(ph, (path) => path.startsWith("/blocked"));
+  };
+  const blocked = (path) => path.startsWith("/blocked");
 
-    guard("/blocked/page");
-    guard("/blocked/other");
-    guard("/open");
+  it("stops at once on a blocked page, even while a start is pending", () => {
+    const ph = recorder();
+    let path = "/open";
+    const later = [];
+    const guard = replayPathGuard(ph, blocked, () => path, (fn) => later.push(fn));
 
-    expect(ph.stopSessionRecording).toHaveBeenCalledTimes(1);
+    guard();
+    path = "/blocked/page";
+    guard();
+    later.forEach((fn) => fn());
+
+    expect(ph.stopSessionRecording).toHaveBeenCalled();
+    expect(ph.startSessionRecording).not.toHaveBeenCalled();
+  });
+
+  it("resumes only after the next page has painted, never inside navigation", () => {
+    const ph = recorder();
+    let path = "/blocked/page";
+    const later = [];
+    const guard = replayPathGuard(ph, blocked, () => path, (fn) => later.push(fn));
+
+    guard();
+    path = "/open";
+    guard();
+    expect(ph.startSessionRecording).not.toHaveBeenCalled();
+
+    later.forEach((fn) => fn());
     expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
+    guard();
+    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops a recorder that started anyway on a blocked page", () => {
+    const ph = recorder();
+    const guard = replayPathGuard(ph, blocked, () => "/blocked/page", () => {});
+
+    guard();
+    ph.startSessionRecording();
+    guard();
+
+    expect(ph.stopSessionRecording).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -238,7 +307,10 @@ describe("initPostHog on a self-hosted install", () => {
 
   afterEach(() => {
     window.history.replaceState({}, "", "/");
+    delete navigator.doNotTrack;
   });
+
+  const painted = () => new Promise((resolve) => setTimeout(resolve, 30));
 
   const start = async () => {
     const module = await import("../posthog");
@@ -257,6 +329,7 @@ describe("initPostHog on a self-hosted install", () => {
     expect(key).toBe(KEY);
     expect(options.api_host).toBe(HOST);
     expect(options.session_recording.maskTextSelector).toBe("*");
+    await painted();
     expect(mocks.posthog.startSessionRecording).toHaveBeenCalled();
     expect(mocks.posthog.identify).toHaveBeenCalledWith(
       "user-1",
@@ -282,6 +355,54 @@ describe("initPostHog on a self-hosted install", () => {
     );
   });
 
+  it("pauses replay on each navigation to a blocked page and resumes after it", async () => {
+    mocks.get.mockResolvedValue(answer(ON));
+    await start();
+    await painted();
+    const [eventName, onEvent] = mocks.posthog.on.mock.calls[0];
+    expect(eventName).toBe("eventCaptured");
+    mocks.posthog.sessionRecordingStarted.mockReturnValue(true);
+    mocks.posthog.startSessionRecording.mockClear();
+
+    window.history.replaceState({}, "", "/dashboard/observe/project");
+    onEvent({ event: "$pageview" });
+    expect(mocks.posthog.stopSessionRecording).toHaveBeenCalled();
+
+    mocks.posthog.sessionRecordingStarted.mockReturnValue(false);
+    window.history.replaceState({}, "", "/dashboard/home");
+    onEvent({ event: "$pageview" });
+    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
+    await painted();
+    expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts nothing when the browser asks not to be tracked", async () => {
+    Object.defineProperty(navigator, "doNotTrack", { value: "1", configurable: true });
+    mocks.get.mockResolvedValue(answer(ON));
+
+    const { module, started } = await start();
+    module.identifyPostHogUser({ id: "user-1", email: "lead@example.com" });
+
+    expect(started).toBe(false);
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
+    expect(mocks.posthog.identify).not.toHaveBeenCalled();
+  });
+
+  it("forgets a user who signed out while the settings were loading", async () => {
+    let respond;
+    mocks.get.mockReturnValue(new Promise((resolve) => (respond = resolve)));
+    const module = await import("../posthog");
+
+    const started = module.initPostHog();
+    module.identifyPostHogUser({ id: "user-3", email: "gone@example.com" });
+    module.resetPostHogUser();
+    respond(answer(ON));
+    await started;
+
+    expect(mocks.posthog.identify).not.toHaveBeenCalled();
+  });
+
   it("does not start replay on a blocked first page", async () => {
     window.history.replaceState({}, "", "/dashboard/observe/x");
     mocks.get.mockResolvedValue(answer(ON));
@@ -291,6 +412,7 @@ describe("initPostHog on a self-hosted install", () => {
     expect(mocks.posthog.init.mock.calls[0][1].disable_session_recording).toBe(
       true,
     );
+    await painted();
     expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
   });
 

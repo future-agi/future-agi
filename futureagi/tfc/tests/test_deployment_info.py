@@ -139,8 +139,6 @@ class TestBrowserAnalytics:
         def broken():
             raise RuntimeError("synthetic")
 
-        monkeypatch.setattr(
-            "analytics.self_hosted.browser_analytics_settings", broken
-        )
+        monkeypatch.setattr("analytics.self_hosted.browser_analytics_settings", broken)
 
         assert self._analytics() == {"enabled": False, "key": "", "host": ""}

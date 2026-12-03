@@ -93,6 +93,9 @@ export const cleanSelfHostedEvent = (event) => {
  */
 export const maskReplayRequest = (request) => {
   if (!request || typeof request.name !== "string") return request;
+  // A network or resource timing entry: never recorded, whatever the
+  // project's header and body settings say.
+  if (request.entryType) return undefined;
   const name = cleanAddress(request.name.split(/[?#]/, 1)[0]);
   return { ...request, name };
 };
@@ -109,10 +112,17 @@ export const maskReplayRequest = (request) => {
  * - addresses are sent without link codes or sign-in parameters, and page
  *   titles are not sent;
  * - features a PostHog project could switch on remotely (heatmaps, dead
- *   clicks, exception capture, surveys, web experiments) are pinned off;
- * - no futureagi.com cookie domain, Do Not Track is honoured, no debug output.
+ *   clicks, exception capture, console logs, surveys, web experiments,
+ *   product tours, conversations) are pinned off;
+ * - the first address and campaign parameters are not stored, and replay
+ *   data captured while a blocked page is showing is dropped;
+ * - no futureagi.com cookie domain, no debug output.
  */
-export const selfHostedPostHogOptions = ({ host }) => ({
+export const selfHostedPostHogOptions = ({
+  host,
+  isBlockedPath = () => false,
+  currentPath = () => "/",
+}) => ({
   api_host: host,
   autocapture: true,
   mask_all_text: true,
@@ -138,10 +148,20 @@ export const selfHostedPostHogOptions = ({ host }) => ({
   capture_exceptions: false,
   disable_surveys: true,
   disable_web_experiments: true,
+  disable_product_tours: true,
+  disable_conversations: true,
+  logs: { captureConsoleLogs: false },
   advanced_disable_feature_flags: false,
+  // The first address and campaign parameters are stored raw and sent with
+  // the feature-flag request, which before_send does not see.
+  save_referrer: false,
+  save_campaign_params: false,
   persistence: "localStorage+cookie",
   respect_dnt: true,
-  before_send: cleanSelfHostedEvent,
+  before_send: (event) =>
+    event?.event === "$snapshot" && isBlockedPath(currentPath())
+      ? null
+      : cleanSelfHostedEvent(event),
   loaded: (ph) => {
     ph.register({ deploy: "oss" });
   },
@@ -149,16 +169,50 @@ export const selfHostedPostHogOptions = ({ host }) => ({
 
 // --- Pages session replay never records --------------------------------------
 
+const afterPaint = (callback) => {
+  if (typeof window !== "undefined" && window.requestAnimationFrame) {
+    window.requestAnimationFrame(() => setTimeout(callback, 0));
+  } else {
+    setTimeout(callback, 0);
+  }
+};
+
 /**
  * Pause session replay on blocked pages (sessionReplayPolicy.js) and resume
  * it elsewhere. posthog-js takes its URL blocklist only from the project's
- * remote settings, so the app enforces its own list. Returns a function that
- * applies the rule for a path.
+ * remote settings, so the app enforces its own list.
+ *
+ * Returns a function to call on every navigation and captured event. On a
+ * blocked page it stops replay at once, which also cancels a start that is
+ * still loading. Leaving one, it resumes only after the new page has
+ * painted, and only if the page then showing is not blocked, so the first
+ * full snapshot is never of the blocked page.
  */
-export const replayPathGuard = (ph, isBlockedPath) => (pathname) => {
-  if (isBlockedPath(pathname)) {
-    if (ph.sessionRecordingStarted?.()) ph.stopSessionRecording();
-  } else if (!ph.sessionRecordingStarted?.()) {
-    ph.startSessionRecording();
-  }
+export const replayPathGuard = (
+  ph,
+  isBlockedPath,
+  currentPath,
+  defer = afterPaint,
+) => {
+  let wanted = null;
+  return () => {
+    if (isBlockedPath(currentPath())) {
+      if (wanted !== "stopped" || ph.sessionRecordingStarted?.()) {
+        ph.stopSessionRecording();
+      }
+      wanted = "stopped";
+      return;
+    }
+    if (wanted === "started" || wanted === "starting") return;
+    wanted = "starting";
+    defer(() => {
+      if (isBlockedPath(currentPath())) {
+        ph.stopSessionRecording();
+        wanted = "stopped";
+        return;
+      }
+      ph.startSessionRecording();
+      wanted = "started";
+    });
+  };
 };
