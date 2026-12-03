@@ -9368,9 +9368,12 @@ class AddUserEvalView(CreateAPIView):
             if "reason_column" not in validated_data["config"]:
                 validated_data["config"]["reason_column"] = True
 
-            if kb_id and not KnowledgeBaseFile.no_workspace_objects.filter(
-                id=kb_id, organization=organization
-            ).exists():
+            if (
+                kb_id
+                and not KnowledgeBaseFile.no_workspace_objects.filter(
+                    id=kb_id, organization=organization
+                ).exists()
+            ):
                 return self._gm.bad_request("Knowledge base not found")
 
             user_eval_metric = UserEvalMetric.objects.create(
