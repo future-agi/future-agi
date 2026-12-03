@@ -3,17 +3,24 @@
 // inline so the shell, the build-page in-place swap and the tests share them.
 
 // The workspace tabs, in rail order (matching the designer). Overview is first
-// and is the default landing tab. Overview and Contract are views of the
-// environment itself, so they carry no count badge; Scenarios, Evaluations and
+// and is the default landing tab. Overview, World & tools and Contract are views
+// of the environment itself, so they carry no count badge; Scenarios, Evaluations and
 // Runs badge the length of their matching env-state slice. Settings is last.
 // The Overview tab id is "overview" (URL reads ?tab=overview), and its panel
 // component/folder keep the OverviewPanel name.
 export const WORKSPACE_TABS = [
   { id: "overview", label: "Overview", icon: "solar:widget-5-linear" },
   {
+    id: "world",
+    label: "World & tools",
+    icon: "solar:global-linear",
+    hint: "What your agent talks to during a run: the data and the tools that answer its calls.",
+  },
+  {
     id: "contract",
     label: "Contract",
     icon: "solar:document-text-linear",
+    hint: "The agent's rules and purpose, and how a conversation runs and is scored. Editing makes a new environment version; affected scenarios are marked Re-check.",
   },
   { id: "actors", label: "Actors", icon: "solar:users-group-rounded-linear" },
   { id: "composition", label: "Alignment", icon: "solar:routing-2-linear" },
@@ -43,7 +50,7 @@ export const WORKSPACE_TABS = [
     badge: "improvements",
   },
   // Shown only when the environment has versioning switched on.
-  { id: "versions", label: "Versions", icon: "solar:history-linear" },
+  { id: "versions", label: "History", icon: "solar:history-linear" },
   {
     id: "settings",
     label: "Settings",
@@ -51,34 +58,57 @@ export const WORKSPACE_TABS = [
   },
 ];
 
-// Setup-gap areas map onto the tab that owns the underlying answer, so a
-// blocking gap surfaces as an amber dot on that tab. Only the areas the user
-// can resolve inside this workspace are routed; the designer's Sandbox/Tools
-// entries point at an Agents tab we do not render, so they are omitted.
 export const GAP_AREA_TO_TAB = {
   Contract: "contract",
   Grading: "evals",
+  Tools: "world",
 };
 
 // Header, overflow-menu and empty-state copy for the workspace shell.
 export const WORKSPACE_COPY = {
+  buildLock: {
+    building: "Available once the build finishes.",
+    stopped: "The build has to finish first. The strip at the top says how.",
+  },
   back: "All environments",
+  designSaved:
+    "Saved as v1. Nothing runs until you connect an agent and start a run.",
+  designChatFrozen: "UI only: replying to the builder isn't wired yet",
   live: "Ready",
+  awaitingApprovalLabel: "Awaiting approval",
+  awaitingApprovalTooltip:
+    "The design is waiting for your approval. Nothing is built until you approve it.",
+  readingLabel: "Reading the agent",
+  readingTooltip:
+    "Reading the agent to plan its environment. Nothing is built yet.",
   buildingLabel: "Building",
   finalizingLabel: "Finalizing",
-  failedLabel: "Failed",
+  failedLabel: "Build stopped",
   liveTooltip:
     "Environment is ready to run. You can edit via the builder or inline.",
   buildingTooltip: "Environment is still being built…",
+  designingTooltip:
+    "The builder is drafting the design. You approve it before anything is built.",
   finalizingTooltip: "Wrapping up the build…",
   cancellingLabel: "Cancelling",
   cancellingTooltip: "Stopping the build and cleaning up its sandbox.",
-  cancelledLabel: "Cancelled",
-  cancelledTooltip: "You cancelled this build.",
+  cancelledLabel: "Build stopped",
+  cancelledTooltip: "You stopped this build before it finished.",
   runningTooltip:
     "A simulation is running. Results land under Runs when it finishes.",
-  failedTooltip: "This environment failed to build.",
+  failedTooltip:
+    "The build stopped before it finished. Try again to finish it before running.",
+  designTooltip:
+    "A designed environment has no agent of its own: use it with your agent or run ours.",
   run: "Run simulation",
+  // Run simulation ▾ (the design): run it here, or open Run from code.
+  runHere: "Run here",
+  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runFromCode: "Run from code",
+  runFromCodeHint:
+    "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
+  runFromCodeUnsaved:
+    "Available once the environment is saved in your workspace.",
   moreActions: "More actions",
   fork: "Fork environment",
   forkHint:
@@ -121,6 +151,7 @@ export const WORKSPACE_COPY = {
     delete: "You don't have permission to delete environments.",
     create: "You don't have permission to create environments.",
     cancel: "You don't have permission to cancel builds.",
+    retry: "You don't have permission to start builds.",
     approve: "You don't have permission to approve designs.",
     chat: "You don't have permission to send messages to the builder.",
     secrets: "You don't have permission to change secrets.",
@@ -129,6 +160,7 @@ export const WORKSPACE_COPY = {
     rebuild: "You don't have permission to answer rebuild prompts.",
     drafts: "You don't have permission to save or discard drafts.",
     scenarios: "You don't have permission to change scenarios.",
+    actors: "You don't have permission to change actors.",
     evals: "You don't have permission to change evaluations.",
     runEvals: "You don't have permission to run evaluations.",
   },
@@ -142,40 +174,43 @@ export const WORKSPACE_COPY = {
       "This environment isn't linked to a run yet. Rebuild it to run simulations.",
     detailFailed: "This environment's details didn't load. Retry them first.",
     detailLoading: "Loading this environment's details",
+    design:
+      "UI only: runs start once this environment and its agent are on the server",
   },
-  // The env-version pin: lists every version of the world, and makes an
-  // earlier one the default.
+  // The env-version pin: lists every version of the world, and makes
+  // another one the default.
   pin: {
+    prefix: "env",
     heading: "Environment versions",
-    subtitle:
-      "Runs use the default version. You can roll back to an earlier one.",
+    subtitle: "Runs use the default version. You can roll back to another one.",
     default: "default",
     rollBack: (label) => `Roll back to ${label}`,
+    fullHistory: "See full history",
   },
   // Banner shown while the derivation is still in flight — the panels below are
   // loading and this explains why.
-  building: {
-    title: "Environment is still being built",
-    progress: (done, total) => `${done} of ${total} steps done.`,
-    deriving: "Scenarios and personas are still deriving.",
-    tail: "You can leave and come back. This page will fill in as each stage lands.",
-  },
   // The strip under the header: the environment / agent version pairing when
   // versioning is on, else the agent version under test; stated, not selected.
   versionBar: {
-    envPrefix: "env",
-    agentPrefix: "agent",
+    // A design's environment, before it's on the server.
+    design: {
+      noAgent: "No agent yet",
+      agent: "Agent",
+      environment: "environment",
+      notRun: "not run yet",
+      scenarios: (n) => `${n} scenario${n === 1 ? "" : "s"}`,
+    },
+    envPrefix: "environment",
+    agentPrefix: "Agent",
     suitePrefix: "scenarios",
-    // Labels the agent in the versioning pairing (the environment's default).
-    defaultAgent: "Default",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
+    beingBuilt: "being built",
     noAgent: "none",
-    scenariosShared: (n) =>
-      `${n} scenario${n === 1 ? "" : "s"}, shared across agent versions`,
+    scenariosShared: (n) => `${n} scenario${n === 1 ? "" : "s"}`,
     // Either label can be missing: an environment with agent versions but no
     // environment version yet, or one with no default agent version.
     pairingTooltip: (envLabel, envNote, agentLabel) =>
@@ -187,6 +222,7 @@ export const WORKSPACE_COPY = {
           ? `The environment's default agent version is ${agentLabel}; other agent versions can run against the same environment.`
           : "No default agent version is set for this environment.",
       ].join(" "),
+    historyHint: "Click a version for its history and to roll back.",
     noVersionsTooltip:
       "This environment has no versions yet. One is recorded the next time it is built or saved.",
     subjectTooltip:
@@ -198,23 +234,20 @@ export const WORKSPACE_COPY = {
   },
 };
 
-// The Versions tab: the agent, environment and scenario versions of this
+// The History tab: the agent, environment and scenario versions of this
 // environment, what changed in each, and which scenarios a suite version holds.
 export const VERSIONS_COPY = {
-  title: "Versions",
   savedWithoutCheck: "Saved without a check",
-  subtitle:
-    "Every change to the agent, the environment or its scenarios is kept as a version. Runs replay the default environment and scenario versions.",
   pieces: {
     agent: "Agent",
     environment: "Environment",
     suite: "Scenarios",
   },
-  noneInPiece: "No versions yet",
   empty: {
     title: "This environment has no versions yet",
     body: "A version is recorded the next time the environment is built or saved.",
   },
+  loading: "Loading versions",
   loadError: "Couldn't load the versions. Try again in a moment.",
   disabled: "Versioning is switched off for this environment.",
   default: "default",
@@ -235,6 +268,7 @@ export const VERSIONS_COPY = {
     credentials: "Credentials changed",
     provider_sync: "Synced from provider",
     fix: "Epoch",
+    release: "From a prebuilt release",
   },
   by: (name) => `by ${name}`,
   // Making a version the default; the move itself rebuilds nothing.
@@ -253,20 +287,38 @@ export const VERSIONS_COPY = {
       "If it hasn't been checked with this environment yet, it's checked first. Until the check ends, runs keep using the current default.",
     confirm: "Make default",
     pending: "Making default…",
+    // The design's wording for moving an environment or scenario version's
+    // default; it moves the default the same way.
+    rollBack: {
+      action: (piece, label) => `Roll back to ${piece} ${label}`,
+      title: (piece, label) => `Roll back to ${piece} ${label}?`,
+      // The button says the target short, as in the design: "Roll back to env v2".
+      confirm: (piece, label) => `Roll back to ${piece} ${label}`,
+      pending: "Rolling back…",
+      pieces: { environment: "environment", suite: "scenarios" },
+      shortPieces: { environment: "env", suite: "scenarios" },
+    },
     error: "Couldn't change the default. Try again in a moment.",
   },
   detail: {
-    pick: "Pick a version to see what changed in it.",
-    changes: (label) => `What changed in ${label}`,
+    // The row above names the version, so the heading doesn't again.
+    changes: "What changed",
     compareWith: "Compared with",
     previous: "Its previous version",
+    // The version it was made from, named so it isn't listed twice.
+    previousNamed: (label) => `Its previous version (${label})`,
+    unsavedDraft: "Unsaved draft",
     first:
       "This is the first version, so there is nothing earlier to compare with.",
     noChange: "Nothing changed.",
     noRecord: "No change record for this version.",
     notComparable: "These two versions can't be compared.",
+    loading: "Loading the changes",
+    membersLoading: "Loading the scenarios in this version",
     loadError: "Couldn't load the changes.",
-    scenarios: (label, n) => `${n} scenario${n === 1 ? "" : "s"} in ${label}`,
+    // The whole version, which the comparison above doesn't change.
+    scenarios: (label, n) =>
+      n === 1 ? `The 1 scenario in ${label}` : `All ${n} scenarios in ${label}`,
     membersError: "Couldn't load the scenarios in this version.",
   },
   diff: {
@@ -288,6 +340,31 @@ export const VERSIONS_COPY = {
     scenariosAdded: "Scenarios added",
     scenariosRemoved: "Scenarios removed",
     scenariosChanged: "Scenarios changed",
+    // A scenario's fields as the server names them, in the scenario
+    // editor's words.
+    scenarioFields: {
+      name: "Name",
+      instruction: "What the caller wants",
+      use_case: "Use case",
+      branch: "Branch",
+      tests: "Passes when",
+      folder: "Folder",
+      persona: "Persona",
+      coverage: "Coverage",
+      sub_goals: "Sub-goals",
+      keywords: "Keywords",
+      background_noise: "Background noise",
+      max_turns: "Max turns",
+      actors: "Actors",
+      pre_run: "Pre-run steps",
+      history: "History",
+      starts_with: "Starts with",
+      faults: "Faults",
+      limits: "Limits",
+    },
+    // Scenarios that changed the same fields, under one line.
+    changedGroup: (words, n) =>
+      `${words.join(", ")} · ${n} scenario${n === 1 ? "" : "s"}`,
     source: "Source changed",
     prompt: "Prompt changed",
     variables: "Variables",
@@ -296,6 +373,48 @@ export const VERSIONS_COPY = {
     key: "Key",
     name: "Name",
     useCase: "Use case",
+  },
+  // Each History row's actions menu.
+  menu: {
+    label: "Version actions",
+    seeChanges: "See what changed",
+    hideChanges: "Hide what changed",
+  },
+  // The History tab: every version as one timeline, newest first.
+  history: {
+    title: "Timeline",
+    subtitle:
+      "Scenario edits make a scenario version; any other change makes an environment version. Nothing is deleted.",
+    filterLabel: "Show versions of",
+    filters: {
+      environment: "Environment",
+      suite: "Scenarios",
+      agent: "Agent",
+    },
+    emptyKind: {
+      environment: "No environment versions yet.",
+      suite: "No scenario versions yet.",
+      agent: "No agent versions yet.",
+    },
+    none: "None yet",
+    tiles: {
+      environment: "Environment",
+      inUse: "latest · runs use this",
+      newer: "runs use this · a newer one exists",
+      agent: "Agent being tested",
+      agentSub: "default agent version",
+      scenarios: "Scenarios",
+      scenariosSub: (n) => `${n} scenario${n === 1 ? "" : "s"} in this version`,
+      evaluations: "Evaluations",
+      evaluationsSub: "score each run",
+    },
+    days: { today: "Today", yesterday: "Yesterday", earlier: "Earlier" },
+    badges: {
+      inUse: "runs use this",
+      tested: "being tested",
+      latest: "latest",
+      draft: "draft",
+    },
   },
 };
 
@@ -354,7 +473,7 @@ export const AGENT_VERSIONS_COPY = {
     action: "Discard",
     actionFor: (label) => `Discard ${label}`,
     title: (label) => `Discard ${label}?`,
-    body: "It stays in the history but can no longer be run or made the default.",
+    body: "It stays in this list but can no longer be run or made the default.",
     confirm: "Discard",
     pending: "Discarding…",
     error: "Couldn't discard this version. Try again in a moment.",
@@ -459,22 +578,16 @@ export const AGENT_VERSIONS_COPY = {
 };
 
 export const RUN_DIALOG_COPY = {
-  title: "Run simulation",
   seed: "Seed (optional)",
   seedLine: "Seed",
   seedNew: "New seed",
   edit: "Edit",
   done: "Done",
   seedHelp: "The same seed draws the same personas and variations again",
-  pieces: {
-    agent: "Agent version",
-    environment: "Environment version",
-    suite: "Scenario version",
-  },
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
-  loadError: "Couldn't load the versions. The run uses the current defaults.",
+  loadError: "Couldn't load the versions. Try again before starting the run.",
   disabled: "Versioning is switched off, so the run uses the current versions.",
   checking: "Checking these versions and what the run would block…",
   planError:
@@ -488,12 +601,15 @@ export const RUN_DIALOG_COPY = {
     pair_failed:
       "These versions failed their check together. Fix them and check again.",
   },
+  acceptVersions: "Use these versions",
   rerunFallback:
-    "That run's versions can't run now; using the current defaults.",
+    "That run's versions can't run now. Use the current defaults instead?",
   rerunAgentFallback:
-    "That run's agent version can't run now; using the current default agent.",
+    "That run's agent version can't run now. Use the current default agent instead?",
   allScenarios: (n, suite) =>
-    `Runs all ${n} scenario${n === 1 ? "" : "s"} in ${suite}.`,
+    n === 1
+      ? `Runs the 1 scenario in ${suite}.`
+      : `Runs all ${n} scenarios in ${suite}.`,
   allCurrentScenarios: (suite) => `Runs all scenarios in ${suite}.`,
   emptySuite: (suite) => `${suite} has no scenarios to run.`,
   noneInSuite: (suite) => `None of the selected scenarios are in ${suite}.`,
@@ -503,6 +619,18 @@ export const RUN_DIALOG_COPY = {
   notInSuite: (keys, suite) =>
     `${keys.length} selected scenario${keys.length === 1 ? " isn't" : "s aren't"} in ${suite} and will be skipped: ${keys.join(", ")}`,
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
+  // The train or test split of the picked versions' lock.
+  split: {
+    label: "Split",
+    all: "All scenarios",
+    option: (split, n) =>
+      `${split === "train" ? "Train" : "Test"} split · ${n} scenario${n === 1 ? "" : "s"}`,
+    line: (split, n, lockedVersion) =>
+      `Runs the ${split} split of lock ${lockedVersion}: ${n} scenario${n === 1 ? "" : "s"}.`,
+    empty: (split) => `The ${split} split has no scenarios to run.`,
+    rerunFallback:
+      "That run's versions are unlocked now, so this run doesn't use its split.",
+  },
   heldBack: (n, tools) =>
     n
       ? `${n} scenario${n === 1 ? "" : "s"} held back: ${tools.join(", ")} ${tools.length === 1 ? "reaches" : "reach"} production`
@@ -561,6 +689,7 @@ export const DRAFTS_COPY = {
   stale: (piece, from, now) =>
     `These unsaved changes started from ${piece} ${from || "an earlier version"}; it is now ${now || "a newer version"}. Discard them, or ask chat to make them again on the current version.`,
   busy: "Chat is working; save when it finishes",
+  refreshingGeneratedScenarios: "Refreshing the generated scenarios…",
   saveError: "Couldn't save the changes. Try again in a moment.",
   validateError: "Couldn't start validating. Try again in a moment.",
   validation: {
@@ -587,9 +716,15 @@ export const DRAFTS_COPY = {
     chat_working:
       "Chat is still saving its last changes; try again in a moment",
     rebuild_running: "An update is running; try again when it finishes",
+    fix_waiting:
+      "The builder is waiting on your answer in the chat. Answer it, then save.",
     environment_busy:
       "The environment is being built or updated; try again when it finishes",
     draft_not_found: "These changes were already saved or discarded.",
+    source_generation_in_progress:
+      "Save becomes available when source scenario generation finishes.",
+    source_generation_not_ready:
+      "Prepare the sources again or discard the draft before saving.",
     idempotency_key_reused:
       "These changes moved while saving; press Save again.",
     validation_required: "Validate these reviewed changes, then save them.",
@@ -609,71 +744,101 @@ export const DRAFTS_COPY = {
     "Unsaved changes aren't part of this run. Save them first to include them.",
 };
 
-// Comparing two runs of the same environment, picked on the Runs tab, scenario
-// by scenario, on pass rates over trials.
+// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5".
+const runsNamed = (ordinals) =>
+  ordinals.length > 1
+    ? `Runs ${ordinals.slice(0, -1).join(", ")} and ${ordinals.at(-1)}`
+    : `Run ${ordinals[0]}`;
+
+// Comparing 2 to 8 finished runs of the same environment, picked on the Runs
+// tab, scenario by scenario. The first run picked is the baseline.
 export const COMPARE_COPY = {
   heading: "Compare runs",
-  subtitle: (margin) =>
-    `Pass rate over trials, per scenario. Changes within ±${margin} points are not meaningful; evals are shown for context only.`,
-  pick: "Select 2 finished runs to compare",
+  pick: "Select 2 to 8 finished runs to compare",
   picked: (count) =>
-    count < 2
-      ? `${count} of 2 selected`
-      : "2 of 2 selected. Clear one to pick another",
+    count < 8
+      ? `${count} of 8 selected`
+      : "8 of 8 selected. Clear one to pick another",
   selectRun: (label) => `Select ${label}`,
   onlyFinished: "Only finished runs can be compared",
-  atCap: "2 runs already selected",
+  atCap: "8 runs already selected",
   compare: "Compare",
   clear: "Clear",
+  back: "Back to runs",
+  subtitle: (runs, scenarios, changed) =>
+    `${runs} runs · ${scenarios} ${scenarios === 1 ? "task" : "tasks"} · ${changed} ended differently`,
+  baseline: "baseline",
+  runLabel: (agent, environment) =>
+    [agent && `agent ${agent}`, environment && `environment ${environment}`]
+      .filter(Boolean)
+      .join(" × ") || "before versioning",
+  run: (ordinal) => `Run ${ordinal}`,
+  removeRun: (ordinal) => `Remove run ${ordinal}`,
+  removeFromComparison: "Remove from this comparison",
+  addRun: "Add run",
+  noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
-  error: "Couldn't compare these runs. Close this and select two other runs.",
-  versions: (label, pieces) => `${label}: ${pieces || "before versioning"}`,
-  pieces: { agent: "Agent", environment: "Environment", suite: "Scenarios" },
-  verdicts: {
-    improved: "Improved",
-    regressed: "Regressed",
-    no_meaningful_change: "No meaningful change",
-    inconclusive: "Inconclusive",
-  },
-  bands: {
-    new: "New",
-    not_applicable: "N/A",
-    criteria_changed: "Criteria changed",
-  },
-  interval: (low, high) => `95% range ${low} to ${high} pts`,
-  newHint: "Only in this run",
-  newInComparedHint: "Only in the compared run",
-  notApplicableHint: "Not in this run",
-  notRunInComparedHint: "Not in the compared run",
-  removed: (reason, label) => {
-    const detail = (reason || "").replace(/^removed\s*/, "");
-    if (label)
-      return `Removed in Scenarios ${label}${detail ? ` (${detail})` : ""}`;
-    return reason ? reason.charAt(0).toUpperCase() + reason.slice(1) : null;
-  },
-  criteriaHint: (names) => `Sub-goal changed: ${names.join(", ")}`,
-  columns: {
-    scenario: "Scenario",
-    current: "This run",
-    against: "Compared run",
-    change: "Change",
-    verdict: "Verdict",
-    evals: "Evals",
-  },
-  passed: (passed, trials, undecided) =>
-    `${passed} / ${trials} trials${undecided ? ` · ${undecided} undecided` : ""}`,
-  summary: {
-    improved: "improved",
-    regressed: "regressed",
-    no_meaningful_change: "no meaningful change",
-    inconclusive: "inconclusive",
-    new: "new",
-    not_applicable: "n/a",
-    criteria_changed: "criteria changed",
-  },
-  notComparable: (count) =>
-    `${count} trial${count === 1 ? "" : "s"} left out: ${count === 1 ? "it" : "they"} did not start from the seeded records, so ${count === 1 ? "it" : "they"} cannot show whether results repeat.`,
+  error: "Couldn't compare these runs",
+  errorBody: "Go back to the runs and pick other finished runs.",
+  refused: (ordinal) =>
+    ordinal ? `Run ${ordinal} can't be compared` : "A run can't be compared",
+  removeRefused: (ordinal) =>
+    ordinal ? `Remove run ${ordinal}` : "Remove that run",
+  tooFew: "Pick at least 2 finished runs to compare",
+  empty: "No scenarios match",
+  chartTitle: "Score distribution",
+  chartEval: "Evaluation",
+  noScores: "No evaluation scores in these runs",
+  tableTitle: "Scenario by scenario",
+  tableSubtitle: (changed, count, shown) =>
+    `${changed} of ${count} ended differently · showing ${shown}`,
+  showDiff: "Show diff",
+  showDiffHint:
+    "Arrows show each call's change against the baseline run's call for the same trial.",
+  notRun: "Not run",
+  was: (label) => `was ${label}`,
+  subGoals: (met, total) => `${met}/${total} sub-goals`,
+  // `better` is null for a run that isn't comparable with the baseline.
+  diffSpoken: ({ up, better, text }) =>
+    better == null
+      ? `${up ? "up" : "down"} ${text}`
+      : `${up ? "up" : "down"} ${text}, ${better ? "better" : "worse"}`,
+  scenarioColumn: "Scenario",
+  statusColumn: "Status",
+  scenarioCount: (n) => `${n} ${n === 1 ? "task" : "tasks"}`,
+  drawerTitle: "Calls across runs",
+  openCall: "Open call",
+  trial: (n) => `Trial ${n}`,
+  edited: "Edited",
+  editedHint: "Scenario content differs from the baseline",
+  playedEdited: (ordinals) =>
+    `${runsNamed(ordinals)} played the edited version`,
+  cantVerify: "Can't verify",
+  notPinned: (ordinals) =>
+    `Can't check ${runsNamed(ordinals)} against the baseline's scenario version`,
+  cantVerifyHint:
+    "Only one side was pinned to a scenario version, so we can't tell whether it played the same scenario as the baseline.",
+  openRow: (name) => `Open calls for ${name}`,
+  // A run of a split compares with the baseline only on the same split of the same versions.
+  notComparable: (ordinals) =>
+    `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
+      ordinals.length > 1 ? "their" : "its"
+    } results don't show better or worse.`,
 };
+
+const SPLIT_NAMES = { train: "Train", test: "Test" };
+
+// The lock a run ran under and the split it ran: "Lock 2026.11.1 · Test".
+export const lockedVersionSplitLabel = (lockedVersion, split) =>
+  [lockedVersion?.label && `Lock ${lockedVersion.label}`, SPLIT_NAMES[split]]
+    .filter(Boolean)
+    .join(" · ");
+
+// The same, inside a line of lowercase pieces: "lock 2026.11.1 · test".
+export const lockedVersionSplitInline = (lockedVersion, split) =>
+  [lockedVersion?.label && `lock ${lockedVersion.label}`, split]
+    .filter(Boolean)
+    .join(" · ");
 
 // The run's agent is not the one its environment version was built with.
 const shortVersion = (prefix, label) => {
@@ -697,6 +862,7 @@ const SAVE_KIND = {
 };
 const SAVE_TARGET = { environment: "environment", suite: "scenarios" };
 const scenarioWord = (n) => `${n} scenario${n === 1 ? "" : "s"}`;
+const affectedWord = (n) => `${n} affected scenario${n === 1 ? "" : "s"}`;
 export const REVIEW_COPY = {
   title: "Review changes",
   // `named` is the version's number and name; its number alone is enough the second time.
@@ -710,6 +876,7 @@ export const REVIEW_COPY = {
     accepted: (summary) => `Accepted: ${summary}`,
     rejected: (summary) => `Rejected: ${summary}`,
     restored: (summary) => `Restored: ${summary}`,
+    undecided: (summary) => `Undecided: ${summary}`,
   },
   allAccepted: "Accepted all remaining changes",
   groupTitle: (label, n) => `${label} · ${n}`,
@@ -784,6 +951,45 @@ export const REVIEW_COPY = {
   saved: "Saved as a new version.",
   notActive: (n) =>
     `${n} scenario${n === 1 ? "" : "s"} won't run yet. Their reasons are on the Scenarios tab.`,
+  dismissed: (detail) => `Dismissed: ${detail}`,
+  failed: "Couldn't apply",
+  failedMeta: ({ source_id: id, source_name: source = id, scenarios }) => {
+    let held = "no scenario depends on it";
+    if (scenarios?.length) {
+      const more =
+        scenarios.length > 3 ? ` and ${scenarios.length - 3} more` : "";
+      held = `holds up ${scenarios.slice(0, 3).join(", ")}${more}`;
+    }
+    return [
+      source && `From ${source}`,
+      held,
+      "the rest of the draft saves without it",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  },
+  fix: "Fix",
+  fixIn: (name) => `Fix in ${name}`,
+  fixes: { supply: "Supply the records", attach: "Attach a file" },
+  dismiss: "Dismiss",
+  viewIn: (name) => `View in ${name}`,
+  undo: "Undo",
+  dismissedCount: (n) => `${n} dismissed`,
+  show: "Show",
+  bringBack: "Bring back",
+  rejectedEdits: (n) => `${n} rejected edit${n === 1 ? "" : "s"}`,
+  checkFirst: (n) => `Check the ${affectedWord(n)} before you save`,
+  checking: (n) => `Checking ${affectedWord(n)}…`,
+  checked: (n) => `${affectedWord(n)} checked, all pass`,
+  runChecks: "Run checks",
+  runChecksFirst: "Run the affected scenario checks first.",
+  comparability: ({ rechecked, exact }) =>
+    `${scenarioWord(rechecked)} pair with past runs as Rechecked if their gates pass, outdated if not; ${exact} compare exactly. Agent, scenario set and evals don't move.`,
+  unsavedEdits: (n) => `${n} unsaved edit${n === 1 ? "" : "s"}`,
+  unsavedEditsUncounted: "Unsaved edits",
+  couldntApply: (n) => `${n} change${n === 1 ? "" : "s"} couldn't apply`,
+  sampleSaved: "Sample data: nothing was saved.",
+  sampleDiscarded: "Sample data: nothing was discarded.",
 };
 
 // The banner under the version bar while a new default agent is checked with this environment, and how it ended.
@@ -795,4 +1001,105 @@ export const AGENT_MOVE_COPY = {
   nowDefault: (next) => `${next} is now the default agent`,
   ended: (next, why) => `${next}: ${why}`,
   dismiss: "Dismiss",
+};
+
+export const BUILD_STOPPED_COPY = {
+  badge: "Build stopped",
+  sentence: {
+    worldCheck:
+      "A tool didn't answer truthfully, so the world wasn't finished.",
+    toolUntruthful: (tool) =>
+      `${tool} didn't answer truthfully, so the world wasn't finished.`,
+    world: "The world couldn't be written for every use case.",
+    scenarios: "Some use cases got no scenario that passed all three checks.",
+    checks: "Couldn't reach your agent.",
+    checksOther: "The release checks didn't finish.",
+    ours: "An issue occurred while building. Nothing you set up was lost.",
+    canceled: "You stopped the build before it finished.",
+  },
+  checkConnection: "Check the connection",
+  retry: {
+    start: (readsAgent) =>
+      readsAgent ? "Try again from the start" : "Try again from the world",
+    checks: "Try again from the checks",
+  },
+  retryTip: {
+    start: (readsAgent) =>
+      readsAgent
+        ? "Reads the agent and builds again."
+        : "Builds again from your approved design.",
+    checks:
+      "The world and scenarios are kept; the build starts again at the release checks.",
+  },
+  logTitle: (step, no, total) => `Build log · ${step} (step ${no} of ${total})`,
+  canceledLog: "Stopped by you.",
+  showDetails: "Show details",
+  hideDetails: "Hide details",
+  retryFailed: "Couldn't start the build again. Try again.",
+};
+
+export const TAB_UNAVAILABLE_COPY = {
+  runs: "Runs opens once this environment has a run. Showing the Overview.",
+  improvements: "Epochs opens once a fix has run here. Showing the Overview.",
+  versions: "History is off for this environment. Showing the Overview.",
+  actors: "This environment has no actors to show. Showing the Overview.",
+};
+
+export const TAB_WAITING_COPY = {
+  tabTip: (wait) =>
+    wait.stopped
+      ? `Not written. The build stopped at ${wait.step}.`
+      : wait.now
+        ? `Being written now: ${wait.phase.toLowerCase()}.`
+        : `Opens after ${wait.phase.toLowerCase()}.`,
+  now: (phase, tab) => `${phase}… ${tab} opens once it's written.`,
+  next: (tab, phase) => `${tab} opens after ${phase.toLowerCase()}.`,
+};
+
+export const STOPPED_NOTE_COPY = {
+  text: (step) => `Not written. The build stopped at ${step}.`,
+  tip: (reason) => `${reason} The strip at the top says what to do next.`,
+  why: "Why it stopped",
+};
+
+export const TAB_SKELETON_COPY = {
+  world: {
+    graph: "Capability graph",
+    graphSub: "Tools, flows, personas and guardrails as one picture",
+    tools: "Tools",
+  },
+  contract: {
+    rules: "Rules",
+    addRule: "Add rule",
+    useCases: "Use cases",
+    addUseCase: "Add use case",
+  },
+  actors: {
+    add: "Add actor",
+    title: "Actors",
+    everyRun: "In every run",
+    callerSide: "On the caller's side",
+    inWorld: "In the world",
+    connect: "How they connect",
+    connectSub: "Who can reach whom in a run",
+  },
+  scenarios: {
+    search: "Search scenarios by name, task or use case…",
+    filter: "Filter",
+    display: "Display",
+    add: "Add",
+    columns: {
+      pick: "",
+      no: "#",
+      scenario: "Scenario",
+      persona: "Persona",
+      situation: "Situation",
+    },
+  },
+  evals: {
+    suggested: "Suggested for this environment",
+    addAll: "Add all",
+    add: "Add",
+    added: "Added evaluations",
+  },
 };

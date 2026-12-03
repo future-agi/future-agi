@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import time
 from urllib.parse import urlparse
@@ -8,6 +9,7 @@ import structlog
 from django.utils import timezone
 
 from agentcc.services.credential_manager import decrypt_token
+from ee.falcon_ai import outbound
 
 logger = structlog.get_logger(__name__)
 
@@ -15,12 +17,15 @@ logger = structlog.get_logger(__name__)
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
-    Sessions are cached per connector URL to avoid reinitializing on every call.
+    Sessions are cached per connector (id, URL and a hash of its credential)
+    to avoid reinitializing on every call. Connectors that share a URL each
+    keep their own session, and a changed credential opens a new session.
     """
 
     TIMEOUT = 30.0  # seconds per call
     _request_id = 0
-    # Cache: connector_url -> (session_id, endpoint_url)
+    # Cache: (connector_id, connector_url, credential_hash)
+    #     -> (session_id, endpoint_url)
     #
     # Session cache is process-level (not shared across workers).
     # In multi-worker deployments (e.g., gunicorn with multiple workers),
@@ -92,14 +97,15 @@ class MCPConnectorProxy:
         Raises on HTTP errors or non-JSON responses.
         """
         timeout = timeout or self.TIMEOUT
-        response = httpx.post(url, json=payload, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        return self._parse_response(response)
+        with outbound.client(timeout) as client:
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            return self._parse_response(response)
 
     async def _async_post_jsonrpc(self, url, payload, headers, timeout=None):
         """Async version of _post_jsonrpc."""
         timeout = timeout or self.TIMEOUT
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=payload, headers=headers)
             response.raise_for_status()
             return self._parse_response(response)
@@ -121,19 +127,20 @@ class MCPConnectorProxy:
                 "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
             },
         }
-        response = httpx.post(url, json=init_payload, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        session_id = response.headers.get("mcp-session-id")
+        with outbound.client(timeout) as client:
+            response = client.post(url, json=init_payload, headers=headers)
+            response.raise_for_status()
+            session_id = response.headers.get("mcp-session-id")
 
-        # Send initialized notification (no id = notification)
-        notif_payload = {
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized",
-        }
-        notif_headers = {**headers}
-        if session_id:
-            notif_headers["Mcp-Session-Id"] = session_id
-        httpx.post(url, json=notif_payload, headers=notif_headers, timeout=timeout)
+            # Send initialized notification (no id = notification)
+            notif_payload = {
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+            }
+            notif_headers = {**headers}
+            if session_id:
+                notif_headers["Mcp-Session-Id"] = session_id
+            client.post(url, json=notif_payload, headers=notif_headers)
 
         return session_id
 
@@ -150,7 +157,7 @@ class MCPConnectorProxy:
                 "clientInfo": {"name": "FutureAGI-FalconAI", "version": "1.0.0"},
             },
         }
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with outbound.async_client(timeout) as client:
             response = await client.post(url, json=init_payload, headers=headers)
             response.raise_for_status()
             session_id = response.headers.get("mcp-session-id")
@@ -166,9 +173,47 @@ class MCPConnectorProxy:
 
             return session_id
 
+    @staticmethod
+    def _credential_fingerprint(connector):
+        """SHA-256 over the connector's auth settings as stored.
+
+        Changes whenever the auth type, header name, header value or OAuth
+        access token changes, so a session opened with one credential is not
+        reused with another. Only the digest is kept; the stored values are
+        hashed as-is and never decrypted here.
+        """
+        parts = [
+            getattr(connector, field, "") or ""
+            for field in (
+                "auth_type",
+                "auth_header_name",
+                "auth_header_value",
+                "oauth_access_token",
+            )
+        ]
+        material = "\x00".join(str(part) for part in parts)
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _session_cache_key(connector):
+        """Cache key for a connector's session: the connector itself, not
+        only its URL, so two connectors pointing at the same server never
+        share a remote session, plus a hash of its current credential.
+        ``None`` when the connector has no id."""
+        connector_id = getattr(connector, "id", None)
+        if connector_id is None:
+            return None
+        return (
+            str(connector_id),
+            connector.server_url,
+            MCPConnectorProxy._credential_fingerprint(connector),
+        )
+
     def _get_cached_session(self, connector):
         """Get cached session for a connector, if any."""
-        cache_key = connector.server_url
+        cache_key = self._session_cache_key(connector)
+        if cache_key is None:
+            return None, None
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
@@ -176,12 +221,19 @@ class MCPConnectorProxy:
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse."""
-        if session_id:
-            self._session_cache[connector.server_url] = (session_id, url)
+        cache_key = self._session_cache_key(connector)
+        if session_id and cache_key is not None:
+            # Drop entries kept for this connector under an older credential.
+            for key in list(self._session_cache):
+                if key[0] == cache_key[0] and key != cache_key:
+                    self._session_cache.pop(key, None)
+            self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
         """Clear cached session (e.g. on expiry)."""
-        self._session_cache.pop(connector.server_url, None)
+        cache_key = self._session_cache_key(connector)
+        if cache_key is not None:
+            self._session_cache.pop(cache_key, None)
 
     def _post_with_fallback(self, connector, payload, headers, timeout=None):
         """Try posting to each candidate URL, returning first success.
@@ -197,8 +249,9 @@ class MCPConnectorProxy:
                 data = self._post_jsonrpc(cached_url, payload, sess_headers, timeout)
                 return cached_url, data
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (400, 401, 403):
-                    # Session expired — clear and fall through to fresh init
+                if e.response.status_code in (400, 401, 403, 404):
+                    # Session expired or unknown to the server — clear and
+                    # fall through to a single fresh init
                     self._clear_session(connector)
                 else:
                     raise
@@ -252,7 +305,7 @@ class MCPConnectorProxy:
                 )
                 return cached_url, data
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (400, 401, 403):
+                if e.response.status_code in (400, 401, 403, 404):
                     self._clear_session(connector)
                 else:
                     raise
@@ -325,8 +378,9 @@ class MCPConnectorProxy:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_error)(connector, str(e))
-            return {"success": False, "error": str(e)}
+            message = outbound.failure_message(e)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
@@ -346,8 +400,9 @@ class MCPConnectorProxy:
             return {"success": True, "tools": tools, "count": len(tools)}
         except Exception as e:
             logger.error("mcp_discovery_error", connector=connector.name, error=str(e))
-            self._save_error(connector, str(e))
-            return {"success": False, "error": str(e)}
+            message = outbound.failure_message(e)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
 
     async def execute_tool(self, connector, tool_name, params):
         """Execute a tool on an external MCP server.
@@ -409,7 +464,10 @@ class MCPConnectorProxy:
                 error=str(e),
             )
             return {
-                "content": f"Error calling {connector.name}.{tool_name}: {str(e)}",
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{outbound.failure_message(e)}"
+                ),
                 "is_error": True,
             }
 
@@ -466,7 +524,10 @@ class MCPConnectorProxy:
                 error=str(e),
             )
             return {
-                "content": f"Error calling {connector.name}.{tool_name}: {str(e)}",
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{outbound.failure_message(e)}"
+                ),
                 "is_error": True,
             }
 
@@ -486,7 +547,10 @@ class MCPConnectorProxy:
             )
             return {"success": True, "status_code": 200}
         except Exception as e:
-            return {"success": False, "error": str(e)}
+            logger.info(
+                "mcp_test_connection_failed", connector=connector.name, error=str(e)
+            )
+            return {"success": False, "error": outbound.failure_message(e)}
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
@@ -495,9 +559,12 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type == "api_key":
-            headers[connector.auth_header_name] = decrypt_token(
-                connector.auth_header_value
-            )
+            if outbound.header_name_allowed(connector.auth_header_name):
+                headers[connector.auth_header_name] = decrypt_token(
+                    connector.auth_header_value
+                )
+            else:
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
         elif connector.auth_type == "bearer":
             headers["Authorization"] = (
                 f"Bearer {decrypt_token(connector.auth_header_value)}"

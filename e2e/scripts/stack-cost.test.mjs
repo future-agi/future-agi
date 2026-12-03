@@ -144,7 +144,12 @@ test('profiling is a separate dispatch, not an alternative required check', () =
   // The dispatch copy must still run the ordinary suite, fallibility proof,
   // SDK tests and parity checks. A new gate must enter the comparison too.
   assert.deepEqual(workflow.jobs.report.steps, baseline.jobs.report.steps);
-  assert.deepEqual(workflow.jobs['e2e-tests'].steps, baseline.jobs['e2e-tests'].steps);
+  // The dispatch measures only the ordinary suite, not the Skills or entitled
+  // Error Feed jobs. Every gate step for that ordinary suite must still match.
+  assert.deepEqual(workflow.jobs['e2e-tests'].steps,
+    baseline.jobs['e2e-tests'].steps.filter(step => !step.env?.SKILLS && !step.env?.ERROR_FEED));
+  assert.equal(baseline.jobs['e2e-tests'].steps.filter(step => step.env?.SKILLS).length, 1);
+  assert.equal(baseline.jobs['e2e-tests'].steps.filter(step => step.env?.ERROR_FEED).length, 1);
   const baseSteps = baseline.jobs.e2e.steps;
   const baseSuite = baseSteps.findIndex(step => step.id === 'suite');
   const suite = steps.findIndex(step => step.id === 'suite');

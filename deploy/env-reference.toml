@@ -308,6 +308,12 @@ ports the UI is `http://<host>:3000` and the API `http://<host>:8000`.
     text = "URL the browser uses to reach the API, e.g. `https://api.example.com`. Written into the UI's `config.js` at container start, no rebuild. Wrong or unset on a remote host: the UI loads but every API call fails (often reported as a CORS error). Required by the production overlay and by `docker-compose.frontend.yml` (UI only)."
 
     [[part.section.row]]
+    keys = ["VITE_PUBLIC_API_ORIGIN"]
+    default = "unset: `VITE_HOST_API`"
+    setups = ["S", "D", "H"]
+    text = "The API address written into the skill and context install commands (`FI_CONTEXT_ORIGIN`), e.g. `https://app.example.com/api`. Set it when `VITE_HOST_API` is not what a terminal outside the browser should call. A path such as `/api` resolves against the UI's address and the path is kept. It must be `https://` (or `http://` when both the UI and the API are on `localhost` or `127.0.0.1`), without credentials, query or fragment. Written into the UI's `config.js` at container start. Distributed: set it in a compose override; Helm: `frontend.extraEnv`. Wrong: the Install tabs say no public HTTPS API address is configured, or the copied commands call the wrong address."
+
+    [[part.section.row]]
     keys = ["BASE_URL"]
     default = "`http://localhost:8000`"
     setups = ["S", "D", "H"]
@@ -586,7 +592,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["HARNESS_PUBLIC_BASE_URL"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Public URL sandboxes use to call back into the platform."
+    text = "Public `https://` URL sandboxes use to call back into the platform. Hosted harness starts, environment runs, retries, reruns, preflight checks and design starts are refused while it is empty or not HTTPS; the address a request arrives on is never used instead. For local development, set it to an HTTPS tunnel that forwards to the backend."
 
     [[part.section.row]]
     keys = ["ALK_HARNESS"]
@@ -652,7 +658,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit #162, #172 and #173 together: without #173 the exporter never sends the agent's key."
+    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS"]
@@ -733,6 +739,24 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     text = "`true` tells an environment when its agent or environment version changed and offers a rebuild. Turn it on together with `HARNESS_BUNDLE_CERTIFY_ENABLED`, after `HARNESS_VERSIONING_ENABLED`, once the sandbox template carries an agent-learning-kit release that supports versioning."
 
     [[part.section.row]]
+    keys = ["ALK_HARNESS_SANDBOX_URL"]
+    default = "Empty"
+    setups = ["S", "D"]
+    text = "Base URL of the ALK harness HTTP service. When empty, environment source processing uses the configured hosted sandbox provider."
+
+    [[part.section.row]]
+    keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
+    default = "Empty"
+    setups = ["S", "D"]
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled."
+
+    [[part.section.row]]
+    keys = ["HARNESS_READINESS_FIX_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` groups the Ready to run panel's rows by who fixes them and lets the builder chat fix an environment's rows, then save and re-check them. Takes effect only while `HARNESS_VERSIONING_ENABLED` is `true`. `false` stops a Fix already running at its next check (it ends as stopped with `feature_disabled`, and turning Fix on again resumes nothing); test runs already started are left alone."
+
+    [[part.section.row]]
     keys = ["HARNESS_SOURCE_SUBFOLDER_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
@@ -749,6 +773,24 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
+
+    [[part.section.row]]
+    keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` stops a build from a GitHub or upload agent at its design: the rules, use cases and tools it proposes wait on the environment page until someone edits and approves them, and nothing is built before that. Takes effect only while `HARNESS_SEED_CONTRACT_ENABLED` is `true`. Turn it on once the sandbox template carries an agent-learning-kit release that takes `design_edits`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_HOSTED_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` also stops builds from Vapi, Retell, LiveKit and phone agents at their design for review and approval. Takes effect only while `HARNESS_DESIGN_REVIEW_ENABLED` is `true`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -1049,11 +1091,10 @@ These power Future AGI's own cloud service. Leave them empty when you self-host:
 empty means the feature is skipped and nothing is sent.
 '''
   after = '''
-Browser-side analytics (Mixpanel, PostHog, Sentry, ad pixels) are build-time
-settings of the UI image. The published images are built without them, so the
-UI sends nothing to those services. `VITE_MIXPANEL_SESSION_REPLAY_PERCENT` and
-`VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only matter in an image built with
-a Mixpanel token.
+Browser-side analytics (PostHog, Sentry, ad pixels) are build-time settings of
+the UI image. The published images are built without them, so the UI sends
+nothing to those services. `VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only
+matters in an image built with a PostHog key.
 '''
 
     [[part.section.row]]
@@ -1073,12 +1114,6 @@ a Mixpanel token.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Slack incoming webhook for selected error reports. Never used with `ENV_TYPE=local`."
-
-    [[part.section.row]]
-    keys = ["MIX_PANEL_TOKEN"]
-    default = "empty: off"
-    setups = ["S", "D", "H"]
-    text = "Server-side Mixpanel product analytics."
 
     [[part.section.row]]
     keys = ["POSTHOG_API_KEY"]
@@ -1148,6 +1183,18 @@ a Mixpanel token.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "reCAPTCHA server key."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_MIN_SCORE"]
+    default = "`0.5`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
+
+    [[part.section.row]]
+    keys = ["RECAPTCHA_HOSTNAMES"]
+    default = "empty: not checked"
+    setups = ["S", "D", "H"]
+    text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
 
     [[part.section.row]]
     keys = ["AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET"]
@@ -1513,7 +1560,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["SERVING_PORT"]
     default = "`8080`"
     setups = ["D"]
-    text = "Embedding model server."
+    text = "Embedding model server, `127.0.0.1`."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_PORT"]
@@ -1555,7 +1602,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["TEMPORAL_UI_PORT"]
     default = "`8085`"
     setups = ["D"]
-    text = "Temporal UI (`all` or `observability` profile, or `./bin/dev --distributed`)."
+    text = "Temporal UI, `127.0.0.1` (`all` or `observability` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PEERDB_PORT"]
@@ -1567,7 +1614,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["PEERDB_UI_PORT"]
     default = "`3001`"
     setups = ["D"]
-    text = "PeerDB UI (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
+    text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
@@ -1899,6 +1946,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["API_SCHEMA_PUBLIC"]
+    default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "Serves the API schema (`/swagger.json`, `/swagger.yaml`) and its browser view (`/docs/`) without signing in. `false` limits them to signed-in users and valid API keys."
+
+    [[part.section.row]]
+    keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: the first valid X-Forwarded-For entry is used, otherwise the connection's address. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]
@@ -1909,6 +1968,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`false`; Helm: `agentccGateway.allowPrivateProviderURLs`"
     setups = ["S", "D", "H"]
     text = "`true` lets org providers use base URLs on private networks (RFC 1918 addresses, Docker service names): a local Ollama or vLLM, see [INSTALLATION.md](repo:INSTALLATION.md#local-models-ollama-vllm). Read by the gateway and the API; a gateway or API from before this setting ignores it and refuses every private address. Loopback, link-local and cloud metadata addresses stay refused. Anyone who can add a provider can then reach every service on that network, ClickHouse included (its `default` user has no password while `CH_PASSWORD` is empty, as on installs made before the installer generated one), so turn it on only when they are all trusted."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_PLATFORM_EVAL_ORIGINS"]
+    default = "the gateway's control plane URL, `BASE_URL` when set, and `https://api.futureagi.com`; Helm adds the API URL"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated origins (`scheme://host[:port]`) of this install's own evaluation API. The API names its own `BASE_URL` in each organization's Future AGI guardrail, so when that guardrail's base URL is exactly one of these origins the gateway connects to it the way it does for its own checks, even on a loopback or private address, still with the organization's keys only. A Docker install's gateway reads `BASE_URL` from the same `.env` as the API, so an install whose `BASE_URL` is a LAN address needs nothing more. Every other address an organization sets follows `AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS`. `localhost`, `127.0.0.1` and `::1` count as the same host."
+
+    [[part.section.row]]
+    keys = ["FALCON_MCP_ALLOW_PRIVATE_URLS"]
+    default = "`false`"
+    setups = ["S", "D"]
+    text = "`true` lets Falcon AI MCP connectors, and the OAuth endpoints their servers advertise, use addresses on private networks (RFC 1918 addresses, Docker service names, single-label and `.internal` host names), for an install whose MCP servers run beside it. Loopback and link-local addresses stay refused. Anyone who can add a connector can then reach every service on that network, so turn it on only when they are all trusted."
 
     [[part.section.row]]
     keys = ["AGENTCC_HTTP_ENABLED"]
@@ -2083,6 +2154,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`http://serving:8080`"
     setups = ["S", "D", "H"]
     text = "Embedding model server. Without the `ml` profile the features that need it are unavailable."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_MODEL_BYTES"]
+    default = "`2147483648` (2 GiB)"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. The most bytes a Hugging Face model that a request names (for example a vector-DB column's embedding model) may download. The count covers the files the server fetches by name at the checked revision: every file in module directories named by the model's modules.json, plus every repository-root file except basenames ending in .onnx, .h5, .msgpack, .ot, .tflite or .mlmodel, pytorch_model.bin when model.safetensors is present, and `pytorch_model-*.bin` shards when model.safetensors.index.json is present. The root-file rule conservatively includes files the loader may ignore, such as README.md and training metadata; nested directories not named as modules are not fetched. The model loads from a fresh per-load directory containing only those checked files, linked to the Hub cache when possible. Refused with a message giving the reason: models over the limit; models whose file sizes the Hub does not report; modules.json paths that are absolute, contain .. or resolve outside the model; `sentence_*_config.json` files that pass unapproved loader arguments, non-scalar argument values, paths or URLs; and model configs that select another configuration file, specify backbone loading options or request repository code. After staging, the server constructs the model with Hub access offline. Within a process, request-named Hub model loads run one at a time so a counted fetch cannot overlap another load's offline window. Raise it to allow bigger models; the deployment's own default models are not affected. Ignored when `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE` is set, because then only cached models load."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_MAX_REQUEST_MODELS"]
+    default = "`4`"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. How many models named in requests it keeps loaded at once; the least recently used one is unloaded to make room."
+
+    [[part.section.row]]
+    keys = ["MODEL_SERVING_STAGING_MAX_AGE_HOURS"]
+    default = "`24`"
+    setups = ["S", "D", "H"]
+    text = "Read by the model server. Each request-named Hugging Face model loads from its own `.model-serving-load-*` directory inside that model's folder in the Hub cache, cleaned when the model is released and garbage-collected. The first load of a model in each server process also removes such directories older than this many hours, left behind by a process that stopped without cleaning up. Only those directories are removed, never anything else in the cache, and symlinks are not followed."
 
     [[part.section.row]]
     keys = ["WEBSOCKET_ENDPOINT"]

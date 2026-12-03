@@ -2,7 +2,14 @@
 
 from rest_framework import serializers
 
-from simulate.serializers.harness_job import HOSTED_AGENT_MODELS, HarnessAgentSerializer
+from simulate.serializers.harness_job import (
+    CREDENTIAL_VALUE_MAX_CHARS,
+    HOSTED_AGENT_MODELS,
+    HarnessAgentSerializer,
+)
+from simulate.serializers.harness_source_review import (
+    HarnessDesignSourceSelectionSerializer,
+)
 
 
 class HarnessReleaseParentSerializer(serializers.Serializer):
@@ -48,6 +55,19 @@ class HarnessSuiteSummarySerializer(serializers.Serializer):
     policy_profile = serializers.JSONField()
 
 
+class HarnessReleaseProvenanceSerializer(serializers.Serializer):
+    target = serializers.CharField(
+        help_text="`table:<name>` for imported rows, else the attached file's path."
+    )
+    document = serializers.CharField()
+    part = serializers.CharField(required=False, allow_blank=True)
+    sha256 = serializers.CharField()
+    rows = serializers.IntegerField(required=False, allow_null=True)
+    replaced = serializers.IntegerField(
+        required=False, help_text="Personal details replaced with made-up ones."
+    )
+
+
 class HarnessReleaseAppSerializer(serializers.Serializer):
     capability = serializers.CharField()
     server = serializers.CharField()
@@ -68,6 +88,14 @@ class HarnessReleaseCatalogueSerializer(serializers.Serializer):
     example_requests = serializers.ListField(child=serializers.CharField())
 
 
+class HarnessReleaseSourceSerializer(serializers.Serializer):
+    """The ready environment a private copy was made from."""
+
+    digest = serializers.CharField()
+    name = serializers.CharField()
+    title = serializers.CharField(allow_null=True)
+
+
 class HarnessReleaseSerializer(serializers.Serializer):
     """An environment release an organization may compose: a system release or its own."""
 
@@ -76,12 +104,17 @@ class HarnessReleaseSerializer(serializers.Serializer):
     name = serializers.CharField()
     system = serializers.BooleanField()
     parent = HarnessReleaseParentSerializer(allow_null=True)
+    provenance = HarnessReleaseProvenanceSerializer(many=True)
     tools = HarnessReleaseToolSerializer(many=True)
     policy = HarnessReleasePolicySerializer()
     suites = HarnessSuiteSummarySerializer(many=True)
     catalogue = HarnessReleaseCatalogueSerializer(
         allow_null=True,
         help_text="Null for a release sealed before catalogue metadata existed.",
+    )
+    derived_from = HarnessReleaseSourceSerializer(
+        allow_null=True,
+        help_text="For a private copy, the ready environment it was customized from.",
     )
 
 
@@ -113,6 +146,13 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
             "page: its provider, agent id and stored key are read from the version."
         ),
     )
+    credential_values = serializers.DictField(
+        child=serializers.CharField(
+            max_length=CREDENTIAL_VALUE_MAX_CHARS, trim_whitespace=False
+        ),
+        required=False,
+        write_only=True,
+    )
     name = serializers.CharField(max_length=255)
     idempotency_key = serializers.CharField(max_length=255)
     parallelism = _parallelism_field()
@@ -131,6 +171,20 @@ class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
     )
 
 
+class HarnessReleaseCustomizeRequestSerializer(serializers.Serializer):
+    """A private copy of a ready environment with the person's change (contract §7.5's
+    design, started from the ready world). No agent: the copy is the organization's own release,
+    used with any agent once it is sealed."""
+
+    suite_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=255)
+    change = serializers.CharField(
+        max_length=4000,
+        help_text="What should change in the copy, in the person's words.",
+    )
+    idempotency_key = serializers.CharField(max_length=255)
+
+
 class HarnessHostedAgentRequestSerializer(serializers.Serializer):
     """Our own agent on a release suite (contract §6.4): its spec and the suite it runs on."""
 
@@ -145,6 +199,54 @@ class HarnessHostedAgentRequestSerializer(serializers.Serializer):
 class HarnessHostedAgentResponseSerializer(serializers.Serializer):
     id = serializers.UUIDField(help_text="The composition, an environment id.")
     agent_version_id = serializers.UUIDField()
+
+
+class HarnessDesignRequestSerializer(serializers.Serializer):
+    """A design (contract §7.9): requirements, and optionally a root template and documents."""
+
+    name = serializers.CharField(max_length=255)
+    requirements = serializers.CharField(max_length=20000)
+    personal_data_mode = serializers.ChoiceField(
+        choices=("none", "synthetic_replace", "keep"), required=False
+    )
+    modality = serializers.ChoiceField(choices=("chat", "voice"), default="chat")
+    template_suite_id = serializers.UUIDField(required=False, allow_null=True)
+    source_selection = HarnessDesignSourceSelectionSerializer(required=False)
+    target_table = serializers.CharField(required=False, max_length=255)
+    document_ids = serializers.ListField(
+        child=serializers.UUIDField(), required=False, max_length=100
+    )
+    idempotency_key = serializers.CharField(max_length=255)
+
+    def validate(self, attrs):
+        if "source_selection" in attrs:
+            selection = attrs["source_selection"]
+            if "document_ids" in attrs or not (
+                selection["document_ids"] or selection["knowledge_base"]
+            ):
+                raise serializers.ValidationError(
+                    "Choose files or organization knowledge in source_selection."
+                )
+        if "target_table" in attrs and not (
+            attrs.get("template_suite_id")
+            and (attrs.get("source_selection") or attrs.get("document_ids"))
+        ):
+            raise serializers.ValidationError(
+                "A destination table requires a template and selected sources."
+            )
+        return attrs
+
+
+class HarnessDesignContinueRequestSerializer(serializers.Serializer):
+    idempotency_key = serializers.CharField(max_length=255)
+
+
+class HarnessDesignDocumentResponseSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    content_type = serializers.CharField()
+    sha256 = serializers.CharField()
+    size = serializers.IntegerField()
 
 
 class HarnessReleaseFitRequestSerializer(serializers.Serializer):

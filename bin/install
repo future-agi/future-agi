@@ -1258,7 +1258,7 @@ while true; do
     migrations_applied=$(count_applied_migrations)
     if (( migrations_applied > last_migrations_applied )); then
       last_migrations_applied="$migrations_applied"
-      say "  ${DIM}migrations in progress (${migrations_applied} applied), extending the readiness window${RESET}"
+      say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
       deadline=$(( now + ready_timeout ))
       (( deadline > hard_deadline )) && deadline=$hard_deadline
     fi

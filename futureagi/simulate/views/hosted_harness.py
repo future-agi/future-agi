@@ -22,7 +22,6 @@ from simulate.serializers.hosted_harness import (
     HarnessArtifactUploadResponseSerializer,
     HarnessEventBatchResponseSerializer,
     HarnessEventBatchSerializer,
-    HarnessIngressProxyRequestSerializer,
     HarnessIngressRequestSerializer,
     HarnessIngressResponseSerializer,
     HarnessManifestSerializer,
@@ -50,8 +49,9 @@ from tfc.utils.api_contracts import validated_request
 
 logger = logging.getLogger(__name__)
 _INGRESS_REQUEST_SCHEMA = openapi.Schema(
-    type=openapi.TYPE_OBJECT,
-    additional_properties=True,
+    type=openapi.TYPE_STRING,
+    format=openapi.FORMAT_BINARY,
+    description="Original callback bytes, forwarded with the incoming Content-Type.",
 )
 _INGRESS_RESPONSE = openapi.Response(
     description="Raw response returned by the sandbox callback service.",
@@ -261,6 +261,8 @@ class HostedHarnessIngressProxyView(APIView):
 
     authentication_classes = []
     permission_classes = [AllowAny]
+    # Reading request.data would consume the original callback bytes before authorization.
+    parser_classes = []
     http_method_names = ["get", "post", "put", "patch", "delete", "head", "options"]
 
     def handle_exception(self, exc):
@@ -273,22 +275,28 @@ class HostedHarnessIngressProxyView(APIView):
 
     get = _proxy
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def post(self, request, token, target_path=""):
         return self._proxy(request, token, target_path)
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def put(self, request, token, target_path=""):
         return self._proxy(request, token, target_path)
 
-    @validated_request(
-        request_serializer=HarnessIngressProxyRequestSerializer,
+    @swagger_auto_schema(
+        request_body=_INGRESS_REQUEST_SCHEMA,
+        consumes=["*/*"],
+        runtime_request_validation=True,
         responses={200: _INGRESS_RESPONSE, 201: _INGRESS_RESPONSE},
     )
     def patch(self, request, token, target_path=""):

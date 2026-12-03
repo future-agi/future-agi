@@ -1,0 +1,27 @@
+{
+  "accuracy": [
+    {"id": "partial-match", "args": {"output": ["a", "b", "c"], "expected": ["a", "c", "c"]}, "score": 0.666666667, "tol": 1e-8},
+    {"id": "both-empty", "args": {"output": [], "expected": []}, "score": 1, "reason_contains": "Both empty"},
+    {"id": "length-mismatch", "args": {"output": ["a"], "expected": ["a", "b"]}, "score": 0, "reason_contains": "Length mismatch"}
+  ],
+  "fleiss_kappa": [
+    {"id": "unanimous-raters", "args": {"output": [[3, 0], [0, 3]]}, "score": 1},
+    {"id": "no-categories", "args": {"output": [[]]}, "score": 0, "reason_contains": "Empty matrix"},
+    {"id": "unequal-rater-counts", "args": {"output": [[2, 0], [2, 1]]}, "score": 0, "reason_contains": "same total rater count"}
+  ],
+  "ndcg_at_k": [
+    {"id": "relevant-at-rank-two", "args": {"reference": ["b"], "hypothesis": ["a", "b"], "k": 2}, "score": 0.630929754, "tol": 1e-8},
+    {"id": "no-reference", "args": {"reference": [], "hypothesis": ["a"]}, "score": 0, "reason_contains": "ground-truth item"},
+    {"id": "non-numeric-cutoff", "args": {"reference": ["a"], "hypothesis": ["a"], "k": "two"}, "raises": "ValueError"}
+  ],
+  "is_json": [
+    {"id": "nested-object", "args": {"text": "{\"a\": [1, null]}"}, "score": 1},
+    {"id": "empty-string", "args": {"text": ""}, "score": 0, "reason_contains": "not valid JSON"},
+    {"id": "unfinished-array", "args": {"text": "[1,"}, "score": 0, "reason_contains": "not valid JSON"}
+  ],
+  "is_sql": [
+    {"id": "select-statement", "args": {"text": "SELECT label FROM records"}, "score": 1},
+    {"id": "blank-text", "args": {"text": "  "}, "score": 0, "reason_contains": "Empty text"},
+    {"id": "unbalanced-parentheses", "args": {"text": "SELECT (label FROM records"}, "score": 0, "reason_contains": "Unbalanced parentheses"}
+  ]
+}

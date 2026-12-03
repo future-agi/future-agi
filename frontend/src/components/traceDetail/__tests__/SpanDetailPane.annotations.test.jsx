@@ -21,6 +21,34 @@ vi.mock("src/components/iconify", () => ({
 }));
 
 describe("SpanDetailPane annotations tab", () => {
+  it.each([true, undefined])(
+    "distinguishes unavailable annotations from an empty log count (%s)",
+    async (unavailable) => {
+      const user = userEvent.setup();
+      const entry = {
+        observation_span: { id: "span-1", name: "llm call" },
+        annotations: [],
+        annotation_unavailable: unavailable,
+      };
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <SpanDetailPane entry={entry} allSpans={[entry]} onClose={() => {}} />
+        </QueryClientProvider>,
+      );
+
+      await user.click(screen.getByText("Log View"));
+      expect(screen.getByText("Ann.")).toBeVisible();
+      expect(screen.getAllByText("llm call").length).toBeGreaterThan(0);
+      if (unavailable) {
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          "Annotations couldn't be loaded",
+        );
+      } else {
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      }
+    },
+  );
+
   it("reads the scores of the drawer's project", async () => {
     const user = userEvent.setup();
 

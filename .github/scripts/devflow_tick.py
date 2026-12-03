@@ -97,6 +97,10 @@ NOT_BASE_SIGNALS = frozenset({
     "backend / Backend Tests Pass",  # the reusable call's aggregate inside the queue
     "E2E Tests Pass",
     "Members ran the internal suite",
+    # Report-only until the overlay ceiling reaches 0; remove when it joins
+    # the blocking aggregate.
+    "Extended overlay cloud tests",
+    "backend / Extended overlay cloud tests",
     "Base-health breaker",
 })
 BREAKER_LABEL = "base-red"

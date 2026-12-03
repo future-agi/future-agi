@@ -723,7 +723,7 @@ built by `--from-source`. After changing `.env`, run `docker compose up -d`: it
 recreates the containers whose settings changed and keeps the data.
 
 The keys of Future AGI's own cloud service (`HUBSPOT_API_TOKEN`,
-`SLACK_WEBHOOK_CHANNEL`, `MIX_PANEL_TOKEN`, `POSTHOG_API_KEY`, ...) stay empty
+`SLACK_WEBHOOK_CHANNEL`, `POSTHOG_API_KEY`, ...) stay empty
 on a self-hosted install: empty means the feature is skipped and nothing is
 sent. See [Telemetry and outbound connections](#telemetry-and-outbound-connections).
 
@@ -932,6 +932,13 @@ JSON file, set `GOOGLE_APPLICATION_CREDENTIALS` to its absolute host path:
 Compose mounts it read-only (see
 [Google Cloud and Vertex AI](https://docs.futureagi.com/docs/self-hosting/configuration/reference#google-cloud-and-vertex-ai)).
 Never commit the file or bake it into an image.
+
+For an operator-configured Vertex provider on an official Google endpoint, you
+can omit `api_key`. With no explicit provider credentials, the gateway uses the
+service-account file named by `GOOGLE_APPLICATION_CREDENTIALS` if that variable
+is set, or the GKE Workload Identity metadata server otherwise. An unreadable
+or invalid ambient file does not prevent gateway startup, but the provider has
+no bearer token; correct the file or unset the variable to use Workload Identity.
 
 ### Local models (Ollama, vLLM)
 

@@ -203,10 +203,10 @@ const ALL_CATALOG_ITEMS = [
     id: "upload",
     tab: "code",
     section: "upload",
-    name: "Drop a folder or a .zip here",
+    name: "Upload a folder",
     next: "Up to 200 MB · built in our sandbox for every run",
     icon: "solar:upload-minimalistic-linear",
-    keywords: "upload zip folder files local code",
+    keywords: "upload folder files local code",
     setup: { panel: "upload", title: "Upload a folder", flush: true },
   },
   hosted(
@@ -350,6 +350,9 @@ const ALL_CATALOG_ITEMS = [
     "zendesk sunshine",
   ),
 ];
+
+// The SDK rows on their own, for pages that list them without the drawer.
+export const FRAMEWORK_ITEMS = FRAMEWORKS;
 
 const LIVE_IN_PROD = new Set([
   "github",

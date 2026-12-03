@@ -499,6 +499,68 @@ def test_hosted_application_processes_still_cannot_register_schedules(
     assert explicit_management_mutation_authorized(argv) is False
 
 
+_SEARCH_COMMAND = "register_eval_task_search_attributes"
+_SEARCH_REGISTRAR = "temporal-search-attributes"
+
+
+@pytest.mark.parametrize("env_type", ["prod", "production", "staging"])
+def test_search_attribute_registrar_runs_bare_command(monkeypatch, env_type):
+    _hosted_schedule_registrar(monkeypatch, _SEARCH_REGISTRAR)
+    monkeypatch.setenv("ENV_TYPE", env_type)
+    argv = ["manage.py", _SEARCH_COMMAND]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    assert explicit_management_mutation_authorized(argv)
+    ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--help"],
+        ["-h"],
+        ["--settings=other.settings"],
+        ["--pythonpath", "/tmp"],
+        ["--verbosity", "2"],
+        ["--traceback"],
+        ["--no-color"],
+        ["unexpected"],
+        ["DJANGO_SETTINGS_MODULE=other.settings"],
+    ],
+)
+def test_search_attribute_registrar_rejects_all_extra_arguments(monkeypatch, options):
+    _hosted_schedule_registrar(monkeypatch, _SEARCH_REGISTRAR)
+    argv = ["manage.py", _SEARCH_COMMAND, *options]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    assert not explicit_management_mutation_authorized(argv)
+    with pytest.raises(RuntimeError, match=f"^{_SEARCH_COMMAND} is disabled"):
+        ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
+
+
+@pytest.mark.parametrize(
+    "service", ["backend", "temporal-worker", "bootstrap", "temporal-schedules"]
+)
+def test_other_services_cannot_register_search_attributes(monkeypatch, service):
+    _hosted_schedule_registrar(monkeypatch, service)
+    if service == "bootstrap":
+        monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
+    monkeypatch.setattr(sys, "argv", ["manage.py", _SEARCH_COMMAND])
+    with pytest.raises(RuntimeError, match=f"^{_SEARCH_COMMAND} is disabled") as exc:
+        ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
+    assert f"SERVICE_TYPE={_SEARCH_REGISTRAR}" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "command", ["migrate", "shell", "register_temporal_schedules", "check"]
+)
+def test_search_attribute_registrar_rejects_other_commands(monkeypatch, command):
+    _hosted_schedule_registrar(monkeypatch, _SEARCH_REGISTRAR)
+    monkeypatch.setattr(sys, "argv", ["manage.py", command])
+    with pytest.raises(RuntimeError, match=f"^{command} is disabled"):
+        ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
+
+
 _JOB = "0b7c1a5e-7d0a-4f4e-9d3c-2f1a8b6e4c11"
 
 

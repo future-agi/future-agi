@@ -485,6 +485,7 @@ def read_bounded_filter_page(
     bounded_continuation: bool = False,
     exact_population_time_discovery: bool = False,
     carry_continuation_slice_width: bool = False,
+    carried_slice_width_cap: timedelta | None = None,
     root_time_discovery: bool = False,
     read_settings: dict[str, Any] | None = None,
     classify_read_settings: dict[str, Any] | None = None,
@@ -524,6 +525,10 @@ def read_bounded_filter_page(
     across empty cursor responses. Without it, each HTTP continuation starts
     again at the builder's initial slice width, so a sparse year-long filter
     can require thousands of otherwise successful transport pages.
+    ``carried_slice_width_cap`` bounds that carried width for a builder that
+    declares no seed width policy. A policy already clamps the carried hint;
+    without one, a carried slice could otherwise replay up to the maximum
+    slice as the first, unmeasured statement of the next response.
     ``root_time_discovery`` opts exact trace cursors into up to three optional
     raw-root max-time probes, each over at most 24 remaining hours, sharing the
     original one-second optional wall budget. Completed absence skips only
@@ -615,6 +620,8 @@ def read_bounded_filter_page(
         )
     if carry_continuation_slice_width and not bounded_continuation:
         raise ValueError("continuation slice width carry requires bounded continuation")
+    if carried_slice_width_cap is not None and carried_slice_width_cap <= timedelta(0):
+        raise ValueError("carried slice width cap must be positive")
     if root_time_discovery and (
         not bounded_continuation or anchor_probe_only or defer_classification
     ):
@@ -947,7 +954,15 @@ def read_bounded_filter_page(
         callable(anchor_builder) and callable(anchor_support) and bool(anchor_support())
     ):
         raise ValueError("graph key witness probe is unavailable")
-    ordered_seed_builder = getattr(builder, "build_filter_ordered_seed_page", None)
+    cohort_capability = getattr(builder, "has_runtime_cohort", None)
+    runtime_cohort = bool(callable(cohort_capability) and cohort_capability())
+    # Runtime datetime bounds describe load evidence, not root timestamps. An
+    # unordered load witness scan must exhaust before publishing root order.
+    ordered_seed_builder = (
+        None
+        if runtime_cohort
+        else getattr(builder, "build_filter_ordered_seed_page", None)
+    )
     candidate_seed_builder = getattr(builder, "build_filter_candidate_seed_page", None)
     candidate_seed_support = getattr(
         builder, "supports_filter_candidate_seed_page", None
@@ -1141,6 +1156,7 @@ def read_bounded_filter_page(
         cursor_key is not None
         and not cursor_seed_keyset_is_safe
         and not callable(ordered_seed_builder)
+        and not runtime_cohort
     ):
         raise ValueError("unsafe cursor seeds require an ordered seed builder")
     if request_start >= request_end:
@@ -1436,7 +1452,7 @@ def read_bounded_filter_page(
         max(1, max_query_count // 4),
     )
     candidate_witness_probe_started: float | None = None
-    if cursor_key is not None and cursor_key[0] < request_start:
+    if cursor_key is not None and cursor_key[0] < request_start and not runtime_cohort:
         return BoundedFilterPage(
             rows=[],
             has_more=False,
@@ -1639,6 +1655,18 @@ def read_bounded_filter_page(
         active_slice_start = max(
             active_slice_start,
             slice_end - seed_width_policy.carried_width(slice_end - active_slice_start),
+        )
+    elif (
+        carried_slice_width_cap is not None
+        and carried_slice_width_is_hint
+        and active_slice_start is not None
+    ):
+        # No policy measures this lane, so the carried width is an unmeasured
+        # hint too. Shrink it to the caller's cap; the uncovered older part of
+        # the carried slice is the next contiguous slice's work, so the scan
+        # stays exact.
+        active_slice_start = max(
+            active_slice_start, slice_end - carried_slice_width_cap
         )
 
     slice_width = _INITIAL_SLICE

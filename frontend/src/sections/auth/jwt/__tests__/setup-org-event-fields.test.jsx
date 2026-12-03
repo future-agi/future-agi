@@ -7,23 +7,18 @@ import SetupOrganization from "../setup-org";
 import { Events } from "src/utils/Mixpanel";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     get: vi.fn(),
     post: vi.fn(),
     enqueueSnackbar: vi.fn(),
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
@@ -188,12 +183,12 @@ describe("organization setup event fields", () => {
     });
     await waitFor(() =>
       expect(
-        mocks.mixpanel.track.mock.calls.filter(
+        mocks.posthog.capture.mock.calls.filter(
           ([eventName]) => eventName === Events.setupOrganizationClicked,
         ),
       ).toHaveLength(1),
     );
-    const event = mocks.mixpanel.track.mock.calls.find(
+    const event = mocks.posthog.capture.mock.calls.find(
       ([eventName]) => eventName === Events.setupOrganizationClicked,
     );
     expect(event[1]).toEqual({
@@ -201,7 +196,7 @@ describe("organization setup event fields", () => {
       members_added: 2,
       roles_assigned: ["Member", "Admin"],
     });
-    const pageViews = mocks.mixpanel.track.mock.calls.filter(
+    const pageViews = mocks.posthog.capture.mock.calls.filter(
       ([eventName, properties]) =>
         eventName === Events.pageView && properties?.click?.create_org_clicked,
     );
@@ -211,7 +206,7 @@ describe("organization setup event fields", () => {
       roles_assigned: ["Member", "Admin"],
       create_org_clicked: true,
     });
-    const allEvents = JSON.stringify(mocks.mixpanel.track.mock.calls);
+    const allEvents = JSON.stringify(mocks.posthog.capture.mock.calls);
     expect(allEvents).not.toContain("Test Organization");
     expect(allEvents).not.toContain(firstEmail);
     expect(allEvents).not.toContain(secondEmail);

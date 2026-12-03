@@ -4,7 +4,6 @@ import uuid
 from unittest.mock import patch
 
 import pytest
-from django.utils import timezone
 
 from simulate.models import HostedHarnessJob
 from simulate.services.harness_versioning import validation
@@ -53,17 +52,64 @@ def test_a_prove_job_starts_and_a_live_one_is_reported(auth_client, certified):
     assert (again.status_code, again.json()["job_id"]) == (202, first.json()["job_id"])
 
 
-def test_ready_only_with_if_fresh_after_the_last_change(auth_client, certified):
-    started = _post(auth_client, certified).json()
-    HostedHarnessJob.no_workspace_objects.filter(id=started["job_id"]).update(
-        state=HostedHarnessJob.State.COMPLETED, updated_at=timezone.now()
+def _finish_with_proofs(environment, job_id, keys):
+    from simulate.services.harness_versioning.versions import record_proofs
+    from simulate.tests.test_harness_affected_scenarios import PROVED
+
+    job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    record_proofs(
+        environment.suite_version,
+        environment.environment_version,
+        dict.fromkeys(keys, PROVED),
+        job,
     )
+    job.payload["metadata"]["scenario_proofs_recorded"] = True
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.save(update_fields=["payload", "state", "updated_at"])
+    return job
 
-    fresh = _post(auth_client, certified, {"if_fresh": True})
-    anew = _post(auth_client, certified)
 
-    assert (fresh.status_code, fresh.json()["state"]) == (200, "ready")
+def test_ready_only_with_if_fresh_after_the_last_change(auth_client, certified):
+    from simulate.tests.test_harness_affected_scenarios import LOOKUP_KEYS, REFUND_KEYS
+
+    started = _post(auth_client, certified).json()
+    job = _finish_with_proofs(certified, started["job_id"], REFUND_KEYS + LOOKUP_KEYS)
+
+    fresh = _post(auth_client, certified, {"if_fresh": True, "reprove_all": True})
+    anew = _post(auth_client, certified, {"reprove_all": True})
+
+    assert (fresh.status_code, fresh.json()["state"], fresh.json()["job_id"]) == (
+        200,
+        "ready",
+        str(job.id),
+    )
     assert anew.status_code == 202 and anew.json()["job_id"] != started["job_id"]
+
+
+@pytest.mark.parametrize("scope", ["different_agent", "one_case", "incomplete_output"])
+def test_fresh_validation_requires_this_agents_complete_coverage(
+    auth_client, user, workspace, storage, scope
+):
+    from simulate.tests.test_harness_affected_scenarios import LOOKUP_KEYS, REFUND_KEYS
+    from simulate.tests.test_harness_readiness import _with_a2
+
+    environment, a2 = _with_a2(user, workspace, storage, "fresh-coverage")
+    _suite(environment, _ten(), proved=False)
+    all_keys = REFUND_KEYS + LOOKUP_KEYS
+    response = _post(
+        auth_client, environment, {"keys": all_keys[:1]} if scope == "one_case" else {}
+    )
+    assert response.status_code == 202, response.content
+    recorded = all_keys if scope == "different_agent" else all_keys[:1]
+    job = _finish_with_proofs(environment, response.json()["job_id"], recorded)
+
+    agent_id = a2.id if scope == "different_agent" else environment.agent_version_id
+    fresh = _post(
+        auth_client, environment, {"if_fresh": True, "agent_version_id": str(agent_id)}
+    )
+    assert fresh.status_code == 202, fresh.content
+    next_job = HostedHarnessJob.no_workspace_objects.get(id=fresh.json()["job_id"])
+    assert next_job.id != job.id and next_job.agent_version_id == agent_id
 
 
 def test_unavailable_check_is_reported(auth_client, certified):

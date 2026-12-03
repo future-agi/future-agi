@@ -139,13 +139,16 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 		if len(words) == 0 {
 			return fmt.Errorf("empty classification")
 		}
-		first := strings.TrimRight(words[0], ".:,!")
+		// Only a passing verdict needs a complete completion: a cut-off
+		// answer that already starts with the flag still flags the content.
+		flag := "yes"
 		if _, ok := a.(*llamaGuardAdapter); ok {
-			if first != "safe" && first != "unsafe" {
-				return fmt.Errorf("unknown classification")
-			}
-		} else if first != "yes" && first != "no" {
-			return fmt.Errorf("unknown classification")
+			flag = "unsafe"
+		}
+		// A passing verdict counts only when the completion ended naturally
+		// ("stop" for OpenAI-style servers, "eos" for others).
+		if reason := choice["finish_reason"]; flagWord(words[0]) != flag && reason != "stop" && reason != "eos" {
+			return fmt.Errorf("incomplete classification: expected finish_reason stop or eos")
 		}
 	case *azureAdapter:
 		categories := a.categories
@@ -203,4 +206,11 @@ func validateEnvelope(adapter providerAdapter, body []byte) error {
 func validScore(value interface{}) bool {
 	score, ok := value.(float64)
 	return ok && score >= 0 && score <= 1
+}
+
+// flagWord returns the first word of a chat verdict without trailing
+// punctuation, so "Yes," or "unsafe:" reads as the flag. Passing verdicts are
+// still matched exactly.
+func flagWord(word string) string {
+	return strings.TrimRight(word, ".:,!")
 }

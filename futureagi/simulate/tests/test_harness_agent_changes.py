@@ -420,6 +420,39 @@ class TestPush:
         [row] = _push_rows(environment)
         assert row.agent_payload["source_access"]["installation_id"] == "42"
 
+    def test_a_version_from_a_push_keeps_the_subfolder(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            "push-subfolder",
+            storage,
+            edit=lambda p: p["source"].update(subfolder="apps/support"),
+        )
+        parent = _side(_a1(environment))
+        assert parent.source["subfolder"] == "apps/support"
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {str(environment.id): "created"}
+
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.source["subfolder"] == "apps/support"
+        assert row.source["repository"] == "acme/agent"
+        # Only the revision moved: every other fact is the parent's.
+        assert {k: v for k, v in row.source.items() if k != "commit_sha"} == {
+            k: v for k, v in parent.source.items() if k != "commit_sha"
+        }
+        assert row.source_kind == parent.source_kind
+        assert row.parent.agent_version_id == parent.agent_version_id
+
+    def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
+        environment = _environment(user, workspace, "push-no-parent", storage)
+
+        assert changes._parent_github_source(environment, None, "acme/agent") == {}
+
     def test_a_version_from_a_push_on_a_private_source_stays_private(
         self, user, workspace, storage, gh, scheduled
     ):
@@ -1310,6 +1343,27 @@ class TestFirstObservation:
 
         assert _observe(environment) == {str(environment.id): "seeded"}
         assert _push_rows(environment) == []
+
+    def test_explicit_commit_with_branch_ref_does_not_follow_branch(
+        self, settings, user, workspace, gh, gates, scheduled
+    ):
+        settings.HARNESS_PROVIDER = "hosted"
+        api = APIClient()
+        api.force_authenticate(user=user)
+        body = _body(values=VALUES)
+        body["source"].update(ref="main", commit_sha=HEAD_X, commit_sha_explicit=True)
+        environment = _job(_post(api, workspace, body))
+        a1 = environment.agent_version
+        assert _side(a1).source["commit_sha"] == HEAD_X
+        assert environment.payload["metadata"]["agent_source_explicit_commit"] is True
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {}
+        assert _push_rows(environment) == []
+        assert _defaults(environment) == [a1.id]
 
     @pytest.mark.parametrize("stamped", [True, False])
     def test_a_new_environments_build_is_its_starting_point_and_never_seeded(
@@ -2310,3 +2364,29 @@ class TestDisconnectedInstallation:
 
         assert result == changes.HeadResult("ok", HEAD_X)
         head.assert_called_once()
+
+
+def test_drawer_scanned_commit_with_branch_ref_remains_watched(
+    settings, user, workspace, gh, gates, scheduled
+):
+    settings.HARNESS_PROVIDER = "hosted"
+    api = APIClient()
+    api.force_authenticate(user=user)
+    body = _body(values=VALUES)
+    body["source"].update(ref="main", commit_sha=HEAD_X)
+    environment = _job(_post(api, workspace, body))
+    assert "agent_source_explicit_commit" not in (
+        environment.payload.get("metadata") or {}
+    )
+    a1 = environment.agent_version
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    gh.heads[("acme/agent", "main")] = HEAD_Y
+
+    assert _observe(environment) == {str(environment.id): "created"}
+    [row] = _push_rows(environment)
+    assert row.source["commit_sha"] == HEAD_Y
+    assert _defaults(environment) == [a1.id]
+    assert _preflight(row.agent_version).status == "passed"
+    assert _defaults(environment) == [row.agent_version_id]

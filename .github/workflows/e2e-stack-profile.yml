@@ -191,6 +191,9 @@ jobs:
     # test.setTimeout ceiling is 65 min, so 89 + 65 = 154 if it lands last.
     timeout-minutes: 155
     env:
+      # The ordinary legs run the complement of the Skills cohorts' cases
+      # (playwright.config.ts, scripts/skills-coverage.py ordinary).
+      SKILLS_COHORT: ordinary
       # bin/e2e and lib/managed-mock.ts pick the stack from this.
       E2E_STACK: ${{ matrix.stack }}
       # The Buildx container is fresh per leg. Disabling external imports keeps
@@ -680,7 +683,30 @@ jobs:
           python -m pip install --quiet -e ./python pytest pyyaml
           # Writes futureagi-sdk/.env.local, which both suites read. :8100 is
           # BACKEND_PORT in both e2e/stack/e2e.env and standalone-e2e.env.
-          python sdkgen/local_api_key.py --signup --base-url http://localhost:8100 --label "gh${{ github.run_id }}"
+          # Skills resources refuse an org system key; SDK checkouts whose helper can
+          # mint a user-bound workspace key use one (the SDK's own e2e.yml does too).
+          # Older SDK refs do not know the flag, so pass it only when supported.
+          key_flag=()
+          if grep -q -- '--workspace-user-key' sdkgen/local_api_key.py; then key_flag=(--workspace-user-key); fi
+          python sdkgen/local_api_key.py --signup "${key_flag[@]}" --base-url http://localhost:8100 --label "gh${{ github.run_id }}"
+
+      # The SDK live suites decide which Skills cases are required from the product
+      # contract this run is paired with and from the stack's effective Skills
+      # enablement, read from the running backend rather than copied from env.
+      - name: Read the stack's effective Skills enablement
+        id: skills-enablement
+        if: ${{ !cancelled() && steps.sdk-ref.outcome == 'success' }}
+        run: |
+          service=backend
+          [ "$E2E_STACK" = standalone ] && service=app
+          # A settings read, not a management command: the mutation-free startup guard
+          # (model_hub/apps.py) refuses an interactive shell command, and startup stays mutation-free.
+          out=$(bin/e2e compose exec -T "$service" python -c \
+            "import django; django.setup(); from django.conf import settings; print('skills-consumption=' + ('true' if getattr(settings, 'SKILLS_CONTEXT_CONSUMPTION_ENABLED', False) else 'false'))")
+          enabled=$(printf '%s\n' "$out" | sed -n 's/^skills-consumption=\(true\|false\)$/\1/p' | tail -1)
+          [ -n "$enabled" ] || { echo "::error::Could not read SKILLS_CONTEXT_CONSUMPTION_ENABLED from the $service service"; exit 1; }
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
+          echo "Skills consumption on this stack: $enabled"
 
       - name: Python SDK live suite
         id: sdk-python
@@ -688,6 +714,8 @@ jobs:
         working-directory: futureagi-sdk
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: PYTHONPATH=python pytest -q python/tests/platform
 
       - name: TypeScript SDK live suite
@@ -696,6 +724,8 @@ jobs:
         working-directory: futureagi-sdk/typescript/futureagi
         env:
           FI_E2E_REQUIRED: "1"
+          FI_PAIRED_PRODUCT_CONTRACT: ${{ github.workspace }}/api_contracts/openapi/swagger.json
+          FI_PAIRED_SKILLS_ENABLED: ${{ steps.skills-enablement.outputs.enabled }}
         run: |
           npx --yes pnpm@8.15.0 install --ignore-workspace --frozen-lockfile --ignore-scripts
           npx --yes pnpm@8.15.0 run test:live
@@ -836,6 +866,8 @@ jobs:
       run:
         working-directory: e2e
     env:
+      # Lists exactly what the ordinary legs ran (playwright.config.ts).
+      SKILLS_COHORT: ordinary
       E2E_STACK: ${{ matrix.stack }}
       E2E_QUARANTINE_TODAY: ${{ needs.changes.outputs.today }}
     steps:

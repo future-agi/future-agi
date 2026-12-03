@@ -33,6 +33,8 @@ class SDKEvaluationDenialResponseSerializer(SDKErrorResponseSerializer):
         child=serializers.JSONField(), required=False
     )
     failed_index = serializers.IntegerField(required=False, min_value=0)
+    window = serializers.CharField(required=False, allow_blank=True)
+    reset_at = serializers.DateTimeField(required=False)
 
 
 class ConfigureEvaluationsRequestSerializer(serializers.Serializer):

@@ -16,6 +16,7 @@ from django.conf import settings
 from django.db.models import (
     Case,
     Count,
+    DateTimeField,
     DecimalField,
     Exists,
     ExpressionWrapper,
@@ -32,7 +33,9 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce, Greatest, Now
+from django.db.models.lookups import GreaterThan
 from django.utils import timezone
 
 from simulate.models import (
@@ -96,7 +99,12 @@ from simulate.services.agent_fix_agents import (
     not_editable,
     pickable_kind,
 )
-from simulate.services.harness_environment import environment_name
+from simulate.services.harness_environment import (
+    environment_name,
+    environment_ref,
+    filter_for_list,
+    with_version_contract,
+)
 from simulate.services.harness_evals import (
     runnable_eval_config_ids,
     runnable_eval_configs,
@@ -105,6 +113,7 @@ from simulate.services.harness_github import safe_repository, short_ref
 from simulate.services.harness_usage import check_harness_action
 from simulate.services.hosted_harness import (
     HostedHarnessError,
+    requested_scenario_keys,
     run_max_duration_seconds,
 )
 from simulate.services.hosted_harness_ingestion import (
@@ -901,7 +910,10 @@ def outside_attempt_hold_usd(
 
 
 def with_spend(
-    runs: QuerySet[AgentFixRun], *, eval_count: int | None = None
+    runs: QuerySet[AgentFixRun],
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
 ) -> QuerySet[AgentFixRun]:
     """Each fix's spend in billed US dollars. ``fix_spent_usd`` is the engine's model calls,
     every check run's sealed usage and what its evals billed. ``committed_usd`` is what the
@@ -1023,18 +1035,41 @@ def with_spend(
         * (_worst_case(evals) - _worst_case(0)),
         output_field=money,
     )
+    # In-flight model calls reserve budget once per fix, not once per check run.
+    # Locked model admission supplies its freshly pruned total. Other readers
+    # conservatively count the cached total until its last receipt expires.
+    model_held = (
+        Value(model_held_usd, output_field=money)
+        if model_held_usd is not None
+        else Case(
+            When(
+                GreaterThan(
+                    Cast(KT("engine_notes__model_hold_latest_expiry"), DateTimeField()),
+                    Now(),
+                ),
+                then=Cast(KT("engine_notes__model_held_usd"), money),
+            ),
+            default=Value(Decimal(0)),
+            output_field=money,
+        )
+    )
     return runs.annotate(
         fix_spent_usd=ExpressionWrapper(
             F("spent_usd") + spent + adopted_billed, output_field=money
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + committed + adopted_billed + adopted_held,
+            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
             output_field=money,
         ),
     )
 
 
-def committed_usd(fix_run: AgentFixRun, *, eval_count: int | None = None) -> Decimal:
+def committed_usd(
+    fix_run: AgentFixRun,
+    *,
+    eval_count: int | None = None,
+    model_held_usd: Decimal | None = None,
+) -> Decimal:
     """What the fix's limit is held against: its spend, and a worst case for each check run
     whose usage is not sealed yet. ``eval_count`` is ``with_spend``'s."""
     # committed_usd is with_spend's annotation, which the Django plugin cannot see.
@@ -1042,6 +1077,7 @@ def committed_usd(fix_run: AgentFixRun, *, eval_count: int | None = None) -> Dec
         with_spend(  # type: ignore[misc]
             AgentFixRun.no_workspace_objects.filter(id=fix_run.id),
             eval_count=eval_count,
+            model_held_usd=model_held_usd,
         )
         .values_list("committed_usd", flat=True)
         .get()
@@ -1084,19 +1120,43 @@ def agent_identity(version: AgentVersion) -> AgentIdentity:
     )
 
 
+def with_result_links(runs: QuerySet[HostedHarnessJob]) -> QuerySet[HostedHarnessJob]:
+    """Check runs with the ids their results open by, as ``linked_run_test_id`` and
+    ``linked_test_execution_id``. A deleted run or execution keeps its row, but its
+    page no longer opens: the read names none of it, as for a fix's source run."""
+    run_live = Q(run_test__deleted=False)
+    return runs.annotate(
+        linked_run_test_id=Case(
+            When(run_live, then=F("run_test_id")),
+            default=None,
+            output_field=UUIDField(),
+        ),
+        linked_test_execution_id=Case(
+            When(
+                run_live & Q(test_execution__deleted=False),
+                then=F("test_execution_id"),
+            ),
+            default=None,
+            output_field=UUIDField(),
+        ),
+    )
+
+
 def fix_runs_for_read(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
     """Fixes with everything their read shows: spend, candidates, check runs, and the
     numbers and names the user knows the fix, its run and its agent by."""
-    check_runs = HostedHarnessJob.no_workspace_objects.only(
-        "id",
-        "fix_run_id",
-        "fix_label",
-        "state",
-        "run_test_id",
-        "test_execution_id",
-        "agent_version_id",
-        "created_at",
-    ).order_by("created_at")
+    check_runs = with_result_links(
+        HostedHarnessJob.no_workspace_objects.only(
+            "id",
+            "fix_run_id",
+            "fix_label",
+            "state",
+            "run_test_id",
+            "test_execution_id",
+            "agent_version_id",
+            "created_at",
+        ).order_by("created_at")
+    )
     number = (
         AgentFixRun.no_workspace_objects.filter(
             environment=OuterRef("environment"), created_at__lte=OuterRef("created_at")
@@ -1354,12 +1414,14 @@ def answers_request(
     trials: int | None,
     parallelism: int,
 ) -> bool:
-    """Whether a finished check run answers a request for these scenarios (in the order
-    sent), trials and parallelism, so a fix reads it again instead of running it. A run
-    at another parallelism is not comparable (ran_at), so it runs again."""
+    """Whether a finished check run answers a request for these scenarios (in any order),
+    trials and parallelism, so a fix reads it again instead of running it. An attempt
+    may ask for the same scenarios in another order, and the hold counts that run as
+    read again (_reused_baselines). A run at another parallelism is not comparable
+    (ran_at), so it runs again."""
     metadata = (run.payload or {}).get("metadata") or {}
     return (
-        metadata.get("selected_scenario_keys") == list(scenario_keys)
+        sorted(requested_scenario_keys(metadata)) == sorted(scenario_keys)
         and metadata.get("trials") == trials
         and ran_at(run) == parallelism
     )
@@ -1388,7 +1450,7 @@ def _reused_baselines(attempt_of: AgentFixRun) -> list[HostedHarnessJob]:
         for run in finished
         if answers_request(
             run,
-            scenario_keys=newest.get("selected_scenario_keys") or [],
+            scenario_keys=requested_scenario_keys(newest),
             trials=newest.get("trials"),
             parallelism=parallelism,
         )
@@ -1405,11 +1467,13 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     if not earlier:
         return runs
     labels = {run.fix_label for run in runs}
-    for run in HostedHarnessJob.no_workspace_objects.filter(
-        fix_run_id__in=earlier,
-        agent_version_id=base,
-        state=HostedHarnessJob.State.COMPLETED,
-        deleted=False,
+    for run in with_result_links(
+        HostedHarnessJob.no_workspace_objects.filter(
+            fix_run_id__in=earlier,
+            agent_version_id=base,
+            state=HostedHarnessJob.State.COMPLETED,
+            deleted=False,
+        )
     ).order_by("-created_at"):
         if run.fix_label not in labels:
             labels.add(run.fix_label)
@@ -1493,7 +1557,11 @@ def graded_check_runs(
     lacks a verdict (runs_lacking_verdicts)."""
     check_runs: list[HostedHarnessJob] | None = getattr(fix_run, "check_run_list", None)
     if check_runs is None:
-        check_runs = list(HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run))
+        check_runs = list(
+            with_result_links(
+                HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
+            )
+        )
         fix_run.check_run_list = check_runs
     own = [
         run
@@ -1615,17 +1683,64 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
     )
 
 
-def fix_runs_for_environment(
-    environment: HostedHarnessJob, states: list[str] | None = None
+def listed_epochs(
+    environments: QuerySet[HostedHarnessJob],
+    *,
+    states: list[str] | None = None,
+    search: str | None = None,
 ) -> QuerySet[AgentFixRun]:
-    """An environment's fixes, newest first; with `states`, only those in them."""
-    fixes = AgentFixRun.no_workspace_objects.filter(environment=environment)
+    """The epochs of ``environments`` a list shows. With ``states``, only those in them;
+    with ``search``, only those whose environment's name, as the Environments list
+    searches it, or whose agent's name holds it."""
+    fixes = AgentFixRun.no_workspace_objects.filter(environment__in=environments)
     if states:
         fixes = fixes.filter(state__in=states)
+    term = (search or "").strip()
+    if term:
+        fixes = fixes.filter(
+            Q(environment__in=filter_for_list(environments, search=term).values("id"))
+            | Q(base_agent_version__agent_definition__agent_name__icontains=term)
+        )
+    return fixes
+
+
+def epoch_environments(
+    environments: QuerySet[HostedHarnessJob],
+) -> list[dict[str, Any]]:
+    """The ``environments`` that have an epoch, newest first, as a list's Environment filter
+    offers them: all of them, whichever page, state or search the list is on."""
+    with_epochs = Exists(
+        AgentFixRun.no_workspace_objects.filter(environment_id=OuterRef("pk"))
+    )
+    return [
+        environment_ref(job)
+        for job in with_version_contract(environments.filter(with_epochs))
+        # What ``environment_ref`` reads, so a list call skips the rest of each row.
+        .only("id", "name", "payload", "stage_outputs")
+        .order_by("-created_at", "-id")
+    ]
+
+
+def fix_runs_for_list(fixes: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """``fixes`` (from listed_epochs) newest first, with what a list row reads."""
     return fix_runs_for_read(
         fixes.select_related("base_agent_version", "source_run")
         # The id breaks ties, so a page holds still while fixes are added.
         .order_by("-created_at", "-id")
+    )
+
+
+def epoch_counts(
+    fixes: QuerySet[AgentFixRun], environment_ids: Collection[UUID]
+) -> dict[UUID, int]:
+    """How many of ``fixes`` each of ``environment_ids`` has, across every page: what an
+    environment's group on a list says, when one page holds only some of them."""
+    return dict(
+        fixes.filter(environment_id__in=environment_ids)
+        .order_by()
+        .values("environment_id")
+        .annotate(n=Count("id"))
+        .values_list("environment_id", "n")
     )
 
 
@@ -1687,13 +1802,20 @@ def launch_blocker(
         from simulate.selectors.agent_fix_issue import live_issue
 
         issue = live_issue(measuring.evidence_import.source_issue)
+        if issue is None:
+            # An import's epoch, or a gone issue's: no page to link.
+            return HostedHarnessError(
+                "issue_epoch_measuring",
+                "An epoch is starting in this environment. Wait for it to start.",
+                status_code=409,
+            )
         return HostedHarnessError(
             "issue_epoch_measuring",
             "An epoch from an Error Feed issue is starting in this environment. Wait"
             " for it, or open it.",
             status_code=409,
             # Its issue's page shows it, as the issue's own refusal links it.
-            details={"cluster_id": issue.cluster_id if issue else None},
+            details={"cluster_id": issue.cluster_id},
         )
     if usage:
         decision = check_harness_action(str(source_run.organization_id), "agent_fix")

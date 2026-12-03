@@ -86,6 +86,8 @@ jobs:
         run: python3 -I .github/scripts/test_ci_base_gate.py
       - name: Registry pull retries on a fake registry
         run: python3 -I .github/scripts/test_registry_retry.py
+      - name: EE branch resolution on a fake EE remote
+        run: python3 -I .github/scripts/test_checkout_ee_action.py
 
   changes:
     runs-on: ubuntu-latest
@@ -182,10 +184,12 @@ jobs:
           # A call from Retarget proof forwards no secrets: like a merge group,
           # it runs without the private package (GITHUB_WORKFLOW is the caller's).
           internal=false
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;
-            push|workflow_dispatch|schedule) internal=true ;;
-          esac
+          if [[ $GITHUB_REPOSITORY == "future-agi/future-agi" ]]; then
+            case "$GITHUB_EVENT_NAME" in
+              pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;
+              push|workflow_dispatch|schedule) internal=true ;;
+            esac
+          fi
           echo "internal=$internal" >> "$GITHUB_OUTPUT"
       - id: shards
         # The pytest shard matrix: the main legs always, the Metrics legs only
@@ -461,13 +465,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Derive the release pointer (internal runs only)
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        if: env.IS_INTERNAL_RUN == 'true'
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
+          release-pointer: ${{ steps.release-pointer.outputs.pointer }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -598,6 +614,9 @@ jobs:
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids \
             --ci-collected-ids="$RUNNER_TEMP/shard-receipt/collected-ids.txt" \
             --ci-terminal-ids="$RUNNER_TEMP/shard-receipt/terminal.jsonl" \
+            --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
+            --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
+            --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
             --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
             --splitting-algorithm least_duration \
@@ -735,9 +754,20 @@ jobs:
     env: *backend_database_env
     steps:
       - uses: actions/checkout@v4
+      - name: Derive the release pointer (internal runs only)
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        if: env.IS_INTERNAL_RUN == 'true'
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6a05e37f2c9e35dc4cea484d5e6263d4f33e2fc2
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -814,6 +844,87 @@ jobs:
       - name: Dump test service logs on failure
         if: failure()
         run: docker compose -f docker-compose.test.yml -p futureagi-test logs --tail 100
+
+  extended-overlay:
+    name: Extended overlay cloud tests
+    needs: [changes, plan]
+    if: needs.changes.outputs.backend == 'true' && needs.changes.outputs.internal == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env: *backend_database_env
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Derive the release pointer (internal runs only)
+        # Empty unless this is a release-please pull request into main; then
+        # EE pairs only with the release train's pointer (checkout-ee).
+        id: release-pointer
+        if: env.IS_INTERNAL_RUN == 'true'
+        working-directory: .
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref }}
+        run: python3 -I .github/scripts/release-pointer.py
+
+      - name: Check out the extended overlay
+        if: env.IS_INTERNAL_RUN == 'true'
+        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        with: *ee_checkout
+      - uses: ./.github/actions/backend-test-packages/environment
+        with:
+          profile: ${{ inputs.backend_setup || 'baseline' }}
+      # The shared frozen --all-extras install includes audio. Do not resync
+      # here: lock-wheels has already installed the verified model artifact.
+      - name: Verify the audio extra in the shard environment
+        working-directory: futureagi
+        run: uv run --no-sync python -I -c 'import av, librosa, soundfile'
+      - name: Cloud routes reachable
+        working-directory: futureagi
+        env:
+          CLOUD_DEPLOYMENT: DEV
+          PYTHONPATH: .ci
+          DJANGO_SETTINGS_MODULE: cloud_test_settings
+        # Keep the status visible, but don't expose pytest tracebacks from the
+        # private overlay. An unsuccessful probe still fails this step.
+        shell: bash
+        run: |
+          if ! uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q .ci/cloud_route_probe.py 2>&1 \
+            | awk 'match($0, /Cloud route \/usage\/admin\/pricing\/: HTTP [0-9][0-9][0-9]/) { print substr($0, RSTART, RLENGTH); found = 1 } END { exit !found }'; then
+            echo '::error::Cloud route probe failed.'
+            exit 1
+          fi
+      - name: Run the cloud suite on a fresh test database
+        id: cloud-suite
+        working-directory: futureagi
+        env:
+          CLOUD_DEPLOYMENT: DEV
+          PYTHONPATH: .ci
+          DJANGO_SETTINGS_MODULE: cloud_test_settings
+        # Override pytest.ini's shard-only marker filter. Every collected item
+        # must have a terminal receipt; never put raw pytest output on Actions.
+        run: |
+          umask 077
+          : > "$RUNNER_TEMP/cloud-terminal.jsonl"
+          set +e
+          uv run --no-sync pytest -c pytest.ini --ds=cloud_test_settings --create-db -q -m "" \
+            -p collected_ids --ci-full-nodeids --ci-collected-ids="$RUNNER_TEMP/cloud-ids.txt" \
+            --ci-terminal-ids="$RUNNER_TEMP/cloud-terminal.jsonl" ee/cloud/tests > /dev/null 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$RUNNER_TEMP/cloud-exit.txt"
+      # The dev-overlay baseline is enforced separately from Backend Tests Pass.
+      - name: Report complete cloud results and check the overlay baseline
+        shell: bash
+        run: |
+          # Main checks a different overlay revision; its report is summary-only.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            exec 2>/dev/null
+          fi
+          python3 -I futureagi/.ci/cloud_suite_report.py "$RUNNER_TEMP" \
+            .github/ee-overlay-known-failures.txt \
+            .github/ee-overlay-collected-floor.txt \
+            .github/ee-overlay-expected-modules.txt >> "$GITHUB_STEP_SUMMARY"
 
   slim-smoke:
     # The only leg that exercises the slim (base-only) environment the OSS
@@ -1165,7 +1276,7 @@ jobs:
             def flag: if . == "true" then true elif . == "false" then false else error("invalid plan flag") end;
             def status: if . then "success" else "skipped" end;
             .changes.outputs as $p | ($p.backend|flag) as $b | ($p.metrics|flag) as $m |
-            ($p.update_safety|flag) as $u | ($p.executor_base|flag) as $x |
+            ($p.update_safety|flag) as $u | ($p.executor_base|flag) as $x | ($p.internal|flag) as $i |
             .changes.result == "success" and .["policy-self-test"].result == "success" and ($m == $b) and
             .["update-safety"].result == (($b or $u)|status) and
             .["code-executor-base-pin"].result == ($x|status) and

@@ -110,6 +110,7 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.response.test_execution import (
     CancelTestExecutionResponseSerializer,
     ErrorResponseSerializer,
+    ExecutionStatusOnlySerializer,
     RerunCallsResponseSerializer,
 )
 from simulate.serializers.run_test import (
@@ -1361,6 +1362,14 @@ class TestExecutionStatusView(APIView):
             )
 
 
+# A run in one of these has finished; stopping it leaves its outcome as it is.
+FINISHED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+
 class TestExecutionCancelView(APIView):
     """
     API View to cancel a test execution
@@ -1428,8 +1437,22 @@ class TestExecutionCancelView(APIView):
                     "Grading can't be stopped. It finishes on its own.",
                 )
 
+            # A finished run keeps its outcome: stopping it would turn Completed or
+            # Failed into Cancelled. One conditional UPDATE, so a run that finishes
+            # at the same moment is not overwritten either.
+            stopping = (
+                TestExecution.no_workspace_objects.filter(id=test_execution.id)
+                .exclude(status__in=FINISHED_RUN_STATUSES)
+                .update(
+                    status=TestExecution.ExecutionStatus.CANCELLING,
+                    updated_at=timezone.now(),
+                )
+            )
+            if not stopping:
+                return self.gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, "This run has already finished."
+                )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
-            test_execution.save()
 
             # Check if Temporal test execution is enabled
             if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
@@ -2093,7 +2116,7 @@ class RunTestKPIsView(APIView):
                 name = metric_name.lower().replace(" ", "_")
                 if output_type in ("Pass/Fail", "score"):
                     eval_metrics[f"avg_{name}", metric_id, "score"] = (
-                        float(avg_value) if avg_value else 0
+                        float(avg_value) if avg_value is not None else None
                     )
                 elif output_type == "choices":
                     if choice_value is None and avg_value is not None:
@@ -2619,6 +2642,33 @@ class RunTestCallExecutionsView(APIView):
                     eval_data["removed"] = True
             marked[eval_id] = eval_data
         return marked
+
+
+class ExecutionStatusOnlyView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={200: ExecutionStatusOnlySerializer, 404: ErrorResponseSerializer}
+    )
+    def get(self, request, test_execution_id):
+        """Read this execution's grading status without loading call results."""
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        if not organization:
+            return _gm.not_found("Organization not found for the user.")
+
+        try:
+            execution = get_object_or_404(
+                user_executions().only("status"),
+                run_test_workspace_filter(request, "run_test"),
+                pk=test_execution_id,
+                run_test__organization=organization,
+                run_test__deleted=False,
+            )
+        except Http404:
+            return _gm.not_found("Test execution not found")
+        return Response({"status": execution.status})
 
 
 class TestExecutionDetailView(APIView):
@@ -5614,6 +5664,8 @@ def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]
         "suite_version": held.get("suite_version"),
         "pinned_agent_version": held.get("agent_version"),
         "agent_differs": bool(held.get("agent_differs")),
+        "split": held.get("split"),
+        "locked_version": held.get("locked_version"),
     }
 
 
@@ -5763,12 +5815,14 @@ class RunTestExecutionsView(APIView):
                 scenario_filtered_ids = []
                 if matching_scenario_ids:
                     # Only iterate over executions if we have matching scenarios
-                    for execution in test_executions.only("id", "scenario_ids"):
-                        if execution.scenario_ids and any(
+                    for execution_id, scenario_ids in test_executions.values_list(
+                        "id", "scenario_ids"
+                    ):
+                        if scenario_ids and any(
                             str(scenario_id) in matching_scenario_ids
-                            for scenario_id in execution.scenario_ids
+                            for scenario_id in scenario_ids
                         ):
-                            scenario_filtered_ids.append(execution.id)
+                            scenario_filtered_ids.append(execution_id)
 
                 # Combine both filter results
                 combined_ids = list(
@@ -5806,6 +5860,10 @@ class RunTestExecutionsView(APIView):
                 execution_ids, organization_id=user_organization.id
             )
             trials = trial_passes(result_page or [])
+            # The pass rate the run's own page and compare show, so the list reads the same number.
+            from simulate.services.run_results_v3_page import graded_passes
+
+            graded = graded_passes(list(result_page or []))
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
@@ -6034,6 +6092,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
                     }

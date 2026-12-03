@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import re
+import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from threading import Lock
@@ -21,6 +22,9 @@ logger = logging.getLogger("simulate.hosted_harness_diagnostics")
 
 _ENTRYPOINT_LOG_LIMIT_BYTES = 2 * 1024 * 1024
 _PROCESS_LOG_LIMIT_BYTES = 4 * 1024 * 1024
+_AUTHORED_FILE_LIMIT_BYTES = 16 * 1024
+_AUTHORED_CONTRACT_LIMIT_BYTES = 64 * 1024
+_AUTHORED_FILES_LIMIT_BYTES = 1024 * 1024
 _MIN_SECRET_FRAGMENT_LENGTH = 8
 _REDACTION_CACHE_LIMIT = 128
 _redaction_cache: dict[str, tuple[str, ...]] = {}
@@ -49,6 +53,19 @@ _PRIVATE_KEY = re.compile(
     r"-----BEGIN [^-\n]*PRIVATE KEY-----.*?-----END [^-\n]*PRIVATE KEY-----",
     re.DOTALL,
 )
+_AUTHORED_CUT = re.compile(r"\n(?=\[truncated after \d+ of \d+ bytes\]$)", re.MULTILINE)
+_CUT_TOKEN_LIMIT_CHARS = 4096
+# Runs in the sandbox, so a manifest's values (process env among them) never leave it.
+_MANIFEST_NAMES_SCRIPT = (
+    "import json,sys;"
+    "m=json.load(open(sys.argv[1]));"
+    "m=m if isinstance(m,dict) else {};"
+    "n=lambda v:[k for k in (v if isinstance(v,dict) else "
+    '[x.get("name") if isinstance(x,dict) else x for x in v] '
+    "if isinstance(v,list) else []) if isinstance(k,str)];"
+    'print("processes: "+json.dumps(n(m.get("processes"))));'
+    'print("capabilities: "+json.dumps(n(m.get("capabilities"))))'
+)
 
 
 def _process_log_command(work: str = "/work") -> str:
@@ -65,12 +82,44 @@ def _process_log_command(work: str = "/work") -> str:
     )
 
 
+def _authored_files_command(work: str = "/work", python: str = "python") -> str:
+    """List the bundle's process names, the contract and every scenario's files.
+
+    Bundle manifests contribute their process and capability names only. Each file keeps its
+    start up to a cap and is followed by a marker when cut. The small sections come first,
+    so a head-truncated capture loses scenario files before anything else. Symlinks are
+    skipped, so an authored link cannot pull another file into the capture.
+    """
+    authoring = f"{work}/authoring"
+    file_cap = _AUTHORED_FILE_LIMIT_BYTES
+    names = f"{shlex.quote(python)} -c '{_MANIFEST_NAMES_SCRIPT}'"
+    return (
+        'show() { s=$(wc -c < "$2" 2>/dev/null | tr -d " "); '
+        'echo "===== $1: $2 ====="; head -c "$3" "$2"; echo; '
+        'if [ "${s:-0}" -gt "$3" ]; then '
+        'echo "[truncated after $3 of $s bytes]"; fi; }; '
+        f"for f in {work}/bundle/manifest.json "
+        f"{authoring}/environment-bundle/manifest.json; do "
+        'if [ -f "$f" ] && [ ! -L "$f" ]; then echo "===== bundle: $f ====="; '
+        f'{{ {names} "$f" 2>/dev/null || echo "names unavailable"; }} '
+        f"| head -c {file_cap}; fi; done; "
+        f"f={authoring}/contract.json; "
+        'if [ -f "$f" ] && [ ! -L "$f" ]; then '
+        f'show contract "$f" {_AUTHORED_CONTRACT_LIMIT_BYTES}; fi; '
+        f"find {authoring}/scenarios -mindepth 2 -maxdepth 2 -type f "
+        "\\( -name setup.py -o -name ready.py -o -name scenario.json \\) "
+        "2>/dev/null | sort | while IFS= read -r f; do "
+        f'show scenario "$f" {file_cap}; done'
+    )
+
+
 @dataclass(frozen=True)
 class SandboxDiagnostics:
     entrypoint_log: str
     process_logs: str
     command_status: str | None
     exit_code: int | None
+    authored_files: str = ""
 
 
 def redaction_values(
@@ -157,6 +206,33 @@ def _tail_utf8(text: str, limit: int) -> str:
     )
 
 
+def _drop_cut_tokens(text: str) -> str:
+    """Drop the token each cut file ends on; it may start a secret no fragment matches.
+
+    The drop is bounded, so a long single-line file keeps most of its start.
+    """
+    kept: list[str] = []
+    start = 0
+    for cut in _AUTHORED_CUT.finditer(text):
+        end = cut.start()
+        floor = max(start, end - _CUT_TOKEN_LIMIT_CHARS)
+        while end > floor and not text[end - 1].isspace():
+            end -= 1
+        kept.append(text[start:end])
+        start = cut.start()
+    kept.append(text[start:])
+    return "".join(kept)
+
+
+def _head_utf8(text: str, limit: int) -> str:
+    encoded = text.encode("utf-8", errors="replace")
+    if len(encoded) <= limit:
+        return encoded.decode("utf-8")
+    return (
+        encoded[:limit].decode("utf-8", errors="ignore") + "\n[later output truncated]"
+    )
+
+
 def _command_logs(sandbox: Any, session_id: str, command_id: str) -> str:
     logs = sandbox.process.get_session_command_logs(
         session_id,
@@ -227,6 +303,16 @@ def poll_sandbox_diagnostics(
     except Exception as exc:  # noqa: BLE001 - entrypoint output can still be captured
         errors.append(f"processes:{type(exc).__name__}")
 
+    authored_files = ""
+    # A sandbox that just failed the process-log exec would most likely fail this one too;
+    # skipping it keeps an outage from adding another 30 s wait before cleanup.
+    if not any(error.startswith("processes:") for error in errors):
+        try:
+            result = sandbox.process.exec(_authored_files_command(), timeout=30)
+            authored_files = str(getattr(result, "result", "") or "")
+        except Exception as exc:  # noqa: BLE001 - the logs can still be captured
+            errors.append(f"authored_files:{type(exc).__name__}")
+
     fragments = _secret_fragments(secret_values)
     entrypoint_log = _tail_utf8(
         _redact(entrypoint_log, fragments), _ENTRYPOINT_LOG_LIMIT_BYTES
@@ -234,11 +320,16 @@ def poll_sandbox_diagnostics(
     process_logs = _tail_utf8(
         _redact(process_logs, fragments), _PROCESS_LOG_LIMIT_BYTES
     )
+    authored_files = _head_utf8(
+        _redact(_drop_cut_tokens(authored_files), fragments),
+        _AUTHORED_FILES_LIMIT_BYTES,
+    )
     capture = SandboxDiagnostics(
         entrypoint_log=entrypoint_log,
         process_logs=process_logs,
         command_status=str(command_status) if command_status is not None else None,
         exit_code=exit_code,
+        authored_files=authored_files,
     )
     captured_at = timezone.now()
     document = {
@@ -255,6 +346,7 @@ def poll_sandbox_diagnostics(
         "collection_errors": errors,
         "entrypoint_log": capture.entrypoint_log,
         "process_logs": capture.process_logs,
+        "authored_files": capture.authored_files,
     }
     body = gzip.compress(
         json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8"),
