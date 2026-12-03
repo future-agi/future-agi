@@ -333,7 +333,7 @@ NOT_FOUND = "Some of the selected runs or calls can't be found in this workspace
 def test_a_run_from_another_workspace_is_refused_like_one_that_does_not_exist(
     organization, workspace, user, agent_definition, simulator_agent, scenario, run
 ):
-    """Pass line 8."""
+    """A run of another workspace gives the same refusal as a run that is not there."""
     elsewhere = Workspace.objects.create(
         name=f"ws-{uuid.uuid4().hex[:6]}", organization=organization, created_by=user
     )
@@ -537,7 +537,7 @@ TOOLS = Question(
 def test_a_run_kept_at_metadata_only_is_unmeasured_without_any_evaluator_call(
     organization, workspace, run, agent_definition, simulator_agent, scenario
 ):
-    """Pass line 2: ten calls from a run that kept traces, two from one that did not."""
+    """Ten calls from a run that kept traces, two from one that did not."""
     traced = _hosted_calls(
         organization,
         workspace,
@@ -825,7 +825,7 @@ def test_an_organisation_without_instant_eval_is_refused_first(
 def test_a_missing_key_is_refused_before_launch_and_nothing_is_charged(
     organization, workspace, entitled, billing
 ):
-    """Pass line 13."""
+    """A key the provider needs is checked before launch, and nothing is charged."""
     from agentic_eval.core_evals.run_prompt.litellm_models import (
         MissingProviderKeyError,
     )
@@ -965,7 +965,7 @@ def test_a_launch_that_passes_every_check_is_allowed(
     billing.assert_called_once_with(organization, 5.0)
 
 
-# --- refusals, never raw errors (review of the check and the gate) ----------------
+# --- refusals, never raw errors, from the check and the gate ----------------------
 
 
 @pytest.mark.django_db
@@ -1073,7 +1073,7 @@ def test_a_run_moved_to_another_workspace_since_freezing_is_refused_as_not_found
     assert (refused.value.code, refused.value.message) == ("not_found", NOT_FOUND)
 
 
-# --- round 1 review ------------------------------------------------------------------
+# --- what the check reads, what it costs, and the limits it refuses -----------------
 
 
 EVERY_KIND = Question(
@@ -1447,7 +1447,7 @@ def test_the_open_service_imports_nothing_from_ee():
     assert "from ee" not in inspect.getsource(selection)
 
 
-# --- round 2 review --------------------------------------------------------------
+# --- a seed that cannot be read, scenario limits and query counts ------------------
 
 
 @pytest.mark.django_db

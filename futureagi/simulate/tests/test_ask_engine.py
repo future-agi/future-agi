@@ -425,7 +425,7 @@ def test_a_question_with_template_braces_is_refused(mark):
 def test_a_queue_that_refuses_the_job_leaves_infrastructure_errors_not_fails(
     organization, workspace, user, selection, gate_passes
 ):
-    """Pass line 7, second half."""
+    """A queue that refuses the job closes the rows as infrastructure errors."""
     with patch.object(
         engine.run_ask, "apply_async", side_effect=RuntimeError("queue down")
     ):
@@ -488,7 +488,7 @@ def test_a_marker_at_the_end_of_long_instructions_reaches_the_model_whole(
     queued,
     decision_model,
 ):
-    """Pass line 1, for the decision model: nothing on the path cuts."""
+    """For the decision model: nothing on the path cuts."""
     long_text = ("Refund rules, paragraph after paragraph. " * 1500) + LONG_TAIL_MARKER
     agent_version.configuration_snapshot = {
         **agent_version.configuration_snapshot,
@@ -572,7 +572,7 @@ def test_a_kind_not_captured_when_graded_is_unmeasured_with_no_evaluator_call(
 def test_an_evaluator_failure_is_a_grading_error_never_a_fail(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
-    """Pass line 7, first half."""
+    """An evaluator that fails gives a grading error, never an answer."""
     from ee.jev.client import JevGatewayError
 
     decision_model.error = JevGatewayError("JEV_PROVIDER_ERROR")
@@ -670,7 +670,7 @@ def test_a_failure_of_the_step_itself_still_closes_the_claimed_row(
 def test_a_grading_delivered_twice_charges_once_and_leaves_one_row(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
-    """Pass line 10."""
+    """A grading delivered twice is charged once and leaves one row."""
     from ee.usage.models.usage import APICallLog
 
     ask = _launch(selection, organization, workspace, user)
@@ -881,7 +881,7 @@ def test_an_ask_changes_nothing_on_the_call_or_the_run(
     queued,
     decision_model,
 ):
-    """Pass line 3: asking twice gives two sets of rows and leaves the calls alone."""
+    """Asking twice gives two sets of rows and leaves the calls alone."""
 
     def snapshot():
         run.refresh_from_db()
@@ -916,7 +916,7 @@ def test_an_ask_changes_nothing_on_the_call_or_the_run(
 def test_an_ask_creates_no_hosted_job_no_call_and_no_call_workflow(
     organization, workspace, user, selection, gate_passes, queued, decision_model
 ):
-    """Pass line 5: the only job an ask starts is its own grading job."""
+    """The only job an ask starts is its own grading job."""
     jobs, calls_before = HostedHarnessJob.objects.count(), CallExecution.objects.count()
 
     ask = _launch(selection, organization, workspace, user)
@@ -939,7 +939,7 @@ def test_every_result_is_a_call_of_the_selection_and_the_counts_add_up(
     queued,
     decision_model,
 ):
-    """Pass line 4."""
+    """Every row is a call of the selection, and the counts add up."""
     ask = _launch(selection, organization, workspace, user)
     first, second = _rows(ask)
     grade_row(str(first.id))
@@ -972,7 +972,7 @@ def test_every_result_is_a_call_of_the_selection_and_the_counts_add_up(
     assert ask.status == SimulateAsk.Status.FINISHED
 
 
-# --- round 1 review ------------------------------------------------------------------
+# --- the settle, claims and the job's time ----------------------------------------
 
 
 @pytest.fixture(autouse=True)
@@ -1329,7 +1329,7 @@ def test_a_marker_at_the_end_of_the_last_tool_result_reaches_the_model_whole(
     queued,
     decision_model,
 ):
-    """Pass line 1, its second marker: inside the last tool result."""
+    """The second marker, inside the last tool result, reaches the evaluator."""
     from simulate.models.test_execution import CallTranscript
 
     long_result = ("Order 1 refunded in full. " * 1500) + LONG_TAIL_MARKER
@@ -1478,7 +1478,7 @@ def test_the_same_launch_sent_twice_makes_two_asks_for_now(
     assert SimulateAsk.objects.filter(organization=organization).count() == 2
 
 
-# --- round 2 review ------------------------------------------------------------------
+# --- claims that outlive the job, and what is stored for the answer -----------------
 
 
 def _claim_late_and_die(ask, decision_model):

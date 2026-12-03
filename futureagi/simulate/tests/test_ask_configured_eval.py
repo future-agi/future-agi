@@ -330,9 +330,8 @@ def test_a_marker_at_the_end_of_long_instructions_the_criteria_do_not_name_reach
     queued,
     agent_model,
 ):
-    """Pass line 1, for the agent evaluator and a configured eval whose own criteria
-    do not name its input: the 500-character echo and the per-message cut are both on
-    the path."""
+    """For the agent evaluator and a configured eval whose own criteria do not name
+    its input: the 500-character echo and the per-message cut are both on the path."""
     long_text = ("Refund rules, paragraph after paragraph. " * 1500) + LONG_TAIL_MARKER
     assert 500 < len(long_text) < 80_000
     agent_version.configuration_snapshot = {
@@ -790,7 +789,7 @@ def test_an_eval_moved_to_another_organisation_after_launch_is_not_graded(
     assert agent_model.requests == []
 
 
-# --- round 1 review -----------------------------------------------------------------
+# --- the shared evaluator's examples, and evals hidden or changed -------------------
 
 
 def _long_instructions(agent_version, size):
@@ -1092,7 +1091,7 @@ def test_a_configured_eval_changed_only_where_the_digest_sees_it_is_not_graded(
     assert agent_model.requests == []
 
 
-# --- round 2 -------------------------------------------------------------------------
+# --- a changed eval, and keys in another order -------------------------------------
 
 
 @pytest.mark.django_db

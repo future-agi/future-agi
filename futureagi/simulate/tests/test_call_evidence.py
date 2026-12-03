@@ -423,7 +423,7 @@ def test_instructions_come_whole_from_the_agent_version(voice_call, agent_versio
 def test_no_whole_instructions_is_said_and_nothing_else_is_read(
     voice_call, agent_version
 ):
-    """Pass line 12, first half."""
+    """Instructions that are not whole are said so, and nothing else is read."""
     agent_version.configuration_snapshot = {
         **agent_version.configuration_snapshot,
         "description": "",
@@ -616,7 +616,7 @@ def test_vapi_tool_calls_are_the_transcript_rows_with_tool_roles(voice_call):
 
 @pytest.mark.django_db
 def test_vapi_turns_with_no_tool_rows_are_an_empty_record(voice_call):
-    """Pass line 11: an empty record is present, sent as a plain statement."""
+    """An empty record is present, sent as a plain statement."""
     _turn(voice_call, "assistant", "Hello.", 0)
 
     evidence = _one(voice_call, Kind.TOOL_CALLS)
@@ -628,7 +628,7 @@ def test_vapi_turns_with_no_tool_rows_are_an_empty_record(voice_call):
 
 @pytest.mark.django_db
 def test_no_tool_record_is_not_none_called(voice_call):
-    """Pass line 11: no record is not_captured, never an empty value."""
+    """No record is not_captured, never an empty value."""
     evidence = _one(voice_call, Kind.TOOL_CALLS)
 
     assert (evidence.state, evidence.cause) == (State.NOT_CAPTURED, Cause.NO_RECORD)
@@ -932,7 +932,7 @@ def test_world_start_does_not_apply_without_an_environment(voice_call):
     ],
 )
 def test_world_start_is_only_read_from_a_sealed_seed(execution, scenario, start):
-    """Pass line 12, second half."""
+    """A world start is read only from a sealed seed."""
     trial = {"recorded": True} | ({"start": start} if start else {})
     call = _call(execution, scenario, call_metadata={"harness_trial_state": trial})
     with _hosted(environment_version_id=uuid.uuid4()):
@@ -1512,7 +1512,7 @@ def test_text_under_a_secrets_name_is_masked_wherever_it_sits(execution, scenari
     assert entry["headers"] == {"X-Custom": "[REDACTED]"}
 
 
-# --- round 1 review: what masking keeps, what it finds, and how long it takes ------
+# --- what masking keeps, what it finds, and how long it takes ---------------------
 
 # Built at run time so no key-shaped text sits in the source.
 FAKE_LIVE_KEY = "sk_" + "live_" + "Zx9q" * 6
@@ -1636,7 +1636,7 @@ def test_every_answer_carries_the_readers_version(voice_call):
         assert evidence.reader_version == reader.READER_VERSION
 
 
-# --- round 1 review: sizes are checked before anything is fetched or masked --------
+# --- sizes are checked before anything is fetched or masked -------------------------
 
 
 def _artifact_call(organization, workspace, execution, scenario, *, size):
@@ -1741,7 +1741,7 @@ def test_entries_past_the_limit_are_never_masked(execution, scenario):
     assert len(masked) < 5
 
 
-# --- round 1 review: the seed is streamed, and a bad read sinks one kind only ------
+# --- the seed is streamed, and a bad read sinks one kind only -----------------------
 
 
 class _Streamed(io.BytesIO):
@@ -1852,7 +1852,7 @@ def test_one_kind_that_cannot_be_read_leaves_the_others(voice_call):
     )
 
 
-# --- round 1 review: deleted rows and the ambient workspace ----------------------
+# --- deleted rows and the ambient workspace ----------------------------------------
 
 
 @pytest.mark.django_db
@@ -1939,7 +1939,7 @@ def test_an_archive_cut_short_in_any_way_is_not_readable_yet(
     )
 
 
-# --- round 2 review: secrets the narrowed masking let through, and its costs -------
+# --- secrets that narrowed masking let through, and its costs ----------------------
 
 # Fake values, built at run time. Each has a digit, so none reads as a word.
 FAKE_PLAIN = "fake" + "9x" * 6
@@ -2208,7 +2208,7 @@ def test_a_code_error_or_a_cancellation_is_not_called_unreadable(voice_call, err
         _unreadable_traces(voice_call, raised)
 
 
-# --- round 3 check: a plain secret inside a sentence, rules at a line's start ------
+# --- a plain secret inside a sentence, rules at a line's start ---------------------
 #
 # The reading, for a bare value after a secret's name: a value that starts with a
 # plain sentence word (or explain, refuse, decline) is a rule, and is kept. Any other
