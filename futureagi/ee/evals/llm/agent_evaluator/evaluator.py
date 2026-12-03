@@ -1341,6 +1341,9 @@ class AgentEvaluator:
         )
 
         _input_dict = {key: kwargs.get(key, "") for key in required_keys}
+        _detected_urls: list[str]
+        _url_media_types: dict[str, str]
+        _url_to_key: dict[str, str]
         if self.read_inputs_as_text:
             _detected_urls, _url_media_types, _url_to_key = [], {}, {}
         else:
