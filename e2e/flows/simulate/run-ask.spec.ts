@@ -153,7 +153,7 @@ test(
 
     // Check 1: the check on the one call (simulate/services/ask_selection.py check_before_launch,
     // run_asks.py check_run_ask; shape run_ask.py AskCheckResponseSerializer). It writes nothing.
-    const checked = await send<Check>('post', checkRoute(runId), { selection, questions: [{ question, kinds: ['transcript'] }] });
+    const checked = await send<Check>('post', checkRoute(runId), ask(question));
     await testInfo.attach('check', { contentType: 'application/json', body: JSON.stringify(checked) });
     expect(checked.status).toBe(200);
     expect(checked.body).toMatchObject({ requested: 1, answers: 1, refusal: null });
@@ -170,7 +170,7 @@ test(
     // an unknown run or ask is 404 (views/run_asks.py).
     const oneQuestion = { question, kinds: ['scenario'] };
     expect((await send('post', checkRoute(runId), {
-      selection, questions: Array.from({ length: MAX_QUESTIONS + 1 }, () => oneQuestion),
+      selection, questions: Array.from({ length: MAX_QUESTIONS }, () => oneQuestion),
     })).status).toBe(400);
     expect((await send('post', checkRoute(runId), {
       selection: { kind: 'calls', call_ids: Array.from({ length: MAX_CALLS + 1 }, () => randomUUID()) },
