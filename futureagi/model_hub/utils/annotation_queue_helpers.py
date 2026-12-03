@@ -3330,6 +3330,26 @@ def evaluate_rule(
         return _evaluate_rule_inner(rule, dry_run, user, cap)
 
 
+def _source_organization_q(source_type, model, organization):
+    """A filter that keeps only ``organization``'s rows of a source, or None.
+
+    Follows the same paths as ``_get_source_organization``. Call executions
+    have no organization, project or dataset of their own; they belong to an
+    organization through their test execution.
+    """
+    if source_type == QueueItemSourceType.CALL_EXECUTION.value:
+        return Q(test_execution__run_test__organization=organization) | Q(
+            test_execution__agent_definition__organization=organization
+        )
+    if hasattr(model, "organization"):
+        return Q(organization=organization)
+    if hasattr(model, "project"):
+        return Q(project__organization=organization)
+    if hasattr(model, "dataset"):
+        return Q(dataset__organization=organization)
+    return None
+
+
 def _evaluate_rule_inner(rule, dry_run, user, cap):
     from model_hub.models.annotation_queues import QueueItem
 
@@ -3346,15 +3366,18 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
     if not fk_field:
         return {"matched": 0, "added": 0, "duplicates": 0, "error": "Invalid FK field"}
 
-    # Build Django queryset filters from conditions, scoped to the rule's org
+    # Build Django queryset filters from conditions, scoped to the rule's org.
+    # A source type with no known path to its organization matches nothing.
+    tenant = _source_organization_q(rule.source_type, model, rule.organization)
+    if tenant is None:
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": "Invalid source_type",
+        }
     qs = model.objects.all()
-    qs = qs.filter(deleted=False)
-    if hasattr(model, "organization"):
-        qs = qs.filter(organization=rule.organization)
-    elif hasattr(model, "project"):
-        qs = qs.filter(project__organization=rule.organization)
-    elif hasattr(model, "dataset"):
-        qs = qs.filter(dataset__organization=rule.organization)
+    qs = qs.filter(tenant, deleted=False)
 
     # Scope to the queue's project/dataset/agent_definition if set.
     queue = rule.queue
