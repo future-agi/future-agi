@@ -768,6 +768,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "source_review",
             "source_review_id",
             "design_review",
+            "design_edits",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
