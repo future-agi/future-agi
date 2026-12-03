@@ -1,4 +1,5 @@
 import json
+import time
 from contextlib import asynccontextmanager
 from unittest.mock import patch
 from uuid import uuid4
@@ -7,13 +8,21 @@ import httpx
 import pytest
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.core.cache import cache
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.auth import OAuthClientInformationFull
 
 from accounts.models.user import OrgApiKey
 from mcp_server import mcp_app
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
+from mcp_server.oauth_provider import (
+    CODE_PREFIX,
+    CODE_TTL,
+    FutureAGIAuthorizationCode,
+    FutureAGIOAuthProvider,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tfc.middleware.workspace_context import get_current_workspace
 from tracer.models.dashboard import Dashboard
@@ -68,19 +77,22 @@ def oauth_protocol_client(user, workspace, monkeypatch):
     """
 
     @asynccontextmanager
-    async def connect(token_user=None, token_workspace=None, expires_in=3600):
+    async def connect(
+        token_user=None, token_workspace=None, expires_in=3600, token=None
+    ):
         from mcp_server.oauth_utils import generate_oauth_token
 
-        principal = token_user or user
-        bound = token_workspace if token_workspace is not None else workspace
-        token, _ = await sync_to_async(generate_oauth_token)(
-            principal.id,
-            principal.organization_id,
-            bound.id if bound is not None else None,
-            "test-client",
-            "context datasets",
-            expires_in=expires_in,
-        )
+        if token is None:
+            principal = token_user or user
+            bound = token_workspace if token_workspace is not None else workspace
+            token, _ = await sync_to_async(generate_oauth_token)(
+                principal.id,
+                principal.organization_id,
+                bound.id if bound is not None else None,
+                "test-client",
+                "context datasets",
+                expires_in=expires_in,
+            )
         monkeypatch.setattr(mcp_app, "_streamable_app", None)
         monkeypatch.setattr(mcp_app, "_session_manager", None)
         mcp_app.get_mcp_streamable_app()
@@ -265,6 +277,93 @@ async def test_streamable_http_requires_credentials():
 
     assert response.status_code == 401
     assert response.json()["error_description"] == "Authentication required"
+
+
+_REVOCATION_CLIENT = OAuthClientInformationFull(
+    client_id="revocation-test-client",
+    redirect_uris=["https://client.example.com/callback"],
+)
+
+
+def _oauth_provider():
+    return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+
+
+async def _issue_access_token(user, workspace):
+    """Issue an access token by exchanging an approved authorization code,
+    the same provider call the /token route makes."""
+    code = FutureAGIAuthorizationCode(
+        code=f"revocation-{uuid4().hex}",
+        scopes=["context", "datasets"],
+        expires_at=time.time() + CODE_TTL,
+        client_id=_REVOCATION_CLIENT.client_id,
+        code_challenge="challenge-value",
+        redirect_uri="https://client.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(user.organization_id),
+        workspace_id=str(workspace.id),
+    )
+    await sync_to_async(cache.set)(
+        f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL
+    )
+    issued = await _oauth_provider().exchange_authorization_code(
+        _REVOCATION_CLIENT, code
+    )
+    return issued.access_token
+
+
+async def _post_list_tools(authorization):
+    """POST a tools/list request with a raw header, so a refused token's 401
+    can be observed directly."""
+    mcp_app.get_mcp_streamable_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mcp_app.mcp_streamable_with_auth),
+        base_url="http://localhost",
+    ) as http_client:
+        return await http_client.post(
+            "/mcp",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+                "Authorization": authorization,
+            },
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+        )
+
+
+async def test_revoked_bearer_token_is_refused_while_another_still_lists_tools(
+    oauth_protocol_client, user, workspace
+):
+    """Of two tokens issued to the same active account, the revoked one gets a
+    401 on its next request and the other keeps listing tools."""
+    revoked = await _issue_access_token(user, workspace)
+    control = await _issue_access_token(user, workspace)
+    assert revoked != control
+
+    for token in (revoked, control):
+        async with oauth_protocol_client(token=token) as client:
+            listing = await client.list_tools()
+        assert listing.tools
+
+    # /revoke loads the presented token, then revokes whatever loaded.
+    provider = _oauth_provider()
+    loaded = await provider.load_access_token(revoked)
+    assert loaded is not None
+    await provider.revoke_token(loaded)
+
+    async with oauth_protocol_client(token=control) as client:
+        refused = await _post_list_tools(f"Bearer {revoked}")
+        # Base64 decoding skips stray characters, so this spelling of the
+        # revoked token may still decrypt; it must be refused all the same.
+        respelled = await _post_list_tools(f"Bearer {revoked}!")
+        still_listed = await client.list_tools()
+
+    assert refused.status_code == 401
+    assert refused.json()["error"] == "invalid_token"
+    assert "oauth-protected-resource" in refused.headers["WWW-Authenticate"]
+    assert respelled.status_code == 401
+    assert still_listed.tools
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,7 @@ What the provider does own, and what is pinned below:
   * authorization-code loading: client binding, expiry, single use
   * code -> token exchange and the metadata it persists
   * refresh-token loading, client binding, and rotation on exchange
-  * revocation clearing the cache entry
+  * revocation clearing the cache entry and revoking the paired token
 
 Storage is Django's cache; the test settings use LocMemCache, so nothing here
 needs Redis, a database, or the Docker stack.
@@ -369,6 +369,25 @@ class TestRevokeToken:
 
         assert cache.get(f"{ACCESS_PREFIX}access-1") is None
 
+    async def test_revoked_access_token_does_not_load_from_its_own_contents(
+        self, provider, client
+    ):
+        """An issued token still decrypts after revocation, so deleting its
+        cache entry alone would let the decrypt fallback load it again."""
+        revoked_code = _code(code="code-1")
+        kept_code = _code(code="code-2")
+        _store_code(revoked_code)
+        _store_code(kept_code)
+        revoked = await provider.exchange_authorization_code(client, revoked_code)
+        kept = await provider.exchange_authorization_code(client, kept_code)
+
+        loaded = await provider.load_access_token(revoked.access_token)
+        assert loaded is not None
+        await provider.revoke_token(loaded)
+
+        assert await provider.load_access_token(revoked.access_token) is None
+        assert await provider.load_access_token(kept.access_token) is not None
+
     async def test_revoking_a_refresh_token_makes_it_unloadable(self, provider, client):
         rt = _refresh()
         _store_refresh(rt)
@@ -377,3 +396,55 @@ class TestRevokeToken:
 
         assert cache.get(f"{REFRESH_PREFIX}{rt.token}") is None
         assert await provider.load_refresh_token(client, rt.token) is None
+
+    async def test_revoking_a_refresh_token_also_revokes_its_access_token(
+        self, provider, client
+    ):
+        revoked_code = _code(code="code-1")
+        kept_code = _code(code="code-2")
+        _store_code(revoked_code)
+        _store_code(kept_code)
+        revoked = await provider.exchange_authorization_code(client, revoked_code)
+        kept = await provider.exchange_authorization_code(client, kept_code)
+
+        refresh = await provider.load_refresh_token(client, revoked.refresh_token)
+        assert refresh is not None
+        await provider.revoke_token(refresh)
+
+        assert await provider.load_access_token(revoked.access_token) is None
+        assert await provider.load_refresh_token(client, revoked.refresh_token) is None
+        assert await provider.load_access_token(kept.access_token) is not None
+
+    async def test_revoking_an_access_token_also_revokes_its_refresh_token(
+        self, provider, client
+    ):
+        revoked_code = _code(code="code-1")
+        kept_code = _code(code="code-2")
+        _store_code(revoked_code)
+        _store_code(kept_code)
+        revoked = await provider.exchange_authorization_code(client, revoked_code)
+        kept = await provider.exchange_authorization_code(client, kept_code)
+
+        access = await provider.load_access_token(revoked.access_token)
+        assert access is not None
+        await provider.revoke_token(access)
+
+        assert await provider.load_refresh_token(client, revoked.refresh_token) is None
+        kept_refresh = await provider.load_refresh_token(client, kept.refresh_token)
+        assert kept_refresh is not None
+
+    @pytest.mark.parametrize("revoke", ["access", "refresh"])
+    async def test_a_rotated_pair_is_revoked_together(self, provider, client, revoke):
+        rt = _refresh()
+        _store_refresh(rt)
+        rotated = await provider.exchange_refresh_token(client, rt, ["read"])
+
+        if revoke == "access":
+            token = await provider.load_access_token(rotated.access_token)
+        else:
+            token = await provider.load_refresh_token(client, rotated.refresh_token)
+        assert token is not None
+        await provider.revoke_token(token)
+
+        assert await provider.load_access_token(rotated.access_token) is None
+        assert await provider.load_refresh_token(client, rotated.refresh_token) is None
