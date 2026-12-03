@@ -1954,6 +1954,149 @@ class TestExperimentOrganizationIsolation:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.fixture
+    def other_org_cells(self, db, other_org_experiment):
+        other_dataset = other_org_experiment.dataset
+        other_input = Column.objects.create(
+            name="Other Input Column",
+            dataset=other_dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        other_row = Row.objects.create(dataset=other_dataset, order=0)
+        Cell.objects.create(
+            dataset=other_dataset,
+            column=other_org_experiment.column,
+            row=other_row,
+            value="Other org output value",
+        )
+        Cell.objects.create(
+            dataset=other_dataset,
+            column=other_input,
+            row=other_row,
+            value="Other org input value",
+        )
+
+    @pytest.fixture
+    def other_org_comparison(self, db, other_org_experiment):
+        other_exp_dataset = ExperimentDatasetTable.objects.create(
+            name="Other Experiment Dataset",
+            status=StatusType.COMPLETED.value,
+            experiment=other_org_experiment,
+        )
+        return ExperimentComparison.objects.create(
+            experiment=other_org_experiment,
+            experiment_dataset=other_exp_dataset,
+            response_time_weight=1.0,
+            total_tokens_weight=1.0,
+            completion_tokens_weight=1.0,
+            avg_completion_tokens=100.0,
+            avg_total_tokens=150.0,
+            avg_response_time=1.5,
+            normalized_completion_tokens=5.0,
+            normalized_total_tokens=5.0,
+            normalized_response_time=5.0,
+            rank=1,
+        )
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/download/",
+            "/model-hub/experiments/v2/{}/download/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_download_other_org_experiment_returns_not_found(
+        self, auth_client, other_org_experiment, other_org_cells, path
+    ):
+        response = auth_client.get(path.format(other_org_experiment.id))
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert not response.streaming
+        assert b"Other org input value" not in response.content
+        assert b"Other org output value" not in response.content
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/download/",
+            "/model-hub/experiments/v2/{}/download/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_download_own_experiment_returns_csv(
+        self, auth_client, experiment, output_column, input_cell, path
+    ):
+        Cell.objects.create(
+            dataset=experiment.dataset,
+            column=output_column,
+            row=input_cell.row,
+            value="Test output value",
+        )
+
+        response = auth_client.get(path.format(experiment.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response["Content-Type"] == "text/csv"
+        lines = b"".join(response.streaming_content).decode("utf-8").splitlines()
+        assert len(lines) == 2
+        assert "Input Column" in lines[0]
+        assert "Output Column" in lines[0]
+        assert "Test input value" in lines[1]
+        assert "Test output value" in lines[1]
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/comparisons/",
+            "/model-hub/experiments/v2/{}/comparisons/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_comparisons_for_other_org_experiment_return_not_found(
+        self, auth_client, other_org_experiment, other_org_comparison, path
+    ):
+        response = auth_client.get(path.format(other_org_experiment.id))
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        body = response.content.decode("utf-8")
+        assert str(other_org_comparison.experiment_dataset_id) not in body
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/model-hub/experiments/{}/comparisons/",
+            "/model-hub/experiments/v2/{}/comparisons/",
+        ],
+        ids=["v1", "v2"],
+    )
+    def test_comparisons_for_own_experiment_are_returned(
+        self, auth_client, experiment, experiment_dataset, path
+    ):
+        ExperimentComparison.objects.create(
+            experiment=experiment,
+            experiment_dataset=experiment_dataset,
+            response_time_weight=1.0,
+            total_tokens_weight=1.0,
+            completion_tokens_weight=1.0,
+            avg_completion_tokens=100.0,
+            avg_total_tokens=150.0,
+            avg_response_time=1.5,
+            normalized_completion_tokens=5.0,
+            normalized_total_tokens=5.0,
+            normalized_response_time=5.0,
+            rank=1,
+        )
+
+        response = auth_client.get(path.format(experiment.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["total_comparisons"] == 1
+        comparison = result["comparisons"][0]
+        assert comparison["experiment_dataset_id"] == str(experiment_dataset.id)
+
 
 @pytest.mark.django_db
 class TestExperimentDatasetStatusCascade:
