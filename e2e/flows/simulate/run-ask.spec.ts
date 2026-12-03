@@ -195,6 +195,8 @@ test(
     expect(await asksHolding(`e2e-ask56-${suffix}`)).toBe(0);
     expect(await resultsOfCall()).toBe(0);
 
+    await probe.pg(`UPDATE simulate_call_execution SET eval_outputs = '{"e2e_changed": true}' WHERE id = $1`, [callId]);
+
     // Check 3: launch accepting what the check showed (run_ask.py AskLaunchRequestSerializer: accepted
     // and launch_key; run_asks.py earlier_launch and launch_key_reused).
     const body = {
@@ -213,8 +215,6 @@ test(
     const reused = await send<Refused>('post', asks(runId), { ...body, ...ask(otherQuestion) });
     expect([reused.status, reused.body.code]).toEqual([409, 'launch_key_reused']);
     expect(await asksHolding(`e2e-ask56-other-${suffix}`)).toBe(0);
-
-    await send('post', asks(runId), { ...body, launch_key: randomUUID() });
 
     // Check 4: the run's list of asks (run_ask.py AskListResponseSerializer, newest first).
     const listed = await send<{ count: number; results: { id: string }[] }>('get', asks(runId));
