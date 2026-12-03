@@ -252,7 +252,15 @@ export default function RerunPlanDrawer({
       onClose={onClose}
       onStart={start}
       env={env}
-      envState={envState}
+      envState={
+        /* A code agent's record carries no name; the connected one does. */
+        connectedAgent?.name && !envState.agent?.name
+          ? {
+              ...envState,
+              agent: { ...envState.agent, name: connectedAgent.name },
+            }
+          : envState
+      }
       patch={patch}
       agentChoices={fixedPair ? [] : agentChoicesShown}
       initialAgentKey={

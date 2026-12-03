@@ -16,13 +16,7 @@
 import { castOf, FALLBACKS, approvesOf, approvalActionsOf } from "./actors";
 import { hashSeed } from "./runStream";
 
-const BRANCHES = [
-  "approved",
-  "rejected",
-  "no-response",
-  "wrong-person",
-  "person",
-];
+const BRANCHES = ["approved", "rejected", "no-response", "wrong-person"];
 
 /** The approval in one conversation, or null when nobody in the cast approves or nothing was written. */
 export const approvalOf = ({ env, envState, task }) => {

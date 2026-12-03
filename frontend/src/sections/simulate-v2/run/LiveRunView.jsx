@@ -57,7 +57,6 @@ import { staleScenariosOf } from "../_mock/runCauses";
 import { runProofKindOf, gradingOf } from "../_mock/runRollup";
 import { subGoalBasisOf } from "../_mock/scenarioSubGoals";
 import { OUTCOMES, causeOf, outcomeOfCause } from "../_mock/decoupled";
-import { ProofKindChip } from "./RunSummaryChip";
 import { SHADOW_SUMMARY } from "../_mock/sandbox";
 import { postSlack, getIntegrations } from "../_mock/integrations";
 import { useSimStore, useEnvState } from "../store";
@@ -88,7 +87,11 @@ import { currentSuiteLabel } from "../_mock/suiteLog";
 import CopyIdButton from "../components/CopyIdButton";
 import { pinnedScenarios } from "../_mock/decoupled";
 import { withRegrade } from "../_mock/regrade";
-import { attemptsOf, nextAttemptOf } from "../_mock/runPlanLink";
+import {
+  attemptsOf,
+  nextAttemptOf,
+  attemptHeaderOf,
+} from "../_mock/runPlanLink";
 import { envLabelOf } from "../_mock/envVersionKinds";
 import { milestoneOf } from "../_mock/runScripts";
 import { currentUser } from "../_mock/scenarioProvenance";
@@ -1458,14 +1461,6 @@ function LiveRun() {
     .filter(([, n]) => n);
   const staleLine = `${staleKinds.map(([k, n]) => `${n} ${k === "outdated" ? "outdated" : "re-check"}`).join(" and ")} ${staleCount === 1 ? "scenario" : "scenarios"}`;
   /* Conversations waiting on an approver, and who answers. */
-  const waitingApproval = tasks.filter(
-    (t) =>
-      t.status !== "notStarted" &&
-      approvalOf({ env, envState, task: t })?.pending,
-  );
-  const firstApproval = waitingApproval.length
-    ? approvalOf({ env, envState, task: waitingApproval[0] })
-    : null;
 
   const listed = tasks;
   const shownTasks = listed.filter((t) =>
@@ -1577,8 +1572,6 @@ function LiveRun() {
                   usedBy="fi sim runs status / results take it"
                 />
               )}
-              {/* What the run proves, as a mark — the words on hover. */}
-              <ProofKindChip proof={liveProof} compact />
               {/* The candidate came from a code snapshot, not a version. */}
               {candidate && (
                 <Tooltip
@@ -1696,6 +1689,16 @@ function LiveRun() {
                     </>
                   )}
                   {` · agent ${runAgent}`}
+                  {(() => {
+                    /* A retry continues an earlier run: say which. */
+                    const at = attemptHeaderOf(
+                      envState.runs || [],
+                      recorded || pendingMember,
+                    );
+                    return at
+                      ? ` · Attempt ${at.attempt} of run ${at.of.ordinal}`
+                      : "";
+                  })()}
                   {phase === "running" && !blocked && stalled && (
                     <Box component="span" sx={{ color: "status.danger.fg" }}>
                       {` · No heartbeat for ${sinceLastEvent}s`}
@@ -1773,8 +1776,7 @@ function LiveRun() {
       <RunGroupBar envId={envId} runId={runId} live />
 
       {/* ── what to know about this run ── */}
-      {(waitingApproval.length > 0 ||
-        fixRun ||
+      {(fixRun ||
         watchTrial ||
         blockers.length > 0 ||
         toolGap.length > 0 ||
@@ -1868,34 +1870,6 @@ function LiveRun() {
                 )}
               </Stack>
             </Tooltip>
-          )}
-          {/* Conversations waiting on an approver: one item here, not a
-              separate card (#68). */}
-          {waitingApproval.length > 0 && (
-            <Stack direction="row" alignItems="center" spacing={0.625}>
-              <Iconify
-                icon="solar:clock-circle-linear"
-                width={14}
-                sx={{ color: "text.tertiary" }}
-              />
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {`${waitingApproval.length} waiting for ${firstApproval?.approver?.name || "approval"} · answers within ${firstApproval?.approver?.timeoutMin || 3} min · `}
-                <Link
-                  component="button"
-                  type="button"
-                  underline="hover"
-                  onClick={() => setFocusId(waitingApproval[0].id)}
-                  sx={{
-                    typography: "s3",
-                    fontWeight: 600,
-                    color: "text.primary",
-                    verticalAlign: "baseline",
-                  }}
-                >
-                  Open
-                </Link>
-              </Typography>
-            </Stack>
           )}
           {toolGap.length > 0 && (
             <Stack direction="row" alignItems="center" spacing={0.625}>
@@ -2148,6 +2122,7 @@ function LiveRun() {
                 live={live}
                 twinBacking={envState?.twinBacking}
                 agentVersion={`Agent ${runAgent}`}
+                provider={envState?.agent?.values?.provider}
               />
             </>
           )}

@@ -60,7 +60,7 @@ function useAutoScroll(dep) {
 
 /* ── voice ───────────────────────────────────────────────────────────────── */
 
-export function VoiceStage({ task, stepIndex, live, agentVersion }) {
+export function VoiceStage({ task, stepIndex, live, agentVersion, provider }) {
   const scrollRef = useAutoScroll(`${stepIndex}:${task.status}`);
   const visible = task.steps.slice(0, stepIndex + 1);
   /* The dots belong to whoever speaks next, not to whoever just spoke. */
@@ -74,6 +74,8 @@ export function VoiceStage({ task, stepIndex, live, agentVersion }) {
         live={live}
         callerName={task.persona?.name}
         agentName={agentVersion ? `Your agent ${agentVersion}` : "Your agent"}
+        /* Vapi streams a live call; Retell and Bland: not checked. */
+        canListenLive={!["retell", "bland"].includes(provider)}
         transcript={
           <Box ref={scrollRef} sx={{ p: 2.5 }}>
             <Stack spacing={1.5}>
@@ -98,6 +100,7 @@ VoiceStage.propTypes = {
   stepIndex: PropTypes.number,
   live: PropTypes.bool,
   agentVersion: PropTypes.string,
+  provider: PropTypes.string,
 };
 
 /*
@@ -714,6 +717,7 @@ export default function Stage({
   live,
   twinBacking,
   agentVersion,
+  provider,
 }) {
   if (!task) return null;
   if (twinBacking?.services?.length) {
@@ -733,6 +737,7 @@ export default function Stage({
       stepIndex={stepIndex}
       live={live}
       agentVersion={agentVersion}
+      provider={provider}
     />
   );
 }
@@ -743,4 +748,5 @@ Stage.propTypes = {
   live: PropTypes.bool,
   twinBacking: PropTypes.object,
   agentVersion: PropTypes.string,
+  provider: PropTypes.string,
 };

@@ -11,6 +11,7 @@
  * someone actually did.
  */
 
+import { withSampleRunViews } from "./sampleRunViews";
 import { withToolHistory } from "./toolHistorySeed";
 import { getEnvironment } from "./environments";
 import { getRows } from "./scenarios";
@@ -738,5 +739,5 @@ export function seededState() {
      and every other improvement, so none of those change. */
   const fixed = withErrorFeedFixes(seeded, seeded.myEnvironments);
   /* Seed 39: a tool dropped on the returns line, and dropped then back on the travel line (T21). */
-  return { ...fixed, byEnv: withToolHistory(withAirlineTracing(fixed.byEnv, daysAgo(9)), fixed.myEnvironments) };
+  return withSampleRunViews({ ...fixed, byEnv: withToolHistory(withAirlineTracing(fixed.byEnv, daysAgo(9)), fixed.myEnvironments) });
 }

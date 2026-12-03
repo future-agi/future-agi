@@ -52,6 +52,7 @@ export default function CallPlayer({
   transcript,
   after,
   embedded = false,
+  canListenLive = true,
 }) {
   const theme = useTheme();
   const steps = useMemo(
@@ -155,7 +156,9 @@ export default function CallPlayer({
     lastTurn.current = -1;
   };
 
-  const x = (s) => (s / total) * W;
+  /* A live call keeps a steady scale, so its bars don't swell while it is short. */
+  const span = live ? Math.max(total, 40) : total;
+  const x = (s) => (s / span) * W;
   const colors = {
     agent: theme.palette.primary.main,
     customer: alpha(theme.palette.text.secondary, 0.75),
@@ -220,29 +223,34 @@ export default function CallPlayer({
           <Tooltip
             arrow
             title={
-              live
-                ? "Listen live: reads each line as it arrives, in the browser's voice"
-                : "Play: reads the call aloud in the browser's voice"
+              live && !canListenLive
+                ? "Plays when the call ends"
+                : live
+                  ? "Listen live: reads each line as it arrives, in the browser's voice"
+                  : "Play: reads the call aloud in the browser's voice"
             }
           >
-            <Button
-              variant="contained"
-              size="small"
-              onClick={toggle}
-              aria-label={playing ? "Pause" : live ? "Listen live" : "Play"}
-              sx={{
-                minWidth: 0,
-                width: 32,
-                height: 32,
-                borderRadius: "50%",
-                p: 0,
-              }}
-            >
-              <Iconify
-                icon={playing ? "solar:pause-bold" : "solar:play-bold"}
-                width={16}
-              />
-            </Button>
+            <Box component="span" sx={{ display: "inline-flex" }}>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={live && !canListenLive}
+                onClick={toggle}
+                aria-label={playing ? "Pause" : live ? "Listen live" : "Play"}
+                sx={{
+                  minWidth: 0,
+                  width: 32,
+                  height: 32,
+                  borderRadius: "50%",
+                  p: 0,
+                }}
+              >
+                <Iconify
+                  icon={playing ? "solar:pause-bold" : "solar:play-bold"}
+                  width={16}
+                />
+              </Button>
+            </Box>
           </Tooltip>
           <Typography
             sx={{
@@ -425,9 +433,12 @@ export default function CallPlayer({
                             key={`${u.id}-${i}`}
                             x={bx}
                             y={lane.cy - bh / 2}
-                            width={Math.max(
-                              1.6,
-                              ((x(u.end) - x(u.start)) / arr.length) * 0.62,
+                            width={Math.min(
+                              3,
+                              Math.max(
+                                1.6,
+                                ((x(u.end) - x(u.start)) / arr.length) * 0.62,
+                              ),
                             )}
                             height={bh}
                             rx="1"
@@ -695,4 +706,5 @@ CallPlayer.propTypes = {
   transcript: PropTypes.node,
   after: PropTypes.node,
   embedded: PropTypes.bool,
+  canListenLive: PropTypes.bool,
 };

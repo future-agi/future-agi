@@ -7,6 +7,8 @@
   - an agent we start in our sandbox: the sandbox is verified gone;
   - a Vapi / Retell agent: the provider reports every call of the run ended
     (checked for about 5 minutes, then left unconfirmed);
+  - a phone (SIP) agent we dial: the call is hung up on our side, so it is
+    confirmed like a provider's; one the customer dials into is never;
   - an agent at its own URL: never — we can't see its service stop.
   A stop still unconfirmed after 10 minutes is recorded as Cleanup failed.
 
@@ -20,6 +22,10 @@ const PROVIDERS = { vapi: "Vapi", retell: "Retell" };
 /** "sandbox" | "provider" | "endpoint": how a stop can be confirmed. */
 export const stopKindOf = (agent) => {
   const v = agent?.values || {};
+  /* A phone (SIP) agent: when we place the call we can hang it up, so the
+     stop is confirmable; when the customer dials in it is theirs to end. */
+  if (v.provider === "sip" || v.transport === "sip")
+    return v.dialsIn ? "endpoint" : "provider";
   if (v.provider) return "provider";
   if (checksConnection(agent) && !startsFromCode(agent)) return "endpoint";
   return "sandbox";

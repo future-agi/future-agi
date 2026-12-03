@@ -5,6 +5,7 @@
  * only, and so the seed's migrations can be checked outside the app.
  */
 import { withScenarioHistoryDemo } from "./scenarioHistoryDemo";
+import { withSampleRunViews } from "./sampleRunViews";
 import { seededState, AIRLINE_AGENT_KEY } from "./seedState";
 import { getEnvironment } from "./environments";
 import { envAgentKey, repairAgentRecord } from "./agentRegistry";
@@ -429,7 +430,9 @@ const withoutRetiredConcepts = (state) => {
 };
 
 export const topUpSeed = (stored) =>
-  withScenarioHistoryDemo(withoutRetiredConcepts(topUpSeedVersions(stored)));
+  withSampleRunViews(
+    withScenarioHistoryDemo(withoutRetiredConcepts(topUpSeedVersions(stored))),
+  );
 
 /* How a seeded environment's first version was worded, before and after the seed history. */
 const SEEDED_FIRST_BUILD_NOTES = [

@@ -6,145 +6,18 @@
   call player's lanes (callTimeline.js trackOf), so the two never disagree.
 */
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useRef } from "react";
-import { alpha, useTheme } from "@mui/material/styles";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { alpha } from "@mui/material/styles";
 import { Box, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { dash, pulse } from "../../components/primitives";
+import ParticipantGraph from "../ParticipantGraph";
+import {
+  graphArrowsOf,
+  graphNodesOf,
+  stateOfNode,
+} from "../participantGraphData";
 import { timelineOf, trackAt } from "./callTimeline";
 import useParticipantTrack from "./useParticipantTrack";
-
-const COL = 132;
-const AVATAR = 36;
-
-const initialsOf = (name = "") =>
-  name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-
-/* The hand-off arrows, over the avatars: out on a curve, back on a wider one. */
-function Arrows({ nodes, markers, height, live, hot, colors }) {
-  const index = Object.fromEntries(nodes.map((n, i) => [n.id, i]));
-  const cx = (id) => (index[id] + 0.5) * COL;
-  return (
-    <svg
-      width={nodes.length * COL}
-      height={height}
-      style={{ position: "absolute", left: 0, top: 0, overflow: "visible" }}
-      aria-hidden
-    >
-      {markers.map((m, i) => {
-        if (index[m.from] == null || index[m.to] == null) return null;
-        const back = m.kind !== "handoff";
-        const d = Math.abs(index[m.to] - index[m.from]);
-        const dir = index[m.to] > index[m.from] ? 1 : -1;
-        const x1 = cx(m.from) + dir * (back ? -8 : 8);
-        const x2 = cx(m.to) - dir * (back ? -8 : 8);
-        const y = height - 2;
-        const k = 12 + 10 * d + (back ? 8 : 0);
-        const c = colors[m.kind];
-        const flowing = live && hot === m;
-        return (
-          <g key={`${m.kind}-${m.to}-${i}`}>
-            <Box
-              component="path"
-              d={`M${x1} ${y} C${x1} ${y - k} ${x2} ${y - k} ${x2} ${y - 5}`}
-              fill="none"
-              stroke={c}
-              strokeWidth="1.5"
-              strokeDasharray={back || flowing ? "4 3" : undefined}
-              sx={flowing ? { animation: `${dash} 1s linear infinite` } : null}
-            />
-            <path d={`M${x2} ${y} l-3.5 -6 h7 z`} fill={c}>
-              <title>{m.label}</title>
-            </path>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-Arrows.propTypes = {
-  nodes: PropTypes.array,
-  markers: PropTypes.array,
-  height: PropTypes.number,
-  live: PropTypes.bool,
-  hot: PropTypes.object,
-  colors: PropTypes.object,
-};
-
-function Person({ node, state }) {
-  const theme = useTheme();
-  const active = state === "Speaking" || state === "Working";
-  const bad = state === "No answer";
-  const tone = bad
-    ? theme.palette.error.main
-    : node.kind === "caller"
-      ? theme.palette.text.secondary
-      : theme.palette.primary.main;
-  return (
-    <Stack alignItems="center" sx={{ width: COL, minWidth: 0 }}>
-      <Box sx={{ position: "relative", width: AVATAR, height: AVATAR }}>
-        {(active || bad) && (
-          <Box
-            sx={{
-              position: "absolute",
-              inset: -4,
-              borderRadius: "50%",
-              border: "2px solid",
-              borderColor: tone,
-              animation: active ? `${pulse} 1.4s ease-in-out infinite` : "none",
-            }}
-          />
-        )}
-        <Box
-          sx={{
-            width: AVATAR,
-            height: AVATAR,
-            borderRadius: "50%",
-            display: "grid",
-            placeItems: "center",
-            bgcolor: alpha(tone, state === "Idle" ? 0.06 : 0.12),
-            color: state === "Idle" ? "text.disabled" : tone,
-            typography: "s2",
-            fontWeight: 600,
-          }}
-        >
-          {node.kind === "caller" ? (
-            <Iconify icon="solar:user-linear" width={18} />
-          ) : (
-            initialsOf(node.name)
-          )}
-        </Box>
-      </Box>
-      <Typography
-        noWrap
-        sx={{
-          typography: "s3",
-          fontWeight: 600,
-          mt: 0.75,
-          maxWidth: COL - 12,
-          color: state === "Idle" ? "text.tertiary" : "text.primary",
-        }}
-      >
-        {node.name}
-      </Typography>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: bad ? "error.main" : "text.tertiary",
-        }}
-      >
-        {state}
-      </Typography>
-    </Stack>
-  );
-}
-Person.propTypes = { node: PropTypes.object, state: PropTypes.string };
 
 function Bubble({ turn, who }) {
   const isAgent = turn.role === "agent";
@@ -226,8 +99,8 @@ function HandoffRow({ marker }) {
 HandoffRow.propTypes = { marker: PropTypes.object };
 
 export default function MultiStage({ task, stepIndex, live }) {
-  const theme = useTheme();
   const scrollRef = useRef(null);
+  const [picked, setPicked] = useState(null);
   const steps = useMemo(
     () => (live ? task.steps.slice(0, stepIndex + 1) : task.steps),
     [live, task.steps, stepIndex],
@@ -242,58 +115,19 @@ export default function MultiStage({ task, stepIndex, live }) {
   const callerName = task.persona?.name || "Caller";
   const coordName = fullTrack?.coordinator.name || "Agent";
   const nodes = useMemo(
-    () => [
-      { id: "caller", kind: "caller", name: callerName },
-      {
-        id: fullTrack?.coordinator.id || "agent",
-        kind: "coordinator",
-        name: coordName,
-      },
-      ...(fullTrack?.workers || []).map((w) => ({
-        id: w.id,
-        kind: "worker",
-        name: w.name,
-      })),
-    ],
-    [fullTrack, callerName, coordName],
+    () => graphNodesOf(fullTrack, callerName),
+    [fullTrack, callerName],
   );
-
   const lastTurn = turns[turns.length - 1];
-  const working = (track?.workers || []).filter((w) => !w.done);
-  const stateOf = (n) => {
-    if (n.kind === "worker") {
-      const w = track?.workers.find((x) => x.id === n.id);
-      if (!w) return "Idle";
-      if (w.done) return w.state === "timeout" ? "No answer" : "Done";
-      return "Working";
-    }
-    if (!live) return "Idle";
-    if (n.kind === "caller")
-      return lastTurn && lastTurn.role !== "agent" ? "Speaking" : "Idle";
-    return lastTurn?.role === "agent"
-      ? "Speaking"
-      : working.length
-        ? "Waiting"
-        : "Idle";
-  };
-
-  /* Arrows: the caller's ask, then each hand-off and return as it fell. */
-  const arrows = useMemo(
-    () => [
-      ...(turns.length
-        ? [
-            {
-              kind: "handoff",
-              from: "caller",
-              to: nodes[1].id,
-              label: `${callerName} → ${coordName}`,
-            },
-          ]
-        : []),
-      ...(track?.markers || []),
-    ],
-    [turns.length, track, nodes, callerName, coordName],
+  const states = Object.fromEntries(
+    nodes.map((n) => [n.id, stateOfNode(n, { track, lastTurn, live })]),
   );
+
+  const arrows = useMemo(
+    () => graphArrowsOf({ nodes, track, hasTurns: !!turns.length, callerName }),
+    [nodes, track, turns.length, callerName],
+  );
+  const working = (track?.workers || []).filter((w) => !w.done);
   const hot = [...arrows].reverse().find((m) => m.kind === "handoff" && m.at);
   const hotLive = hot && working.some((w) => w.id === hot.to) ? hot : null;
   const reach = Math.max(
@@ -305,22 +139,26 @@ export default function MultiStage({ task, stepIndex, live }) {
       ),
     ),
   );
-  const arcH = Math.round(0.75 * (28 + 10 * reach)) + 8;
-  const colors = {
-    handoff: theme.palette.primary.main,
-    return: alpha(theme.palette.text.secondary, 0.8),
-    timeout: theme.palette.error.main,
-  };
 
   /* The conversation with the hand-offs where they fell. */
-  const items = useMemo(
-    () =>
-      [
-        ...turns.map((u) => ({ at: u.start, turn: u })),
-        ...(track?.markers || []).map((m) => ({ at: m.at, marker: m })),
-      ].sort((a, b) => a.at - b.at),
-    [turns, track],
-  );
+  const items = useMemo(() => {
+    const all = [
+      ...turns.map((u) => ({ at: u.start, turn: u })),
+      ...(track?.markers || []).map((m) => ({ at: m.at, marker: m })),
+    ].sort((a, b) => a.at - b.at);
+    const who = nodes.find((n) => n.id === picked);
+    if (!who) return all;
+    const w = track?.workers.find((x) => x.id === who.id);
+    return all.filter((it) => {
+      if (it.marker)
+        return it.marker.from === who.id || it.marker.to === who.id;
+      const t = it.turn;
+      if (who.kind === "caller")
+        return t.role !== "agent" && t.role !== "actor";
+      if (who.kind === "coordinator") return t.role === "agent";
+      return !!w && t.start <= w.end && t.end >= w.start;
+    });
+  }, [turns, track, nodes, picked]);
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 999999, behavior: "smooth" });
   }, [items.length]);
@@ -335,9 +173,7 @@ export default function MultiStage({ task, stepIndex, live }) {
         bgcolor: "background.neutral",
       }}
     >
-      <Stack
-        direction="row"
-        alignItems="flex-start"
+      <Box
         sx={{
           px: 2.5,
           pt: 1.5,
@@ -347,48 +183,17 @@ export default function MultiStage({ task, stepIndex, live }) {
           bgcolor: "background.paper",
         }}
       >
-        <Box sx={{ flex: 1, minWidth: 0, overflowX: "auto", pt: 0.5 }}>
-          <Box
-            sx={{
-              position: "relative",
-              width: nodes.length * COL,
-              pt: `${arcH + 4}px`,
-            }}
-          >
-            <Arrows
-              nodes={nodes}
-              markers={arrows}
-              height={arcH}
-              live={!!live}
-              hot={hotLive}
-              colors={colors}
-            />
-            <Stack direction="row">
-              {nodes.map((n) => (
-                <Person key={n.id} node={n} state={stateOf(n)} />
-              ))}
-            </Stack>
-          </Box>
-        </Box>
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={0.625}
-          sx={{ pt: 0.5, flexShrink: 0 }}
-        >
-          <Box
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: "50%",
-              bgcolor: live ? "status.success.solid" : "text.tertiary",
-            }}
-          />
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {live ? "Live" : "Ended"}
-          </Typography>
-        </Stack>
-      </Stack>
+        <ParticipantGraph
+          nodes={nodes}
+          arrows={arrows}
+          states={states}
+          reach={reach}
+          hot={hotLive}
+          live={!!live}
+          selected={picked}
+          onSelect={setPicked}
+        />
+      </Box>
 
       <Box ref={scrollRef} sx={{ flex: 1, overflow: "auto", p: 2.5 }}>
         <Stack spacing={1.5}>

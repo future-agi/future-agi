@@ -27,6 +27,8 @@ import { participantsFromTimeline } from "../_mock/workerTimeline";
 import { CONTRACT_SAMPLES } from "../_mock/workerTimelineSamples";
 import SharedState from "./SharedState";
 import SequenceDiagram from "./SequenceDiagram";
+import ParticipantGraph from "./ParticipantGraph";
+import { graphOfSequence } from "./participantGraphData";
 
 /* ?contract=<name> shows one of the API's own call records instead;
    ?participants=partial shows a record whose read stopped early. */
@@ -422,6 +424,7 @@ export default function HandoffTimeline({
         : null,
     [trialSeqs, showTools],
   );
+  const pic = useMemo(() => graphOfSequence(seq), [seq]);
   const [spanId, setSpanId] = useState(null);
   /* Opens on the failed critical sub-goal's step, else the first problem;
      undefined = not picked yet. */
@@ -516,16 +519,23 @@ export default function HandoffTimeline({
           }}
         />
       ) : (
-        <SequenceDiagram
-          seq={seq}
-          failures={placed}
-          selected={step}
-          onSelect={setPicked}
-          onOpenTrace={(id) => id && findEntry(g.spans, id) && setSpanId(id)}
-          onShowInTranscript={onShowInTranscript}
-          linkOf={linkOf}
-          hasTraces={!!p?.traces}
-        />
+        <>
+          {pic && (
+            <Box sx={{ px: 2, pb: 0.5 }}>
+              <ParticipantGraph compact hideTag {...pic} />
+            </Box>
+          )}
+          <SequenceDiagram
+            seq={seq}
+            failures={placed}
+            selected={step}
+            onSelect={setPicked}
+            onOpenTrace={(id) => id && findEntry(g.spans, id) && setSpanId(id)}
+            onShowInTranscript={onShowInTranscript}
+            linkOf={linkOf}
+            hasTraces={!!p?.traces}
+          />
+        </>
       )}
       <Divider />
       <Box sx={{ px: 2, py: 1.5 }}>
