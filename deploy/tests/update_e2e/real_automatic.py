@@ -1180,6 +1180,7 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         if not any(parse_image_ref(ref).name == expected.name and parse_image_ref(ref).digest == target['digest']
                    for ref in image.get('RepoDigests', [])):
             raise AssertionError('installed app is not the signed target image')
+        self.verify_collector_identity(manifest, services['app'], 'forward')
         if (receipt.get('kind') != 'apply' or receipt.get('status') != 'succeeded'
                 or receipt.get('target_version') != manifest['version']
                 or receipt.get('manifest_hash') != manifest_hash(manifest)
@@ -1297,6 +1298,43 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             raise AssertionError('fault boundary is not the exact pending target')
         return ledger['run_id']
 
+    def verify_collector_identity(self, manifest, container, leg):
+        """Prove the running app holds the fi-collector binary built for the target.
+
+        Only the upgrade acceptance builds images (acceptance.py build_pr); other
+        runs have no built binary to compare. For the built target a missing
+        hash fails, so a passing run always carries this record.
+        """
+        path = os.environ.get('FAGI_UPDATE_ACCEPTANCE_INPUTS')
+        if not path:
+            return None
+        inputs = json.loads(Path(path).read_bytes())
+        if inputs.get('mode') != 'upgrade' or manifest['version'] != inputs['versions'][-1]:
+            return None
+        built = inputs.get('collector_binary')
+        built = built.get('sha256') if isinstance(built, dict) and built.get('version') == manifest['version'] else None
+        binary = '/usr/local/bin/fi-collector'
+        try:
+            result = self.docker('exec', container['Id'], 'sha256sum', binary, timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            result = None
+        fields = (result.stdout.decode('utf-8', 'replace').split()
+                  if result is not None and not result.returncode else [])
+        running = fields[0] if len(fields) == 2 and fields[1] == binary else None
+        valid = [isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+                 for value in (built, running)]
+        value = dict(schema_version=1, leg=leg, version=manifest['version'], container_id=container['Id'],
+                     image_id=container['Image'], path=binary, built_binary_sha256=built,
+                     running_binary_sha256=running, match=all(valid) and built == running)
+        self.record('collector-identity-{}.json'.format(leg), value)
+        print('fi-collector identity ({}): built={} app_image={} running={} match={}'.format(
+            leg, built, container['Image'], running, value['match']), file=sys.stderr, flush=True)
+        if not all(valid):
+            raise AssertionError('fi-collector binary identity is incomplete')
+        if not value['match']:
+            raise AssertionError('running fi-collector binary differs from the built image')
+        return value
+
     def fail_after_migrations(self, manifest, *, timeout=5400):
         """Induce a real outage on the exact B app after bootstrap, not a tick.
 
@@ -1323,6 +1361,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                     if status == 200:
                         migrations = self.migration_inventory()
                         if migrations['planned'] and not migrations['pending']:
+                            # The Id/Image comparison below binds this to the stopped container.
+                            self.verify_collector_identity(manifest, app[0], 'restore')
                             run_id = self.pending_forward_attempt(manifest)
                             candidate_only = self.create_candidate_only_witness()
                             if self.pending_forward_attempt(manifest) != run_id:

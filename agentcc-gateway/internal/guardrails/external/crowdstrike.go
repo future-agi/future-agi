@@ -18,6 +18,9 @@ type crowdstrikeAdapter struct {
 	baseURL           string
 	severityThreshold int
 
+	// transport carries the token request; nil means the default transport.
+	transport http.RoundTripper
+
 	mu          sync.Mutex
 	cachedToken string
 	tokenExpiry time.Time
@@ -80,7 +83,7 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: a.transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
