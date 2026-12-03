@@ -5,6 +5,8 @@ import {
   deleteConfirmText,
   deleteResultMessage,
   filtersToRows,
+  isPlatformSource,
+  isProviderSource,
   modalityIcon,
   humanize,
   modalityLabel,
@@ -65,6 +67,25 @@ describe("modalityIcon", () => {
   it("has no icon when the modality is unknown or missing", () => {
     expect(modalityIcon({ modality: null })).toBeNull();
     expect(modalityIcon({ modality: "video" })).toBeNull();
+  });
+});
+
+describe("isPlatformSource", () => {
+  it("covers agents whose setup the platform reads or keeps", () => {
+    ["vapi", "retell", "phone", "livekit"].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(true),
+    );
+  });
+
+  it("leaves code agents and unknown sources out", () => {
+    ["github", "archive", "bland", null, undefined].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(false),
+    );
+  });
+
+  it("keeps Sync's provider wording to Vapi and Retell", () => {
+    expect(isProviderSource("phone")).toBe(false);
+    expect(isProviderSource("livekit")).toBe(false);
   });
 });
 

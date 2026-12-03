@@ -177,7 +177,12 @@ export default function WorkspaceHeader({
 
       {/* Cancel build sits to the right of Run simulation while building; it
           self-hides once the build is no longer running. */}
-      <CancelBuildControl envId={env?.id} building={building} designing={Boolean(env?.beforeDesignApproval)} />
+      <CancelBuildControl
+        envId={env?.id}
+        building={building}
+        designing={Boolean(env?.beforeDesignApproval)}
+        resumable={Boolean(env?.designApproved)}
+      />
 
       {!locked && (
         <ForkMenu
@@ -238,6 +243,7 @@ WorkspaceHeader.propTypes = {
     status: PropTypes.string,
     buildStatus: PropTypes.string,
     beforeDesignApproval: PropTypes.bool,
+    designApproved: PropTypes.bool,
     platform: PropTypes.shape({
       runTestId: PropTypes.string,
       testExecutionId: PropTypes.string,

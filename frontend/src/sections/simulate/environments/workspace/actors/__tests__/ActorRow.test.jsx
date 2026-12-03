@@ -46,4 +46,42 @@ describe("ActorRow", () => {
     );
     expect(screen.queryByText(/Comes in differently/)).toBeNull();
   });
+
+  it("shows the caller's line in place of its goal", () => {
+    render(
+      <ActorRow
+        envId="env-1"
+        actor={typedActor({
+          id: "caller",
+          name: "Dana",
+          side: "caller",
+          goal: "Get a refund",
+          scenarios: 2,
+        })}
+        callerLine="Has the scenario's task"
+        loudChannels={[]}
+      />,
+    );
+    expect(
+      screen.getByText("Has the scenario's task"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Get a refund/)).toBeNull();
+  });
+
+  it("keeps Edit and Remove off with the reason the panel is held", () => {
+    render(
+      <ActorRow
+        envId="env-1"
+        actor={typedActor({ id: "sam", name: "Sam" })}
+        loudChannels={[]}
+        busy
+        busyReason="A build is running."
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Edit Sam" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Remove Sam" })).toBeDisabled();
+    expect(
+      screen.getAllByLabelText("A build is running.").length,
+    ).toBeGreaterThan(0);
+  });
 });

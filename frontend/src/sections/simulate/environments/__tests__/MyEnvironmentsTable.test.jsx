@@ -193,9 +193,9 @@ describe("MyEnvironmentsTable", () => {
     expect(
       within(rowFor("Proposed")).getByText("Awaiting approval"),
     ).toBeInTheDocument();
-    expect(
-      within(rowFor("Unknown")).getByText("Not run yet"),
-    ).toBeInTheDocument();
+    expect(within(rowFor("Unknown")).getAllByText("Not run yet")).toHaveLength(
+      2,
+    );
   });
 
   it("maps connectors to voice / chat agent-type cells", async () => {
@@ -234,6 +234,27 @@ describe("MyEnvironmentsTable", () => {
     // fall back to a dash, and a null runs_count reads as a dash too.
     const row = within(rowFor("Repo Triage Bot"));
     expect(row.getAllByText("-").length).toBeGreaterThan(0);
+    expect(row.getByText("Not run yet")).toBeInTheDocument();
+  });
+
+  it("reads an environment whose last run has no rate yet as run, not Not run yet", async () => {
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      results: HARNESS_ENVS.results.map((env) =>
+        env.id === "job-billing"
+          ? { ...env, last_run: { run_number: 2, pass_rate: null } }
+          : env,
+      ),
+    });
+    renderTab();
+    await screen.findByText("Billing Chat Agent");
+
+    expect(
+      within(rowFor("Repo Triage Bot")).getByText("Not run yet"),
+    ).toBeInTheDocument();
+    const billing = within(rowFor("Billing Chat Agent"));
+    expect(billing.getAllByText("-").length).toBeGreaterThan(0);
+    expect(billing.queryByText("Not run yet")).toBeNull();
   });
 
   it("shows the empty state when the environments list resolves empty", async () => {

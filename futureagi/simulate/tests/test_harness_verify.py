@@ -38,7 +38,10 @@ from simulate.selectors.held_back import (
     version_verify,
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
-from simulate.services.harness_environment import annotate_for_list, environment_row
+from simulate.services.harness_environment import (
+    environment_row,
+    environment_run_counts,
+)
 from simulate.services.harness_verify import (
     ensure_held_back,
     pick_held_back,
@@ -58,6 +61,7 @@ from simulate.services.hosted_harness_gateway import (
     RUNTIME_VALIDATION_FAILED,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
@@ -787,6 +791,37 @@ class TestVerifyApi:
         for hidden in (key, names, "refunded"):
             assert hidden not in text
 
+    def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
+        self, settings, environment
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _verify(environment, _second_agent(environment), trials=1)
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(call, execution.source_scenario.scenario_key, {"refunded": True})
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": "passed"}
+        call.save(update_fields=["status", "call_metadata"])
+        required = LiveEvals(
+            {"policy": LiveEval(SimpleNamespace(config={"required": True}), None)}
+        )
+
+        with (
+            patch(
+                "simulate.services.run_results_v3_scoring.live_eval_specs",
+                return_value=required,
+            ) as specs,
+            patch(
+                "simulate.services.run_results_v3.call_outcome",
+                return_value="failed",
+            ) as outcome,
+        ):
+            result = verify_result(run)
+
+        specs.assert_called_once_with(run.run_test_id)
+        assert outcome.call_count == 1
+        assert (result["passed"], result["failed"]) == (0, 1)
+
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
         path = f"{BASE}/{environment.id}/verify/"
@@ -934,11 +969,7 @@ class TestVerifyRunsStayOutOfTheUsersRuns:
         assert user_executions().filter(id=plain.id).exists()
 
     def test_the_environments_run_count(self, environment, runs):
-        annotated = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-
-        assert annotated.simulation_run_count == 1
+        assert environment_run_counts([environment.id]) == {environment.id: 1}
         assert environment_row(environment)["runs_count"] == 1
 
     def test_the_run_history(self, auth_client, environment, runs):
