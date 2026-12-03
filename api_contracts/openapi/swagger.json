@@ -224665,7 +224665,12 @@
                     "default": []
                 },
                 "refusal": {
-                    "$ref": "#/definitions/AskRefusal"
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/AskRefusal"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         },

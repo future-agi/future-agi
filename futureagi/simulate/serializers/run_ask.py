@@ -1,5 +1,9 @@
 """Request and response shapes for asking questions about a run's calls."""
 
+from copy import copy
+
+from drf_yasg import openapi
+from drf_yasg.inspectors import NotHandled, ReferencingSerializerInspector
 from rest_framework import serializers
 
 from simulate.services.ask_engine import (
@@ -15,6 +19,32 @@ from simulate.services.call_evidence import Kind
 # The run page offers the whole run or the calls a person ticked; a scenario group
 # and a saved filter are the selection service's too, not offered here yet.
 SELECTION_KINDS = ("runs", "calls")
+
+
+class NullableAskRefInspector(ReferencingSerializerInspector):
+    """Show a nested serializer these shapes allow to be null as a nullable reference,
+    on the property rather than on the shared definition (a bare reference cannot
+    carry the null)."""
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if not (
+            use_references
+            and swagger_object_type is openapi.Schema
+            and isinstance(field, serializers.Serializer)
+            and field.allow_null
+            and type(field.parent).__module__ == __name__
+            and self.get_serializer_ref_name(field)
+        ):
+            return NotHandled
+        # The definition is built from its non-null form, then this use is annotated.
+        non_null = copy(field)
+        non_null.allow_null = False
+        ref = super().field_to_swagger_object(
+            non_null, swagger_object_type, use_references, **kwargs
+        )
+        return {"allOf": [ref], "x-nullable": True}
 
 
 class AskSelectionSerializer(serializers.Serializer):

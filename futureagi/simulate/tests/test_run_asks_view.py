@@ -1197,3 +1197,75 @@ def test_exactly_as_many_gradings_as_an_ask_takes_are_checked(
         response = _check(auth_client, run, questions=_questions(2))
 
     assert response.status_code == status.HTTP_200_OK, response.data
+
+
+# --- the documented shapes agree with the serializers ---------------------------------
+
+
+def _documented_properties(definitions, name):
+    return definitions[name]["properties"]
+
+
+def _is_documented_nullable(schema):
+    return schema.get("x-nullable") is True
+
+
+def test_the_committed_swagger_marks_each_nullable_field_of_the_ask_shapes_as_nullable():
+    import json
+    from pathlib import Path
+
+    from rest_framework import serializers
+
+    from simulate.serializers import run_ask
+
+    path = Path(run_ask.__file__).resolve().parents[2].parent / (
+        "api_contracts/openapi/swagger.json"
+    )
+    definitions = json.loads(path.read_text())["definitions"]
+    checked = 0
+    for name, serializer in vars(run_ask).items():
+        if not (
+            isinstance(serializer, type)
+            and issubclass(serializer, serializers.Serializer)
+            and name.startswith("Ask")
+            and name.endswith("Serializer")
+            and name.removesuffix("Serializer") in definitions
+        ):
+            continue
+        properties = _documented_properties(
+            definitions, name.removesuffix("Serializer")
+        )
+        for field_name, field in serializer().fields.items():
+            if field.allow_null and field_name in properties:
+                checked += 1
+                assert _is_documented_nullable(properties[field_name]), (
+                    name,
+                    field_name,
+                )
+    assert checked >= 5
+
+
+@pytest.mark.django_db
+def test_the_generated_schema_shows_a_null_refusal_as_nullable():
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from simulate.views.run_asks import RunAskCheckView
+
+    generator = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Asks", default_version="v1"),
+        patterns=[
+            path(
+                "asks/<uuid:test_execution_id>/check/",
+                RunAskCheckView.as_view(),
+                name="check",
+            )
+        ],
+    )
+
+    schema = generator.get_schema(request=None, public=True)
+
+    refusal = schema["definitions"]["AskCheckResponse"]["properties"]["refusal"]
+    assert refusal["x-nullable"] is True
+    assert refusal["allOf"] == [{"$ref": "#/definitions/AskRefusal"}]

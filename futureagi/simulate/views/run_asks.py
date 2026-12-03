@@ -45,6 +45,7 @@ from simulate.serializers.run_ask import (
     AskListQuerySerializer,
     AskListResponseSerializer,
     AskSummarySerializer,
+    NullableAskRefInspector,
 )
 from simulate.services import ask_engine
 from simulate.services.ask_selection import SelectionRefused
@@ -161,6 +162,7 @@ class RunAskCheckView(InstantEvalLicenseRequired, APIView):
         responses={200: AskCheckResponseSerializer, **_ERRORS},
         operation_id="simulate_v3_test_execution_ask_check",
         reject_unknown_fields=True,
+        field_inspectors=[NullableAskRefInspector],
     )
     def post(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
