@@ -5,6 +5,8 @@ POST /tracer/imagine-analysis/  — trigger analysis for widgets
 GET  /tracer/imagine-analysis/  — poll for results
 """
 
+import uuid
+
 import structlog
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -16,6 +18,8 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.saved_view import SavedView
+from tracer.models.trace import Trace
+from tracer.utils.workspace_scope import project_workspace_scope_q
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +78,27 @@ class ImagineAnalysisView(APIView):
             queryset = queryset.filter(project_id=project_id)
         return queryset.get()
 
+    def _trace_in_saved_view(self, request, saved_view: SavedView, trace_id) -> bool:
+        """Whether the trace sits in the saved view's project and the caller's scope.
+
+        The scope is the one the trace pages use: the caller's organization
+        and, within it, the caller's workspace.
+        """
+        try:
+            trace_uuid = uuid.UUID(str(trace_id))
+        except ValueError:
+            return False
+        if saved_view.project_id is None:
+            return False
+        traces = Trace.no_workspace_objects.filter(
+            project_workspace_scope_q(request),
+            id=trace_uuid,
+            project_id=saved_view.project_id,
+            project__deleted=False,
+        )
+        found: bool = traces.exists()
+        return found
+
     @validated_request(
         request_serializer=TriggerAnalysisSerializer,
         responses={200: ImagineAnalysisResponseSerializer, **ERROR_RESPONSES},
@@ -92,6 +117,11 @@ class ImagineAnalysisView(APIView):
             )
         except SavedView.DoesNotExist:
             return self._gm.not_found("Saved view not found")
+
+        # The analysis reads the trace's spans, so the trace must belong to the
+        # saved view's project; any other trace is answered as unknown.
+        if not self._trace_in_saved_view(request, saved_view, data["trace_id"]):
+            return self._gm.not_found("Trace not found")
 
         results = []
         for widget in data["widgets"]:
@@ -156,6 +186,7 @@ class ImagineAnalysisView(APIView):
                     trace_id=data["trace_id"],
                     org_id=str(org.id),
                     prompt=widget["prompt"],
+                    project_id=str(saved_view.project_id),
                 )
                 ImagineAnalysis.objects.filter(id=analysis.id).update(
                     status="running", workflow_id=workflow_id
@@ -196,6 +227,9 @@ class ImagineAnalysisView(APIView):
             saved_view = self._get_scoped_saved_view(request, saved_view_id)
         except SavedView.DoesNotExist:
             return self._gm.not_found("Saved view not found")
+
+        if not self._trace_in_saved_view(request, saved_view, trace_id):
+            return self._gm.not_found("Trace not found")
 
         analyses = ImagineAnalysis.no_workspace_objects.filter(
             saved_view=saved_view,
