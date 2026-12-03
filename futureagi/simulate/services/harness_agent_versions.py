@@ -963,6 +963,12 @@ def _voice_parent(definition, parent, connector) -> tuple[Source, str] | None:
         label = source.snapshot.get("provider") or definition.provider or ""
         if not label and source.row is not None:
             label = source.row.provider_type
+    else:
+        # The connector names the logical provider; the parent's own label for it
+        # (livekit_bridge) is kept, as call preparation reads it from the snapshot.
+        held = str(source.snapshot.get("provider") or "")
+        if held and logical(held) == logical(label):
+            label = held
     return (source, label) if logical(label) in STORAGE else None
 
 

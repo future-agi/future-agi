@@ -349,7 +349,20 @@ def test_lock_and_row_rollback_on_snapshot_failure(
     assert version.credentials.get_api_key() == "first-example-value"
 
 
+NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+
+
 def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
+    from unittest.mock import patch
+
+    from simulate.tests.test_harness_agent_versions import _preflight
+
+    def passes_check(version_id):
+        # A connected agent's version is a draft until its check passes.
+        with patch(NUDGE):
+            checked = _preflight(AgentVersion.objects.get(pk=version_id))
+        assert checked.status == "passed", checked
+
     response = auth_client.post(
         "/simulate/agent-definitions/create/",
         {
@@ -366,6 +379,7 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
     )
     assert response.status_code == 201
     agent = AgentDefinition.objects.get(pk=response.json()["agent"]["id"])
+    passes_check(agent.latest_version.pk)
 
     def assert_bridge():
         agent.refresh_from_db()
@@ -379,8 +393,22 @@ def test_livekit_bridge_label_survives_create_edit_and_new_version(auth_client):
     response = edit(auth_client, agent, livekit_api_key="rotated-example-key")
     assert response.status_code == 200
     assert assert_bridge() == initial
-    assert create_version(auth_client, agent).status_code == 201
+    # A connected agent's next version is made from its agent page, then checked
+    # and made production.
+    changed = auth_client.post(
+        f"/simulate/agent-definitions/{agent.pk}/versions/change/",
+        {"kind": "manual", "prompt": "Greet callers."},
+        format="json",
+    )
+    assert changed.status_code == 202, changed.content
+    child = changed.json()["version"]["id"]
+    passes_check(child)
+    production = f"/simulate/agent-definitions/{agent.pk}/versions/{child}/production/"
+    with patch(NUDGE):
+        promoted = auth_client.post(production)
+    assert promoted.status_code == 200, promoted.content
     parent = agent.active_version
+    assert str(parent.pk) == child
     assert assert_bridge() != initial
     move = {
         "livekit_agent_name": "dispatch",
@@ -1383,6 +1411,71 @@ def test_reentry_off_livekit_patch_takes_back_the_fields_it_returns(
     assert agent.versions.count() == 1
     assert_livekit_row(row, "initial-example-key")
     assert second.json()["livekit_agent_name"] == "dispatch"
+
+
+def livekit_state(agent, version, row):
+    return (
+        AgentDefinition.objects.filter(pk=agent.pk).values().get(),
+        AgentVersion.objects.filter(pk=version.pk).values().get(),
+        ProviderCredentials.objects.filter(pk=row.pk).values().get(),
+        AgentVersion.objects.filter(agent_definition=agent).count(),
+        ProviderCredentials.objects.filter(
+            agent_version__agent_definition=agent
+        ).count(),
+    )
+
+
+@pytest.mark.parametrize("credentials", ["omitted", "masked"])
+def test_reentry_off_livekit_version_copy_refuses_a_new_dispatch_name(
+    auth_client, agent, version, settings, credentials
+):
+    # The dispatch name is part of the destination. With re-entry off, a new
+    # version that renames it on an unstamped row needs a fresh key and secret.
+    from agentcc.services.credential_manager import mask_key
+    from simulate.services.voice_binding import Reason, Refused
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    row = stale_livekit(agent, version)
+    assert resolve(agent, expected_provider="livekit") == Refused(Reason.AMBIGUOUS)
+    before = livekit_state(agent, version, row)
+    values = {"commit_message": "Rename dispatch", "livekit_agent_name": "renamed"}
+    if credentials == "masked":
+        values.update(
+            livekit_api_key=mask_key("initial-example-key"),
+            livekit_api_secret="********",
+        )
+
+    response = create_version(auth_client, agent, **values)
+
+    assert response.status_code == 400, response.content
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert livekit_state(agent, version, row) == before
+    assert agent.active_version.pk == version.pk
+    assert_livekit_row(row, "initial-example-key")
+    assert MARKER not in agent.active_version.configuration_snapshot
+
+
+def test_reentry_off_harness_change_refuses_a_new_livekit_dispatch_name(
+    agent, version, settings
+):
+    # The same rule on the harness path, which carries a parent's own unstamped
+    # key to a new version only when the destination stays the same.
+    from simulate.services.agent_versions import manual_version
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    row = stale_livekit(agent, version)
+    before = livekit_state(agent, version, row)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        manual_version(agent, settings={"agent_name": "renamed"})
+
+    assert refused.value.code == "credentials_need_reentry"
+    assert livekit_state(agent, version, row) == before
+    assert agent.active_version.pk == version.pk
+    assert_livekit_row(row, "initial-example-key")
 
 
 @pytest.mark.parametrize("enforced", [True, False])
