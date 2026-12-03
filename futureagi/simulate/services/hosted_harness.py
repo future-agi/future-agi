@@ -520,6 +520,9 @@ def create_selected_harness_run(
             "trials must be between 1 and 20",
             status_code=400,
         )
+    from simulate.services.public_benchmarks import enforce_benchmark_run_repeats
+
+    trials = enforce_benchmark_run_repeats(environment, trials)
     max_executions = int(getattr(settings, "HARNESS_MAX_EXECUTIONS_PER_RUN", 200))
     if len(scenario_keys) * trials > max_executions:
         raise HostedHarnessError(
@@ -3131,6 +3134,9 @@ def delete_environment(
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
+        from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+        assert_benchmark_mutable(locked)
         from simulate.services.harness_versioning.locked_versions import (
             require_no_locked_version,
         )

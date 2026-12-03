@@ -1121,6 +1121,24 @@ def _apply_receipt_to_call(
             call.provider_call_data = provider_data
             update_fields.append("provider_call_data")
     call.call_metadata = metadata
+    from simulate.services.public_benchmarks import (
+        grade_benchmark_trial,
+        is_public_benchmark_environment,
+    )
+
+    benchmark_env = job.environment if job.environment_id else job
+    if is_public_benchmark_environment(benchmark_env):
+        grade_benchmark_trial(
+            benchmark_env,
+            call,
+            artifacts=(
+                body.get("benchmark_artifacts")
+                if isinstance(body.get("benchmark_artifacts"), dict)
+                else None
+            ),
+            scenario_key=metadata.get(SCENARIO_KEY),
+            save=False,
+        )
     from simulate.services.alk_simulate_ingestion import (
         _apply_conversation_metrics,
         _apply_harness_evaluation_outputs,

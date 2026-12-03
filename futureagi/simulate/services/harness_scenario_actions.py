@@ -675,7 +675,9 @@ def archive_scenario(
         lock_environment,
         suite_documents,
     )
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
 
+    assert_benchmark_mutable(environment)
     version_reads.require_versioning()
     with transaction.atomic():
         locked = lock_environment(environment)
@@ -761,7 +763,9 @@ def restore_scenario(
     from simulate.services.harness_versioning import read as version_reads
     from simulate.services.harness_versioning.drafts import archived_folder_files
     from simulate.services.harness_versioning.versions import lock_environment
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
 
+    assert_benchmark_mutable(environment)
     version_reads.require_versioning()
     with transaction.atomic():
         locked = lock_environment(environment)

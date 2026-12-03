@@ -28,6 +28,10 @@ from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
 from simulate.serializers.graded_pass import GradedPassFieldsSerializer
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkReleaseMetadataSerializer,
+    HarnessBenchmarkUpstreamUpdateSerializer,
+)
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -179,6 +183,12 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     # Whether the environment follows its agent's production version or stays
     # pinned to the one above.
     agent_policy = serializers.ChoiceField(choices=("follow", "pinned"))
+    benchmark_release = HarnessBenchmarkReleaseMetadataSerializer(
+        allow_null=True, required=False
+    )
+    upstream_update = HarnessBenchmarkUpstreamUpdateSerializer(
+        allow_null=True, required=False
+    )
     last_updated = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
 
@@ -1293,7 +1303,12 @@ class HarnessEnvironmentDetailSerializer(serializers.Serializer):
         allow_null=True,
         help_text="edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.",
     )
-    composition = HarnessCompositionSerializer(allow_null=True)
+    benchmark_release = HarnessBenchmarkReleaseMetadataSerializer(
+        allow_null=True, required=False
+    )
+    upstream_update = HarnessBenchmarkUpstreamUpdateSerializer(
+        allow_null=True, required=False
+    )
 
 
 class HarnessScenarioFaultSerializer(serializers.Serializer):
@@ -2121,6 +2136,12 @@ class HarnessVersionsSerializer(serializers.Serializer):
     environment = HarnessVersionSerializer(many=True)
     suite = HarnessVersionSerializer(many=True)
     locked_versions = HarnessLockedVersionSerializer(many=True)
+    benchmark_release = HarnessBenchmarkReleaseMetadataSerializer(
+        allow_null=True, required=False
+    )
+    upstream_update = HarnessBenchmarkUpstreamUpdateSerializer(
+        allow_null=True, required=False
+    )
 
 
 class HarnessLockVersionSerializer(StrictInputSerializer):

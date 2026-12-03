@@ -62860,6 +62860,15 @@ export const simulateApiAlkSimulateCallExecutionsResultBodyRecordingUrlMax = 500
 
 export const simulateApiAlkSimulateCallExecutionsResultBodyStereoRecordingUrlMax = 500;
 
+export const simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsTurnsUsedMin = 0;
+export const simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsTurnsUsedMax = 10000;
+
+export const simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsDurationSecondsMin = 0;
+
+export const simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsErroredDefault =
+  false;
+export const simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsErrorReasonDefault = ``;
+
 export const SimulateApiAlkSimulateCallExecutionsResultBody = zod.object({
   status: zod.enum(["completed", "failed", "cancelled"]),
   started_at: zod.string().datetime({ offset: true }).optional(),
@@ -62968,6 +62977,41 @@ export const SimulateApiAlkSimulateCallExecutionsResultBody = zod.object({
     .optional(),
   provider_call_data: zod.object({}).passthrough().optional(),
   call_metadata: zod.object({}).passthrough().optional(),
+  benchmark_artifacts: zod
+    .object({
+      final_db: zod.object({}).passthrough().optional(),
+      executed_actions: zod.array(zod.string()).optional(),
+      outputs: zod.array(zod.string()).optional(),
+      assertion_results: zod.record(zod.string(), zod.boolean()).optional(),
+      turns_used: zod
+        .number()
+        .min(
+          simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsTurnsUsedMin,
+        )
+        .max(
+          simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsTurnsUsedMax,
+        )
+        .optional(),
+      pytest_exit_code: zod.number().optional(),
+      failed_tests: zod.array(zod.string()).optional(),
+      duration_seconds: zod
+        .number()
+        .min(
+          simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsDurationSecondsMin,
+        )
+        .optional(),
+      errored: zod
+        .boolean()
+        .default(
+          simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsErroredDefault,
+        ),
+      error_reason: zod
+        .string()
+        .default(
+          simulateApiAlkSimulateCallExecutionsResultBodyBenchmarkArtifactsErrorReasonDefault,
+        ),
+    })
+    .optional(),
 });
 
 export const simulateApiAlkSimulateCallExecutionsResultResponseStatusDefault =
@@ -63857,6 +63901,10 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax = 100;
 
+export const simulateApiHarnessEnvironmentsListResponseResultsItemBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsListResponseResultsItemBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
+
 export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
@@ -64010,6 +64058,96 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         .describe(
           "Whether Run Epoch can be picked for it: an uploaded or GitHub agent, with or without its agent version yet. Once picked, the plan says what is still missing.",
         ),
+      benchmark_release: zod
+        .object({
+          source: zod.string().optional(),
+          import_id: zod.string().uuid(),
+          benchmark_id: zod.string(),
+          benchmark_name: zod.string(),
+          release_id: zod.string(),
+          upstream: zod.string(),
+          upstream_url: zod.string(),
+          upstream_revision: zod.string(),
+          license: zod.string(),
+          grader_kind: zod.string(),
+          grader_label: zod.string(),
+          metric_name: zod.string(),
+          repeats: zod.number(),
+          task_count: zod.number(),
+          upstream_total_tasks: zod.number(),
+          task_selection_mode: zod.string(),
+          is_subset: zod.boolean(),
+          subset_label: zod.string().optional(),
+          splits: zod.record(zod.string(), zod.number()),
+          test_only: zod.boolean(),
+          rl_allowed: zod.boolean(),
+          rl_message: zod.string().optional(),
+          agent_type: zod.string(),
+          is_locked: zod.boolean(),
+          immutable: zod.boolean(),
+          runtime_config: zod.object({
+            max_turns: zod
+              .number()
+              .min(1)
+              .max(
+                simulateApiHarnessEnvironmentsListResponseResultsItemBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+              )
+              .optional(),
+            timeout_seconds: zod
+              .number()
+              .min(1)
+              .max(
+                simulateApiHarnessEnvironmentsListResponseResultsItemBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+              )
+              .optional(),
+            sandbox: zod.enum(["subprocess", "docker"]).optional(),
+          }),
+          determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+          deterministic_checks: zod.array(zod.string()),
+          llm_judged_checks: zod.array(zod.string()),
+          determinism_note: zod.string(),
+          non_deterministic_pinning: zod
+            .object({
+              judge_model_id: zod.string(),
+              temperature: zod.number(),
+              seed: zod.number(),
+              judge_prompt_digest: zod.string(),
+              repeats: zod.number(),
+            })
+            .optional(),
+          parity: zod.object({
+            is_matched: zod.boolean(),
+            matched: zod.number(),
+            total: zod.number(),
+            known_failures: zod.number(),
+            known_failure_task: zod.string(),
+            known_failure_matched: zod.boolean(),
+            verification_mode: zod.string(),
+            fixture_digest: zod.string().optional(),
+          }),
+          environment_release_id: zod.string().uuid(),
+          environment_release_digest: zod.string(),
+          suite_release_id: zod.string().uuid(),
+          suite_release_digest: zod.string(),
+          supersedes_environment_id: zod.string().uuid().optional(),
+          locked_at: zod.string(),
+          frozen_summary: zod.string(),
+        })
+        .optional(),
+      upstream_update: zod
+        .object({
+          available: zod.boolean(),
+          benchmark_id: zod.string(),
+          benchmark_name: zod.string(),
+          current_revision: zod.string(),
+          upstream_revision: zod.string(),
+          release_id: zod.string(),
+          not_comparable: zod.boolean(),
+          not_comparable_label: zod.string(),
+          action_label: zod.string(),
+          summary: zod.string(),
+        })
+        .optional(),
     }),
   ),
   status_counts: zod.object({
@@ -64162,6 +64300,10 @@ export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPa
 
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsReadResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsReadResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
   id: zod.string().uuid(),
@@ -65070,6 +65212,96 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       scenarios: zod.object({}).passthrough(),
     }),
   }),
+  benchmark_release: zod
+    .object({
+      source: zod.string().optional(),
+      import_id: zod.string().uuid(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      release_id: zod.string(),
+      upstream: zod.string(),
+      upstream_url: zod.string(),
+      upstream_revision: zod.string(),
+      license: zod.string(),
+      grader_kind: zod.string(),
+      grader_label: zod.string(),
+      metric_name: zod.string(),
+      repeats: zod.number(),
+      task_count: zod.number(),
+      upstream_total_tasks: zod.number(),
+      task_selection_mode: zod.string(),
+      is_subset: zod.boolean(),
+      subset_label: zod.string().optional(),
+      splits: zod.record(zod.string(), zod.number()),
+      test_only: zod.boolean(),
+      rl_allowed: zod.boolean(),
+      rl_message: zod.string().optional(),
+      agent_type: zod.string(),
+      is_locked: zod.boolean(),
+      immutable: zod.boolean(),
+      runtime_config: zod.object({
+        max_turns: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsReadResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+          )
+          .optional(),
+        timeout_seconds: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsReadResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+          )
+          .optional(),
+        sandbox: zod.enum(["subprocess", "docker"]).optional(),
+      }),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+      parity: zod.object({
+        is_matched: zod.boolean(),
+        matched: zod.number(),
+        total: zod.number(),
+        known_failures: zod.number(),
+        known_failure_task: zod.string(),
+        known_failure_matched: zod.boolean(),
+        verification_mode: zod.string(),
+        fixture_digest: zod.string().optional(),
+      }),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string(),
+      supersedes_environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string(),
+      frozen_summary: zod.string(),
+    })
+    .optional(),
+  upstream_update: zod
+    .object({
+      available: zod.boolean(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      current_revision: zod.string(),
+      upstream_revision: zod.string(),
+      release_id: zod.string(),
+      not_comparable: zod.boolean(),
+      not_comparable_label: zod.string(),
+      action_label: zod.string(),
+      summary: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -65096,6 +65328,10 @@ export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelec
 
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
   id: zod.string().uuid(),
@@ -66004,6 +66240,96 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       scenarios: zod.object({}).passthrough(),
     }),
   }),
+  benchmark_release: zod
+    .object({
+      source: zod.string().optional(),
+      import_id: zod.string().uuid(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      release_id: zod.string(),
+      upstream: zod.string(),
+      upstream_url: zod.string(),
+      upstream_revision: zod.string(),
+      license: zod.string(),
+      grader_kind: zod.string(),
+      grader_label: zod.string(),
+      metric_name: zod.string(),
+      repeats: zod.number(),
+      task_count: zod.number(),
+      upstream_total_tasks: zod.number(),
+      task_selection_mode: zod.string(),
+      is_subset: zod.boolean(),
+      subset_label: zod.string().optional(),
+      splits: zod.record(zod.string(), zod.number()),
+      test_only: zod.boolean(),
+      rl_allowed: zod.boolean(),
+      rl_message: zod.string().optional(),
+      agent_type: zod.string(),
+      is_locked: zod.boolean(),
+      immutable: zod.boolean(),
+      runtime_config: zod.object({
+        max_turns: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsPartialUpdateResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+          )
+          .optional(),
+        timeout_seconds: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsPartialUpdateResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+          )
+          .optional(),
+        sandbox: zod.enum(["subprocess", "docker"]).optional(),
+      }),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+      parity: zod.object({
+        is_matched: zod.boolean(),
+        matched: zod.number(),
+        total: zod.number(),
+        known_failures: zod.number(),
+        known_failure_task: zod.string(),
+        known_failure_matched: zod.boolean(),
+        verification_mode: zod.string(),
+        fixture_digest: zod.string().optional(),
+      }),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string(),
+      supersedes_environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string(),
+      frozen_summary: zod.string(),
+    })
+    .optional(),
+  upstream_update: zod
+    .object({
+      available: zod.boolean(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      current_revision: zod.string(),
+      upstream_revision: zod.string(),
+      release_id: zod.string(),
+      not_comparable: zod.boolean(),
+      not_comparable_label: zod.string(),
+      action_label: zod.string(),
+      summary: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -75678,6 +76004,10 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody = zod.object({
     .describe("Repeating a Save with the same key repeats its answer."),
 });
 
+export const simulateApiHarnessEnvironmentsDraftsSaveDraftsResponseVersionsBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsDraftsSaveDraftsResponseVersionsBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
+
 export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
   zod.object({
     saved: zod
@@ -76207,6 +76537,96 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
           test: zod.number(),
         }),
       ),
+      benchmark_release: zod
+        .object({
+          source: zod.string().optional(),
+          import_id: zod.string().uuid(),
+          benchmark_id: zod.string(),
+          benchmark_name: zod.string(),
+          release_id: zod.string(),
+          upstream: zod.string(),
+          upstream_url: zod.string(),
+          upstream_revision: zod.string(),
+          license: zod.string(),
+          grader_kind: zod.string(),
+          grader_label: zod.string(),
+          metric_name: zod.string(),
+          repeats: zod.number(),
+          task_count: zod.number(),
+          upstream_total_tasks: zod.number(),
+          task_selection_mode: zod.string(),
+          is_subset: zod.boolean(),
+          subset_label: zod.string().optional(),
+          splits: zod.record(zod.string(), zod.number()),
+          test_only: zod.boolean(),
+          rl_allowed: zod.boolean(),
+          rl_message: zod.string().optional(),
+          agent_type: zod.string(),
+          is_locked: zod.boolean(),
+          immutable: zod.boolean(),
+          runtime_config: zod.object({
+            max_turns: zod
+              .number()
+              .min(1)
+              .max(
+                simulateApiHarnessEnvironmentsDraftsSaveDraftsResponseVersionsBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+              )
+              .optional(),
+            timeout_seconds: zod
+              .number()
+              .min(1)
+              .max(
+                simulateApiHarnessEnvironmentsDraftsSaveDraftsResponseVersionsBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+              )
+              .optional(),
+            sandbox: zod.enum(["subprocess", "docker"]).optional(),
+          }),
+          determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+          deterministic_checks: zod.array(zod.string()),
+          llm_judged_checks: zod.array(zod.string()),
+          determinism_note: zod.string(),
+          non_deterministic_pinning: zod
+            .object({
+              judge_model_id: zod.string(),
+              temperature: zod.number(),
+              seed: zod.number(),
+              judge_prompt_digest: zod.string(),
+              repeats: zod.number(),
+            })
+            .optional(),
+          parity: zod.object({
+            is_matched: zod.boolean(),
+            matched: zod.number(),
+            total: zod.number(),
+            known_failures: zod.number(),
+            known_failure_task: zod.string(),
+            known_failure_matched: zod.boolean(),
+            verification_mode: zod.string(),
+            fixture_digest: zod.string().optional(),
+          }),
+          environment_release_id: zod.string().uuid(),
+          environment_release_digest: zod.string(),
+          suite_release_id: zod.string().uuid(),
+          suite_release_digest: zod.string(),
+          supersedes_environment_id: zod.string().uuid().optional(),
+          locked_at: zod.string(),
+          frozen_summary: zod.string(),
+        })
+        .optional(),
+      upstream_update: zod
+        .object({
+          available: zod.boolean(),
+          benchmark_id: zod.string(),
+          benchmark_name: zod.string(),
+          current_revision: zod.string(),
+          upstream_revision: zod.string(),
+          release_id: zod.string(),
+          not_comparable: zod.boolean(),
+          not_comparable_label: zod.string(),
+          action_label: zod.string(),
+          summary: zod.string(),
+        })
+        .optional(),
     }),
     not_active: zod
       .array(zod.record(zod.string(), zod.string()))
@@ -76379,6 +76799,10 @@ export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
 
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponse =
   zod.object({
@@ -77294,6 +77718,96 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         scenarios: zod.object({}).passthrough(),
       }),
     }),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -77556,6 +78070,10 @@ export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEva
 
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMin = 0;
 export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
   zod.object({
@@ -78471,6 +78989,96 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         scenarios: zod.object({}).passthrough(),
       }),
     }),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -83250,6 +83858,28 @@ export const SimulateApiHarnessEnvironmentsRunsRunReportResponse = zod.object({
     }),
   ),
   environment_faults: zod.number(),
+  official_benchmark_score: zod
+    .object({
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      release_id: zod.string(),
+      upstream_revision: zod.string(),
+      grader_kind: zod.string(),
+      grader_label: zod.string(),
+      metric_name: zod.string(),
+      repeats: zod.number(),
+      score: zod.number().optional(),
+      passed: zod.number(),
+      total: zod.number(),
+      graded_tasks: zod.number(),
+      ungraded_trials: zod.number(),
+      errored_trials: zod.number(),
+      grading_status: zod.enum(["graded", "partial", "ungraded"]),
+      is_subset: zod.boolean(),
+      subset_label: zod.string().optional(),
+      note: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -84344,6 +84974,10 @@ export const SimulateApiHarnessEnvironmentsVersionsParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsVersionsResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsVersionsResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
+
 export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
   agent: zod.array(
     zod.object({
@@ -84733,6 +85367,96 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
       test: zod.number(),
     }),
   ),
+  benchmark_release: zod
+    .object({
+      source: zod.string().optional(),
+      import_id: zod.string().uuid(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      release_id: zod.string(),
+      upstream: zod.string(),
+      upstream_url: zod.string(),
+      upstream_revision: zod.string(),
+      license: zod.string(),
+      grader_kind: zod.string(),
+      grader_label: zod.string(),
+      metric_name: zod.string(),
+      repeats: zod.number(),
+      task_count: zod.number(),
+      upstream_total_tasks: zod.number(),
+      task_selection_mode: zod.string(),
+      is_subset: zod.boolean(),
+      subset_label: zod.string().optional(),
+      splits: zod.record(zod.string(), zod.number()),
+      test_only: zod.boolean(),
+      rl_allowed: zod.boolean(),
+      rl_message: zod.string().optional(),
+      agent_type: zod.string(),
+      is_locked: zod.boolean(),
+      immutable: zod.boolean(),
+      runtime_config: zod.object({
+        max_turns: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsVersionsResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+          )
+          .optional(),
+        timeout_seconds: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsVersionsResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+          )
+          .optional(),
+        sandbox: zod.enum(["subprocess", "docker"]).optional(),
+      }),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+      parity: zod.object({
+        is_matched: zod.boolean(),
+        matched: zod.number(),
+        total: zod.number(),
+        known_failures: zod.number(),
+        known_failure_task: zod.string(),
+        known_failure_matched: zod.boolean(),
+        verification_mode: zod.string(),
+        fixture_digest: zod.string().optional(),
+      }),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string(),
+      supersedes_environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string(),
+      frozen_summary: zod.string(),
+    })
+    .optional(),
+  upstream_update: zod
+    .object({
+      available: zod.boolean(),
+      benchmark_id: zod.string(),
+      benchmark_name: zod.string(),
+      current_revision: zod.string(),
+      upstream_revision: zod.string(),
+      release_id: zod.string(),
+      not_comparable: zod.boolean(),
+      not_comparable_label: zod.string(),
+      action_label: zod.string(),
+      summary: zod.string(),
+    })
+    .optional(),
 });
 
 /**
@@ -84805,6 +85529,10 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionParam
 
 export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionBody =
   zod.object({});
+
+export const simulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionResponse =
   zod.object({
@@ -85202,6 +85930,96 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
         test: zod.number(),
       }),
     ),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -85295,6 +86113,10 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionBody = zod
       .describe("The default suite version the caller saw."),
   })
   .strict();
+
+export const simulateApiHarnessEnvironmentsVersionsLockVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsVersionsLockVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
   zod.object({
@@ -85692,6 +86514,96 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
         test: zod.number(),
       }),
     ),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsLockVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsLockVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -85734,6 +86646,10 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionBody = zod
     locked_version_id: zod.string().uuid(),
   })
   .strict();
+
+export const simulateApiHarnessEnvironmentsVersionsUnlockVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsVersionsUnlockVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
   zod.object({
@@ -86131,6 +87047,96 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
         test: zod.number(),
       }),
     ),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsUnlockVersionResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsUnlockVersionResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -86155,6 +87161,10 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultBody = zod.object(
       ),
   },
 );
+
+export const simulateApiHarnessEnvironmentsVersionsMoveDefaultResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessEnvironmentsVersionsMoveDefaultResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax = 3600;
 
 export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
   zod.object({
@@ -86552,6 +87562,96 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
         test: zod.number(),
       }),
     ),
+    benchmark_release: zod
+      .object({
+        source: zod.string().optional(),
+        import_id: zod.string().uuid(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        release_id: zod.string(),
+        upstream: zod.string(),
+        upstream_url: zod.string(),
+        upstream_revision: zod.string(),
+        license: zod.string(),
+        grader_kind: zod.string(),
+        grader_label: zod.string(),
+        metric_name: zod.string(),
+        repeats: zod.number(),
+        task_count: zod.number(),
+        upstream_total_tasks: zod.number(),
+        task_selection_mode: zod.string(),
+        is_subset: zod.boolean(),
+        subset_label: zod.string().optional(),
+        splits: zod.record(zod.string(), zod.number()),
+        test_only: zod.boolean(),
+        rl_allowed: zod.boolean(),
+        rl_message: zod.string().optional(),
+        agent_type: zod.string(),
+        is_locked: zod.boolean(),
+        immutable: zod.boolean(),
+        runtime_config: zod.object({
+          max_turns: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsMoveDefaultResponseBenchmarkReleaseRuntimeConfigMaxTurnsMax,
+            )
+            .optional(),
+          timeout_seconds: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsVersionsMoveDefaultResponseBenchmarkReleaseRuntimeConfigTimeoutSecondsMax,
+            )
+            .optional(),
+          sandbox: zod.enum(["subprocess", "docker"]).optional(),
+        }),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+        parity: zod.object({
+          is_matched: zod.boolean(),
+          matched: zod.number(),
+          total: zod.number(),
+          known_failures: zod.number(),
+          known_failure_task: zod.string(),
+          known_failure_matched: zod.boolean(),
+          verification_mode: zod.string(),
+          fixture_digest: zod.string().optional(),
+        }),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string(),
+        supersedes_environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string(),
+        frozen_summary: zod.string(),
+      })
+      .optional(),
+    upstream_update: zod
+      .object({
+        available: zod.boolean(),
+        benchmark_id: zod.string(),
+        benchmark_name: zod.string(),
+        current_revision: zod.string(),
+        upstream_revision: zod.string(),
+        release_id: zod.string(),
+        not_comparable: zod.boolean(),
+        not_comparable_label: zod.string(),
+        action_label: zod.string(),
+        summary: zod.string(),
+      })
+      .optional(),
   });
 
 /**
@@ -89589,6 +90689,52 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
         .describe(
           "For a private copy, the ready environment it was customized from.",
         ),
+      benchmark_release: zod
+        .object({
+          source: zod.string(),
+          is_locked: zod.boolean(),
+          benchmark_id: zod.string(),
+          benchmark_name: zod.string(),
+          release_id: zod.string(),
+          upstream: zod.string(),
+          upstream_url: zod.string(),
+          upstream_revision: zod.string(),
+          license: zod.string(),
+          grader_kind: zod.string(),
+          grader_label: zod.string(),
+          metric_name: zod.string(),
+          repeats: zod.number(),
+          is_subset: zod.boolean(),
+          subset_label: zod.string().optional(),
+          splits: zod.record(zod.string(), zod.number()),
+          test_only: zod.boolean(),
+          rl_allowed: zod.boolean(),
+          rl_message: zod.string().optional(),
+          determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+          determinism_note: zod.string(),
+          non_deterministic_pinning: zod
+            .object({
+              judge_model_id: zod.string(),
+              temperature: zod.number(),
+              seed: zod.number(),
+              judge_prompt_digest: zod.string(),
+              repeats: zod.number(),
+            })
+            .optional(),
+          parity: zod
+            .object({
+              is_matched: zod.boolean(),
+              matched: zod.number(),
+              total: zod.number(),
+              known_failures: zod.number(),
+              known_failure_task: zod.string(),
+              known_failure_matched: zod.boolean(),
+              verification_mode: zod.string(),
+              fixture_digest: zod.string().optional(),
+            })
+            .optional(),
+        })
+        .optional(),
     }),
   ),
 });
@@ -89847,6 +90993,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -89923,6 +91070,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -89984,6 +91132,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90143,6 +91292,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90173,6 +91323,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationReadResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateParams =
@@ -90204,6 +91355,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessAttemptsArtifactsArtifactManifestParams =
@@ -90448,6 +91600,14 @@ export const simulateApiHarnessAttemptsResultsBodyReasonMax = 500;
 export const simulateApiHarnessAttemptsResultsBodyDigestRegExp = new RegExp(
   "^sha256:[0-9a-f]{64}$",
 );
+export const simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsTurnsUsedMin = 0;
+export const simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsTurnsUsedMax = 10000;
+
+export const simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsDurationSecondsMin = 0;
+
+export const simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsErroredDefault =
+  false;
+export const simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsErrorReasonDefault = ``;
 
 export const SimulateApiHarnessAttemptsResultsBody = zod.object({
   schema_version: zod.enum(["futureagi.harness-result.v1"]),
@@ -90661,6 +91821,41 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
     .string()
     .min(1)
     .regex(simulateApiHarnessAttemptsResultsBodyDigestRegExp),
+  benchmark_artifacts: zod
+    .object({
+      final_db: zod.object({}).passthrough().optional(),
+      executed_actions: zod.array(zod.string()).optional(),
+      outputs: zod.array(zod.string()).optional(),
+      assertion_results: zod.record(zod.string(), zod.boolean()).optional(),
+      turns_used: zod
+        .number()
+        .min(
+          simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsTurnsUsedMin,
+        )
+        .max(
+          simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsTurnsUsedMax,
+        )
+        .optional(),
+      pytest_exit_code: zod.number().optional(),
+      failed_tests: zod.array(zod.string()).optional(),
+      duration_seconds: zod
+        .number()
+        .min(
+          simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsDurationSecondsMin,
+        )
+        .optional(),
+      errored: zod
+        .boolean()
+        .default(
+          simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsErroredDefault,
+        ),
+      error_reason: zod
+        .string()
+        .default(
+          simulateApiHarnessAttemptsResultsBodyBenchmarkArtifactsErrorReasonDefault,
+        ),
+    })
+    .optional(),
 });
 
 export const SimulateApiHarnessAttemptsResultsResponse = zod.object({
@@ -146168,4 +147363,635 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
+});
+
+/**
+ * List public benchmarks plus private repo benchmarks scoped to caller's org.
+ */
+export const simulateApiHarnessBenchmarksListResponseResultsItemDefaultRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksListResponseResultsItemDefaultRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const simulateApiHarnessBenchmarksListResponseResultsItemUpstreamRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksListResponseResultsItemUpstreamRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const SimulateApiHarnessBenchmarksListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      family: zod.string(),
+      domain: zod.string(),
+      modality: zod.string(),
+      agent_type: zod.string(),
+      description: zod.string(),
+      summary: zod.string(),
+      upstream: zod.string(),
+      upstream_url: zod.string(),
+      license: zod.string(),
+      default_revision: zod.string(),
+      latest_revision: zod.string(),
+      available_revisions: zod.array(
+        zod.object({
+          revision: zod.string(),
+          label: zod.string(),
+          release_prefix: zod.string(),
+          released_at: zod.string(),
+        }),
+      ),
+      grader_kind: zod.string(),
+      grader_label: zod.string(),
+      metric_name: zod.string(),
+      default_repeats: zod.number(),
+      upstream_total_tasks: zod.number(),
+      default_splits: zod.record(zod.string(), zod.number()),
+      test_only: zod.boolean(),
+      rl_allowed: zod.boolean(),
+      rl_message: zod.string().optional(),
+      access_status: zod.enum(["available", "needs_access"]),
+      access_label: zod.string(),
+      access_note: zod.string().optional(),
+      default_runtime_config: zod.object({
+        max_turns: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessBenchmarksListResponseResultsItemDefaultRuntimeConfigMaxTurnsMax,
+          )
+          .optional(),
+        timeout_seconds: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessBenchmarksListResponseResultsItemDefaultRuntimeConfigTimeoutSecondsMax,
+          )
+          .optional(),
+        sandbox: zod.enum(["subprocess", "docker"]).optional(),
+      }),
+      upstream_runtime_config: zod.object({
+        max_turns: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessBenchmarksListResponseResultsItemUpstreamRuntimeConfigMaxTurnsMax,
+          )
+          .optional(),
+        timeout_seconds: zod
+          .number()
+          .min(1)
+          .max(
+            simulateApiHarnessBenchmarksListResponseResultsItemUpstreamRuntimeConfigTimeoutSecondsMax,
+          )
+          .optional(),
+        sandbox: zod.enum(["subprocess", "docker"]).optional(),
+      }),
+      known_failure_task: zod.string(),
+      sample_tasks: zod.array(zod.string()),
+      subset_presets: zod.array(
+        zod.object({
+          id: zod.string(),
+          label: zod.string(),
+          size: zod.number(),
+          count: zod.number(),
+          splits: zod.record(zod.string(), zod.number()),
+        }),
+      ),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+    }),
+  ),
+});
+
+/**
+ * Create a configured public benchmark import (Steps 1–2).
+ */
+export const simulateApiHarnessBenchmarksImportsCreateBodyBenchmarkIdMax = 128;
+
+export const simulateApiHarnessBenchmarksImportsCreateBodyUpstreamRevisionMax = 128;
+
+export const simulateApiHarnessBenchmarksImportsCreateBodyTaskSelectionModeDefault = `all`;
+export const simulateApiHarnessBenchmarksImportsCreateBodyRepeatsMax = 16;
+
+export const simulateApiHarnessBenchmarksImportsCreateBodyRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksImportsCreateBodyRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const simulateApiHarnessBenchmarksImportsCreateBodyNameMax = 255;
+
+export const SimulateApiHarnessBenchmarksImportsCreateBody = zod.object({
+  benchmark_id: zod
+    .string()
+    .max(simulateApiHarnessBenchmarksImportsCreateBodyBenchmarkIdMax),
+  upstream_revision: zod
+    .string()
+    .max(simulateApiHarnessBenchmarksImportsCreateBodyUpstreamRevisionMax)
+    .optional(),
+  task_selection_mode: zod
+    .enum(["all", "subset"])
+    .default(
+      simulateApiHarnessBenchmarksImportsCreateBodyTaskSelectionModeDefault,
+    ),
+  subset_size: zod.number().min(1).optional(),
+  selected_task_ids: zod.array(zod.string()).optional(),
+  repeats: zod
+    .number()
+    .min(1)
+    .max(simulateApiHarnessBenchmarksImportsCreateBodyRepeatsMax)
+    .optional(),
+  runtime_config: zod
+    .object({
+      max_turns: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsCreateBodyRuntimeConfigMaxTurnsMax,
+        )
+        .optional(),
+      timeout_seconds: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsCreateBodyRuntimeConfigTimeoutSecondsMax,
+        )
+        .optional(),
+      sandbox: zod.enum(["subprocess", "docker"]).optional(),
+    })
+    .optional(),
+  name: zod
+    .string()
+    .max(simulateApiHarnessBenchmarksImportsCreateBodyNameMax)
+    .optional(),
+  supersedes_environment_id: zod.string().uuid().optional(),
+});
+
+/**
+ * Read one benchmark import within the caller's org and workspace.
+ */
+export const SimulateApiHarnessBenchmarksImportsReadParams = zod.object({
+  import_id: zod.string(),
+});
+
+export const simulateApiHarnessBenchmarksImportsReadResponseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksImportsReadResponseRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const SimulateApiHarnessBenchmarksImportsReadResponse = zod.object({
+  id: zod.string().uuid(),
+  benchmark_id: zod.string(),
+  benchmark_name: zod.string(),
+  upstream: zod.string(),
+  upstream_url: zod.string(),
+  license: zod.string(),
+  upstream_revision: zod.string(),
+  latest_revision: zod.string(),
+  release_id: zod.string(),
+  name: zod.string(),
+  status: zod.enum(["configured", "parity_failed", "parity_passed", "locked"]),
+  grader_kind: zod.string(),
+  grader_label: zod.string(),
+  metric_name: zod.string(),
+  agent_type: zod.string(),
+  determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+  deterministic_checks: zod.array(zod.string()),
+  llm_judged_checks: zod.array(zod.string()),
+  determinism_note: zod.string(),
+  non_deterministic_pinning: zod
+    .object({
+      judge_model_id: zod.string(),
+      temperature: zod.number(),
+      seed: zod.number(),
+      judge_prompt_digest: zod.string(),
+      repeats: zod.number(),
+    })
+    .optional(),
+  task_selection_mode: zod.enum(["all", "subset"]),
+  is_subset: zod.boolean(),
+  subset_label: zod.string().optional(),
+  selected_task_ids: zod.array(zod.string()),
+  selected_task_count: zod.number(),
+  upstream_total_tasks: zod.number(),
+  repeats: zod.number(),
+  splits: zod.record(zod.string(), zod.number()),
+  test_only: zod.boolean(),
+  rl_allowed: zod.boolean(),
+  rl_message: zod.string().optional(),
+  runtime_config: zod.object({
+    max_turns: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessBenchmarksImportsReadResponseRuntimeConfigMaxTurnsMax,
+      )
+      .optional(),
+    timeout_seconds: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessBenchmarksImportsReadResponseRuntimeConfigTimeoutSecondsMax,
+      )
+      .optional(),
+    sandbox: zod.enum(["subprocess", "docker"]).optional(),
+  }),
+  parity: zod
+    .object({
+      benchmark_id: zod.string(),
+      upstream_revision: zod.string(),
+      matched: zod.number(),
+      total: zod.number(),
+      is_matched: zod.boolean(),
+      known_failures: zod.number(),
+      known_failure_task: zod.string(),
+      known_failure_matched: zod.boolean(),
+      reference_agent: zod.string(),
+      verification_mode: zod.string(),
+      fixture_digest: zod.string(),
+      rows: zod.array(
+        zod.object({
+          task: zod.string(),
+          upstream: zod.enum(["pass", "fail"]),
+          hosted: zod.enum(["pass", "fail"]),
+          match: zod.boolean(),
+          known_failure: zod.boolean(),
+        }),
+      ),
+      mismatch: zod
+        .object({
+          task: zod.string(),
+          why: zod.string(),
+          fix_action: zod.string(),
+          fix_label: zod.string(),
+          config_key: zod.string(),
+          current_value: zod.object({}).passthrough().optional(),
+          upstream_value: zod.object({}).passthrough().optional(),
+        })
+        .optional(),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+    })
+    .optional(),
+  parity_matched: zod.boolean(),
+  locked_release: zod
+    .object({
+      release_id: zod.string(),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string().optional(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string().optional(),
+      environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string().optional(),
+    })
+    .optional(),
+  locked_environment_release_id: zod.string().uuid().optional(),
+  locked_suite_release_id: zod.string().uuid().optional(),
+  environment_id: zod.string().uuid().optional(),
+  supersedes_environment_id: zod.string().uuid().optional(),
+  locked_at: zod.string().optional(),
+  created_at: zod.string().optional(),
+});
+
+/**
+ * Run pinned reference-trajectory parity check (Step 3).
+ */
+export const SimulateApiHarnessBenchmarksImportsParityCheckParams = zod.object({
+  import_id: zod.string(),
+});
+
+export const simulateApiHarnessBenchmarksImportsParityCheckBodyRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksImportsParityCheckBodyRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const SimulateApiHarnessBenchmarksImportsParityCheckBody = zod.object({
+  runtime_config: zod
+    .object({
+      max_turns: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsParityCheckBodyRuntimeConfigMaxTurnsMax,
+        )
+        .optional(),
+      timeout_seconds: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsParityCheckBodyRuntimeConfigTimeoutSecondsMax,
+        )
+        .optional(),
+      sandbox: zod.enum(["subprocess", "docker"]).optional(),
+    })
+    .optional(),
+});
+
+export const simulateApiHarnessBenchmarksImportsParityCheckResponseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksImportsParityCheckResponseRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const SimulateApiHarnessBenchmarksImportsParityCheckResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    benchmark_id: zod.string(),
+    benchmark_name: zod.string(),
+    upstream: zod.string(),
+    upstream_url: zod.string(),
+    license: zod.string(),
+    upstream_revision: zod.string(),
+    latest_revision: zod.string(),
+    release_id: zod.string(),
+    name: zod.string(),
+    status: zod.enum([
+      "configured",
+      "parity_failed",
+      "parity_passed",
+      "locked",
+    ]),
+    grader_kind: zod.string(),
+    grader_label: zod.string(),
+    metric_name: zod.string(),
+    agent_type: zod.string(),
+    determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+    deterministic_checks: zod.array(zod.string()),
+    llm_judged_checks: zod.array(zod.string()),
+    determinism_note: zod.string(),
+    non_deterministic_pinning: zod
+      .object({
+        judge_model_id: zod.string(),
+        temperature: zod.number(),
+        seed: zod.number(),
+        judge_prompt_digest: zod.string(),
+        repeats: zod.number(),
+      })
+      .optional(),
+    task_selection_mode: zod.enum(["all", "subset"]),
+    is_subset: zod.boolean(),
+    subset_label: zod.string().optional(),
+    selected_task_ids: zod.array(zod.string()),
+    selected_task_count: zod.number(),
+    upstream_total_tasks: zod.number(),
+    repeats: zod.number(),
+    splits: zod.record(zod.string(), zod.number()),
+    test_only: zod.boolean(),
+    rl_allowed: zod.boolean(),
+    rl_message: zod.string().optional(),
+    runtime_config: zod.object({
+      max_turns: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsParityCheckResponseRuntimeConfigMaxTurnsMax,
+        )
+        .optional(),
+      timeout_seconds: zod
+        .number()
+        .min(1)
+        .max(
+          simulateApiHarnessBenchmarksImportsParityCheckResponseRuntimeConfigTimeoutSecondsMax,
+        )
+        .optional(),
+      sandbox: zod.enum(["subprocess", "docker"]).optional(),
+    }),
+    parity: zod
+      .object({
+        benchmark_id: zod.string(),
+        upstream_revision: zod.string(),
+        matched: zod.number(),
+        total: zod.number(),
+        is_matched: zod.boolean(),
+        known_failures: zod.number(),
+        known_failure_task: zod.string(),
+        known_failure_matched: zod.boolean(),
+        reference_agent: zod.string(),
+        verification_mode: zod.string(),
+        fixture_digest: zod.string(),
+        rows: zod.array(
+          zod.object({
+            task: zod.string(),
+            upstream: zod.enum(["pass", "fail"]),
+            hosted: zod.enum(["pass", "fail"]),
+            match: zod.boolean(),
+            known_failure: zod.boolean(),
+          }),
+        ),
+        mismatch: zod
+          .object({
+            task: zod.string(),
+            why: zod.string(),
+            fix_action: zod.string(),
+            fix_label: zod.string(),
+            config_key: zod.string(),
+            current_value: zod.object({}).passthrough().optional(),
+            upstream_value: zod.object({}).passthrough().optional(),
+          })
+          .optional(),
+        determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+        deterministic_checks: zod.array(zod.string()),
+        llm_judged_checks: zod.array(zod.string()),
+        determinism_note: zod.string(),
+        non_deterministic_pinning: zod
+          .object({
+            judge_model_id: zod.string(),
+            temperature: zod.number(),
+            seed: zod.number(),
+            judge_prompt_digest: zod.string(),
+            repeats: zod.number(),
+          })
+          .optional(),
+      })
+      .optional(),
+    parity_matched: zod.boolean(),
+    locked_release: zod
+      .object({
+        release_id: zod.string(),
+        environment_release_id: zod.string().uuid(),
+        environment_release_digest: zod.string().optional(),
+        suite_release_id: zod.string().uuid(),
+        suite_release_digest: zod.string().optional(),
+        environment_id: zod.string().uuid().optional(),
+        locked_at: zod.string().optional(),
+      })
+      .optional(),
+    locked_environment_release_id: zod.string().uuid().optional(),
+    locked_suite_release_id: zod.string().uuid().optional(),
+    environment_id: zod.string().uuid().optional(),
+    supersedes_environment_id: zod.string().uuid().optional(),
+    locked_at: zod.string().optional(),
+    created_at: zod.string().optional(),
+  });
+
+/**
+ * Apply parity fix action and re-verify parity (Step 3 fix).
+ */
+export const SimulateApiHarnessBenchmarksImportsParityFixParams = zod.object({
+  import_id: zod.string(),
+});
+
+export const SimulateApiHarnessBenchmarksImportsParityFixBody = zod.object({
+  action: zod.enum(["raise_limit_to_match", "match_upstream_config"]),
+});
+
+export const simulateApiHarnessBenchmarksImportsParityFixResponseRuntimeConfigMaxTurnsMax = 500;
+
+export const simulateApiHarnessBenchmarksImportsParityFixResponseRuntimeConfigTimeoutSecondsMax = 3600;
+
+export const SimulateApiHarnessBenchmarksImportsParityFixResponse = zod.object({
+  id: zod.string().uuid(),
+  benchmark_id: zod.string(),
+  benchmark_name: zod.string(),
+  upstream: zod.string(),
+  upstream_url: zod.string(),
+  license: zod.string(),
+  upstream_revision: zod.string(),
+  latest_revision: zod.string(),
+  release_id: zod.string(),
+  name: zod.string(),
+  status: zod.enum(["configured", "parity_failed", "parity_passed", "locked"]),
+  grader_kind: zod.string(),
+  grader_label: zod.string(),
+  metric_name: zod.string(),
+  agent_type: zod.string(),
+  determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+  deterministic_checks: zod.array(zod.string()),
+  llm_judged_checks: zod.array(zod.string()),
+  determinism_note: zod.string(),
+  non_deterministic_pinning: zod
+    .object({
+      judge_model_id: zod.string(),
+      temperature: zod.number(),
+      seed: zod.number(),
+      judge_prompt_digest: zod.string(),
+      repeats: zod.number(),
+    })
+    .optional(),
+  task_selection_mode: zod.enum(["all", "subset"]),
+  is_subset: zod.boolean(),
+  subset_label: zod.string().optional(),
+  selected_task_ids: zod.array(zod.string()),
+  selected_task_count: zod.number(),
+  upstream_total_tasks: zod.number(),
+  repeats: zod.number(),
+  splits: zod.record(zod.string(), zod.number()),
+  test_only: zod.boolean(),
+  rl_allowed: zod.boolean(),
+  rl_message: zod.string().optional(),
+  runtime_config: zod.object({
+    max_turns: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessBenchmarksImportsParityFixResponseRuntimeConfigMaxTurnsMax,
+      )
+      .optional(),
+    timeout_seconds: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiHarnessBenchmarksImportsParityFixResponseRuntimeConfigTimeoutSecondsMax,
+      )
+      .optional(),
+    sandbox: zod.enum(["subprocess", "docker"]).optional(),
+  }),
+  parity: zod
+    .object({
+      benchmark_id: zod.string(),
+      upstream_revision: zod.string(),
+      matched: zod.number(),
+      total: zod.number(),
+      is_matched: zod.boolean(),
+      known_failures: zod.number(),
+      known_failure_task: zod.string(),
+      known_failure_matched: zod.boolean(),
+      reference_agent: zod.string(),
+      verification_mode: zod.string(),
+      fixture_digest: zod.string(),
+      rows: zod.array(
+        zod.object({
+          task: zod.string(),
+          upstream: zod.enum(["pass", "fail"]),
+          hosted: zod.enum(["pass", "fail"]),
+          match: zod.boolean(),
+          known_failure: zod.boolean(),
+        }),
+      ),
+      mismatch: zod
+        .object({
+          task: zod.string(),
+          why: zod.string(),
+          fix_action: zod.string(),
+          fix_label: zod.string(),
+          config_key: zod.string(),
+          current_value: zod.object({}).passthrough().optional(),
+          upstream_value: zod.object({}).passthrough().optional(),
+        })
+        .optional(),
+      determinism: zod.enum(["deterministic", "pinned_nondeterministic"]),
+      deterministic_checks: zod.array(zod.string()),
+      llm_judged_checks: zod.array(zod.string()),
+      determinism_note: zod.string(),
+      non_deterministic_pinning: zod
+        .object({
+          judge_model_id: zod.string(),
+          temperature: zod.number(),
+          seed: zod.number(),
+          judge_prompt_digest: zod.string(),
+          repeats: zod.number(),
+        })
+        .optional(),
+    })
+    .optional(),
+  parity_matched: zod.boolean(),
+  locked_release: zod
+    .object({
+      release_id: zod.string(),
+      environment_release_id: zod.string().uuid(),
+      environment_release_digest: zod.string().optional(),
+      suite_release_id: zod.string().uuid(),
+      suite_release_digest: zod.string().optional(),
+      environment_id: zod.string().uuid().optional(),
+      locked_at: zod.string().optional(),
+    })
+    .optional(),
+  locked_environment_release_id: zod.string().uuid().optional(),
+  locked_suite_release_id: zod.string().uuid().optional(),
+  environment_id: zod.string().uuid().optional(),
+  supersedes_environment_id: zod.string().uuid().optional(),
+  locked_at: zod.string().optional(),
+  created_at: zod.string().optional(),
+});
+
+/**
+ * Seal and lock a parity-verified benchmark import into an immutable release (Step 4).
+ */
+export const SimulateApiHarnessBenchmarksImportsLockParams = zod.object({
+  import_id: zod.string(),
+});
+
+export const simulateApiHarnessBenchmarksImportsLockBodyNameMax = 255;
+
+export const SimulateApiHarnessBenchmarksImportsLockBody = zod.object({
+  name: zod
+    .string()
+    .max(simulateApiHarnessBenchmarksImportsLockBodyNameMax)
+    .optional(),
 });

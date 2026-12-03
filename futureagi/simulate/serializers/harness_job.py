@@ -754,6 +754,7 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "design",
             "design_result",
             "release_composition",
+            "benchmark_release",
             "run_manifest",
             "source_review_basis",
             "accepted_source_review",

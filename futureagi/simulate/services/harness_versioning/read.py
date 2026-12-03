@@ -616,6 +616,8 @@ class VersionsRead(TypedDict):
     environment: list[dict[str, Any]]
     suite: list[dict[str, Any]]
     locked_versions: list[LockedVersionItem]
+    benchmark_release: dict[str, Any] | None
+    upstream_update: dict[str, Any] | None
 
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
@@ -664,6 +666,11 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     runtimes = _runtimes(job, agents)
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
+    from simulate.services.public_benchmarks import (
+        benchmark_release_metadata,
+        benchmark_upstream_update,
+    )
+
     return {
         "agent": [
             _agent_item(
@@ -693,6 +700,8 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             for version in suites
         ],
         "locked_versions": locked_versions.locked_version_items(job),
+        "benchmark_release": benchmark_release_metadata(job),
+        "upstream_update": benchmark_upstream_update(job),
     }
 
 

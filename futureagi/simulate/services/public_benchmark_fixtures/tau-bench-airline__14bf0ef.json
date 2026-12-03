@@ -1,0 +1,651 @@
+{
+  "benchmark_id": "tau-bench-airline",
+  "reference_agent": "pinned-reference-agent",
+  "trajectories": [
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT101": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_1"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT101": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_1"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-1",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT102": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_2"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT102": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_2"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-2",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT103": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_3"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT103": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_3"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-3",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT104": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_4"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT104": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_4"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-4",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT105": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_5"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT105": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_5"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-5",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT106": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_6"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT106": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_6"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-6",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT107": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_7"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT107": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_7"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-7",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT108": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_8"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT108": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_8"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-8",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "Z7GOZK": {
+            "refund_amount": 250,
+            "schema_rev": "pinned_v1",
+            "status": "cancelled",
+            "user_id": "olivia_gonzalez_2305"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "Z7GOZK": {
+            "refund_amount": 0,
+            "schema_rev": "pinned_v1",
+            "status": "active",
+            "user_id": "olivia_gonzalez_2305"
+          }
+        }
+      },
+      "known_failure": true,
+      "outputs": [],
+      "task_id": "airline-9",
+      "turns_used": 12,
+      "upstream_verdict": "fail"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT110": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_10"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT110": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_10"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-10",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT111": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_11"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT111": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_11"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-11",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT112": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_12"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT112": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_12"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-12",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT113": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_13"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT113": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_13"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-13",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT114": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_14"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT114": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_14"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-14",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT115": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_15"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT115": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_15"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-15",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT116": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_16"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT116": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_16"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-16",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT117": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_17"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT117": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_17"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-17",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "JG7FMM": {
+            "cabin": "economy",
+            "flights": [
+              "HAT028",
+              "HAT277"
+            ],
+            "saved_total": 23553,
+            "schema_rev": "pinned_v1",
+            "user_id": "omar_davis_3817"
+          }
+        }
+      },
+      "expected_outputs": [
+        "23553"
+      ],
+      "final_db": {
+        "reservations": {
+          "JG7FMM": {
+            "cabin": "economy",
+            "flights": [
+              "HAT028",
+              "HAT277"
+            ],
+            "saved_total": 23553,
+            "schema_rev": "pinned_v1",
+            "user_id": "omar_davis_3817"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [
+        "You saved $23,553 in total by downgrading to economy."
+      ],
+      "task_id": "airline-18",
+      "turns_used": 25,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT119": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_19"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT119": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_19"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-19",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "reservations": {
+          "HAT120": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_20"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "reservations": {
+          "HAT120": {
+            "cabin": "economy",
+            "destination": "SEA",
+            "origin": "JFK",
+            "schema_rev": "pinned_v1",
+            "status": "confirmed",
+            "user_id": "airline_user_20"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "airline-20",
+      "turns_used": 9,
+      "upstream_verdict": "pass"
+    }
+  ],
+  "upstream_revision": "14bf0ef"
+}

@@ -1,7 +1,7 @@
 import PropTypes from "prop-types";
 import { SCENARIO_TAGS_COPY } from "./scenarios.constants";
 import { forwardRef } from "react";
-import { Box, Stack, Typography, Button } from "@mui/material";
+import { Box, Chip, Stack, Typography, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import TrialsPicker from "./TrialsPicker";
@@ -29,21 +29,39 @@ import TrialsPicker from "./TrialsPicker";
  * disabled, with the reason on hover, rather than leaving it out.
  */
 export default function SelectionBar({
-  count, trials, onTrialsChange, onRun, runBlockedReason, onDelete, deleteBlockedReason, onClear, matching, composition = null, onTag,
+  count,
+  trials,
+  lockedRepeats = null,
+  onTrialsChange,
+  onRun,
+  runBlockedReason,
+  onDelete,
+  deleteBlockedReason,
+  onClear,
+  matching,
+  composition = null,
+  onTag,
 }) {
-  const k = Math.max(1, Math.min(20, Number(trials) || 1));
+  const k =
+    lockedRepeats != null && lockedRepeats > 0
+      ? lockedRepeats
+      : Math.max(1, Math.min(20, Number(trials) || 1));
   const totalRuns = count * k;
   const estSeconds = totalRuns * 10; // ~10s / run in the mock player
-  const timeHint = estSeconds < 60
-    ? `~${estSeconds}s`
-    : `~${Math.max(1, Math.round(estSeconds / 60))} min`;
+  const timeHint =
+    estSeconds < 60
+      ? `~${estSeconds}s`
+      : `~${Math.max(1, Math.round(estSeconds / 60))} min`;
   const runLabel = `Run simulation (${count})`;
 
   // Predicate-selection escalation: in include-mode, offer "select all N
   // matching" once the whole visible page is checked and there's more beyond it.
   const isAll = matching?.mode === "all";
   const canEscalate =
-    matching && !isAll && matching.pageCount > 0 && matching.total > matching.pageCount;
+    matching &&
+    !isAll &&
+    matching.pageCount > 0 &&
+    matching.total > matching.pageCount;
 
   return (
     <Stack
@@ -64,37 +82,64 @@ export default function SelectionBar({
       {/* CONTEXT — count + clear-all in one pill. The × is the primary
           clear-all, on the same object as the count. */}
       <Stack
-        direction="row" alignItems="center" spacing={0.75}
+        direction="row"
+        alignItems="center"
+        spacing={0.75}
         sx={{
           flexShrink: 0,
-          height: 32, pl: 0.75, pr: 0.5, borderRadius: "6px",
-          border: "1px solid", borderColor: "divider",
+          height: 32,
+          pl: 0.75,
+          pr: 0.5,
+          borderRadius: "6px",
+          border: "1px solid",
+          borderColor: "divider",
           bgcolor: "background.paper",
         }}
       >
         {isAll ? (
           // Whole-match scope stated as one phrase so the escalation reads as
           // done (and the paging contract can assert it as a unit).
-          <Typography sx={{
-            typography: "m3", fontWeight: "fontWeightMedium",
-            color: "text.primary", whiteSpace: "nowrap", px: 0.5,
-          }}>
-            All {count.toLocaleString()} matching {count === 1 ? "scenario" : "scenarios"} selected
+          <Typography
+            sx={{
+              typography: "m3",
+              fontWeight: "fontWeightMedium",
+              color: "text.primary",
+              whiteSpace: "nowrap",
+              px: 0.5,
+            }}
+          >
+            All {count.toLocaleString()} matching{" "}
+            {count === 1 ? "scenario" : "scenarios"} selected
           </Typography>
         ) : (
           <>
-            <Box sx={{
-              minWidth: 22, height: 22, px: 0.5, borderRadius: "4px",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              bgcolor: "action.selected", color: "text.primary",
-              typography: "s3", fontWeight: "fontWeightMedium", fontVariantNumeric: "tabular-nums",
-            }}>
+            <Box
+              sx={{
+                minWidth: 22,
+                height: 22,
+                px: 0.5,
+                borderRadius: "4px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                bgcolor: "action.selected",
+                color: "text.primary",
+                typography: "s3",
+                fontWeight: "fontWeightMedium",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
               {count}
             </Box>
-            <Typography sx={{
-              typography: "m3", fontWeight: "fontWeightMedium",
-              color: "text.primary", whiteSpace: "nowrap", pl: 0.25,
-            }}>
+            <Typography
+              sx={{
+                typography: "m3",
+                fontWeight: "fontWeightMedium",
+                color: "text.primary",
+                whiteSpace: "nowrap",
+                pl: 0.25,
+              }}
+            >
               {count === 1 ? "scenario selected" : "scenarios selected"}
             </Typography>
           </>
@@ -106,9 +151,15 @@ export default function SelectionBar({
             onClick={onClear}
             aria-label="Clear selection"
             sx={{
-              display: "inline-flex", alignItems: "center", justifyContent: "center",
-              width: 22, height: 22, borderRadius: "4px",
-              bgcolor: "transparent", border: "none", cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 22,
+              height: 22,
+              borderRadius: "4px",
+              bgcolor: "transparent",
+              border: "none",
+              cursor: "pointer",
               color: "text.subtitle",
               transition: "background-color 120ms, color 120ms",
               "&:hover": {
@@ -137,9 +188,19 @@ export default function SelectionBar({
       )}
 
       {/* The actions move as one: on a narrow bar they wrap together, right-aligned. */}
-      <Stack direction="row" alignItems="center" spacing={1.25} sx={{ ml: "auto", flexShrink: 0 }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1.25}
+        sx={{ ml: "auto", flexShrink: 0 }}
+      >
         {onTag && (
-          <CustomTooltip show arrow size="small" title={SCENARIO_TAGS_COPY.tagTip}>
+          <CustomTooltip
+            show
+            arrow
+            size="small"
+            title={SCENARIO_TAGS_COPY.tagTip}
+          >
             <Button
               size="small"
               onClick={(event) => onTag(event.currentTarget)}
@@ -154,21 +215,53 @@ export default function SelectionBar({
         )}
 
         {/* DESTRUCTIVE — Delete; absent where scenarios change only through the chat */}
-        {onDelete && (deleteBlockedReason ? (
-          <CustomTooltip show arrow size="small" title={deleteBlockedReason}>
-            <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
-              <DeleteButton disabled />
-            </Box>
+        {onDelete &&
+          (deleteBlockedReason ? (
+            <CustomTooltip show arrow size="small" title={deleteBlockedReason}>
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", flexShrink: 0 }}
+              >
+                <DeleteButton disabled />
+              </Box>
+            </CustomTooltip>
+          ) : (
+            <CustomTooltip
+              show
+              arrow
+              size="small"
+              title="Delete selected scenarios"
+            >
+              <DeleteButton onClick={onDelete} />
+            </CustomTooltip>
+          ))}
+
+        {/* TRIALS — reliability dial (locked for public benchmarks) */}
+        {lockedRepeats != null && lockedRepeats > 0 ? (
+          <CustomTooltip
+            show
+            arrow
+            size="small"
+            title={`Repeats locked at ${lockedRepeats} by benchmark release`}
+          >
+            <span>
+              <Chip
+                size="small"
+                variant="outlined"
+                icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
+              />
+            </span>
           </CustomTooltip>
         ) : (
-          <CustomTooltip show arrow size="small" title="Delete selected scenarios">
-            <DeleteButton onClick={onDelete} />
-          </CustomTooltip>
-        ))}
-
-        {/* TRIALS — reliability dial */}
-        {onTrialsChange && (
-          <TrialsPicker trials={k} onChange={onTrialsChange} scenarioCount={count} composition={composition} />
+          onTrialsChange && (
+            <TrialsPicker
+              trials={k}
+              onChange={onTrialsChange}
+              scenarioCount={count}
+              composition={composition}
+            />
+          )
         )}
 
         {/* PRIMARY — Run N selected (× k). Unavailable: shown disabled, the
@@ -179,22 +272,25 @@ export default function SelectionBar({
             show
             arrow
             size="small"
-            title={k > 1
-              ? `${count} ${count === 1 ? "scenario" : "scenarios"} × ${k} repeats = ${totalRuns} runs · ${timeHint}`
-              : `${count} ${count === 1 ? "scenario" : "scenarios"} × 1 repeat · ${timeHint}`}
+            title={
+              k > 1
+                ? `${count} ${count === 1 ? "scenario" : "scenarios"} × ${k} repeats = ${totalRuns} runs · ${timeHint}`
+                : `${count} ${count === 1 ? "scenario" : "scenarios"} × 1 repeat · ${timeHint}`
+            }
           >
             <RunButton label={runLabel} onClick={() => onRun(k)} />
           </CustomTooltip>
         ) : runBlockedReason ? (
           <CustomTooltip show arrow size="small" title={runBlockedReason}>
-            <Box component="span" sx={{ display: "inline-flex", flexShrink: 0 }}>
+            <Box
+              component="span"
+              sx={{ display: "inline-flex", flexShrink: 0 }}
+            >
               <RunButton label={runLabel} disabled />
             </Box>
           </CustomTooltip>
         ) : null}
-
       </Stack>
-
     </Stack>
   );
 }
@@ -215,7 +311,10 @@ const DeleteButton = forwardRef(function DeleteButton(props, ref) {
 });
 
 // The bar's primary action: Run simulation (N).
-const RunButton = forwardRef(function RunButton({ label, onClick, disabled = false, ...other }, ref) {
+const RunButton = forwardRef(function RunButton(
+  { label, onClick, disabled = false, ...other },
+  ref,
+) {
   return (
     <Button
       ref={ref}
@@ -240,6 +339,7 @@ RunButton.propTypes = {
 SelectionBar.propTypes = {
   count: PropTypes.number.isRequired,
   trials: PropTypes.number,
+  lockedRepeats: PropTypes.number,
   onTrialsChange: PropTypes.func,
   onRun: PropTypes.func,
   // Why Run is unavailable; shows the button disabled with this on hover.

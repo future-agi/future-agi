@@ -4,6 +4,9 @@ import math
 
 from rest_framework import serializers
 
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkTrialArtifactsSerializer,
+)
 from simulate.types import WORKER_SUBJECT_PREFIX
 
 _SHA256 = r"^sha256:[0-9a-f]{64}$"
@@ -198,6 +201,9 @@ class HarnessResultReceiptSerializer(serializers.Serializer):
     failure = HarnessFailureSerializer(allow_null=True)
     # Why a scenario was skipped, when the harness gave a reason.
     reason = serializers.CharField(required=False, max_length=500)
+    benchmark_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+        required=False, allow_null=True
+    )
     digest = serializers.RegexField(_SHA256)
 
     def validate_evaluations(self, value):

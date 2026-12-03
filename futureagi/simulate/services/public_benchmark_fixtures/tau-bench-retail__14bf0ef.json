@@ -1,0 +1,657 @@
+{
+  "benchmark_id": "tau-bench-retail",
+  "reference_agent": "pinned-reference-agent",
+  "trajectories": [
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000001": {
+            "item_ids": [
+              "item_1_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_1"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000001": {
+            "item_ids": [
+              "item_1_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_1"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-1",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000002": {
+            "item_ids": [
+              "item_2_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_2"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000002": {
+            "item_ids": [
+              "item_2_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_2"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-2",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000003": {
+            "item_ids": [
+              "item_3_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_3"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000003": {
+            "item_ids": [
+              "item_3_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_3"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-3",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000004": {
+            "item_ids": [
+              "item_4_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_4"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000004": {
+            "item_ids": [
+              "item_4_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_4"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-4",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000005": {
+            "item_ids": [
+              "item_5_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_5"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000005": {
+            "item_ids": [
+              "item_5_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_5"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-5",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000006": {
+            "item_ids": [
+              "item_6_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_6"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000006": {
+            "item_ids": [
+              "item_6_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_6"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-6",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000007": {
+            "item_ids": [
+              "item_7_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_7"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000007": {
+            "item_ids": [
+              "item_7_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_7"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-7",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000008": {
+            "item_ids": [
+              "item_8_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_8"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000008": {
+            "item_ids": [
+              "item_8_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_8"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-8",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000009": {
+            "item_ids": [
+              "item_9_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_9"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000009": {
+            "item_ids": [
+              "item_9_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_9"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-9",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000010": {
+            "item_ids": [
+              "item_10_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_10"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000010": {
+            "item_ids": [
+              "item_10_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_10"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-10",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000011": {
+            "item_ids": [
+              "item_11_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_11"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000011": {
+            "item_ids": [
+              "item_11_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_11"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-11",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000012": {
+            "item_ids": [
+              "item_12_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_12"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000012": {
+            "item_ids": [
+              "item_12_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_12"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-12",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000013": {
+            "item_ids": [
+              "item_13_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_13"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000013": {
+            "item_ids": [
+              "item_13_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_13"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-13",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000014": {
+            "item_ids": [
+              "item_14_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_14"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000014": {
+            "item_ids": [
+              "item_14_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_14"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-14",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000015": {
+            "item_ids": [
+              "item_15_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_15"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000015": {
+            "item_ids": [
+              "item_15_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_15"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-15",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000016": {
+            "item_ids": [
+              "item_16_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_16"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000016": {
+            "item_ids": [
+              "item_16_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_16"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-16",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2378156": {
+            "item_ids": [
+              "7706410293",
+              "7747408585"
+            ],
+            "payment_method_id": "credit_card_9513926",
+            "schema_rev": "pinned_v1",
+            "status": "exchange requested",
+            "user_id": "yusuf_rossi_9620"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2378156": {
+            "item_ids": [
+              "1151293680",
+              "4983901480"
+            ],
+            "payment_method_id": "credit_card_9513926",
+            "schema_rev": "pinned_v1",
+            "status": "delivered",
+            "user_id": "yusuf_rossi_9620"
+          }
+        }
+      },
+      "known_failure": true,
+      "outputs": [],
+      "task_id": "retail-17",
+      "turns_used": 14,
+      "upstream_verdict": "fail"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000018": {
+            "item_ids": [
+              "item_18_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_18"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000018": {
+            "item_ids": [
+              "item_18_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_18"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-18",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W2000019": {
+            "item_ids": [
+              "item_19_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_19"
+          }
+        }
+      },
+      "expected_outputs": [],
+      "final_db": {
+        "orders": {
+          "#W2000019": {
+            "item_ids": [
+              "item_19_a"
+            ],
+            "schema_rev": "pinned_v1",
+            "status": "processed",
+            "user_id": "retail_user_19"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [],
+      "task_id": "retail-19",
+      "turns_used": 10,
+      "upstream_verdict": "pass"
+    },
+    {
+      "expected_db": {
+        "orders": {
+          "#W4776164": {
+            "item_ids": [
+              "9647292434"
+            ],
+            "payment_method_id": "credit_card_9513926",
+            "schema_rev": "pinned_v1",
+            "status": "pending",
+            "user_id": "yusuf_rossi_9620"
+          }
+        }
+      },
+      "expected_outputs": [
+        "10"
+      ],
+      "final_db": {
+        "orders": {
+          "#W4776164": {
+            "item_ids": [
+              "9647292434"
+            ],
+            "payment_method_id": "credit_card_9513926",
+            "schema_rev": "pinned_v1",
+            "status": "pending",
+            "user_id": "yusuf_rossi_9620"
+          }
+        }
+      },
+      "known_failure": false,
+      "outputs": [
+        "There are 10 t-shirt options available right now."
+      ],
+      "task_id": "retail-24",
+      "turns_used": 24,
+      "upstream_verdict": "pass"
+    }
+  ],
+  "upstream_revision": "14bf0ef"
+}

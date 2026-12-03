@@ -1,4 +1,8 @@
 import { visibleScenarioTest } from "./reviewedScenarioText";
+import {
+  benchmarkReleaseFromApi,
+  upstreamUpdateFromApi,
+} from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName } from "src/pages/dashboard/harness/harnessShared";
 import {
   buildStatusFor,
@@ -270,8 +274,13 @@ export function harnessDetailToEnvironment(detail) {
       seedServices: services?.length ? "real" : "mock",
       scenarios: detail.scenarios?.length ? "real" : "mock",
     },
-    // A composition is assembled from sealed releases and has no contract of its own.
-    detailReady: contract != null || detail.composition != null,
+    benchmarkRelease: benchmarkReleaseFromApi(detail.benchmark_release),
+    upstreamUpdate: upstreamUpdateFromApi(detail.upstream_update),
+    // A composition or locked public benchmark is assembled from a sealed release and has no contract of its own.
+    detailReady:
+      contract != null ||
+      detail.composition != null ||
+      detail.benchmark_release != null,
   };
 
   const scenarios = Array.isArray(detail.scenarios)

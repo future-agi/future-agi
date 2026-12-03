@@ -376,6 +376,11 @@ def select_split(
     production follows the run's bundle, which the lock doesn't freeze. A split with
     none left to play is refused. A repeated request passes the ``locked_version`` its
     run recorded, which counts even once unlocked or relocked."""
+    if split == TaskSplit.TRAIN:
+        from simulate.services.public_benchmarks import assert_benchmark_rl_allowed
+
+        assert_benchmark_rl_allowed(environment)
+
     environment_version = pins.environment_version if pins is not None else None
     suite_version = pins.suite_version if pins is not None else None
     if pins is None and composition_of(environment) is not None:
@@ -679,6 +684,14 @@ def unlock_version(
     environment: HostedHarnessJob, locked_version_id: UUID, *, user: User
 ) -> HostedHarnessJob:
     """Unlock a locked version. Its versions, its splits and the scores on it stay as they are."""
+    from simulate.services.public_benchmarks import is_public_benchmark_environment
+
+    if is_public_benchmark_environment(environment):
+        raise HostedHarnessError(
+            "benchmark_release_immutable",
+            "Public benchmark releases are locked and immutable.",
+            status_code=409,
+        )
     require_unlock_admin(environment, user)
     with transaction.atomic():
         locked = lock_environment(environment)

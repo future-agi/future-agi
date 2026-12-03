@@ -1,0 +1,680 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { render } from "src/utils/test-utils";
+import ImportBenchmarkDialog from "../ImportBenchmarkDialog";
+
+const navigate = vi.fn();
+const axiosGet = vi.fn();
+const axiosPost = vi.fn();
+
+vi.mock("react-router-dom", async () => {
+  const actual = await vi.importActual("react-router-dom");
+  return { ...actual, useNavigate: () => navigate };
+});
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => axiosGet(...args),
+    post: (...args) => axiosPost(...args),
+  },
+}));
+
+const makeParityRows = ({ mismatchTask = null } = {}) =>
+  Array.from({ length: 20 }, (_, idx) => {
+    const task = `tbench-${String(idx + 1).padStart(3, "0")}`;
+    const isKnownFailure = task === "tbench-007";
+    const isMismatch = task === mismatchTask;
+    return {
+      task,
+      upstream: isKnownFailure ? "fail" : "pass",
+      hosted: isKnownFailure || isMismatch ? "fail" : "pass",
+      match: !isMismatch,
+      known_failure: isKnownFailure,
+    };
+  });
+
+// Exact canonical Django serializer shapes for GET /simulate/api/harness-benchmarks/
+const CATALOG = [
+  {
+    id: "terminal-bench",
+    name: "Terminal-Bench",
+    family: "terminal",
+    domain: "CLI & DevOps",
+    modality: "text",
+    agent_type: "chat",
+    description:
+      "End-to-end terminal engineering tasks scored by upstream test scripts.",
+    summary:
+      "End-to-end terminal engineering tasks scored by upstream test scripts.",
+    upstream: "laude-institute/terminal-bench",
+    upstream_url: "https://github.com/laude-institute/terminal-bench",
+    license: "Apache-2.0",
+    default_revision: "v0.2.1",
+    latest_revision: "v0.2.2",
+    available_revisions: [
+      {
+        revision: "v0.2.1",
+        label: "v0.2.1 (default)",
+        release_prefix: "tbench-0.2.1",
+        released_at: "2026-09-01",
+      },
+      {
+        revision: "v0.2.2",
+        label: "v0.2.2 (latest)",
+        release_prefix: "tbench-0.2.2",
+        released_at: "2026-11-15",
+      },
+    ],
+    grader_kind: "pytest_upstream",
+    grader_label: "Terminal-Bench pytest harness",
+    metric_name: "pass@1",
+    default_repeats: 1,
+    upstream_total_tasks: 80,
+    default_splits: { train: 0, test: 80 },
+    test_only: true,
+    rl_allowed: false,
+    rl_message: "Scores agents, never trains them.",
+    access_status: "available",
+    access_label: "Public",
+    access_note: "",
+    default_runtime_config: { max_turns: 30, timeout_seconds: 180 },
+    upstream_runtime_config: { max_turns: 50, timeout_seconds: 300 },
+    known_failure_task: "tbench-007",
+    sample_tasks: ["tbench-001", "tbench-007", "tbench-020"],
+    subset_presets: [
+      {
+        id: "core-20",
+        label: "Subset · 20 of 80 tasks",
+        size: 20,
+        splits: { train: 0, test: 20 },
+      },
+    ],
+    determinism: "deterministic",
+    deterministic_checks: ["pytest_exit_code", "filesystem_assertions"],
+    llm_judged_checks: [],
+    determinism_note: "",
+    non_deterministic_pinning: null,
+  },
+  {
+    id: "tau2-bench",
+    name: "τ²-bench",
+    family: "tau2",
+    domain: "Dual-control Support",
+    modality: "text",
+    agent_type: "chat",
+    description:
+      "Dual-control customer support benchmark with DB and NL assertions.",
+    summary:
+      "Dual-control customer support benchmark with DB and NL assertions.",
+    upstream: "sierra-research/tau2-bench",
+    upstream_url: "https://github.com/sierra-research/tau2-bench",
+    license: "MIT",
+    default_revision: "v0.4.0",
+    latest_revision: "v0.4.0",
+    available_revisions: [
+      {
+        revision: "v0.4.0",
+        label: "v0.4.0 (default)",
+        release_prefix: "tau2-0.4.0",
+        released_at: "2026-10-01",
+      },
+    ],
+    grader_kind: "tau2_hybrid",
+    grader_label: "τ²-bench hybrid grader",
+    metric_name: "pass^k",
+    default_repeats: 4,
+    upstream_total_tasks: 114,
+    default_splits: { train: 0, test: 114 },
+    test_only: true,
+    rl_allowed: false,
+    rl_message: "Scores agents, never trains them.",
+    access_status: "available",
+    access_label: "Public",
+    access_note: "",
+    default_runtime_config: { max_turns: 30, timeout_seconds: 300 },
+    upstream_runtime_config: { max_turns: 30, timeout_seconds: 300 },
+    known_failure_task: "retail-17",
+    sample_tasks: ["retail-01", "retail-17"],
+    subset_presets: [],
+    determinism: "pinned_nondeterministic",
+    deterministic_checks: ["database_state_hash", "expected_tool_calls"],
+    llm_judged_checks: ["nl_policy_assertion", "communicate_info_check"],
+    determinism_note:
+      "Database state hashes and tool calls are deterministic; natural-language assertion checks use a pinned LLM judge and are not bit-identical.",
+    non_deterministic_pinning: {
+      judge_model_id: "gpt-4.1-2025-04-14",
+      temperature: 0,
+      seed: 42,
+      judge_prompt_digest: "sha256:9f86d081",
+      repeats: 4,
+    },
+  },
+  {
+    id: "org-private-suite",
+    name: "Org Private Evaluation Suite",
+    family: "private",
+    domain: "Org Private",
+    modality: "text",
+    agent_type: "chat",
+    description: "Private team benchmark returned dynamically for this org.",
+    summary: "Private team benchmark returned dynamically for this org.",
+    upstream: "customer-org/private-evals",
+    upstream_url: "https://github.com/customer-org/private-evals",
+    license: "Proprietary",
+    default_revision: "v1.0.0",
+    latest_revision: "v1.0.0",
+    available_revisions: [
+      {
+        revision: "v1.0.0",
+        label: "v1.0.0",
+        release_prefix: "org-1.0.0",
+        released_at: "2026-08-01",
+      },
+    ],
+    grader_kind: "custom",
+    grader_label: "Org grader",
+    metric_name: "pass@1",
+    default_repeats: 1,
+    upstream_total_tasks: 40,
+    default_splits: { train: 20, test: 20 },
+    test_only: false,
+    rl_allowed: true,
+    rl_message: "",
+    access_status: "needs_access",
+    access_label: "Listed · Needs access",
+    access_note:
+      "Request repository access from your workspace admin to import this benchmark.",
+    default_runtime_config: { max_turns: 20, timeout_seconds: 120 },
+    upstream_runtime_config: { max_turns: 20, timeout_seconds: 120 },
+    known_failure_task: "retail-17",
+    sample_tasks: [],
+    subset_presets: [],
+    determinism: "deterministic",
+    deterministic_checks: [],
+    llm_judged_checks: [],
+    determinism_note: "",
+    non_deterministic_pinning: null,
+  },
+];
+
+const IMPORT_CREATED = {
+  id: "imp-1",
+  benchmark_id: "terminal-bench",
+  benchmark_name: "Terminal-Bench",
+  upstream: "laude-institute/terminal-bench",
+  upstream_url: "https://github.com/laude-institute/terminal-bench",
+  upstream_revision: "v0.2.1",
+  license: "Apache-2.0",
+  grader_kind: "pytest_upstream",
+  grader_label: "Terminal-Bench pytest harness",
+  metric_name: "pass@1",
+  repeats: 1,
+  status: "configured",
+  release_id: "tbench-0.2.1-sub20",
+  name: "Terminal-Bench",
+  task_selection_mode: "subset",
+  is_subset: true,
+  subset_label: "Subset · 20 of 80 tasks",
+  selected_task_ids: [],
+  selected_task_count: 20,
+  upstream_total_tasks: 80,
+  splits: { train: 0, test: 20 },
+  test_only: true,
+  rl_allowed: false,
+  rl_message: "Scores agents, never trains them.",
+  runtime_config: { max_turns: 30, timeout_seconds: 180 },
+  parity_matched: false,
+  determinism: "deterministic",
+  deterministic_checks: ["pytest_exit_code", "filesystem_assertions"],
+  llm_judged_checks: [],
+  determinism_note: "",
+  non_deterministic_pinning: null,
+  parity: null,
+  locked_release: null,
+  environment_id: null,
+  supersedes_environment_id: null,
+};
+
+const PARITY_FAILED = {
+  ...IMPORT_CREATED,
+  status: "parity_failed",
+  parity_matched: false,
+  parity: {
+    matched: 19,
+    total: 20,
+    is_matched: false,
+    known_failures: 1,
+    known_failure_task: "tbench-007",
+    known_failure_matched: true,
+    reference_agent: "gpt-4o-ref",
+    verification_mode: "pinned_reference_fixture",
+    fixture_digest: "sha256:abc123",
+    rows: makeParityRows({ mismatchTask: "tbench-020" }),
+    mismatch: {
+      task: "tbench-020",
+      why: "Hosted max_turns (30) is lower than upstream (50), cutting the task short.",
+      fix_action: "raise_limit_to_match",
+      fix_label: "Raise limit to match",
+      config_key: "max_turns",
+      current_value: 30,
+      upstream_value: 50,
+    },
+  },
+};
+
+const PARITY_PASSED = {
+  ...IMPORT_CREATED,
+  status: "parity_passed",
+  parity_matched: true,
+  runtime_config: { max_turns: 50, timeout_seconds: 300 },
+  parity: {
+    matched: 20,
+    total: 20,
+    is_matched: true,
+    known_failures: 1,
+    known_failure_task: "tbench-007",
+    known_failure_matched: true,
+    reference_agent: "gpt-4o-ref",
+    verification_mode: "pinned_reference_fixture",
+    fixture_digest: "sha256:abc123",
+    rows: makeParityRows(),
+    mismatch: null,
+  },
+};
+
+const LOCKED_RESULT = {
+  ...PARITY_PASSED,
+  status: "locked",
+  environment_id: "env-tbench-locked-1",
+  locked_release: { release_id: "tbench-0.2.1-sub20" },
+};
+
+const renderDialog = (props = {}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ImportBenchmarkDialog open onClose={vi.fn()} {...props} />
+    </QueryClientProvider>,
+  );
+};
+
+describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
+  beforeEach(() => {
+    navigate.mockReset();
+    axiosGet.mockReset();
+    axiosPost.mockReset();
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+  });
+
+  it("walks through all 4 steps: Choose (including org-scoped private repo disabled), Version & subset, Parity fail -> fix -> match, and Lock", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        return Promise.resolve({ data: PARITY_FAILED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-fix/"
+      ) {
+        return Promise.resolve({ data: PARITY_PASSED });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/lock/") {
+        return Promise.resolve({ data: LOCKED_RESULT });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({ onClose });
+
+    // Screen 2: Choose step renders live API catalog with upstream, license, grader, and private access state.
+    expect(await screen.findByText("Terminal-Bench")).toBeInTheDocument();
+    expect(
+      screen.getByText("laude-institute/terminal-bench"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Apache-2.0")).toBeInTheDocument();
+
+    // Org-scoped private repo benchmark rendered strictly from API response, disabled.
+    expect(
+      screen.getByText("Org Private Evaluation Suite"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("customer-org/private-evals")).toBeInTheDocument();
+    expect(screen.getByText("Listed · Needs access")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Request repository access from your workspace admin to import this benchmark.",
+      ),
+    ).toBeInTheDocument();
+    const privateRadio = screen.getByRole("radio", {
+      name: "Select Org Private Evaluation Suite",
+    });
+    expect(privateRadio).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+
+    // Select Terminal-Bench and continue to Step 2.
+    await user.click(
+      screen.getByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Screen 3: Version and tasks — switch to Subset and verify preset.size (20) + explicit warning callout.
+    await user.click(screen.getByLabelText("Subset of tasks"));
+    expect(
+      screen.getByText(
+        "Subset · 20 of 80 tasks — scores are for this subset, not the full benchmark",
+      ),
+    ).toBeInTheDocument();
+
+    // Proceed to Check step (creates import and immediately runs parity check).
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    await waitFor(() => {
+      expect(axiosPost).toHaveBeenCalledWith(
+        "/simulate/api/harness-benchmarks/imports/",
+        expect.objectContaining({
+          benchmark_id: "terminal-bench",
+          upstream_revision: "v0.2.1",
+          task_selection_mode: "subset",
+          subset_size: 20,
+          repeats: 1,
+        }),
+      );
+    });
+    expect(axiosPost).toHaveBeenCalledWith(
+      "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/",
+      {},
+    );
+
+    // Screen 4: Check — Not matched (19/20), mismatch alert, 20-row reference table with known failure, Continue to lock disabled.
+    expect(await screen.findByText("Not matched")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    expect(
+      within(alert).getByText("tbench-020 scores differently here"),
+    ).toBeInTheDocument();
+    expect(
+      within(alert).getByText(
+        "Hosted max_turns (30) is lower than upstream (50), cutting the task short.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("known failure")).toBeInTheDocument();
+    expect(screen.getByText("No")).toBeInTheDocument();
+    expect(screen.getByText("Showing 20 of 20 tasks.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeDisabled();
+
+    // Click "Raise limit to match" -> Screen 5: Matched (20/20 with 1 known failure).
+    await user.click(
+      within(alert).getByRole("button", { name: "Raise limit to match" }),
+    );
+    expect(axiosPost).toHaveBeenCalledWith(
+      "/simulate/api/harness-benchmarks/imports/imp-1/parity-fix/",
+      { action: "raise_limit_to_match" },
+    );
+
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /20 of 20 tasks score the same as upstream on gpt-4o-ref, including 1 known failure/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Continue to Lock step (Screen 6).
+    const continueToLock = screen.getByRole("button", {
+      name: "Continue to lock",
+    });
+    expect(continueToLock).toBeEnabled();
+    await user.click(continueToLock);
+
+    expect(await screen.findByText("tbench-0.2.1-sub20")).toBeInTheDocument();
+    expect(screen.getByText("Test-only")).toBeInTheDocument();
+    expect(
+      screen.getByText("Scores agents, never trains them."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Apache-2.0")).toBeInTheDocument();
+    expect(screen.getByText("1 (pass@1)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Matched · 20 of 20, including 1 known failure"),
+    ).toBeInTheDocument();
+
+    // Lock release -> navigates to locked environment workspace.
+    await user.click(screen.getByRole("button", { name: "Lock release" }));
+    await waitFor(() => {
+      expect(axiosPost).toHaveBeenCalledWith(
+        "/simulate/api/harness-benchmarks/imports/imp-1/lock/",
+        { name: "Terminal-Bench" },
+      );
+    });
+    expect(onClose).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/env-tbench-locked-1",
+    );
+  });
+
+  it("allows Re-run check in place if the first parity check fails with an error", async () => {
+    const user = userEvent.setup();
+    let checkAttempt = 0;
+
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      if (
+        url === "/simulate/api/harness-benchmarks/imports/imp-1/parity-check/"
+      ) {
+        checkAttempt += 1;
+        if (checkAttempt === 1) {
+          return Promise.reject(new Error("Temporary sandbox error"));
+        }
+        return Promise.resolve({ data: PARITY_PASSED });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog();
+    await user.click(
+      await screen.findByRole("radio", { name: "Select Terminal-Bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    expect(
+      await screen.findByText("Temporary sandbox error"),
+    ).toBeInTheDocument();
+    const rerunBtn = screen.getByRole("button", { name: "Re-run check" });
+    expect(rerunBtn).toBeEnabled();
+
+    await user.click(rerunBtn);
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+  });
+
+  it("hides Back button on Step 2 and requires fresh Step 3 parity check when launched from an upstream update row", async () => {
+    const user = userEvent.setup();
+    const updateCreated = {
+      ...IMPORT_CREATED,
+      id: "imp-upd-2",
+      upstream_revision: "v0.2.2",
+      release_id: "tbench-0.2.2",
+      task_selection_mode: "all",
+      is_subset: false,
+      subset_label: null,
+      supersedes_environment_id: "env-old-1",
+    };
+    const updateMatched = {
+      ...updateCreated,
+      status: "parity_passed",
+      parity_matched: true,
+      parity: PARITY_PASSED.parity,
+    };
+
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({ data: updateCreated });
+      }
+      if (
+        url ===
+        "/simulate/api/harness-benchmarks/imports/imp-upd-2/parity-check/"
+      ) {
+        return Promise.resolve({ data: updateMatched });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog({
+      initialBenchmarkId: "terminal-bench",
+      initialRevision: "v0.2.2",
+      supersedesEnvironmentId: "env-old-1",
+    });
+
+    expect(
+      await screen.findByText(
+        "laude-institute/terminal-bench · Terminal-Bench pytest harness",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/requires a fresh score parity check/i),
+    ).toBeInTheDocument();
+    // Cannot navigate back to Step 1 to switch benchmarks during an upstream update.
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lock release" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    await waitFor(() => {
+      expect(axiosPost).toHaveBeenCalledWith(
+        "/simulate/api/harness-benchmarks/imports/",
+        expect.objectContaining({
+          benchmark_id: "terminal-bench",
+          upstream_revision: "v0.2.2",
+          supersedes_environment_id: "env-old-1",
+        }),
+      );
+    });
+    expect(axiosPost).toHaveBeenCalledWith(
+      "/simulate/api/harness-benchmarks/imports/imp-upd-2/parity-check/",
+      {},
+    );
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Continue to lock" }),
+    ).toBeEnabled();
+  });
+
+  it("shows honest pinned non-deterministic grader callout with both deterministic_checks and llm_judged_checks in Steps 3 & 4 for τ²-bench (test-only)", async () => {
+    const user = userEvent.setup();
+    const tau2Import = {
+      id: "imp-tau2",
+      benchmark_id: "tau2-bench",
+      benchmark_name: "τ²-bench",
+      upstream: "sierra-research/tau2-bench",
+      upstream_url: "https://github.com/sierra-research/tau2-bench",
+      upstream_revision: "v0.4.0",
+      license: "MIT",
+      grader_kind: "tau2_hybrid",
+      grader_label: "τ²-bench hybrid grader",
+      metric_name: "pass^k",
+      repeats: 4,
+      status: "parity_passed",
+      release_id: "tau2-0.4.0",
+      name: "τ²-bench",
+      task_selection_mode: "all",
+      is_subset: false,
+      subset_label: null,
+      selected_task_ids: [],
+      selected_task_count: 114,
+      upstream_total_tasks: 114,
+      splits: { train: 0, test: 114 },
+      test_only: true,
+      rl_allowed: false,
+      rl_message: "Scores agents, never trains them.",
+      runtime_config: { max_turns: 30, timeout_seconds: 300 },
+      parity_matched: true,
+      determinism: "pinned_nondeterministic",
+      deterministic_checks: ["database_state_hash", "expected_tool_calls"],
+      llm_judged_checks: ["nl_policy_assertion", "communicate_info_check"],
+      determinism_note:
+        "Database state hashes and tool calls are deterministic; natural-language assertion checks use a pinned LLM judge and are not bit-identical.",
+      non_deterministic_pinning: {
+        judge_model_id: "gpt-4.1-2025-04-14",
+        temperature: 0,
+        seed: 42,
+        judge_prompt_digest: "sha256:9f86d081",
+        repeats: 4,
+      },
+      parity: PARITY_PASSED.parity,
+      locked_release: null,
+      environment_id: null,
+      supersedes_environment_id: null,
+    };
+
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({
+          data: { ...tau2Import, parity: null, parity_matched: false },
+        });
+      }
+      if (
+        url ===
+        "/simulate/api/harness-benchmarks/imports/imp-tau2/parity-check/"
+      ) {
+        return Promise.resolve({ data: tau2Import });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog();
+
+    await user.click(
+      await screen.findByRole("radio", { name: "Select τ²-bench" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    // Step 3 Check displays both deterministic_checks and llm_judged_checks from API.
+    const checkCallout = await screen.findByTestId(
+      "grader-determinism-callout",
+    );
+    expect(
+      within(checkCallout).getByText("Pinned non-deterministic grader"),
+    ).toBeInTheDocument();
+    expect(
+      within(checkCallout).getByText(
+        /database_state_hash, expected_tool_calls/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(checkCallout).getByText(
+        /nl_policy_assertion, communicate_info_check/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(checkCallout).getByText(
+        /judge_model_id=gpt-4\.1-2025-04-14 · temperature=0 · seed=42 · judge_prompt_digest=sha256:9f86d081 · repeats=4/,
+      ),
+    ).toBeInTheDocument();
+
+    // Step 4 Lock also displays the same callout + consistent repeats metric ("4 (pass^4)").
+    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
+    const lockCallout = await screen.findByTestId("grader-determinism-callout");
+    expect(
+      within(lockCallout).getByText("Pinned non-deterministic grader"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("4 (pass^4)")).toBeInTheDocument();
+  });
+});

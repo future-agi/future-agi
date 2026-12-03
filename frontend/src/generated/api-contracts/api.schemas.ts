@@ -28513,6 +28513,32 @@ export interface ALKSimulateCostBreakdownApi {
   cost_cents?: number;
 }
 
+export type HarnessBenchmarkTrialArtifactsApiFinalDb = {
+  [key: string]: unknown;
+};
+
+export type HarnessBenchmarkTrialArtifactsApiAssertionResults = {
+  [key: string]: boolean;
+};
+
+export interface HarnessBenchmarkTrialArtifactsApi {
+  final_db?: HarnessBenchmarkTrialArtifactsApiFinalDb;
+  executed_actions?: string[];
+  outputs?: string[];
+  assertion_results?: HarnessBenchmarkTrialArtifactsApiAssertionResults;
+  /**
+   * @minimum 0
+   * @maximum 10000
+   */
+  turns_used?: number;
+  pytest_exit_code?: number;
+  failed_tests?: string[];
+  /** @minimum 0 */
+  duration_seconds?: number;
+  errored?: boolean;
+  error_reason?: string;
+}
+
 export interface ALKSimulateResultApi {
   status: ALKSimulateResultApiStatus;
   started_at?: string;
@@ -28541,6 +28567,7 @@ export interface ALKSimulateResultApi {
   costs?: ALKSimulateCostBreakdownApi;
   provider_call_data?: ALKSimulateResultApiProviderCallData;
   call_metadata?: ALKSimulateResultApiCallMetadata;
+  benchmark_artifacts?: HarnessBenchmarkTrialArtifactsApi;
 }
 
 export interface ALKSimulateResultOutcomeApi {
@@ -29437,6 +29464,114 @@ export interface HarnessEnvironmentAgentRefApi {
   name: string;
 }
 
+export type HarnessBenchmarkRuntimeConfigApiSandbox =
+  (typeof HarnessBenchmarkRuntimeConfigApiSandbox)[keyof typeof HarnessBenchmarkRuntimeConfigApiSandbox];
+
+export const HarnessBenchmarkRuntimeConfigApiSandbox = {
+  subprocess: "subprocess",
+  docker: "docker",
+} as const;
+
+export interface HarnessBenchmarkRuntimeConfigApi {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  max_turns?: number;
+  /**
+   * @minimum 1
+   * @maximum 3600
+   */
+  timeout_seconds?: number;
+  sandbox?: HarnessBenchmarkRuntimeConfigApiSandbox;
+}
+
+export type HarnessBenchmarkReleaseMetadataApiDeterminism =
+  (typeof HarnessBenchmarkReleaseMetadataApiDeterminism)[keyof typeof HarnessBenchmarkReleaseMetadataApiDeterminism];
+
+export const HarnessBenchmarkReleaseMetadataApiDeterminism = {
+  deterministic: "deterministic",
+  pinned_nondeterministic: "pinned_nondeterministic",
+} as const;
+
+export interface HarnessBenchmarkNonDeterministicPinningApi {
+  judge_model_id: string;
+  temperature: number;
+  seed: number;
+  judge_prompt_digest: string;
+  repeats: number;
+}
+
+export interface HarnessBenchmarkParitySummaryApi {
+  is_matched: boolean;
+  matched: number;
+  total: number;
+  known_failures: number;
+  known_failure_task: string;
+  known_failure_matched: boolean;
+  verification_mode: string;
+  fixture_digest?: string;
+}
+
+export type HarnessBenchmarkReleaseMetadataApiSplits = {
+  [key: string]: number;
+};
+
+export interface HarnessBenchmarkReleaseMetadataApi {
+  source?: string;
+  import_id: string;
+  benchmark_id: string;
+  benchmark_name: string;
+  release_id: string;
+  upstream: string;
+  upstream_url: string;
+  upstream_revision: string;
+  license: string;
+  grader_kind: string;
+  grader_label: string;
+  metric_name: string;
+  repeats: number;
+  task_count: number;
+  upstream_total_tasks: number;
+  task_selection_mode: string;
+  is_subset: boolean;
+  subset_label?: string;
+  splits: HarnessBenchmarkReleaseMetadataApiSplits;
+  test_only: boolean;
+  rl_allowed: boolean;
+  rl_message?: string;
+  agent_type: string;
+  is_locked: boolean;
+  immutable: boolean;
+  runtime_config: HarnessBenchmarkRuntimeConfigApi;
+  determinism: HarnessBenchmarkReleaseMetadataApiDeterminism;
+  deterministic_checks: string[];
+  llm_judged_checks: string[];
+  determinism_note: string;
+  non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
+  parity: HarnessBenchmarkParitySummaryApi;
+  environment_release_id: string;
+  environment_release_digest: string;
+  suite_release_id: string;
+  suite_release_digest: string;
+  supersedes_environment_id?: string;
+  locked_at: string;
+  frozen_summary: string;
+}
+
+export interface HarnessBenchmarkUpstreamUpdateApi {
+  available: boolean;
+  benchmark_id: string;
+  benchmark_name: string;
+  current_revision: string;
+  upstream_revision: string;
+  release_id: string;
+  not_comparable: boolean;
+  not_comparable_label: string;
+  action_label: string;
+  summary: string;
+}
+
 export interface HarnessEnvironmentApi {
   id: string;
   /** @minLength 1 */
@@ -29464,6 +29599,8 @@ export interface HarnessEnvironmentApi {
   last_run: HarnessRunSummaryApi;
   /** Whether Run Epoch can be picked for it: an uploaded or GitHub agent, with or without its agent version yet. Once picked, the plan says what is still missing. */
   epoch_pickable: boolean;
+  benchmark_release?: HarnessBenchmarkReleaseMetadataApi;
+  upstream_update?: HarnessBenchmarkUpstreamUpdateApi;
 }
 
 export interface HarnessEnvironmentStatusCountsApi {
@@ -30600,6 +30737,8 @@ export interface HarnessEnvironmentDetailApi {
   /** edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab. */
   actors_tab: HarnessEnvironmentDetailApiActorsTab;
   composition: HarnessCompositionApi;
+  benchmark_release?: HarnessBenchmarkReleaseMetadataApi;
+  upstream_update?: HarnessBenchmarkUpstreamUpdateApi;
 }
 
 /**
@@ -30883,6 +31022,8 @@ export interface HarnessEnvironmentDetailV2Api {
   actors_tab: HarnessEnvironmentDetailV2ApiActorsTab;
   composition: HarnessCompositionApi;
   contract_version: HarnessEnvironmentDetailV2ApiContractVersion;
+  benchmark_release?: HarnessBenchmarkReleaseMetadataApi;
+  upstream_update?: HarnessBenchmarkUpstreamUpdateApi;
 }
 
 export interface HarnessEnvironmentRenameApi {
@@ -34390,6 +34531,8 @@ export interface HarnessVersionsApi {
   environment: HarnessVersionApi[];
   suite: HarnessVersionApi[];
   locked_versions: HarnessLockedVersionApi[];
+  benchmark_release?: HarnessBenchmarkReleaseMetadataApi;
+  upstream_update?: HarnessBenchmarkUpstreamUpdateApi;
 }
 
 export interface HarnessDraftSaveResponseApi {
@@ -35922,6 +36065,36 @@ export interface HarnessRunReportScenarioApi {
   passed_all: boolean;
 }
 
+export type HarnessOfficialBenchmarkScoreApiGradingStatus =
+  (typeof HarnessOfficialBenchmarkScoreApiGradingStatus)[keyof typeof HarnessOfficialBenchmarkScoreApiGradingStatus];
+
+export const HarnessOfficialBenchmarkScoreApiGradingStatus = {
+  graded: "graded",
+  partial: "partial",
+  ungraded: "ungraded",
+} as const;
+
+export interface HarnessOfficialBenchmarkScoreApi {
+  benchmark_id: string;
+  benchmark_name: string;
+  release_id: string;
+  upstream_revision: string;
+  grader_kind: string;
+  grader_label: string;
+  metric_name: string;
+  repeats: number;
+  score?: number;
+  passed: number;
+  total: number;
+  graded_tasks: number;
+  ungraded_trials: number;
+  errored_trials: number;
+  grading_status: HarnessOfficialBenchmarkScoreApiGradingStatus;
+  is_subset: boolean;
+  subset_label?: string;
+  note: string;
+}
+
 export interface HarnessRunReportApi {
   run_mode: HarnessRunReportApiRunMode;
   manifest: HarnessRunReportManifestApi;
@@ -35930,6 +36103,7 @@ export interface HarnessRunReportApi {
   use_cases: HarnessRunReportUseCaseApi[];
   scenarios: HarnessRunReportScenarioApi[];
   environment_faults: number;
+  official_benchmark_score?: HarnessOfficialBenchmarkScoreApi;
 }
 
 export type HarnessScenarioValidationStatusApiState =
@@ -37782,6 +37956,42 @@ export interface HarnessReleaseSourceApi {
   title: string;
 }
 
+export type HarnessBenchmarkReleaseSummaryApiDeterminism =
+  (typeof HarnessBenchmarkReleaseSummaryApiDeterminism)[keyof typeof HarnessBenchmarkReleaseSummaryApiDeterminism];
+
+export const HarnessBenchmarkReleaseSummaryApiDeterminism = {
+  deterministic: "deterministic",
+  pinned_nondeterministic: "pinned_nondeterministic",
+} as const;
+
+export type HarnessBenchmarkReleaseSummaryApiSplits = { [key: string]: number };
+
+export interface HarnessBenchmarkReleaseSummaryApi {
+  source: string;
+  is_locked: boolean;
+  benchmark_id: string;
+  benchmark_name: string;
+  release_id: string;
+  upstream: string;
+  upstream_url: string;
+  upstream_revision: string;
+  license: string;
+  grader_kind: string;
+  grader_label: string;
+  metric_name: string;
+  repeats: number;
+  is_subset: boolean;
+  subset_label?: string;
+  splits: HarnessBenchmarkReleaseSummaryApiSplits;
+  test_only: boolean;
+  rl_allowed: boolean;
+  rl_message?: string;
+  determinism: HarnessBenchmarkReleaseSummaryApiDeterminism;
+  determinism_note: string;
+  non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
+  parity?: HarnessBenchmarkParitySummaryApi;
+}
+
 export interface HarnessReleaseApi {
   id: string;
   /** @minLength 1 */
@@ -37796,6 +38006,7 @@ export interface HarnessReleaseApi {
   suites: HarnessSuiteSummaryApi[];
   catalogue: HarnessReleaseCatalogueApi;
   derived_from: HarnessReleaseSourceApi;
+  benchmark_release?: HarnessBenchmarkReleaseSummaryApi;
 }
 
 export interface HarnessReleaseListResponseApi {
@@ -37950,6 +38161,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
@@ -38356,6 +38568,7 @@ export interface HarnessResultReceiptApi {
    * @pattern ^sha256:[0-9a-f]{64}$
    */
   digest: string;
+  benchmark_artifacts?: HarnessBenchmarkTrialArtifactsApi;
 }
 
 export type HarnessScenarioOperationApiOperation =
@@ -57901,6 +58114,288 @@ export interface ActivationResponseApi {
   allowed_services: string[];
   allowed_models: string[];
   scope: ActivationResponseApiScope;
+}
+
+export interface HarnessBenchmarkRevisionApi {
+  revision: string;
+  label: string;
+  release_prefix: string;
+  released_at: string;
+}
+
+export type HarnessBenchmarkCatalogEntryApiAccessStatus =
+  (typeof HarnessBenchmarkCatalogEntryApiAccessStatus)[keyof typeof HarnessBenchmarkCatalogEntryApiAccessStatus];
+
+export const HarnessBenchmarkCatalogEntryApiAccessStatus = {
+  available: "available",
+  needs_access: "needs_access",
+} as const;
+
+export type HarnessBenchmarkSubsetPresetApiSplits = { [key: string]: number };
+
+export interface HarnessBenchmarkSubsetPresetApi {
+  id: string;
+  label: string;
+  size: number;
+  count: number;
+  splits: HarnessBenchmarkSubsetPresetApiSplits;
+}
+
+export type HarnessBenchmarkCatalogEntryApiDeterminism =
+  (typeof HarnessBenchmarkCatalogEntryApiDeterminism)[keyof typeof HarnessBenchmarkCatalogEntryApiDeterminism];
+
+export const HarnessBenchmarkCatalogEntryApiDeterminism = {
+  deterministic: "deterministic",
+  pinned_nondeterministic: "pinned_nondeterministic",
+} as const;
+
+export type HarnessBenchmarkCatalogEntryApiDefaultSplits = {
+  [key: string]: number;
+};
+
+export interface HarnessBenchmarkCatalogEntryApi {
+  id: string;
+  name: string;
+  family: string;
+  domain: string;
+  modality: string;
+  agent_type: string;
+  description: string;
+  summary: string;
+  upstream: string;
+  upstream_url: string;
+  license: string;
+  default_revision: string;
+  latest_revision: string;
+  available_revisions: HarnessBenchmarkRevisionApi[];
+  grader_kind: string;
+  grader_label: string;
+  metric_name: string;
+  default_repeats: number;
+  upstream_total_tasks: number;
+  default_splits: HarnessBenchmarkCatalogEntryApiDefaultSplits;
+  test_only: boolean;
+  rl_allowed: boolean;
+  rl_message?: string;
+  access_status: HarnessBenchmarkCatalogEntryApiAccessStatus;
+  access_label: string;
+  access_note?: string;
+  default_runtime_config: HarnessBenchmarkRuntimeConfigApi;
+  upstream_runtime_config: HarnessBenchmarkRuntimeConfigApi;
+  known_failure_task: string;
+  sample_tasks: string[];
+  subset_presets: HarnessBenchmarkSubsetPresetApi[];
+  determinism: HarnessBenchmarkCatalogEntryApiDeterminism;
+  deterministic_checks: string[];
+  llm_judged_checks: string[];
+  determinism_note: string;
+  non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
+}
+
+export interface HarnessBenchmarkCatalogListApi {
+  results: HarnessBenchmarkCatalogEntryApi[];
+}
+
+export type HarnessBenchmarkImportCreateApiTaskSelectionMode =
+  (typeof HarnessBenchmarkImportCreateApiTaskSelectionMode)[keyof typeof HarnessBenchmarkImportCreateApiTaskSelectionMode];
+
+export const HarnessBenchmarkImportCreateApiTaskSelectionMode = {
+  all: "all",
+  subset: "subset",
+} as const;
+
+export interface HarnessBenchmarkImportCreateApi {
+  /** @maxLength 128 */
+  benchmark_id: string;
+  /** @maxLength 128 */
+  upstream_revision?: string;
+  task_selection_mode?: HarnessBenchmarkImportCreateApiTaskSelectionMode;
+  /** @minimum 1 */
+  subset_size?: number;
+  selected_task_ids?: string[];
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  repeats?: number;
+  runtime_config?: HarnessBenchmarkRuntimeConfigApi;
+  /** @maxLength 255 */
+  name?: string;
+  supersedes_environment_id?: string;
+}
+
+export type HarnessBenchmarkImportApiStatus =
+  (typeof HarnessBenchmarkImportApiStatus)[keyof typeof HarnessBenchmarkImportApiStatus];
+
+export const HarnessBenchmarkImportApiStatus = {
+  configured: "configured",
+  parity_failed: "parity_failed",
+  parity_passed: "parity_passed",
+  locked: "locked",
+} as const;
+
+export type HarnessBenchmarkImportApiDeterminism =
+  (typeof HarnessBenchmarkImportApiDeterminism)[keyof typeof HarnessBenchmarkImportApiDeterminism];
+
+export const HarnessBenchmarkImportApiDeterminism = {
+  deterministic: "deterministic",
+  pinned_nondeterministic: "pinned_nondeterministic",
+} as const;
+
+export type HarnessBenchmarkImportApiTaskSelectionMode =
+  (typeof HarnessBenchmarkImportApiTaskSelectionMode)[keyof typeof HarnessBenchmarkImportApiTaskSelectionMode];
+
+export const HarnessBenchmarkImportApiTaskSelectionMode = {
+  all: "all",
+  subset: "subset",
+} as const;
+
+export type HarnessBenchmarkImportApiSplits = { [key: string]: number };
+
+export type HarnessBenchmarkParityRowApiUpstream =
+  (typeof HarnessBenchmarkParityRowApiUpstream)[keyof typeof HarnessBenchmarkParityRowApiUpstream];
+
+export const HarnessBenchmarkParityRowApiUpstream = {
+  pass: "pass",
+  fail: "fail",
+} as const;
+
+export type HarnessBenchmarkParityRowApiHosted =
+  (typeof HarnessBenchmarkParityRowApiHosted)[keyof typeof HarnessBenchmarkParityRowApiHosted];
+
+export const HarnessBenchmarkParityRowApiHosted = {
+  pass: "pass",
+  fail: "fail",
+} as const;
+
+export interface HarnessBenchmarkParityRowApi {
+  task: string;
+  upstream: HarnessBenchmarkParityRowApiUpstream;
+  hosted: HarnessBenchmarkParityRowApiHosted;
+  match: boolean;
+  known_failure: boolean;
+}
+
+export type HarnessBenchmarkParityMismatchApiCurrentValue = {
+  [key: string]: unknown;
+};
+
+export type HarnessBenchmarkParityMismatchApiUpstreamValue = {
+  [key: string]: unknown;
+};
+
+export interface HarnessBenchmarkParityMismatchApi {
+  task: string;
+  why: string;
+  fix_action: string;
+  fix_label: string;
+  config_key: string;
+  current_value?: HarnessBenchmarkParityMismatchApiCurrentValue;
+  upstream_value?: HarnessBenchmarkParityMismatchApiUpstreamValue;
+}
+
+export type HarnessBenchmarkParityReportApiDeterminism =
+  (typeof HarnessBenchmarkParityReportApiDeterminism)[keyof typeof HarnessBenchmarkParityReportApiDeterminism];
+
+export const HarnessBenchmarkParityReportApiDeterminism = {
+  deterministic: "deterministic",
+  pinned_nondeterministic: "pinned_nondeterministic",
+} as const;
+
+export interface HarnessBenchmarkParityReportApi {
+  benchmark_id: string;
+  upstream_revision: string;
+  matched: number;
+  total: number;
+  is_matched: boolean;
+  known_failures: number;
+  known_failure_task: string;
+  known_failure_matched: boolean;
+  reference_agent: string;
+  verification_mode: string;
+  fixture_digest: string;
+  rows: HarnessBenchmarkParityRowApi[];
+  mismatch?: HarnessBenchmarkParityMismatchApi;
+  determinism: HarnessBenchmarkParityReportApiDeterminism;
+  deterministic_checks: string[];
+  llm_judged_checks: string[];
+  determinism_note: string;
+  non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
+}
+
+export interface HarnessBenchmarkLockedReleaseRefApi {
+  release_id: string;
+  environment_release_id: string;
+  environment_release_digest?: string;
+  suite_release_id: string;
+  suite_release_digest?: string;
+  environment_id?: string;
+  locked_at?: string;
+}
+
+export interface HarnessBenchmarkImportApi {
+  id: string;
+  benchmark_id: string;
+  benchmark_name: string;
+  upstream: string;
+  upstream_url: string;
+  license: string;
+  upstream_revision: string;
+  latest_revision: string;
+  release_id: string;
+  name: string;
+  status: HarnessBenchmarkImportApiStatus;
+  grader_kind: string;
+  grader_label: string;
+  metric_name: string;
+  agent_type: string;
+  determinism: HarnessBenchmarkImportApiDeterminism;
+  deterministic_checks: string[];
+  llm_judged_checks: string[];
+  determinism_note: string;
+  non_deterministic_pinning?: HarnessBenchmarkNonDeterministicPinningApi;
+  task_selection_mode: HarnessBenchmarkImportApiTaskSelectionMode;
+  is_subset: boolean;
+  subset_label?: string;
+  selected_task_ids: string[];
+  selected_task_count: number;
+  upstream_total_tasks: number;
+  repeats: number;
+  splits: HarnessBenchmarkImportApiSplits;
+  test_only: boolean;
+  rl_allowed: boolean;
+  rl_message?: string;
+  runtime_config: HarnessBenchmarkRuntimeConfigApi;
+  parity?: HarnessBenchmarkParityReportApi;
+  parity_matched: boolean;
+  locked_release?: HarnessBenchmarkLockedReleaseRefApi;
+  locked_environment_release_id?: string;
+  locked_suite_release_id?: string;
+  environment_id?: string;
+  supersedes_environment_id?: string;
+  locked_at?: string;
+  created_at?: string;
+}
+
+export interface HarnessBenchmarkParityCheckRequestApi {
+  runtime_config?: HarnessBenchmarkRuntimeConfigApi;
+}
+
+export type HarnessBenchmarkParityFixRequestApiAction =
+  (typeof HarnessBenchmarkParityFixRequestApiAction)[keyof typeof HarnessBenchmarkParityFixRequestApiAction];
+
+export const HarnessBenchmarkParityFixRequestApiAction = {
+  raise_limit_to_match: "raise_limit_to_match",
+  match_upstream_config: "match_upstream_config",
+} as const;
+
+export interface HarnessBenchmarkParityFixRequestApi {
+  action: HarnessBenchmarkParityFixRequestApiAction;
+}
+
+export interface HarnessBenchmarkLockRequestApi {
+  /** @maxLength 255 */
+  name?: string;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {

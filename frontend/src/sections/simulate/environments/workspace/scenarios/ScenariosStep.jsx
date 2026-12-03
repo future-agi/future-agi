@@ -158,8 +158,18 @@ export default function ScenariosStep({
   const { enqueueSnackbar } = useSnackbar();
   const amend = useAmendScenarios(env?.id);
   const { canEdit } = useSimulationAccess();
-  // A composition's suite is a sealed release; the amend route cannot change it, its chat can.
-  const editHint = env?.composition ? SCENARIOS_COPY.compositionEditHint : null;
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
+  const lockedRepeats =
+    benchmarkLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
+  // A locked public benchmark freezes its tasks completely; a composition's suite
+  // is a sealed release where the amend route cannot change it, only its chat can.
+  const editHint = benchmarkLocked
+    ? "Locked public benchmark release — tasks cannot be added, edited, or archived."
+    : env?.composition
+      ? SCENARIOS_COPY.compositionEditHint
+      : null;
   const held = locked || Boolean(lockReason);
   // Its rows can still be selected, to run some of them.
   const rowsLocked = held || !canEdit;
@@ -482,7 +492,7 @@ export default function ScenariosStep({
       enqueueSnackbar(DRAFTS_COPY.saveToRunSelected, { variant: "info" });
       return;
     }
-    onStartRun?.(keys, k || trials);
+    onStartRun?.(keys, lockedRepeats ?? (k || trials));
   };
 
   // Mirror the predicate selection into the workspace builder chat. include-mode
@@ -732,15 +742,20 @@ export default function ScenariosStep({
                           : undefined
                       }
                       onClear={sel.clear}
-                      onTag={held || !env?.id ? undefined : setTagAnchor}
+                      onTag={
+                        held || benchmarkLocked || !env?.id
+                          ? undefined
+                          : setTagAnchor
+                      }
                       onRun={
                         canRun && onStartRun ? handleRunSelected : undefined
                       }
                       runBlockedReason={
                         onStartRun && !canRun ? runBlockedReason : undefined
                       }
-                      trials={trials}
-                      onTrialsChange={setTrials}
+                      trials={lockedRepeats ?? trials}
+                      lockedRepeats={lockedRepeats}
+                      onTrialsChange={lockedRepeats ? undefined : setTrials}
                       composition={env?.composition}
                       matching={{
                         mode: sel.mode,

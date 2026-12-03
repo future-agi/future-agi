@@ -1,0 +1,404 @@
+"""Unified request and response serializers for public benchmarks as locked releases."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from rest_framework import serializers
+
+
+class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
+    """Strictly typed caller-observed trial artifacts for run-time benchmark grading.
+
+    Accepts ONLY execution observations produced by the sandbox/runner.
+    NEVER accepts ground-truth fields (``expected_db``, ``expected_outputs``,
+    ``required_actions``, ``required_assertions``) or executable commands
+    (``terminal_task``, ``grader_cmd``, ``grader_files``).
+    """
+
+    final_db = serializers.DictField(required=False)
+    executed_actions = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+    outputs = serializers.ListField(child=serializers.CharField(), required=False)
+    assertion_results = serializers.DictField(
+        child=serializers.BooleanField(), required=False
+    )
+    turns_used = serializers.IntegerField(min_value=0, max_value=10000, required=False)
+    pytest_exit_code = serializers.IntegerField(required=False, allow_null=True)
+    failed_tests = serializers.ListField(child=serializers.CharField(), required=False)
+    duration_seconds = serializers.FloatField(
+        min_value=0.0, required=False, allow_null=True
+    )
+    errored = serializers.BooleanField(required=False, default=False)
+    error_reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def to_internal_value(self, data):
+        if isinstance(data, Mapping):
+            unknown = sorted(set(data.keys()) - set(self.fields.keys()))
+            if unknown:
+                raise serializers.ValidationError(
+                    {
+                        key: ["Unexpected or forbidden benchmark artifact field."]
+                        for key in unknown
+                    }
+                )
+        return super().to_internal_value(data)
+
+
+class HarnessBenchmarkRuntimeConfigSerializer(serializers.Serializer):
+    """Typed runtime configuration overrides for benchmark parity and execution."""
+
+    max_turns = serializers.IntegerField(min_value=1, max_value=500, required=False)
+    timeout_seconds = serializers.IntegerField(
+        min_value=1, max_value=3600, required=False
+    )
+    sandbox = serializers.ChoiceField(choices=("subprocess", "docker"), required=False)
+
+
+class HarnessBenchmarkNonDeterministicPinningSerializer(serializers.Serializer):
+    component = serializers.CharField(required=False)
+    judge_model_id = serializers.CharField()
+    judge_model_pin = serializers.CharField(required=False)
+    temperature = serializers.FloatField()
+    seed = serializers.IntegerField()
+    judge_prompt_digest = serializers.CharField()
+    repeats = serializers.IntegerField()
+
+
+class HarnessBenchmarkRevisionSerializer(serializers.Serializer):
+    revision = serializers.CharField()
+    label = serializers.CharField()
+    release_prefix = serializers.CharField()
+    released_at = serializers.CharField(allow_blank=True)
+
+
+class HarnessBenchmarkSubsetPresetSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    label = serializers.CharField()
+    size = serializers.IntegerField()
+    count = serializers.IntegerField()
+    splits = serializers.DictField(child=serializers.IntegerField())
+
+
+class HarnessBenchmarkCatalogEntrySerializer(serializers.Serializer):
+    id = serializers.CharField()
+    name = serializers.CharField()
+    family = serializers.CharField()
+    domain = serializers.CharField()
+    modality = serializers.CharField()
+    agent_type = serializers.CharField()
+    description = serializers.CharField()
+    summary = serializers.CharField()
+    upstream = serializers.CharField()
+    upstream_url = serializers.CharField()
+    license = serializers.CharField()
+    default_revision = serializers.CharField()
+    latest_revision = serializers.CharField()
+    available_revisions = HarnessBenchmarkRevisionSerializer(many=True)
+    grader_kind = serializers.CharField()
+    grader_label = serializers.CharField()
+    metric_name = serializers.CharField()
+    default_repeats = serializers.IntegerField()
+    upstream_total_tasks = serializers.IntegerField()
+    default_splits = serializers.DictField(child=serializers.IntegerField())
+    test_only = serializers.BooleanField()
+    rl_allowed = serializers.BooleanField()
+    rl_message = serializers.CharField(allow_null=True)
+    access_status = serializers.ChoiceField(choices=("available", "needs_access"))
+    access_label = serializers.CharField()
+    access_note = serializers.CharField(allow_null=True)
+    default_runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    upstream_runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    known_failure_task = serializers.CharField()
+    sample_tasks = serializers.ListField(child=serializers.CharField())
+    subset_presets = HarnessBenchmarkSubsetPresetSerializer(many=True)
+    determinism = serializers.ChoiceField(
+        choices=("deterministic", "pinned_nondeterministic")
+    )
+    deterministic_checks = serializers.ListField(child=serializers.CharField())
+    llm_judged_checks = serializers.ListField(child=serializers.CharField())
+    determinism_note = serializers.CharField(allow_blank=True)
+    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
+        allow_null=True
+    )
+
+
+HarnessBenchmarkCatalogItemSerializer = HarnessBenchmarkCatalogEntrySerializer
+
+
+class HarnessBenchmarkCatalogListSerializer(serializers.Serializer):
+    results = HarnessBenchmarkCatalogEntrySerializer(many=True)
+
+
+class HarnessBenchmarkImportCreateSerializer(serializers.Serializer):
+    benchmark_id = serializers.CharField(max_length=128)
+    upstream_revision = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    task_selection_mode = serializers.ChoiceField(
+        choices=("all", "subset"), default="all", required=False
+    )
+    subset_size = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    selected_task_ids = serializers.ListField(
+        child=serializers.CharField(max_length=255),
+        required=False,
+        allow_empty=False,
+        max_length=5000,
+    )
+    repeats = serializers.IntegerField(
+        min_value=1, max_value=16, required=False, allow_null=True
+    )
+    runtime_config = HarnessBenchmarkRuntimeConfigSerializer(required=False)
+    name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
+    supersedes_environment_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class HarnessBenchmarkParityCheckRequestSerializer(serializers.Serializer):
+    runtime_config = HarnessBenchmarkRuntimeConfigSerializer(required=False)
+
+
+class HarnessBenchmarkParityFixRequestSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=("raise_limit_to_match", "match_upstream_config")
+    )
+
+
+class HarnessBenchmarkLockRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, allow_null=True
+    )
+
+
+class HarnessBenchmarkParityRowSerializer(serializers.Serializer):
+    task = serializers.CharField()
+    upstream = serializers.ChoiceField(choices=("pass", "fail"))
+    hosted = serializers.ChoiceField(choices=("pass", "fail"))
+    match = serializers.BooleanField()
+    known_failure = serializers.BooleanField()
+
+
+class HarnessBenchmarkParityMismatchSerializer(serializers.Serializer):
+    task = serializers.CharField()
+    why = serializers.CharField()
+    fix_action = serializers.CharField()
+    fix_label = serializers.CharField()
+    config_key = serializers.CharField(allow_blank=True)
+    current_value = serializers.JSONField(allow_null=True)
+    upstream_value = serializers.JSONField(allow_null=True)
+
+
+class HarnessBenchmarkParityReportSerializer(serializers.Serializer):
+    benchmark_id = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    matched = serializers.IntegerField()
+    total = serializers.IntegerField()
+    is_matched = serializers.BooleanField()
+    known_failures = serializers.IntegerField()
+    known_failure_task = serializers.CharField()
+    known_failure_matched = serializers.BooleanField()
+    reference_agent = serializers.CharField()
+    verification_mode = serializers.CharField()
+    fixture_digest = serializers.CharField()
+    rows = HarnessBenchmarkParityRowSerializer(many=True)
+    mismatch = HarnessBenchmarkParityMismatchSerializer(allow_null=True)
+    determinism = serializers.ChoiceField(
+        choices=("deterministic", "pinned_nondeterministic")
+    )
+    deterministic_checks = serializers.ListField(child=serializers.CharField())
+    llm_judged_checks = serializers.ListField(child=serializers.CharField())
+    determinism_note = serializers.CharField(allow_blank=True)
+    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
+        allow_null=True
+    )
+
+
+class HarnessBenchmarkLockedReleaseRefSerializer(serializers.Serializer):
+    release_id = serializers.CharField()
+    environment_release_id = serializers.UUIDField()
+    environment_release_digest = serializers.CharField(allow_null=True)
+    suite_release_id = serializers.UUIDField()
+    suite_release_digest = serializers.CharField(allow_null=True)
+    environment_id = serializers.UUIDField(allow_null=True)
+    locked_at = serializers.CharField(allow_null=True)
+
+
+class HarnessBenchmarkImportSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    benchmark_id = serializers.CharField()
+    benchmark_name = serializers.CharField()
+    upstream = serializers.CharField()
+    upstream_url = serializers.CharField()
+    license = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    latest_revision = serializers.CharField()
+    release_id = serializers.CharField()
+    name = serializers.CharField()
+    status = serializers.ChoiceField(
+        choices=("configured", "parity_failed", "parity_passed", "locked")
+    )
+    grader_kind = serializers.CharField()
+    grader_label = serializers.CharField()
+    metric_name = serializers.CharField()
+    agent_type = serializers.CharField()
+    determinism = serializers.ChoiceField(
+        choices=("deterministic", "pinned_nondeterministic")
+    )
+    deterministic_checks = serializers.ListField(child=serializers.CharField())
+    llm_judged_checks = serializers.ListField(child=serializers.CharField())
+    determinism_note = serializers.CharField(allow_blank=True)
+    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
+        allow_null=True
+    )
+    task_selection_mode = serializers.ChoiceField(choices=("all", "subset"))
+    is_subset = serializers.BooleanField()
+    subset_label = serializers.CharField(allow_null=True)
+    selected_task_ids = serializers.ListField(child=serializers.CharField())
+    selected_task_count = serializers.IntegerField()
+    upstream_total_tasks = serializers.IntegerField()
+    repeats = serializers.IntegerField()
+    splits = serializers.DictField(child=serializers.IntegerField())
+    test_only = serializers.BooleanField()
+    rl_allowed = serializers.BooleanField()
+    rl_message = serializers.CharField(allow_null=True)
+    runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    parity = HarnessBenchmarkParityReportSerializer(allow_null=True)
+    parity_matched = serializers.BooleanField()
+    locked_release = HarnessBenchmarkLockedReleaseRefSerializer(allow_null=True)
+    locked_environment_release_id = serializers.UUIDField(allow_null=True)
+    locked_suite_release_id = serializers.UUIDField(allow_null=True)
+    environment_id = serializers.UUIDField(allow_null=True)
+    supersedes_environment_id = serializers.UUIDField(allow_null=True)
+    locked_at = serializers.CharField(allow_null=True)
+    created_at = serializers.CharField(allow_null=True)
+
+
+class HarnessBenchmarkParitySummarySerializer(serializers.Serializer):
+    is_matched = serializers.BooleanField()
+    matched = serializers.IntegerField()
+    total = serializers.IntegerField()
+    known_failures = serializers.IntegerField()
+    known_failure_task = serializers.CharField()
+    known_failure_matched = serializers.BooleanField()
+    verification_mode = serializers.CharField()
+    fixture_digest = serializers.CharField(required=False, allow_blank=True)
+
+
+class HarnessBenchmarkReleaseSummarySerializer(serializers.Serializer):
+    """Typed public benchmark summary returned on Release Gallery entries."""
+
+    source = serializers.CharField()
+    is_locked = serializers.BooleanField()
+    benchmark_id = serializers.CharField()
+    benchmark_name = serializers.CharField()
+    release_id = serializers.CharField()
+    upstream = serializers.CharField()
+    upstream_url = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    license = serializers.CharField()
+    grader_kind = serializers.CharField()
+    grader_label = serializers.CharField()
+    metric_name = serializers.CharField()
+    repeats = serializers.IntegerField()
+    is_subset = serializers.BooleanField()
+    subset_label = serializers.CharField(allow_null=True)
+    splits = serializers.DictField(child=serializers.IntegerField())
+    test_only = serializers.BooleanField()
+    rl_allowed = serializers.BooleanField()
+    rl_message = serializers.CharField(allow_null=True)
+    determinism = serializers.ChoiceField(
+        choices=("deterministic", "pinned_nondeterministic")
+    )
+    determinism_note = serializers.CharField(allow_blank=True)
+    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
+        allow_null=True
+    )
+    parity = HarnessBenchmarkParitySummarySerializer(allow_null=True)
+
+
+class HarnessBenchmarkReleaseMetadataSerializer(serializers.Serializer):
+    """Frozen public benchmark metadata attached to a locked environment."""
+
+    source = serializers.CharField(required=False, allow_null=True)
+    import_id = serializers.UUIDField()
+    benchmark_id = serializers.CharField()
+    benchmark_name = serializers.CharField()
+    release_id = serializers.CharField()
+    upstream = serializers.CharField()
+    upstream_url = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    license = serializers.CharField()
+    grader_kind = serializers.CharField()
+    grader_label = serializers.CharField()
+    metric_name = serializers.CharField()
+    repeats = serializers.IntegerField()
+    task_count = serializers.IntegerField()
+    upstream_total_tasks = serializers.IntegerField()
+    task_selection_mode = serializers.CharField()
+    is_subset = serializers.BooleanField()
+    subset_label = serializers.CharField(allow_null=True)
+    splits = serializers.DictField(child=serializers.IntegerField())
+    test_only = serializers.BooleanField()
+    rl_allowed = serializers.BooleanField()
+    rl_message = serializers.CharField(allow_null=True)
+    agent_type = serializers.CharField()
+    is_locked = serializers.BooleanField()
+    immutable = serializers.BooleanField()
+    runtime_config = HarnessBenchmarkRuntimeConfigSerializer()
+    determinism = serializers.ChoiceField(
+        choices=("deterministic", "pinned_nondeterministic")
+    )
+    deterministic_checks = serializers.ListField(child=serializers.CharField())
+    llm_judged_checks = serializers.ListField(child=serializers.CharField())
+    determinism_note = serializers.CharField(allow_blank=True)
+    non_deterministic_pinning = HarnessBenchmarkNonDeterministicPinningSerializer(
+        allow_null=True
+    )
+    parity = HarnessBenchmarkParitySummarySerializer()
+    environment_release_id = serializers.UUIDField()
+    environment_release_digest = serializers.CharField()
+    suite_release_id = serializers.UUIDField()
+    suite_release_digest = serializers.CharField()
+    supersedes_environment_id = serializers.UUIDField(allow_null=True)
+    locked_at = serializers.CharField()
+    frozen_summary = serializers.CharField()
+
+
+class HarnessBenchmarkUpstreamUpdateSerializer(serializers.Serializer):
+    """Single upstream benchmark revision update notice."""
+
+    available = serializers.BooleanField()
+    benchmark_id = serializers.CharField()
+    benchmark_name = serializers.CharField()
+    current_revision = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    release_id = serializers.CharField()
+    not_comparable = serializers.BooleanField()
+    not_comparable_label = serializers.CharField()
+    action_label = serializers.CharField()
+    summary = serializers.CharField()
+
+
+class HarnessOfficialBenchmarkScoreSerializer(serializers.Serializer):
+    """Official benchmark grader score kept strictly separate from Future AGI evals."""
+
+    benchmark_id = serializers.CharField()
+    benchmark_name = serializers.CharField()
+    release_id = serializers.CharField()
+    upstream_revision = serializers.CharField()
+    grader_kind = serializers.CharField()
+    grader_label = serializers.CharField()
+    metric_name = serializers.CharField()
+    repeats = serializers.IntegerField()
+    score = serializers.FloatField(allow_null=True)
+    passed = serializers.IntegerField()
+    total = serializers.IntegerField()
+    graded_tasks = serializers.IntegerField()
+    ungraded_trials = serializers.IntegerField()
+    errored_trials = serializers.IntegerField()
+    grading_status = serializers.ChoiceField(choices=("graded", "partial", "ungraded"))
+    is_subset = serializers.BooleanField()
+    subset_label = serializers.CharField(allow_null=True)
+    note = serializers.CharField()

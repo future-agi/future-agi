@@ -304,9 +304,14 @@ export default function EnvironmentWorkspace() {
       enqueueSnackbar(errorMessage(error), { variant: "error" });
     },
   });
+  const lockedRepeats =
+    env?.benchmarkRelease?.isLocked && env?.benchmarkRelease?.repeats > 0
+      ? env.benchmarkRelease.repeats
+      : null;
   // With versioning on, a run first asks which versions to use; a re-run
   // pre-selects the versions it ran with.
-  const startRun = (ids, trials, { initialPicks, seed } = {}) => {
+  const startRun = (ids, trials = 1, { initialPicks, seed } = {}) => {
+    const effectiveTrials = lockedRepeats ?? trials;
     if (source !== "harness") {
       navigate(runSimulationTarget(env));
       return;
@@ -316,14 +321,14 @@ export default function EnvironmentWorkspace() {
       runRequests.current += 1;
       setRunDialog({
         ids,
-        trials,
+        trials: effectiveTrials,
         initialPicks,
         seed,
         request: runRequests.current,
       });
       return;
     }
-    runMutation.mutate({ ids, trials, seed });
+    runMutation.mutate({ ids, trials: effectiveTrials, seed });
   };
   // Opens the run plan, or expands it when collapsed; never starts a run.
   const openRunPlan = () => {
@@ -382,10 +387,10 @@ export default function EnvironmentWorkspace() {
       onCollapsedChange={(collapsed) =>
         setRunDialog((open) => open && { ...open, collapsed })
       }
-      onSubmit={(_overrides, ids, resolved, seed, split) =>
+      onSubmit={(_overrides, ids, resolved, seed, split, submittedTrials) =>
         runMutation.mutate({
           ids,
-          trials: runDialog.trials,
+          trials: lockedRepeats ?? submittedTrials ?? runDialog.trials,
           // Pin what the user reviewed, even if the server defaults move.
           picks: resolved,
           seed,
