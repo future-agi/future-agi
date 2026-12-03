@@ -421,6 +421,7 @@ def test_chat_url_dispatch_does_not_wait_for_model_stream_executor(
     )
     consumer = FalconAIConsumer()
     consumer._save_user_message = AsyncMock(return_value=None)
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
     consumer.send_json = AsyncMock()
 
     async def chat():
@@ -457,6 +458,7 @@ async def test_slow_fetch_does_not_occupy_database_executor(monkeypatch):
     monkeypatch.setattr("ee.falcon_ai.url_fetcher.fetch_urls_from_message", fetch)
     consumer = FalconAIConsumer()
     consumer._save_user_message = AsyncMock(return_value=None)
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
     consumer.send_json = AsyncMock()
     chat = asyncio.create_task(
         consumer._handle_chat(
