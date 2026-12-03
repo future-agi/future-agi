@@ -184,8 +184,9 @@ const TagEditor = ({ projectId, tags: listTags }) => {
       // A list read in flight now may have started before the save and would
       // land with the old tags (a refetch, or a new page's first read while
       // this row is placeholder data). Stop it, patch, then run it again:
-      // started now, it reads the saved tags. The same holds for a read of
-      // this project's detail (e.g. its header just opened).
+      // started now, it reads the saved tags. A read of this project's detail
+      // (e.g. its header just opened) is stopped too; the invalidation in
+      // onSettled sends it again once this project's last save settles.
       const interrupted = queryClient.getQueryCache().findAll({
         queryKey: ["observe-projects"],
         predicate: (query) => query.state.fetchStatus === "fetching",
@@ -224,9 +225,6 @@ const TagEditor = ({ projectId, tags: listTags }) => {
           predicate: (query) => interrupted.includes(query),
         });
       }
-      if (detailReadInFlight) {
-        queryClient.refetchQueries({ queryKey: detailKey, exact: true });
-      }
     },
     onError: (_err, { projectId: id, fromList }, context) => {
       // Revert on error, unless a later save for this project is queued: its
@@ -255,7 +253,7 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         queryKey: ["observe-projects"],
         // A list-fed row already holds the server's saved tags (onSuccess),
         // so this save adds no list read of its own: when list reads go to a
-        // replica, one sent right now could return the old tags. (Reads this
+        // replica, one sent right now could return the old tags. (List reads this
         // save interrupted are re-run in onSuccess, since something else
         // asked for them; that narrow case accepts the replica risk.)
         ...(fromList && !error ? { refetchType: "none" } : {}),
