@@ -23,6 +23,8 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.services.token_service import issue_sos_tokens
 
@@ -39,16 +41,39 @@ class SosTargetRefused(ValueError):
     """The account may not be entered through a support session."""
 
 
-def refused_target_reason(target: User) -> str | None:
+def target_organization(target: User) -> Organization | None:
+    """The organization a session for ``target`` acts in, or None.
+
+    Same order as request authentication: the first active membership, then
+    the ``User.organization`` link, but only for an account with no membership
+    rows at all. A user who joined another organization and left the first
+    one still has the first in that link.
+    """
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(user=target, is_active=True)
+        .select_related("organization")
+        .first()
+    )
+    if membership is not None:
+        return membership.organization
+    if not OrganizationMembership.no_workspace_objects.filter(user=target).exists():
+        return target.organization
+    return None
+
+
+def refused_target_reason(
+    target: User, organization: Organization | None
+) -> str | None:
     """Why ``target`` may not be entered, or None.
 
     Staff and superuser accounts are never entered: a support session must not
-    reach the accounts that run support. An account with no organization has
-    nowhere to record the hand-off.
+    reach the accounts that run support. An account with no organization
+    (``organization``, from ``target_organization``) has nowhere to record the
+    hand-off.
     """
     if target.is_staff or target.is_superuser:
         return "Support login is not available for staff accounts."
-    if target.organization_id is None:
+    if organization is None:
         return "Support login needs the user to belong to an organization."
     return None
 
@@ -69,11 +94,12 @@ def start_sos_session(
 
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
-    if reason := refused_target_reason(target):
+    organization = target_organization(target)
+    if reason := refused_target_reason(target, organization):
         raise SosTargetRefused(reason)
     with transaction.atomic():
         AuditLog.objects.create(
-            organization_id=target.organization_id,
+            organization=organization,
             actor=operator,
             action=AuditAction.SOS_LOGIN_STARTED,
             scope=AuditScope.ORGANIZATION,
@@ -88,7 +114,7 @@ def start_sos_session(
         operator_email=getattr(operator, "email", None),
         target_user_id=str(target.id),
         target_email=target.email,
-        target_organization=getattr(target.organization, "name", None),
+        target_organization=organization.name,
         source=source,
     )
 
@@ -114,10 +140,10 @@ def build_sos_handoff_url(
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
-    if reason := refused_target_reason(target):
-        return None, reason
-
-    tokens = start_sos_session(target, source=source, operator=operator)
+    try:
+        tokens = start_sos_session(target, source=source, operator=operator)
+    except SosTargetRefused as refused:
+        return None, str(refused)
     code = secrets.token_urlsafe(32)
     cache.set(_HANDOFF_KEY.format(code), dict(tokens), timeout=HANDOFF_CODE_TTL_SECONDS)
 
