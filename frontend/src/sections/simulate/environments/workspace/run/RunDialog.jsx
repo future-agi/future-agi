@@ -36,7 +36,7 @@ import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import RunSeedLine from "./RunSeedLine";
-import { runsProblem } from "../scenarios/trialsLimits";
+import { TRIALS_COPY } from "../scenarios/trialsLimits";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ChangedSinceProvedBox from "./ChangedSinceProvedBox";
@@ -185,6 +185,7 @@ export default function RunDialog({
     enabled: open && versionsReady,
     scenarioKeys: runIds ?? null,
     split: runSplit,
+    trials,
   });
   const allWarnings = plan.data?.warnings || [];
   const changed = allWarnings.filter(
@@ -276,7 +277,14 @@ export default function RunDialog({
   } else if (!runAll && scenarioIds.length > 0 && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
   }
-  if (!blocked && runIds) blocked = runsProblem(runIds.length, trials);
+  // The server counts the calls (scenarios × trials) and names the cap.
+  const {
+    calls,
+    max_executions: maxCalls,
+    trials: planTrials,
+  } = plan.data ?? {};
+  if (!blocked && calls != null && maxCalls != null && calls > maxCalls)
+    blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)

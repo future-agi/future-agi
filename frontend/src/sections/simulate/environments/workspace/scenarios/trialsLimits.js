@@ -6,8 +6,8 @@ export const TRIALS_COPY = {
   range: `${MIN_TRIALS} to ${MAX_TRIALS} repeats`,
   notWhole: `Use a whole number from ${MIN_TRIALS} to ${MAX_TRIALS}`,
   tooMany: `Up to ${MAX_TRIALS} repeats`,
-  tooManyRuns: (scenarios, trials) =>
-    `Up to ${MAX_RUNS} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
+  tooManyRuns: (scenarios, trials, max = MAX_RUNS) =>
+    `Up to ${max} runs at once: ${scenarios} × ${trials} is ${scenarios * trials}`,
 };
 
 export const runsProblem = (scenarios, trials) =>
