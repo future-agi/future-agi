@@ -231,7 +231,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const checkpointCap = session.status === 'error' && isCheckpointCapError(session.error);
   // A file deletion whose recovery checkpoint hit the cap is still held by the session; Retry resumes it.
   const retainedKey = session.retainedOperationKey;
-  const cappedDeletion = checkpointCap && session.mutationError && retainedKey?.startsWith(DELETION_OPERATION) ? retainedKey.slice(DELETION_OPERATION.length) : null;
+  const heldDeletion = retainedKey?.startsWith(DELETION_OPERATION) ? retainedKey.slice(DELETION_OPERATION.length) : null;
+  const cappedDeletion = checkpointCap && session.mutationError ? heldDeletion : null;
   const waitingForChecks = !isContext && !validation.current && !validation.error && !(showLabel && saveLabel !== 'Saved');
 
   if (migrationRecovery) return <J1MigrationDraftRecovery skill={skill} session={session}
@@ -263,7 +264,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         </Menu>
       </Box>} sx={{ flexWrap: 'wrap', rowGap: 1.5, flexShrink: 0 }} />
     {operationError && <Alert severity="error">{operationError}</Alert>}
-    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} refused={session.mutationError ? 'checkpoint' : 'save'} />}
+    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} refused={session.mutationError && session.retainedOperationSaved ? 'checkpoint' : 'save'} />}
     {stale &&<Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
       : !detailsOpen && <Button color="inherit" disabled={locked || !contextControls.previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
       {isContext ? `The content origin remains v${session.baseVersion}. Latest is v${skill.latestVersion}; review it separately without copying its files.` : `v${skill.latestVersion} was published after you started. Compare your saved draft with the latest version before publishing.`}
@@ -297,6 +298,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
             session.edit([...session.files, { path, content: '' }]); setSelectedPath(path); setTarget(null); setMode('edit');
           }}
           onRename={(from, to) => {
+            // Retry deletes the held path; a renamed file would leave that deletion with nothing to apply.
+            if (!locked && from === cappedDeletion) { setOperationError('This file cannot be renamed until its deletion finishes. Your edits are still here.'); return; }
             if (locked || from === root || (isContext && (contextReserved(from) || contextReserved(to))) || !session.files.some((item) => item.path === from) || files.some((item) => item.path.toLowerCase() === to.toLowerCase())) return;
             session.edit(session.files.map((item) => item.path === from ? { ...item, path: to } : item)); setSelectedPath(to);
           }} onDelete={deleteFile} />

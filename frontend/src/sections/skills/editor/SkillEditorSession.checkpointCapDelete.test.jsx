@@ -21,7 +21,7 @@ vi.mock('./PublishDialog', () => ({ default: () => null }));
 vi.mock('../tests/EditorTestsPanel', () => ({ default: () => null }));
 vi.mock('../assist/AssistPanel', () => ({ default: () => null }));
 vi.mock('./DraftChecksPanel', () => ({ default: () => null }));
-vi.mock('src/sections/skills/components/FileTree', () => ({ default: ({ files, onSelect, onDelete }) => <nav>{files.map((file) => <button key={file.path} onClick={() => onSelect(file.path)}>{file.path}</button>)}<button onClick={() => onDelete('references/policy.md')}>Confirm supporting-file deletion</button></nav> }));
+vi.mock('src/sections/skills/components/FileTree', () => ({ default: ({ files, onSelect, onDelete, onRename }) => <nav>{files.map((file) => <button key={file.path} onClick={() => onSelect(file.path)}>{file.path}</button>)}<button onClick={() => onDelete('references/policy.md')}>Confirm supporting-file deletion</button><button onClick={() => onRename('references/policy.md', 'references/renamed.md')}>Rename supporting file</button></nav> }));
 
 const digest = `sha256:${'a'.repeat(64)}`;
 const recovery = `sha256:${'b'.repeat(64)}`;
@@ -32,6 +32,16 @@ const listUrl = '/model-hub/skills/contexts/context/draft/checkpoints/';
 const scopeHeaders = { 'X-Organization-Id': 'org', 'X-Workspace-Id': 'workspace' };
 const region = () => screen.queryByRole('region', { name: 'Recovery checkpoints' });
 const server = { rows: [] };
+const saveInput = (draft, revision) => ({ revision, baseVersion: draft.baseVersion, files: draft.files, note: draft.note, description: draft.description });
+const acknowledge = async (input) => ({ ...contextDraft, ...input, revision: input.revision + 1 });
+async function deleteFirstCheckpoint(panel) {
+  await within(panel).findByText(/r2 · deletion/);
+  fireEvent.click(within(panel).getByRole('button', { name: 'Delete checkpoint r2 deletion' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete checkpoint' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(await screen.findByText(/Checkpoint deleted/)).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+}
 
 function mount(resourceApi, onReview) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -114,4 +124,75 @@ it('keeps Retry for other refused operations disabled', async () => {
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
   expect(region()).not.toBeInTheDocument();
   expect(axios.get).not.toHaveBeenCalled();
+});
+
+it('does not rename a file whose deletion is waiting at the checkpoint cap', async () => {
+  const checkpointDraft = vi.fn().mockRejectedValueOnce(capError()).mockResolvedValueOnce({ checkpoint: { id: 'deletion' } });
+  mount({ saveDraft: vi.fn(acknowledge), checkpointDraft, discardDraft: vi.fn(), saveInput }, vi.fn());
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm supporting-file deletion' }));
+  await screen.findByRole('region', { name: 'Recovery checkpoints' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+
+  fireEvent.click(screen.getByRole('button', { name: 'Rename supporting file' }));
+  expect(await screen.findByText(/This file cannot be renamed until its deletion finishes/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'references/policy.md' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'references/renamed.md' })).not.toBeInTheDocument();
+
+  // Retry still deletes the same file with the same checkpoint request.
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'references/policy.md' })).not.toBeInTheDocument());
+  expect(checkpointDraft).toHaveBeenCalledTimes(2);
+  expect(checkpointDraft.mock.calls[1]).toEqual(checkpointDraft.mock.calls[0]);
+  expect(screen.queryByRole('button', { name: 'references/renamed.md' })).not.toBeInTheDocument();
+});
+
+it('says the draft was not saved when the save before a file deletion hits the cap, then saves and checkpoints on Retry', async () => {
+  const saveDraft = vi.fn().mockRejectedValueOnce(capError()).mockImplementation(acknowledge);
+  const checkpointDraft = vi.fn().mockResolvedValue({ checkpoint: { id: 'deletion' } });
+  mount({ saveDraft, checkpointDraft, discardDraft: vi.fn(), saveInput }, vi.fn());
+  // Unsaved edits make the deletion save first; that save is what the cap refuses.
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: 'Edited policy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm supporting-file deletion' }));
+  const panel = await screen.findByRole('region', { name: 'Recovery checkpoints' });
+  expect(within(panel).getByText(/this draft was not saved/)).toBeVisible();
+  expect(within(panel).queryByText(/the recovery checkpoint for this change could not be taken/)).not.toBeInTheDocument();
+  expect(saveDraft).toHaveBeenCalledOnce();
+  expect(checkpointDraft).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'references/policy.md' })).toBeInTheDocument();
+
+  await deleteFirstCheckpoint(panel);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'references/policy.md' })).not.toBeInTheDocument());
+  // The save runs again, then the recovery checkpoint is taken of the saved revision.
+  expect(saveDraft).toHaveBeenCalledTimes(2);
+  expect(saveDraft.mock.calls[1][0].files.find((item) => item.path === 'AGENTS.md').content).toBe('Edited policy');
+  expect(checkpointDraft).toHaveBeenCalledOnce();
+  expect(saveDraft.mock.invocationCallOrder[1]).toBeLessThan(checkpointDraft.mock.invocationCallOrder[0]);
+  expect(checkpointDraft.mock.calls[0][0]).toEqual({ revision: 5, expectedDigest: recovery, reason: 'deletion', suspend: false });
+  expect(region()).not.toBeInTheDocument();
+  expect(screen.queryByText(/Deletion was not applied/)).not.toBeInTheDocument();
+});
+
+it('does not apply a resumed deletion when the author typed after the cap refusal', async () => {
+  const checkpointDraft = vi.fn().mockRejectedValueOnce(capError()).mockResolvedValueOnce({ checkpoint: { id: 'deletion' } });
+  mount({ saveDraft: vi.fn(acknowledge), checkpointDraft, discardDraft: vi.fn(), saveInput }, vi.fn());
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm supporting-file deletion' }));
+  const panel = await screen.findByRole('region', { name: 'Recovery checkpoints' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled());
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: 'Typed after the refusal' } });
+  expect(screen.getByLabelText('Context file source')).toHaveValue('Typed after the refusal');
+
+  await deleteFirstCheckpoint(panel);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  // The earlier refusal message is cleared when Retry starts.
+  expect(screen.queryByText(/Deletion was not applied/)).not.toBeInTheDocument();
+  await waitFor(() => expect(checkpointDraft).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(region()).not.toBeInTheDocument());
+  expect(await screen.findByText(/Deletion was not applied/)).toBeVisible();
+  // Refused by the edit check, not by a failed request: that would keep Retry on screen.
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  expect(checkpointDraft.mock.calls[0][1]).toEqual({ idempotencyKey: expect.any(String) });
+  expect(checkpointDraft.mock.calls[1]).toEqual(checkpointDraft.mock.calls[0]);
+  expect(screen.getByRole('button', { name: 'references/policy.md' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Context file source')).toHaveValue('Typed after the refusal');
 });
