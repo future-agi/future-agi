@@ -1185,6 +1185,12 @@ matters in an image built with a PostHog key.
     text = "Lowest reCAPTCHA v3 score (0.0 likely automated to 1.0 likely human) a sign-up, login or token refresh accepts. The token must also have been issued for that action."
 
     [[part.section.row]]
+    keys = ["RECAPTCHA_SIGNUP_MIN_SCORE"]
+    default = "`RECAPTCHA_MIN_SCORE`"
+    setups = ["S", "D", "H"]
+    text = "Lowest reCAPTCHA v3 score a sign-up accepts, when sign-up should ask for more than login and token refresh. Unset, sign-up uses `RECAPTCHA_MIN_SCORE`."
+
+    [[part.section.row]]
     keys = ["RECAPTCHA_HOSTNAMES"]
     default = "empty: not checked"
     setups = ["S", "D", "H"]
