@@ -335,6 +335,7 @@ export default function GitHubConnectFlow({
   outcome,
   onComplete,
   draftKey,
+  onConnected,
   returnTo = `${CONNECT_AGENT_PATH}?source=${GITHUB_SOURCE}`,
 }) {
   const navigate = useNavigate();
@@ -472,7 +473,11 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
-  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "github");
+  const scannedEntry = soleScannedEntry(
+    scan.data,
+    manual ? null : picked,
+    "github",
+  );
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -526,14 +531,22 @@ export default function GitHubConnectFlow({
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft();
+          clearConnectDraft(undefined, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          // An environment's connect drawer takes the agent back; it's a chat agent.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "github",
+            });
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
       },
@@ -816,5 +829,7 @@ GitHubConnectFlow.propTypes = {
   outcome: PropTypes.string,
   onComplete: PropTypes.func,
   draftKey: PropTypes.string,
+  // An environment's connect drawer takes the new agent back instead of opening it.
+  onConnected: PropTypes.func,
   returnTo: PropTypes.string,
 };
