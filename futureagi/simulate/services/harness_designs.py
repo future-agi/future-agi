@@ -559,6 +559,12 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
+    else:
+        from simulate.services.harness_design_edits import EDITS_KEY, carried_edits
+
+        carried = carried_edits(job)
+        if carried is not None:
+            payload["metadata"][EDITS_KEY] = carried
     previous = job.payload["metadata"]
     if previous.get("design_source_selection"):
         if not previous.get("design_source_pin"):

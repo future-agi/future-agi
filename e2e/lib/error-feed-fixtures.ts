@@ -26,9 +26,15 @@ export const test = base.extend<{ errorFeedProfile: void; scopeActors: ScopeActo
         if (!email.startsWith('e2e-e2e-h1-') || !email.endsWith('@futureagi.com')) {
           throw new Error('Refusing owner creation outside the owned E2E prefix');
         }
-        execFileSync('docker', ['exec', backend.Id, 'python', 'manage.py', 'create_user',
-          '--email', email, '--name', fullName, '--password', password],
-          { encoding: 'utf8', timeout: 120_000, stdio: ['pipe', 'pipe', 'pipe'] });
+        // Without a TTY, create_user's password prompt reads stdin. Keep the
+        // password out of argv and never propagate child-process diagnostics.
+        try {
+          execFileSync('docker', ['exec', '-i', backend.Id, 'python', 'manage.py', 'create_user',
+            '--email', email, '--name', fullName],
+            { input: `${password}\n`, timeout: 120_000, stdio: ['pipe', 'ignore', 'ignore'] });
+        } catch {
+          throw new Error('Error Feed fixture owner creation failed');
+        }
       } }), async email => {
         if (!email.startsWith(scopes.prefix + '-')) throw new Error('Refusing foreign local-mail read');
         let link = '';
