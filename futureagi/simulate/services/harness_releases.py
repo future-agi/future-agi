@@ -810,6 +810,8 @@ def create_composition(
     """A completed environment that runs `agent` against `suite` and its environment. With
     `onto`, that environment's id, the agent is composed onto it in place of a new one: a
     Build from scratch environment keeps its row and runs, and a later agent replaces this one.
+    `idempotency_key` and `request_digest` don't apply then: the adaptation that connects it is
+    settled once, under its own lock (`complete_adaptation`).
 
     `agent` is the same connection a hosted job carries (connector, mode, config, secret refs).
     `agent_version` is the platform identity results are attributed to. `binding` is the sealed
@@ -903,12 +905,13 @@ def create_composition(
         "binding_proof": binding_proof,
         "trajectories": trajectories or {},
     }
+    document = json.loads(json.dumps(payload, default=str))
     if onto:
-        job = _compose_onto(onto, suite, json.loads(json.dumps(payload, default=str)))
+        job = _compose_onto(onto, suite, document)
     else:
         job, created = create_hosted_job(
             organization,
-            json.loads(json.dumps(payload, default=str)),
+            document,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
             workspace=workspace,
@@ -973,6 +976,8 @@ def create_composition(
             job,
             scenario_documents(suite.manifest, files.__getitem__),
             strict_keys=True,
+            # A reconnect to an edited suite drops the scenarios the new one doesn't have.
+            prune=bool(onto),
         )
         now = timezone.now()
         job.run_test = run_test
@@ -993,6 +998,9 @@ def create_composition(
     return job
 
 
+# What a composition writes onto the environment it is connected to, at the top of its payload
+# and in its metadata; an earlier agent's is replaced, never kept.
+_COMPOSED_FIELDS = ("agent", "source", "runtime", "artifacts", "scenario_count")
 _COMPOSED_METADATA = ("release_composition", "code_agent")
 
 
@@ -1014,9 +1022,8 @@ def _compose_onto(
             409,
         )
     payload = dict(job.payload)
-    for field in ("agent", "source", "runtime", "artifacts", "scenario_count"):
+    for field in _COMPOSED_FIELDS:
         payload[field] = composed[field]
-    # What a composition writes beside its name; an earlier agent's is replaced, never kept.
     metadata = {
         key: value
         for key, value in (payload.get("metadata") or {}).items()
@@ -1031,7 +1038,8 @@ def _compose_onto(
         },
     }
     job.payload = payload
-    job.save(update_fields=["payload", "updated_at"])
+    job.scenario_count = composed["scenario_count"]
+    job.save(update_fields=["payload", "scenario_count", "updated_at"])
     return job
 
 
@@ -1532,19 +1540,34 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
         )
 
 
-def connect_target(job: HostedHarnessJob | None, suite_id=None) -> HarnessSuiteRelease:
+def connect_target(
+    job: HostedHarnessJob | None, suite_id: uuid.UUID | str | None = None
+) -> HarnessSuiteRelease:
     """The suite an agent connected onto `job` is adapted to: the one it runs now. Only a
-    finished Build from scratch environment takes an agent in place; a copy is made of the
-    rest."""
-    from simulate.services.harness_designs import is_design
-
+    finished Build from scratch environment takes an agent in place, again once one is
+    connected; a copy is made of the rest."""
     if job is None or job.environment_id is not None:
         raise _error("environment_not_found", "environment not found", 404)
     metadata = (job.payload or {}).get("metadata") or {}
-    if not is_design(metadata) or job.state != HostedHarnessJob.State.COMPLETED:
+    # Not `is_design`: a connected one is an environment now, and still built from scratch.
+    built = isinstance(metadata.get("design"), dict) and not metadata.get(
+        "customization"
+    )
+    if not built or job.state != HostedHarnessJob.State.COMPLETED:
         raise _error(
             "environment_not_connectable",
             "only a finished Build from scratch environment takes an agent in place",
+            409,
+        )
+    # A run in flight reports against the scenarios it was given; connecting moves them.
+    if (
+        HostedHarnessJob.no_workspace_objects.filter(environment=job)
+        .exclude(state__in=_TERMINAL_STATES)
+        .exists()
+    ):
+        raise _error(
+            "environment_run_in_progress",
+            "wait for this environment's run to finish before connecting an agent",
             409,
         )
     # A connected one may have edited its suite since; the agent is adapted to what runs now.
@@ -1565,10 +1588,12 @@ def connect_target(job: HostedHarnessJob | None, suite_id=None) -> HarnessSuiteR
 
 def _check_target_type(target: HostedHarnessJob, agent_version: AgentVersion) -> None:
     """A Build from scratch environment whose type is decided takes agents of that type."""
-    decided = ((target.payload.get("metadata") or {}).get("design") or {}).get(
-        "modality"
-    )
-    wanted = {"chat": "text", "voice": "voice"}.get(decided)
+    from simulate.constants.harness_environment import AGENT_TYPE_CHAT
+    from simulate.models.agent_definition import AgentTypeChoices
+    from simulate.services.harness_environment import agent_type
+
+    decided = agent_type(target)
+    wanted = AgentTypeChoices.TEXT if decided == AGENT_TYPE_CHAT else decided
     if wanted and agent_version.agent_definition.agent_type != wanted:
         raise _error(
             "agent_type_mismatch", f"this environment tests {decided} agents", 409
@@ -2296,6 +2321,15 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             idempotency_key=run_idempotency_key(environment, key),
         ).first()
         if run is None:
+            # An agent connected onto the environment since isn't the one this run is owed for.
+            connected = (adaptation_of(job) or {}).get("target_id")
+            owed = job.payload["metadata"]["adaptation_result"].get("binding_digest")
+            if connected and (composition.get("binding") or {}).get("digest") != owed:
+                raise _error(
+                    "composition_replaced",
+                    "another agent was connected to this environment; run it to test that one",
+                    409,
+                )
             require_harness_call_usage(environment)
             run, _created = create_selected_harness_run(
                 environment,

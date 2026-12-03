@@ -19,6 +19,11 @@ from simulate.tests.test_harness_compositions import (  # noqa: F401 (fixture)
     _version,
     archives,
 )
+from simulate.tests.test_harness_release_fit import (  # noqa: F401 (fixtures)
+    fitted,
+    retail,
+    shopmate,
+)
 
 
 def _built(organization, suite, modality=None, key="desk"):
@@ -132,9 +137,12 @@ class TestConnectInPlace:
         connected.refresh_from_db()
         metadata = connected.payload["metadata"]
         assert metadata["name"] == "Refund desk" and "design" in metadata
+        # It is an environment now: listed, run and evaluated as one, no longer a builder.
+        assert not designs.is_design(metadata)
         assert metadata["release_composition"]["suite"]["digest"] == suite.digest
         assert connected.payload["agent"]["config"]["agent_id"] == "agent_shopmate"
         assert connected.run_test is not None
+        assert connected.scenario_count == connected.payload["scenario_count"]
         assert set(
             HostedHarnessScenario.no_workspace_objects.filter(
                 job=connected
@@ -148,9 +156,9 @@ class TestConnectInPlace:
             organization, workspace, suite, built, _version(organization)
         )
         run = _run(connected, "refund")
-        metadata = run.payload["metadata"]
         assert run.environment_id == built.id
-        assert "design" not in metadata and "release_composition" in metadata
+        assert designs.design_launch_for(run) is None
+        assert "release_composition" in run.payload["metadata"]
 
     def test_a_later_agent_replaces_the_first_and_keeps_the_scenario_rows(
         self, organization, workspace, suite, built
@@ -163,6 +171,8 @@ class TestConnectInPlace:
         )
         old_test = first.run_test_id
         run = _run(first, "refund")
+        run.state = HostedHarnessJob.State.COMPLETED
+        run.save(update_fields=["state"])
         second = _connect(
             organization, workspace, suite, built, _version(organization), "agent_other"
         )
@@ -190,6 +200,64 @@ class TestConnectInPlace:
         )
         connected.refresh_from_db()
         assert "code_agent" not in connected.payload["metadata"]
+
+    def test_its_environment_endpoints_answer_once_connected(
+        self, auth_client, organization, workspace, suite, built
+    ):
+        available = (
+            f"/simulate/api/harness-environments/{built.id}/evaluations/available/"
+        )
+        assert auth_client.get(available).status_code == 404
+        _connect(organization, workspace, suite, built, _version(organization))
+        response = auth_client.get(available)
+        assert response.status_code == 200, response.content
+
+    def test_no_agent_is_connected_while_a_run_is_in_flight(
+        self, organization, workspace, suite, built
+    ):
+        first = _connect(organization, workspace, suite, built, _version(organization))
+        _run(first, "refund")
+        with pytest.raises(HostedHarnessError) as refused:
+            _connect(
+                organization,
+                workspace,
+                suite,
+                built,
+                _version(organization),
+                "agent_other",
+            )
+        assert refused.value.code == "environment_run_in_progress"
+        first.refresh_from_db()
+        assert first.payload["agent"]["config"]["agent_id"] == "agent_shopmate"
+
+    def test_an_adaptations_owed_run_is_not_started_for_a_later_agent(
+        self, organization, workspace, suite, built
+    ):
+        from simulate.tests.test_hosted_harness_conversation import _payload
+
+        connected = _connect(
+            organization, workspace, suite, built, _version(organization)
+        )
+        payload = _payload()
+        payload["metadata"] = {
+            "adaptation": {"target_id": str(connected.id)},
+            "adaptation_result": {"binding_digest": "sha256:" + "0" * 64},
+        }
+        earlier, _ = create_hosted_job(organization, payload, idempotency_key="owed")
+        releases._run_measurable(earlier, str(connected.id))
+        result = earlier.payload["metadata"]["adaptation_result"]
+        assert result["run_failure"]["code"] == "composition_replaced"
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=connected
+        ).exists()
+
+    def test_a_connected_environment_takes_another_agent(
+        self, organization, workspace, suite, built
+    ):
+        connected = _connect(
+            organization, workspace, suite, built, _version(organization)
+        )
+        assert releases.connect_target(connected) == suite
 
     def test_an_environment_that_is_no_longer_a_finished_design_is_left_alone(
         self, organization, workspace, suite, built
@@ -274,3 +342,48 @@ class TestAdaptationOnto:
         built.refresh_from_db()
         assert "agent" not in built.payload
         assert "release_composition" not in built.payload["metadata"]
+
+
+@pytest.mark.django_db
+class TestConnectRequest:
+    """`POST harness-adaptations` with `environment_id`, through the API."""
+
+    def _post(self, auth_client, shopmate, environment_id):  # noqa: F811
+        import uuid
+
+        return auth_client.post(
+            "/simulate/api/harness-adaptations/",
+            {
+                "environment_id": str(environment_id),
+                "agent_version_id": str(shopmate.id),
+                "name": "Refund desk",
+                "idempotency_key": f"connect-{uuid.uuid4()}",
+            },
+            format="json",
+        )
+
+    def test_an_environment_it_cannot_see_is_not_found(
+        self,
+        auth_client,
+        shopmate,  # noqa: F811
+        fitted,  # noqa: F811
+    ):
+        import uuid
+
+        response = self._post(auth_client, shopmate, uuid.uuid4())
+        assert response.status_code == 404, response.content
+
+    def test_an_unfinished_design_is_refused(
+        self,
+        auth_client,
+        organization,
+        shopmate,  # noqa: F811
+        fitted,  # noqa: F811
+        retail,  # noqa: F811
+    ):
+        unfinished = _built(organization, retail, key="unfinished-api")
+        unfinished.state = HostedHarnessJob.State.RUNNING
+        unfinished.save(update_fields=["state"])
+        response = self._post(auth_client, shopmate, unfinished.id)
+        assert response.status_code == 409, response.content
+        assert response.json()["error"] == "environment_not_connectable"
