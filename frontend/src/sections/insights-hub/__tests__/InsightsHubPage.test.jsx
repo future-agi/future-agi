@@ -364,6 +364,17 @@ describe("InsightsHubPage", () => {
       expect(screen.getByText("reports page")).toBeInTheDocument();
       expect(screen.queryByText("Could not load this tab")).toBeNull();
     });
+
+    it("renders the next tab chosen on the same project", () => {
+      state.broken = new Set(["p1"]);
+      renderHub("/dashboard/insights/p1/reports");
+      expect(screen.getByText("Could not load this tab")).toBeInTheDocument();
+
+      fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
+      expect(location()).toBe("/dashboard/insights/p1/ask");
+      expect(screen.getByText("ask page")).toBeInTheDocument();
+      expect(screen.queryByText("Could not load this tab")).toBeNull();
+    });
   });
 
   it("marks a tab whose feature the organization does not have", () => {

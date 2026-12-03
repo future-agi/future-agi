@@ -94,6 +94,37 @@ describe("PostHog organization flags at sign-in", () => {
     expect(mocks.posthog.onFeatureFlags).not.toHaveBeenCalled();
   });
 
+  it("reads the previous organization before group() replaces it", async () => {
+    // PostHog's groups as the SDK keeps them: group() overwrites the entry,
+    // so a read after it would always see the new organization.
+    let groups = { organization: "org-0" };
+    mocks.posthog.getGroups.mockImplementation(() => groups);
+    mocks.posthog.group.mockImplementation((type, key) => {
+      groups = { ...groups, [type]: key };
+    });
+
+    await identify(user);
+
+    const organizationCall = mocks.posthog.group.mock.calls.findIndex(
+      ([type]) => type === "organization",
+    );
+    expect(mocks.posthog.getGroups.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.posthog.group.mock.invocationCallOrder[organizationCall],
+    );
+    // org-0 to org-1 is a switch, so the flags are owed.
+    expect(await pending()).toBe(true);
+
+    // Signing in again to org-1, which PostHog now holds, owes nothing.
+    const flags = await import("../organizationFlags");
+    flags.clearOrganizationFlagsPending();
+    mocks.posthog.onFeatureFlags.mockClear();
+    await identify(user);
+
+    expect(await pending()).toBe(false);
+    expect(mocks.posthog.onFeatureFlags).not.toHaveBeenCalled();
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+  });
+
   it("forgets them at sign-out", async () => {
     mocks.posthog.getGroups.mockReturnValue({});
     await identify(user);
