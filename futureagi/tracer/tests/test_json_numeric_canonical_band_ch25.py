@@ -345,7 +345,7 @@ _PROBES = {
     "raw_py": "JSONExtractRaw(%(py)s, 'k')",
     "float_py": "toString(JSONExtractFloat(%(py)s, 'k'))",
     "float_py_reparsed": "toString(JSONExtractFloat(JSONExtractRaw(%(py)s, 'k')))",
-    "text_negative_zero": "toString(-0.)",
+    "text_negative_zero": "toString(-0.0)",
     "text_1e20": "toString(1e20)",
     "text_1e21": "toString(1e21)",
     "text_5e_324": "toString(5e-324)",
@@ -353,18 +353,32 @@ _PROBES = {
 }
 
 
-def test_server_is_clickhouse_25_3(ch, record_property):
+@pytest.fixture
+def record(request, record_testsuite_property):
+    """Record an observed value in the JUnit report under this test's id.
+
+    ``record_property`` is dropped under the ``xunit2`` JUnit family the
+    suite uses; suite properties are kept, so the key carries the test id.
+    """
+
+    def _record(key, value):
+        record_testsuite_property(f"{request.node.nodeid}::{key}", value)
+
+    return _record
+
+
+def test_server_is_clickhouse_25_3(ch, record):
     sql = "SELECT " + ", ".join(_PROBES.values())
     values = ch.execute(sql, _PROBE_DOCUMENTS, settings=SETTINGS)[0]
     observed = dict(zip(_PROBES, values, strict=True))
-    record_property("clickhouse_probes", json.dumps(observed, sort_keys=True))
+    record("clickhouse_probes", json.dumps(observed, sort_keys=True))
     assert observed["version"].startswith("25.3."), observed["version"]
 
 
 @pytest.mark.parametrize("name", GO_BAND, ids=list(GO_BAND))
-def test_current_maps_go_band_token_to_zero(name, current_rows, record_property):
+def test_current_maps_go_band_token_to_zero(name, current_rows, record):
     row = current_rows[f"{name}/go"]
-    record_property("row", json.dumps(row))
+    record("row", json.dumps(row))
     # Precondition: ClickHouse rejects a Go integer token above UInt64 max.
     assert row["r"] == "", f"precondition: {row['d']} was parsed: {row}"
     assert row["fixed"] == "0", row
@@ -375,17 +389,17 @@ def test_current_collides_distinct_go_band_values(current_rows):
     assert set(keys.values()) == {"0"}, keys
 
 
-def test_current_rows_are_recorded(current_rows, record_property):
+def test_current_rows_are_recorded(current_rows, record):
     """The Python band, negative band and -0.0 results are inferred: record them."""
-    record_property("current", json.dumps(current_rows, sort_keys=True))
+    record("current", json.dumps(current_rows, sort_keys=True))
     assert len(current_rows) == len(_rows())
 
 
 @pytest.mark.parametrize("case", DOUBLES, ids=[case.name for case in DOUBLES])
-def test_corrected_double_has_one_key(case, corrected_rows, record_property):
+def test_corrected_double_has_one_key(case, corrected_rows, record):
     py = corrected_rows[f"{case.name}/py"]
     go = corrected_rows[f"{case.name}/go"]
-    record_property("rows", json.dumps([py, go]))
+    record("rows", json.dumps([py, go]))
     for row in (py, go):
         assert not row["fixed"].startswith(SENTINEL), row
     assert py["fixed"] == go["fixed"], (py, go)
@@ -411,10 +425,10 @@ def test_corrected_keys_separate_every_double(corrected_rows):
 
 
 @pytest.mark.parametrize("name", LITERALS, ids=list(LITERALS))
-def test_corrected_literal_exact_value(name, corrected_rows, record_property):
+def test_corrected_literal_exact_value(name, corrected_rows, record):
     token = LITERALS[name]
     row = corrected_rows[f"{name}/literal"]
-    record_property("row", json.dumps(row))
+    record("row", json.dumps(row))
     kind = _kind(token)
     if kind == "zero":
         assert row["fixed"] == "0", row
@@ -425,9 +439,9 @@ def test_corrected_literal_exact_value(name, corrected_rows, record_property):
 
 
 @pytest.mark.parametrize("name", FAILURES, ids=list(FAILURES))
-def test_corrected_marks_unreadable_token(name, corrected_rows, record_property):
+def test_corrected_marks_unreadable_token(name, corrected_rows, record):
     row = corrected_rows[name]
-    record_property("row", json.dumps(row))
+    record("row", json.dumps(row))
     assert row["fixed"].startswith(SENTINEL), row
 
 
@@ -447,6 +461,6 @@ def test_corrected_keeps_non_numbers_unchanged(name, corrected_rows):
     assert row["r"] and row["fixed"] == row["r"], row
 
 
-def test_corrected_rows_are_recorded(corrected_rows, record_property):
-    record_property("corrected", json.dumps(corrected_rows, sort_keys=True))
+def test_corrected_rows_are_recorded(corrected_rows, record):
+    record("corrected", json.dumps(corrected_rows, sort_keys=True))
     assert len(corrected_rows) == len(_rows())
