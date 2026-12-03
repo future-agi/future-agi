@@ -310,10 +310,7 @@ export default function OverviewPanel({
           />
         ) : null}
         {imageRuntimeLabel ? (
-          <Fact
-            label={OVERVIEW_COPY.facts.runtime}
-            value={imageRuntimeLabel}
-          />
+          <Fact label={OVERVIEW_COPY.facts.runtime} value={imageRuntimeLabel} />
         ) : null}
         {containerImage && onReinspectImage ? (
           <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
@@ -324,8 +321,6 @@ export default function OverviewPanel({
               onClick={() => onReinspectImage(containerImage, env)}
               startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               sx={{
-                typography: "s3",
-                fontWeight: 500,
                 color: "text.secondary",
                 minWidth: 0,
               }}

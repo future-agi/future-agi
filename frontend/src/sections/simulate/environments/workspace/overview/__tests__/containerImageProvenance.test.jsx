@@ -25,7 +25,8 @@ vi.mock("src/api/simulate-environments/runs", () => ({
   }),
 }));
 
-vi.mock("src/api/simulate-environments/fixRuns", () => ({
+vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
+  ...(await importOriginal()),
   useEnvironmentFixRuns: () => ({ data: { items: [], total: 0 } }),
 }));
 

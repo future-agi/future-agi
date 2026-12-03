@@ -121,10 +121,7 @@ function clearActiveWorldId() {
 }
 
 function resolveInitialRuntime(candidate) {
-  if (
-    candidate &&
-    CONTAINER_IMAGE_RUNTIMES.some((rt) => rt.id === candidate)
-  ) {
+  if (candidate && CONTAINER_IMAGE_RUNTIMES.some((rt) => rt.id === candidate)) {
     return candidate;
   }
   return CONTAINER_IMAGE_RUNTIMES[0].id;
@@ -544,7 +541,6 @@ export default function ContainerImageForm({
                     ...BTN_SX,
                     px: 0.5,
                     color: "text.secondary",
-                    fontWeight: 500,
                   }}
                 >
                   Private registry credentials (read-only)
@@ -561,7 +557,10 @@ export default function ContainerImageForm({
                       bgcolor: "action.hover",
                     }}
                   >
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1.25}
+                    >
                       <Field
                         label="Registry username"
                         disabled={busy}
@@ -743,7 +742,9 @@ export default function ContainerImageForm({
                     const detailText =
                       tool.effect ||
                       tool.description ||
-                      (mutates ? "Writes to the world" : "Reads from the world");
+                      (mutates
+                        ? "Writes to the world"
+                        : "Reads from the world");
                     return (
                       <Stack
                         key={tool.name || tool.label || idx}

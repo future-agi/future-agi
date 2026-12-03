@@ -7,6 +7,7 @@ import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -387,9 +388,7 @@ class TestImageRefRuntimeAndSlugValidation:
         assert exc.value.status_code == 400
         assert exc.value.code == "image_ref_invalid"
 
-    @pytest.mark.parametrize(
-        "runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"]
-    )
+    @pytest.mark.parametrize("runtime", ["postgres_rest", "mysql_rest", "sqlite_mcp"])
     def test_all_three_runtimes_are_supported(self, runtime):
         assert validate_runtime(runtime) == runtime
 
@@ -512,7 +511,10 @@ class TestHarnessImageWorldAPI:
             assert bad_runtime_body["error"] == "runtime_unsupported"
             assert bad_runtime_body["failed_stage"] == "detect_runtime"
             assert bad_runtime_body["supported_runtimes"] == list(SUPPORTED_RUNTIMES)
-            assert isinstance(bad_runtime_body["stages"], list) and bad_runtime_body["stages"]
+            assert (
+                isinstance(bad_runtime_body["stages"], list)
+                and bad_runtime_body["stages"]
+            )
 
         for bad_name in ("returns-desk", "Billing World v1", "123_world"):
             resp = auth_client.post(
@@ -1138,7 +1140,13 @@ class TestHarnessImageWorldAPI:
         ],
     )
     def test_refusal_and_failure_states_return_structured_metadata(
-        self, auth_client, monkeypatch, code, expected_status, expected_stage, extra_checks
+        self,
+        auth_client,
+        monkeypatch,
+        code,
+        expected_status,
+        expected_stage,
+        extra_checks,
     ):
         fake_exc = SimpleNamespace(
             code=code,
@@ -1362,8 +1370,9 @@ class TestHarnessImageWorldAPI:
                 == 200
             )
         assert (
-            auth_client.post(f"{BASE}/{inspection_id}/prove/", {}, format="json")
-            .json()["status"]
+            auth_client.post(
+                f"{BASE}/{inspection_id}/prove/", {}, format="json"
+            ).json()["status"]
             == "proved"
         )
 
@@ -1514,7 +1523,9 @@ class TestHarnessImageWorldAPI:
                     == 200
                 )
             assert (
-                auth_client.post(f"{BASE}/{insp_id}/prove/", {}, format="json").status_code
+                auth_client.post(
+                    f"{BASE}/{insp_id}/prove/", {}, format="json"
+                ).status_code
                 == 200
             )
             pub = auth_client.post(
@@ -2229,4 +2240,7 @@ class TestRealALKContainerImageIntegration:
         assert len(uploaded) == 1
         listed = {item["digest"]: item for item in list_releases(organization)}
         assert published.release_digest in listed
-        assert listed[published.release_digest]["container_image"]["image_ref"] == PINNED_IMAGE
+        assert (
+            listed[published.release_digest]["container_image"]["image_ref"]
+            == PINNED_IMAGE
+        )

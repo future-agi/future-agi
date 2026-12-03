@@ -15,7 +15,7 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
@@ -876,7 +876,9 @@ def _alk_seal(
 
     try:
         alk_inspection = _build_alk_inspection(ContainerImageInspection, snapshot)
-        return seal_container_world(alk_inspection, destination, name=name)
+        return cast(
+            dict[str, Any], seal_container_world(alk_inspection, destination, name=name)
+        )
     except ContainerImageError as exc:
         raise _map_container_image_error(
             exc, image_ref=snapshot.image_ref, runtime=snapshot.runtime
@@ -942,12 +944,15 @@ def _alk_seal_suite(
 
     try:
         alk_inspection = _build_alk_inspection(ContainerImageInspection, snapshot)
-        return seal_container_suite(
-            alk_inspection,
-            env_dest,
-            suite_dest,
-            name=name,
-            postgres_dsn=postgres_dsn,
+        return cast(
+            dict[str, Any],
+            seal_container_suite(
+                alk_inspection,
+                env_dest,
+                suite_dest,
+                name=name,
+                postgres_dsn=postgres_dsn,
+            ),
         )
     except ContainerImageError as exc:
         raise _map_container_image_error(
