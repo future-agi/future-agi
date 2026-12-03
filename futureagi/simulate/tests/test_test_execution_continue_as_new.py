@@ -1,5 +1,5 @@
 """
-TestExecutionWorkflow resume after continue-as-new (TH-11767).
+TestExecutionWorkflow resume after continue-as-new.
 
 A started call-exec child stays PENDING in the DB until it gets a slot, so a
 resume that asks the DB which calls are unlaunched starts running children a
@@ -13,6 +13,8 @@ parent like the real one does.
 """
 
 import asyncio
+import dataclasses
+import json
 import sys
 import types
 import uuid
@@ -21,8 +23,11 @@ from datetime import timedelta
 
 import pytest
 from temporalio import activity, workflow
+from temporalio.api.enums.v1 import EventType
+from temporalio.common import WorkflowIDReusePolicy
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
+from temporalio.workflow import ParentClosePolicy
 
 from simulate.temporal.constants import (
     CALL_EXECUTION_WORKFLOW_ID_PREFIX,
@@ -151,14 +156,25 @@ def _input(state: te_types.TestExecutionState | None = None):
     )
 
 
-async def _run(acts, options, workflow_input, *, prestart=None):
+async def _run(
+    acts,
+    options,
+    workflow_input,
+    *,
+    prestart=None,
+    workflow_class=tew.TestExecutionWorkflow,
+    extra_workflows=(),
+    fetch_histories=False,
+):
+    """Run the workflow to its end. With fetch_histories, also return the
+    history of its first run and of its last run."""
     workflow_id = f"test-execution-{uuid.uuid4()}"
     async with await WorkflowEnvironment.start_time_skipping(**options) as env:
         async with (
             Worker(
                 env.client,
                 task_queue=QUEUE_L,
-                workflows=[tew.TestExecutionWorkflow, FakeCallExecutionWorkflow],
+                workflows=[workflow_class, FakeCallExecutionWorkflow, *extra_workflows],
                 activities=acts.queue_l(),
                 workflow_runner=UnsandboxedWorkflowRunner(),
             ),
@@ -167,12 +183,21 @@ async def _run(acts, options, workflow_input, *, prestart=None):
             if prestart is not None:
                 await prestart(env.client, workflow_id)
             handle = await env.client.start_workflow(
-                tew.TestExecutionWorkflow.run,
+                workflow_class.run,
                 workflow_input,
                 id=workflow_id,
                 task_queue=QUEUE_L,
             )
-            return await asyncio.wait_for(handle.result(), timeout=120)
+            first_run_id = handle.result_run_id
+            result = await asyncio.wait_for(handle.result(), timeout=120)
+        if not fetch_histories:
+            return result
+        first_run = await env.client.get_workflow_handle(
+            workflow_id, run_id=first_run_id
+        ).fetch_history()
+        # A handle from start_workflow has no fixed run, so this is the last run.
+        last_run = await handle.fetch_history()
+        return result, first_run, last_run
 
 
 @pytest.mark.asyncio
@@ -255,3 +280,166 @@ async def test_resume_from_old_checkpoint_skips_a_call_that_is_still_running(
     assert acts.unlaunched_lookups == 1
     starts = Counter(call_id for call_id, *_ in _child_starts)
     assert starts == Counter({running: 1, unstarted: 1})
+
+
+@workflow.defn(name="TestExecutionWorkflow")
+class _BeforeSkipGuard(tew.TestExecutionWorkflow):
+    """The workflow as runs recorded before this change ran it: a start that
+    finds the call's child already there fails the run, and the checkpoint
+    carries neither the workspace nor the pending call ids."""
+
+    @workflow.run
+    async def run(
+        self, input: te_types.TestExecutionInput
+    ) -> te_types.TestExecutionOutput:
+        return await super().run(input)
+
+    async def _launch_batch(self, input, call_ids):
+        from ee.voice.temporal.workflows.call_execution_workflow import (
+            CallExecutionWorkflow,
+        )
+
+        for i, call_id in enumerate(call_ids):
+            if i > 0 and i % tew.LAUNCH_SUB_BATCH_SIZE == 0:
+                await workflow.sleep(tew.LAUNCH_SUB_BATCH_DELAY_SECONDS)
+            await workflow.start_child_workflow(
+                CallExecutionWorkflow.run,
+                CallExecutionInput(
+                    call_id=call_id,
+                    org_id=input.org_id,
+                    workspace_id=self._workspace_id or "",
+                    test_workflow_id=workflow.info().workflow_id,
+                    test_execution_id=input.test_execution_id,
+                ),
+                id=f"{CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{call_id}",
+                task_queue=QUEUE_L,
+                id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                parent_close_policy=ParentClosePolicy.ABANDON,
+            )
+        return len(call_ids)
+
+    async def _checkpoint(self, input):
+        state = {
+            "status": self._status,
+            "total_calls": self._total_calls,
+            "completed_calls": self._completed_calls,
+            "failed_calls": self._failed_calls,
+            "launched_calls": self._launched_calls,
+            "analyzing_calls": self._analyzing_calls,
+        }
+        workflow.continue_as_new({**dataclasses.asdict(input), "state": state})
+        return te_types.TestExecutionOutput(status="CHECKPOINT")
+
+
+def _replay(history):
+    return Replayer(
+        workflows=[tew.TestExecutionWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history, raise_on_replay_failure=False)
+
+
+@pytest.mark.asyncio
+async def test_runs_recorded_before_the_change_replay_unchanged(
+    temporal_test_server_options, fake_call_workflow, monkeypatch
+):
+    """A run recorded by the old workflow continues-as-new with a checkpoint
+    that lacks the new keys, then its resume fails on a call that is still
+    running. Both histories must replay on the new workflow."""
+    monkeypatch.setattr(tew, "CONTINUE_AS_NEW_THRESHOLD", 50)
+    monkeypatch.setattr(tew, "LAUNCH_SUB_BATCH_SIZE", 1000)
+    acts = FakeActivities([str(uuid.uuid4()) for _ in range(60)])
+
+    result, first_run, resumed_run = await _run(
+        acts,
+        temporal_test_server_options,
+        _input(),
+        workflow_class=_BeforeSkipGuard,
+        fetch_histories=True,
+    )
+
+    # What the old workflow recorded: the first run continued-as-new, and the
+    # resume asked the DB, hit a running child and failed the run.
+    assert result.status == tew.TestExecutionModel.ExecutionStatus.FAILED
+    assert acts.unlaunched_lookups == 1
+    assert (
+        first_run.events[-1].event_type
+        == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW
+    )
+    resumed_input = json.loads(
+        resumed_run.events[0]
+        .workflow_execution_started_event_attributes.input.payloads[0]
+        .data
+    )
+    assert "pending_call_ids" not in resumed_input["state"]
+    assert "workspace_id" not in resumed_input["state"]
+    events = list(resumed_run.events)
+    failed_at = next(
+        i
+        for i, event in enumerate(events)
+        if event.event_type
+        == EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_FAILED
+    )
+    next_activity = next(
+        event
+        for event in events[failed_at:]
+        if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+    )
+    assert (
+        next_activity.activity_task_scheduled_event_attributes.activity_type.name
+        == "report_workflow_error"
+    )
+
+    assert (await _replay(first_run)).replay_failure is None
+    assert (await _replay(resumed_run)).replay_failure is None
+    # Without the patch guard, the resumed run would not replay.
+    with monkeypatch.context() as m:
+        m.setattr(tew.workflow, "patched", lambda _patch_id: True)
+        assert (await _replay(resumed_run)).replay_failure is not None
+
+
+@workflow.defn(name="FinishedCallStandIn")
+class _FinishedCall:
+    @workflow.run
+    async def run(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_resume_from_old_checkpoint_does_not_start_a_finished_call_again(
+    temporal_test_server_options, fake_call_workflow
+):
+    """After a checkpoint written before pending_call_ids existed, the DB can
+    still report a call PENDING whose child already finished. The resume must
+    not start that call again."""
+    finished, unstarted = str(uuid.uuid4()), str(uuid.uuid4())
+    acts = FakeActivities([finished, unstarted])
+
+    async def finish_a_child(client, _parent_workflow_id):
+        await client.execute_workflow(
+            _FinishedCall.run,
+            id=f"{CALL_EXECUTION_WORKFLOW_ID_PREFIX}-{finished}",
+            task_queue=QUEUE_L,
+        )
+
+    legacy_state = te_types.TestExecutionState(
+        status="LAUNCHING",
+        total_calls=2,
+        completed_calls=1,
+        failed_calls=0,
+        launched_calls=1,
+        analyzing_calls=1,
+    )
+
+    result = await _run(
+        acts,
+        temporal_test_server_options,
+        _input(legacy_state),
+        prestart=finish_a_child,
+        extra_workflows=[_FinishedCall],
+    )
+
+    assert result.status == tew.TestExecutionModel.ExecutionStatus.COMPLETED
+    assert result.completed_calls == 2
+    assert acts.unlaunched_lookups == 1
+    starts = Counter(call_id for call_id, *_ in _child_starts)
+    assert starts == Counter({unstarted: 1})

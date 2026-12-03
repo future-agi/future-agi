@@ -62,6 +62,10 @@ with workflow.unsafe.imports_passed_through():
     from simulate.models.test_execution import TestExecution as TestExecutionModel
 
 
+# Patch id for skipping a call whose call-exec child already exists.
+SKIP_EXISTING_CALL_CHILD_PATCH = "test-execution-skip-existing-call-child"
+
+
 @workflow.defn
 class TestExecutionWorkflow:
     """
@@ -391,9 +395,9 @@ class TestExecutionWorkflow:
         between each sub-batch to prevent thundering-herd 503s from LiveKit
         agent workers when many calls are initiated simultaneously.
 
-        A call whose call-exec child is still running is skipped: it was
-        already started (e.g. before a continue-as-new). Returns the number
-        of children started by this call.
+        A call whose call-exec child already exists, running or finished, is
+        skipped: it was started before (e.g. before a continue-as-new).
+        Returns the number of children started by this call.
         """
         try:
             from ee.voice.temporal.workflows.call_execution_workflow import (
@@ -406,6 +410,13 @@ class TestExecutionWorkflow:
                 type="VOICE_EXTRA_UNAVAILABLE",
                 non_retryable=True,
             ) from exc
+
+        # Runs recorded before this patch failed on a call whose child already
+        # existed, and could start a finished call's child again; they replay
+        # that way. Newer runs reject a second child for the same call and
+        # skip it. Only this workflow starts "call-exec-{id}" children (reruns
+        # use their own prefix), and every fresh run starts new call ids.
+        skip_existing = workflow.patched(SKIP_EXISTING_CALL_CHILD_PATCH)
 
         started = 0
         for i, call_id in enumerate(call_ids):
@@ -427,13 +438,20 @@ class TestExecutionWorkflow:
                     ),
                     id=workflow_id,
                     task_queue=QUEUE_L,
-                    id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                    id_reuse_policy=(
+                        WorkflowIDReusePolicy.REJECT_DUPLICATE
+                        if skip_existing
+                        else WorkflowIDReusePolicy.ALLOW_DUPLICATE
+                    ),
                     # ABANDON allows children to continue running when parent does continue-as-new
                     parent_close_policy=ParentClosePolicy.ABANDON,
                 )
             except WorkflowAlreadyStartedError:
-                # The child for this call is still running: it was started
-                # before a continue-as-new. Do not fail the whole run.
+                if not skip_existing:
+                    raise
+                # This call's child already exists, running or finished: it
+                # was started before a continue-as-new. Do not start it again
+                # and do not fail the whole run.
                 workflow.logger.info("Call already started, skipping: %s", workflow_id)
                 continue
             started += 1
