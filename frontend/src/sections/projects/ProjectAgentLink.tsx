@@ -554,7 +554,9 @@ export default function ProjectAgentLink({
                 fontWeight: 500,
                 color: "primary.main",
                 borderRadius: 0.5,
-                "&:hover": { textDecoration: "underline" },
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+                "&:hover": { opacity: 0.85 },
               }}
             >
               Link an agent

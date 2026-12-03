@@ -60,7 +60,7 @@ const columns = [
     accessorKey: "name",
     header: "Agent name",
     meta: { flex: 2 },
-    minSize: 280,
+    minSize: 200,
     enableSorting: false,
     cell: ({ row }) => {
       const a = row.original;
@@ -83,7 +83,7 @@ const columns = [
     id: "modality",
     accessorKey: "modality",
     header: "Modality",
-    size: 160,
+    size: 140,
     enableSorting: false,
     cell: ({ row }) => {
       const icon = modalityIcon(row.original);
@@ -110,7 +110,7 @@ const columns = [
     id: "source",
     accessorKey: "source",
     header: "Source",
-    size: 150,
+    size: 105,
     enableSorting: false,
     cell: ({ row }) => <CellText>{sourceLabel(row.original.source)}</CellText>,
   },
@@ -118,7 +118,7 @@ const columns = [
     id: "versions",
     accessorKey: "latestLabel",
     header: "Versions",
-    size: 140,
+    size: 115,
     enableSorting: false,
     cell: ({ row }) => {
       const { version, rest } = versionsParts(row.original);
@@ -138,7 +138,7 @@ const columns = [
     id: "tracingProject",
     accessorKey: "observeProject",
     header: "Tracing project",
-    size: 180,
+    size: 170,
     enableSorting: false,
     cell: ({ row }) => {
       const { text, id, empty } = tracingProjectLabel(row.original);
@@ -150,8 +150,8 @@ const columns = [
           component={RouterLink}
           to={observeProjectPath(id)}
           onClick={(e) => e.stopPropagation()}
-          underline="hover"
-          color="text.primary"
+          underline="always"
+          color="primary.main"
           title={text}
           sx={{
             display: "block",
@@ -161,7 +161,8 @@ const columns = [
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
             maxWidth: "100%",
-            "&:hover": { color: "primary.main" },
+            textUnderlineOffset: "3px",
+            "&:hover": { opacity: 0.85 },
           }}
         >
           {text}
@@ -174,7 +175,7 @@ const columns = [
     accessorKey: "environmentCount",
     header: "Used in",
     meta: { flex: 1 },
-    minSize: 200,
+    minSize: 160,
     enableSorting: false,
     cell: ({ row }) => {
       const { text, empty } = usedInLabel(row.original);
@@ -189,7 +190,7 @@ const columns = [
     id: "updatedAt",
     accessorKey: "updatedAt",
     header: "Last updated",
-    size: 150,
+    size: 125,
     enableSorting: false,
     cell: ({ row }) => (
       <CellText>{relativeTime(row.original.updatedAt)}</CellText>
