@@ -8,7 +8,7 @@ import json
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -44,6 +44,10 @@ from simulate.services.harness_usage import (
     require_harness_authoring,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import (
+    persist_ephemeral_diagnostics,
+    redaction_values,
+)
 from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
     _alk_source_overlay,
@@ -123,6 +127,10 @@ class SandboxRun:
     output: str
     sandbox_id: str
     sandbox: Any = field(repr=False)
+    full_output: str = ""
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    secret_values: tuple[str, ...] = ()
 
 
 def _provider() -> SandboxRuntimeProvider:
@@ -250,16 +258,83 @@ def run_reading(
         env,
         timeout,
     ):
+        started_at = timezone.now()
         run = sandbox.process.exec(
             f"rm -rf {READING_DIR} && {ENTRYPOINT} {args}", env=env, timeout=timeout
         )
+        finished_at = timezone.now()
+        raw_output = str(run.result or "")
         return collect(
             SandboxRun(
                 exit_code=int(run.exit_code or 0),
-                output=str(run.result or "")[-_OUTPUT_TAIL:],
+                output=raw_output[-_OUTPUT_TAIL:],
                 sandbox_id=str(sandbox.id),
                 sandbox=sandbox,
+                full_output=raw_output,
+                started_at=started_at,
+                finished_at=finished_at,
+                secret_values=redaction_values(env),
             )
+        )
+
+
+def _persist_reading_diagnostics(
+    run: SandboxRun,
+    *,
+    scope: str,
+    organization_id: Any,
+    resource_id: Any,
+) -> dict[str, Any] | None:
+    """Best-effort redacted S3 capture of an ephemeral reading/scan sandbox run."""
+    try:
+        return persist_ephemeral_diagnostics(
+            scope=scope,
+            organization_id=organization_id,
+            resource_id=resource_id,
+            sandbox_id=run.sandbox_id,
+            entrypoint_log=run.full_output or run.output or "",
+            exit_code=run.exit_code,
+            command_status="finished" if run.exit_code == 0 else "failed",
+            started_at=run.started_at,
+            finished_at=run.finished_at,
+            cleaned_at=None,
+            secret_values=run.secret_values,
+        )
+    except Exception:  # noqa: BLE001 - diagnostics must never break reading/scan
+        logger.warning(
+            "reading_diagnostics_not_persisted",
+            scope=scope,
+            resource_id=str(resource_id),
+            exc_info=True,
+        )
+        return None
+
+
+def _save_runtime_diagnostics(
+    runtime_id: UUID, diagnostics_meta: dict[str, Any] | None
+) -> None:
+    if not diagnostics_meta:
+        return
+    try:
+        with transaction.atomic():
+            locked = (
+                HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+                .only("id", "preflight_report")
+                .filter(id=runtime_id)
+                .first()
+            )
+            if locked is None:
+                return
+            report = dict(locked.preflight_report or {})
+            report["_diagnostics"] = diagnostics_meta
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(
+                preflight_report=report, updated_at=timezone.now()
+            )
+    except Exception:  # noqa: BLE001 - diagnostics metadata save is fail-open
+        logger.warning(
+            "runtime_diagnostics_metadata_not_saved",
+            runtime_id=str(runtime_id),
+            exc_info=True,
         )
 
 
@@ -496,12 +571,23 @@ def read_version(
     }
 
     job_document = reading_job_document(definition, runtime)
+
+    def _collect_with_diagnostics(run: SandboxRun):
+        meta = _persist_reading_diagnostics(
+            run,
+            scope="connect",
+            organization_id=runtime.organization_id,
+            resource_id=runtime.agent_version_id,
+        )
+        _save_runtime_diagnostics(runtime.id, meta)
+        return _collected(run)
+
     failure, agent, contract, spend = run_reading(
         source_archive,
         job_document,
         args=READ_ARGS,
         labels=labels,
-        collect=_collected,
+        collect=_collect_with_diagnostics,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -673,6 +759,17 @@ def read_version_contract(
     source = job_document["source"]
     if commit_sha and source["kind"] == "github" and not source.get("commit_sha"):
         job_document["source"] = {**source, "commit_sha": commit_sha}
+
+    def _collect_contract_with_diagnostics(run: SandboxRun):
+        meta = _persist_reading_diagnostics(
+            run,
+            scope="connect",
+            organization_id=runtime.organization_id,
+            resource_id=runtime.agent_version_id,
+        )
+        _save_runtime_diagnostics(runtime.id, meta)
+        return _collected(run)
+
     failure, agent, contract, spend = run_reading(
         source_archive,
         job_document,
@@ -681,7 +778,7 @@ def read_version_contract(
             "futureagi.agent_version": str(version_id),
             "futureagi.reading": "design",
         },
-        collect=_collected,
+        collect=_collect_contract_with_diagnostics,
         files=files,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
@@ -993,7 +1090,15 @@ def scan_source(scan_id: UUID | str) -> None:
         AgentScan.no_workspace_objects.filter(id=scan.id).update(source=source)
     scan.source = source
 
+    captured_diagnostics: list[dict[str, Any] | None] = [None]
+
     def collect(run: SandboxRun):
+        captured_diagnostics[0] = _persist_reading_diagnostics(
+            run,
+            scope="scan",
+            organization_id=scan.organization_id,
+            resource_id=scan.id,
+        )
         try:
             found = collect_scan(run.sandbox)
         except ReadingResultInvalid as error:
@@ -1016,6 +1121,7 @@ def scan_source(scan_id: UUID | str) -> None:
         labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
         collect=collect,
     )
+    diagnostics_meta = captured_diagnostics[0]
     if spend:
         try:
             record_agent_reading_usage(
@@ -1029,14 +1135,24 @@ def scan_source(scan_id: UUID | str) -> None:
         except Exception:  # noqa: BLE001 - a pricing gap never loses the scan
             logger.exception("agent_scan_not_billed", scan_id=str(scan.id))
     if failure is not None:
-        _finish_scan(scan, AgentScan.Status.FAILED, failure=failure)
+        failed_report = (
+            {"_diagnostics": diagnostics_meta} if diagnostics_meta is not None else None
+        )
+        _finish_scan(
+            scan, AgentScan.Status.FAILED, report=failed_report, failure=failure
+        )
         return
     status = {
         "found": AgentScan.Status.FOUND,
         "none": AgentScan.Status.NONE,
         "error": AgentScan.Status.ERROR,
     }[str(report["status"])]
-    _finish_scan(scan, status, report=report)
+    stored_report = (
+        {**report, "_diagnostics": diagnostics_meta}
+        if diagnostics_meta is not None
+        else report
+    )
+    _finish_scan(scan, status, report=stored_report)
 
 
 SCAN_UNAVAILABLE = "scan_unavailable"

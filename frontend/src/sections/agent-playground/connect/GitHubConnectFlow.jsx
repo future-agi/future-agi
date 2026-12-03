@@ -683,6 +683,12 @@ export default function GitHubConnectFlow({
         ) : (
           <FoundAgents
             scan={scan.data}
+            scanId={scanId}
+            sourceLabel={
+              scanSource?.repository
+                ? `${scanSource.repository}${scanSource.ref ? ` @ ${scanSource.ref}` : ""}`
+                : undefined
+            }
             loadError={scan.isError ? scan.error : null}
             onRetry={() => scan.refetch()}
             picked={picked}

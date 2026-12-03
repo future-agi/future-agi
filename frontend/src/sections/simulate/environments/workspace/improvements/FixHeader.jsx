@@ -121,7 +121,7 @@ function originHref(fix, kind, envId, runTestId) {
 // The design's epoch header (ImprovementRunsView): the environment, then the epoch,
 // and below it the versions and where it came from, in words. Everything comes from
 // the epoch's own read, so a reload or a shared link keeps it.
-export default function FixHeader({ fix, runTestId, actions }) {
+export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
   // The epoch's own environment, so the crumbs and the name it shows agree.
   const envId = fix.environment_id;
   const location = useLocation();
@@ -242,7 +242,7 @@ export default function FixHeader({ fix, runTestId, actions }) {
       </Box>
       <Stack direction="row" spacing={1} alignItems="center">
         <StopControl fix={fix} />
-        <EpochMoreMenu fix={fix} />
+        <EpochMoreMenu fix={fix} onOpenLogs={onOpenLogs} />
         {actions}
       </Stack>
     </Stack>
@@ -254,4 +254,5 @@ FixHeader.propTypes = {
   // The environment's run list id: a run's page needs it.
   runTestId: PropTypes.string,
   actions: PropTypes.node,
+  onOpenLogs: PropTypes.func,
 };

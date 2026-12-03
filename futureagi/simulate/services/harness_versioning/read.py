@@ -484,6 +484,7 @@ def _agent_item(
     from simulate.services.harness_agent_versions import (
         _held_elsewhere,
         agent_pick_allowed,
+        public_preflight_report,
         requested_here,
         version_credential_names,
     )
@@ -554,7 +555,7 @@ def _agent_item(
         "preflight_status": (
             (runtime.preflight_status or None) if runtime is not None else None
         ),
-        "preflight_report": report,
+        "preflight_report": public_preflight_report(report),
         "preflighted_at": (
             runtime.preflighted_at.isoformat()
             if runtime is not None and runtime.preflighted_at

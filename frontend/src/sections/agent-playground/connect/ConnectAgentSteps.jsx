@@ -10,6 +10,8 @@ import {
 } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ErrorState from "src/components/error-state";
+import { useAgentScanLogs } from "src/api/simulate-environments/sandboxLogs";
+import { LogsDrawer } from "src/sections/simulate/components/logs";
 import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
 import { TextLink } from "./connectBits";
@@ -38,6 +40,8 @@ const estimateLine = (agent) => {
 /** The agents a scan found: pick one, or name a folder the scan missed. */
 export function FoundAgents({
   scan,
+  scanId = null,
+  sourceLabel = null,
   picked,
   onPick,
   onManual,
@@ -48,6 +52,7 @@ export function FoundAgents({
   onRetry,
 }) {
   const [query, setQuery] = useState("");
+  const [logsOpen, setLogsOpen] = useState(false);
   const agents = useMemo(() => scan?.agents || [], [scan?.agents]);
   const needle = query.trim().toLowerCase();
   const shown = useMemo(
@@ -57,6 +62,35 @@ export function FoundAgents({
         : agents,
     [agents, needle],
   );
+  const isScanLive =
+    !scan || scan.status === "pending" || scan.status === "running";
+  const scanLogQuery = useAgentScanLogs(scanId, {
+    enabled: Boolean(logsOpen && scanId),
+    live: Boolean(isScanLive && logsOpen),
+  });
+  const scanLog = scanLogQuery.data ?? null;
+  const logSubtitle =
+    sourceLabel ||
+    (scan?.repository
+      ? `${scan.repository}${scan.ref ? ` @ ${scan.ref}` : ""}`
+      : "Uploaded archive");
+  const logsDrawer = scanId ? (
+    <LogsDrawer
+      open={logsOpen}
+      onClose={() => setLogsOpen(false)}
+      log={scanLog}
+      loading={scanLogQuery.isLoading}
+      error={scanLogQuery.error}
+      title={scanLog?.title || "Code scan"}
+      subtitle={logSubtitle}
+      emptyText="No sandbox log recorded for this scan yet."
+      onDownload={scanLog ? scanLogQuery.download : undefined}
+    />
+  ) : null;
+  const logsLink = scanId ? (
+    <TextLink onClick={() => setLogsOpen(true)}>Logs</TextLink>
+  ) : null;
+
   if (!scan && loadError) {
     return (
       <ErrorState
@@ -68,16 +102,25 @@ export function FoundAgents({
       />
     );
   }
-  if (!scan || scan.status === "pending" || scan.status === "running") {
+  if (isScanLive) {
     return (
-      <Stack direction="row" alignItems="center" spacing={1.25} sx={{ py: 1 }}>
-        <CircularProgress size={16} />
-        <Typography sx={{ typography: "s1" }}>
-          {scan?.repository
-            ? `Reading ${scan.repository}${scan.ref ? ` at ${scan.ref}` : ""} for agents`
-            : "Reading the upload for agents"}
-        </Typography>
-      </Stack>
+      <>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1.25}
+          sx={{ py: 1 }}
+        >
+          <CircularProgress size={16} />
+          <Typography sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
+            {scan?.repository
+              ? `Reading ${scan.repository}${scan.ref ? ` at ${scan.ref}` : ""} for agents`
+              : "Reading the upload for agents"}
+          </Typography>
+          {logsLink}
+        </Stack>
+        {logsDrawer}
+      </>
     );
   }
   if (scan.status === "failed" || scan.status === "error") {
@@ -86,21 +129,36 @@ export function FoundAgents({
       scan.error?.message ||
       "The scan couldn't finish.";
     return (
-      <Stack spacing={1}>
-        <Alert severity="warning">{`Couldn't find the agents: ${reason}`}</Alert>
-        <TextLink onClick={onManual}>{failedManualLabel}</TextLink>
-      </Stack>
+      <>
+        <Stack spacing={1}>
+          <Alert severity="warning">{`Couldn't find the agents: ${reason}`}</Alert>
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <TextLink onClick={onManual}>{failedManualLabel}</TextLink>
+            {logsLink}
+          </Stack>
+        </Stack>
+        {logsDrawer}
+      </>
     );
   }
   return (
-    <Stack spacing={1}>
-      <Typography sx={{ typography: "s1", fontWeight: 600 }}>
-        {agents.length > 1
-          ? `We found ${agents.length} agents. Which one do you mean?`
-          : agents.length === 1
-            ? "We found 1 agent"
-            : "We found no agent in this source"}
-      </Typography>
+    <>
+      <Stack spacing={1}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1}
+        >
+          <Typography sx={{ typography: "s1", fontWeight: 600 }}>
+            {agents.length > 1
+              ? `We found ${agents.length} agents. Which one do you mean?`
+              : agents.length === 1
+                ? "We found 1 agent"
+                : "We found no agent in this source"}
+          </Typography>
+          {logsLink}
+        </Stack>
       {agents.length >= SEARCH_FROM && (
         <FormSearchField
           fullWidth
@@ -186,11 +244,15 @@ export function FoundAgents({
         </Typography>
       )}
       <TextLink onClick={onManual}>{manualLabel}</TextLink>
-    </Stack>
+      </Stack>
+      {logsDrawer}
+    </>
   );
 }
 FoundAgents.propTypes = {
   scan: PropTypes.object,
+  scanId: PropTypes.string,
+  sourceLabel: PropTypes.string,
   picked: PropTypes.object,
   onPick: PropTypes.func.isRequired,
   onManual: PropTypes.func.isRequired,

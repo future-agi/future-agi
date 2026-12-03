@@ -1905,6 +1905,16 @@ class HarnessReleaseChecksSerializer(serializers.Serializer):
     checks = HarnessReleaseCheckResultsSerializer()
 
 
+class _PublicPreflightReportField(serializers.JSONField):
+    """Strip internal underscore-prefixed keys (e.g. ``_diagnostics``) at serialization."""
+
+    def to_representation(self, value):
+        from simulate.services.harness_agent_versions import public_preflight_report
+
+        cleaned = public_preflight_report(value)
+        return super().to_representation(cleaned)
+
+
 class HarnessVersionSerializer(serializers.Serializer):
     """One agent, environment or suite version, as the version lists show it."""
 
@@ -1934,7 +1944,7 @@ class HarnessVersionSerializer(serializers.Serializer):
         help_text="The default agent version's prompt; null on every other item.",
     )
     preflight_status = serializers.CharField(allow_null=True)
-    preflight_report = serializers.JSONField(
+    preflight_report = _PublicPreflightReportField(
         allow_null=True,
         help_text="An agent version's last check: check statuses and names only.",
     )

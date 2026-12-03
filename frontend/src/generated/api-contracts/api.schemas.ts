@@ -26137,6 +26137,171 @@ export interface EvalErrorResponseApi {
   details?: EvalErrorResponseApiDetails;
 }
 
+export type SimulateSandboxLogResponseApiScope =
+  (typeof SimulateSandboxLogResponseApiScope)[keyof typeof SimulateSandboxLogResponseApiScope];
+
+export const SimulateSandboxLogResponseApiScope = {
+  run: "run",
+  trial: "trial",
+  build: "build",
+  connect: "connect",
+  scan: "scan",
+  epoch: "epoch",
+} as const;
+
+export type SimulateSandboxLogResponseApiOutcome =
+  (typeof SimulateSandboxLogResponseApiOutcome)[keyof typeof SimulateSandboxLogResponseApiOutcome];
+
+export const SimulateSandboxLogResponseApiOutcome = {
+  passed: "passed",
+  failed: "failed",
+  warning: "warning",
+  stopped: "stopped",
+  running: "running",
+} as const;
+
+export interface SimulateSandboxLogSpanApi {
+  /** @minimum 0 */
+  start_ms: number;
+  /** @minimum 0 */
+  end_ms: number;
+  world: string;
+  /** @minimum 0 */
+  err_turn: number;
+  call_execution_id?: string;
+  title?: string;
+}
+
+export type SimulateSandboxLogResponseApiTrialSpans = {
+  [key: string]: SimulateSandboxLogSpanApi;
+};
+
+export type SimulateSandboxLogResponseApiTurnErrorMarkers = {
+  [key: string]: string;
+};
+
+export type SimulateSandboxLogHostApiKind =
+  (typeof SimulateSandboxLogHostApiKind)[keyof typeof SimulateSandboxLogHostApiKind];
+
+export const SimulateSandboxLogHostApiKind = {
+  sandbox: "sandbox",
+  platform: "platform",
+  endpoint: "endpoint",
+  builtin: "builtin",
+} as const;
+
+export interface SimulateSandboxLogHostApi {
+  kind: SimulateSandboxLogHostApiKind;
+  label: string;
+  where: string;
+}
+
+export type SimulateSandboxLogStepApiStatus =
+  (typeof SimulateSandboxLogStepApiStatus)[keyof typeof SimulateSandboxLogStepApiStatus];
+
+export const SimulateSandboxLogStepApiStatus = {
+  done: "done",
+  failed: "failed",
+  warning: "warning",
+  running: "running",
+  pending: "pending",
+} as const;
+
+export type SimulateSandboxLogEntryApiLevel =
+  (typeof SimulateSandboxLogEntryApiLevel)[keyof typeof SimulateSandboxLogEntryApiLevel];
+
+export const SimulateSandboxLogEntryApiLevel = {
+  debug: "debug",
+  info: "info",
+  warn: "warn",
+  error: "error",
+} as const;
+
+export type SimulateSandboxLogEntryApiSource =
+  (typeof SimulateSandboxLogEntryApiSource)[keyof typeof SimulateSandboxLogEntryApiSource];
+
+export const SimulateSandboxLogEntryApiSource = {
+  agent: "agent",
+  system: "system",
+  world: "world",
+} as const;
+
+export interface SimulateSandboxLogEntryApi {
+  /** @minLength 1 */
+  id: string;
+  ts: string;
+  /** @minimum 0 */
+  ts_ms: number;
+  level: SimulateSandboxLogEntryApiLevel;
+  source: SimulateSandboxLogEntryApiSource;
+  message: string;
+  world: string;
+  trial_key: string;
+  /** @minimum 0 */
+  turn_index: number;
+  detail: string;
+}
+
+export interface SimulateSandboxLogStepApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  summary: string;
+  status: SimulateSandboxLogStepApiStatus;
+  /** @minimum 0 */
+  start_ms: number;
+  /** @minimum 0 */
+  duration_ms: number;
+  /** @minimum 0 */
+  duration_share_pct: number;
+  /** @minimum 0 */
+  error_count: number;
+  /** @minimum 0 */
+  warning_count: number;
+  entries: SimulateSandboxLogEntryApi[];
+}
+
+export interface SimulateSandboxLogResponseApi {
+  sandbox_id: string;
+  scope: SimulateSandboxLogResponseApiScope;
+  title: string;
+  available: boolean;
+  unavailable_reason: string;
+  live: boolean;
+  outcome: SimulateSandboxLogResponseApiOutcome;
+  /** @minLength 1 */
+  status_line: string;
+  exit_code: number;
+  cpu: number;
+  memory_gb: number;
+  disk_gb: number;
+  /** @minimum 1 */
+  kept_days: number;
+  /** @minimum 0 */
+  total_duration_ms: number;
+  slowest_step_id: string;
+  /** @minimum 0 */
+  error_count: number;
+  /** @minimum 0 */
+  warning_count: number;
+  started_at: string;
+  finished_at: string;
+  cleaned_at: string;
+  host: SimulateSandboxLogHostApi;
+  span: SimulateSandboxLogSpanApi;
+  trial_spans: SimulateSandboxLogResponseApiTrialSpans;
+  turn_error_markers: SimulateSandboxLogResponseApiTurnErrorMarkers;
+  truncated: boolean;
+  /** @minimum 0 */
+  total_entries: number;
+  /** @minimum 0 */
+  returned_entries: number;
+  /** @minimum 0 */
+  next_cursor: number;
+  steps: SimulateSandboxLogStepApi[];
+}
+
 export interface AgentVersionProductionResponseApi {
   version?: AgentVersionResponseApi;
   readonly moved_environment_ids?: readonly string[];
@@ -61522,6 +61687,45 @@ export type SimulateAgentDefinitionsVersionsCompatibilityListParams = {
   environment_id: string;
 };
 
+export type SimulateAgentVersionPreflightLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateAgentVersionPreflightLogsDownload;
+};
+
+export type SimulateAgentVersionPreflightLogsDownload =
+  (typeof SimulateAgentVersionPreflightLogsDownload)[keyof typeof SimulateAgentVersionPreflightLogsDownload];
+
+export const SimulateAgentVersionPreflightLogsDownload = {
+  text: "text",
+  json: "json",
+} as const;
+
 export type SimulateAgentsConnectedListParams = {
   connector: SimulateAgentsConnectedListConnector;
   /**
@@ -61550,6 +61754,45 @@ export const SimulateAgentsConnectedListConnector = {
   retell: "retell",
   retell_chat: "retell_chat",
   livekit: "livekit",
+} as const;
+
+export type SimulateAgentScanLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateAgentScanLogsDownload;
+};
+
+export type SimulateAgentScanLogsDownload =
+  (typeof SimulateAgentScanLogsDownload)[keyof typeof SimulateAgentScanLogsDownload];
+
+export const SimulateAgentScanLogsDownload = {
+  text: "text",
+  json: "json",
 } as const;
 
 export type SimulateApiAgentDefinitionOperationsListParams = {
@@ -61651,6 +61894,45 @@ export type SimulateApiAgentFixRunsBriefParams = {
 export type SimulateApiAgentFixRunsLaunchOptionsParams = {
   source_run_id: string;
 };
+
+export type SimulateApiAgentFixRunsLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateApiAgentFixRunsLogsDownload;
+};
+
+export type SimulateApiAgentFixRunsLogsDownload =
+  (typeof SimulateApiAgentFixRunsLogsDownload)[keyof typeof SimulateApiAgentFixRunsLogsDownload];
+
+export const SimulateApiAgentFixRunsLogsDownload = {
+  text: "text",
+  json: "json",
+} as const;
 
 export type SimulateApiAgentPromptOptimiserListParams = {
   /**
@@ -61952,6 +62234,45 @@ export type SimulateApiHarnessEnvironmentsUploadFileBody = {
   role?: string;
 };
 
+export type SimulateApiHarnessEnvironmentsLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateApiHarnessEnvironmentsLogsDownload;
+};
+
+export type SimulateApiHarnessEnvironmentsLogsDownload =
+  (typeof SimulateApiHarnessEnvironmentsLogsDownload)[keyof typeof SimulateApiHarnessEnvironmentsLogsDownload];
+
+export const SimulateApiHarnessEnvironmentsLogsDownload = {
+  text: "text",
+  json: "json",
+} as const;
+
 export type SimulateApiHarnessEnvironmentsNudgesParams = {
   /**
    * Comma-separated nudge states to list.
@@ -62076,6 +62397,45 @@ export type SimulateApiHarnessJobsConversationConversationHistoryKind =
 export const SimulateApiHarnessJobsConversationConversationHistoryKind = {
   messages: "messages",
   events: "events",
+} as const;
+
+export type SimulateApiHarnessJobsLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateApiHarnessJobsLogsDownload;
+};
+
+export type SimulateApiHarnessJobsLogsDownload =
+  (typeof SimulateApiHarnessJobsLogsDownload)[keyof typeof SimulateApiHarnessJobsLogsDownload];
+
+export const SimulateApiHarnessJobsLogsDownload = {
+  text: "text",
+  json: "json",
 } as const;
 
 export type SimulateApiHarnessJobsScenariosParams = {
@@ -62583,6 +62943,45 @@ export type SimulateTestExecutionsPreviewCallsListParams = {
   run_test_id: string;
 };
 
+export type SimulateV3CallExecutionSandboxLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateV3CallExecutionSandboxLogsDownload;
+};
+
+export type SimulateV3CallExecutionSandboxLogsDownload =
+  (typeof SimulateV3CallExecutionSandboxLogsDownload)[keyof typeof SimulateV3CallExecutionSandboxLogsDownload];
+
+export const SimulateV3CallExecutionSandboxLogsDownload = {
+  text: "text",
+  json: "json",
+} as const;
+
 export type SimulateV3CallExecutionWorkersParams = {
   /**
    * An earlier attempt's rerun snapshot id: its record as the rerun kept it; 404 when it is not this call's, state `not_kept` when it was snapshotted before records were kept.
@@ -62643,6 +63042,45 @@ export const SimulateV3TestExecutionCallsGroupBy = {
   attack: "attack",
   task: "task",
   status: "status",
+} as const;
+
+export type SimulateV3TestExecutionSandboxLogsParams = {
+  /**
+   * @minimum 1
+   */
+  attempt?: number;
+  level?: string;
+  source?: string;
+  /**
+   * @maxLength 200
+   */
+  q?: string;
+  /**
+   * @maxLength 64
+   */
+  world?: string;
+  /**
+   * @maxLength 255
+   */
+  trial_key?: string;
+  /**
+   * @minimum 1
+   * @maximum 5000
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   */
+  cursor?: number;
+  download?: SimulateV3TestExecutionSandboxLogsDownload;
+};
+
+export type SimulateV3TestExecutionSandboxLogsDownload =
+  (typeof SimulateV3TestExecutionSandboxLogsDownload)[keyof typeof SimulateV3TestExecutionSandboxLogsDownload];
+
+export const SimulateV3TestExecutionSandboxLogsDownload = {
+  text: "text",
+  json: "json",
 } as const;
 
 export type SimulateV3TestExecutionTracesParams = {

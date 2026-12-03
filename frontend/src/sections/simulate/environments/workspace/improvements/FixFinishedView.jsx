@@ -7,6 +7,9 @@ import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
+import { OUR_FAILURES } from "src/api/simulate-environments/fixRuns";
+import { useFixRunSandboxLogs } from "src/api/simulate-environments/sandboxLogs";
+import { LogViewer } from "src/sections/simulate/components/logs";
 import {
   isOutsideAttempt,
   useCodingAgentAttemptsEnabled,
@@ -91,6 +94,7 @@ const TABS = [
   { id: "changes", label: "Changes" },
   { id: "scenarios", label: "Scenarios" },
   { id: "cost", label: "Cost" },
+  { id: "logs", label: "Logs" },
 ];
 
 // What the no-safe headline rests on, behind a toggle: each trial's rejecting check in
@@ -296,7 +300,14 @@ function variationEvidence(fix, backTo) {
 
 // Screen 3: a finished fix. A ready fix leads with its verdict; any other
 // ending reads in the one ending layout, says why it ended, and ships nothing.
-export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
+export default function FixFinishedView({
+  fix,
+  tab,
+  onTab,
+  renderTab,
+  fixLog = null,
+  onOpenLogs,
+}) {
   const location = useLocation();
   const [launching, setLaunching] = useState(false);
   const { canRun } = useSimulationAccess();
@@ -306,10 +317,22 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
   // to show numbers for, or other cases to try.
   const noSafe = fix.state === "no_improvement" && !isOutsideAttempt(fix);
   const ending = !ready && headline(fix);
+  const infraEnded =
+    fix.state === "failed" &&
+    (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
   const tabs = ready
     ? TABS
-    : TABS.filter((t) => t.id === "trials" || t.id === "cost");
+    : TABS.filter(
+        (t) => t.id === "trials" || t.id === "cost" || t.id === "logs",
+      );
   const current = tabs.find((t) => t.id === tab) ? tab : "trials";
+  const fixLogQuery = useFixRunSandboxLogs(fix?.id, {
+    enabled: Boolean(
+      fix?.id && (current === "logs" || (infraEnded && !fixLog)),
+    ),
+    live: false,
+  });
+  const resolvedLog = fixLog ?? fixLogQuery.data ?? null;
   // The server's sentences, as the pull request says them.
   const flaky = fix.flaky_protected_text || [];
   const launch = () => setLaunching(true);
@@ -323,6 +346,8 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
           primary={endingPrimary(fix, launch, canRun)}
+          fixLog={infraEnded ? resolvedLog : null}
+          onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
         >
           {noSafe ? (
             <>
@@ -374,6 +399,14 @@ export default function FixFinishedView({ fix, tab, onTab, renderTab }) {
             No candidates ran.
           </Typography>
         )
+      ) : current === "logs" ? (
+        <LogViewer
+          log={resolvedLog}
+          loading={!fixLog && fixLogQuery.isLoading}
+          error={!fixLog ? fixLogQuery.error : null}
+          emptyText="No sandbox log for this Epoch yet."
+          onDownload={resolvedLog ? fixLogQuery?.download : undefined}
+        />
       ) : (
         renderTab?.(current)
       )}
@@ -396,4 +429,6 @@ FixFinishedView.propTypes = {
   tab: PropTypes.string,
   onTab: PropTypes.func,
   renderTab: PropTypes.func,
+  fixLog: PropTypes.object,
+  onOpenLogs: PropTypes.func,
 };

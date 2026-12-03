@@ -261,6 +261,8 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
         ) : (
           <FoundAgents
             scan={scan.data}
+            scanId={scanId}
+            sourceLabel={folder?.name || undefined}
             loadError={scan.isError ? scan.error : null}
             onRetry={() => scan.refetch()}
             picked={picked}
