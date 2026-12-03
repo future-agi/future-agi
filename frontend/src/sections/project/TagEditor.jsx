@@ -134,10 +134,22 @@ const TagEditor = ({ projectId, tags: listTags }) => {
     mutationFn: ({ projectId: id, tags: newTags }) =>
       updateProjectTags(id, newTags),
     onMutate: async ({ projectId: id, tags: newTags, fromList }) => {
-      // A list-fed row shows the pending tags from the mutation itself (below)
-      // and keeps no project detail entry to snapshot.
-      if (fromList) return {};
       const key = projectDetailQueryKey(id);
+      if (fromList) {
+        // A list-fed row shows the pending tags from the mutation itself
+        // (below). If the project's detail is cached (its header was open),
+        // show them there too, so a header edit made meanwhile builds on them.
+        if (queryClient.getQueryData(key) !== undefined) {
+          await queryClient.cancelQueries({ queryKey: key, exact: true });
+          if (countSaves(id) <= 1 || !confirmedByProject.has(id)) {
+            confirmedByProject.set(id, queryClient.getQueryData(key));
+          }
+          queryClient.setQueryData(key, (current) =>
+            withProjectTags(current, newTags),
+          );
+        }
+        return {};
+      }
       // The header only saves once its detail has loaded (see `disabled`
       // below), so there is a cached response to protect from a refetch.
       if (queryClient.getQueryData(key) !== undefined) {
@@ -172,7 +184,8 @@ const TagEditor = ({ projectId, tags: listTags }) => {
       // A list read in flight now may have started before the save and would
       // land with the old tags (a refetch, or a new page's first read while
       // this row is placeholder data). Stop it, patch, then run it again:
-      // started now, it reads the saved tags.
+      // started now, it reads the saved tags. The same holds for a read of
+      // this project's detail (e.g. its header just opened).
       const interrupted = queryClient.getQueryCache().findAll({
         queryKey: ["observe-projects"],
         predicate: (query) => query.state.fetchStatus === "fetching",
@@ -183,6 +196,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
           predicate: (query) => interrupted.includes(query),
         });
       }
+      const detailKey = projectDetailQueryKey(id);
+      const detailReadInFlight =
+        queryClient.getQueryState(detailKey)?.fetchStatus === "fetching";
+      if (detailReadInFlight) {
+        await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      }
       patchListPages(queryClient, id, savedTags);
       if (confirmedByProject.has(id)) {
         confirmedByProject.set(
@@ -190,10 +209,14 @@ const TagEditor = ({ projectId, tags: listTags }) => {
           withProjectTags(confirmedByProject.get(id), savedTags),
         );
       }
-      // Keep the project header's cached detail in step with a grid save.
-      queryClient.setQueryData(projectDetailQueryKey(id), (current) =>
-        withProjectTags(current, savedTags),
-      );
+      // Keep the project header's cached detail in step with a grid save,
+      // unless a header save queued behind this one is on screen: it was
+      // built on these tags and its own result follows.
+      if (countSaves(id) <= 1) {
+        queryClient.setQueryData(detailKey, (current) =>
+          withProjectTags(current, savedTags),
+        );
+      }
       setSaved({ base, tags: savedTags });
       if (interrupted.length > 0) {
         queryClient.refetchQueries({
@@ -201,16 +224,20 @@ const TagEditor = ({ projectId, tags: listTags }) => {
           predicate: (query) => interrupted.includes(query),
         });
       }
+      if (detailReadInFlight) {
+        queryClient.refetchQueries({ queryKey: detailKey, exact: true });
+      }
     },
     onError: (_err, { projectId: id, fromList }, context) => {
       // Revert on error, unless a later save for this project is queued: its
       // tags are on screen and the last save to settle refreshes from the
       // server. Roll back to what the server last confirmed.
-      if (!fromList && countSaves(id) <= 1) {
-        queryClient.setQueryData(
-          projectDetailQueryKey(id),
-          confirmedByProject.get(id) ?? context?.prev,
-        );
+      if (countSaves(id) <= 1) {
+        // A grid save only touched the detail if it was cached (onMutate).
+        const restore = confirmedByProject.get(id) ?? context?.prev;
+        if (!fromList || restore !== undefined) {
+          queryClient.setQueryData(projectDetailQueryKey(id), restore);
+        }
       }
       enqueueSnackbar("Failed to update tags", { variant: "error" });
     },

@@ -418,6 +418,135 @@ describe("TagEditor", () => {
     expect(headerTags()).toEqual(["x"]);
   });
 
+  it("keeps the header disabled with a reason when its tags fail to load, until a read succeeds", async () => {
+    axiosGetMock
+      .mockRejectedValueOnce(new Error("Request failed with status 500"))
+      .mockResolvedValue({
+        data: { status: true, result: { id: "p1", tags: ["prod"] } },
+      });
+    const { container, queryClient } = renderWithClient(
+      <TagEditor projectId="p1" />,
+    );
+    const editArea = () => container.querySelector('[aria-label="Edit tags"]');
+    await waitFor(() =>
+      expect(queryClient.getQueryState(["project-detail", "p1"]).status).toBe(
+        "error",
+      ),
+    );
+    expect(editArea()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseOver(editArea());
+    expect(await screen.findByText("Tags could not be loaded")).toBeTruthy();
+    fireEvent.click(editArea());
+    expect(screen.queryByPlaceholderText("Search tags")).toBeNull();
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+
+    // A later read (focus, remount or reconnect) re-enables it.
+    await queryClient.refetchQueries({ queryKey: ["project-detail", "p1"] });
+    await waitFor(() =>
+      expect(editArea()).toHaveAttribute("aria-disabled", "false"),
+    );
+    expect(chipLabels(container)).toEqual(["prod"]);
+  });
+
+  it("does not let a header opened during a grid save keep the pre-save tags", async () => {
+    const patch = deferred();
+    axiosPatchMock.mockReturnValue(patch.promise);
+    const firstRead = deferred();
+    axiosGetMock.mockReturnValueOnce(firstRead.promise).mockResolvedValue({
+      data: { status: true, result: { id: "p1", tags: ["prod", "staging"] } },
+    });
+    const queryClient = makeClient();
+    seedList(queryClient);
+
+    const { container, rerender } = renderWithClient(
+      <div data-testid="row">
+        <ListFedRow projectId="p1" />
+      </div>,
+      queryClient,
+    );
+    await addTagFromPopover(container, "staging");
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(1));
+
+    // The project header opens while the grid save is in flight.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <div data-testid="row">
+          <ListFedRow projectId="p1" />
+        </div>
+        <TagEditor projectId="p1" />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(detailCalls()).toHaveLength(1));
+
+    patch.resolve({
+      data: { status: true, result: { id: "p1", tags: ["prod", "staging"] } },
+    });
+    // The header's first read (it may have been served before the save) is
+    // sent again; the stale answer that lands later is ignored.
+    await waitFor(() => expect(detailCalls()).toHaveLength(2));
+    firstRead.resolve({
+      data: { status: true, result: { id: "p1", tags: ["prod"] } },
+    });
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(["project-detail", "p1"])?.data?.result?.tags,
+      ).toEqual(["prod", "staging"]),
+    );
+  });
+
+  it("lets a header save made during a grid save keep the grid's tag", async () => {
+    axiosGetMock.mockResolvedValue({
+      data: { status: true, result: { id: "p1", tags: ["prod"] } },
+    });
+    fetchAllObserveProjectsMock.mockResolvedValue([
+      { id: "p9", tags: ["grid", "head"] },
+    ]);
+    const gridSave = deferred();
+    axiosPatchMock
+      .mockReturnValueOnce(gridSave.promise)
+      .mockResolvedValue({ data: { result: { tags: ["prod", "grid", "head"] } } });
+    const queryClient = makeClient();
+    seedList(queryClient);
+
+    renderWithClient(
+      <>
+        <div data-testid="row">
+          <ListFedRow projectId="p1" />
+        </div>
+        <div data-testid="header">
+          <TagEditor projectId="p1" />
+        </div>
+      </>,
+      queryClient,
+    );
+    const row = screen.getByTestId("row");
+    const header = screen.getByTestId("header");
+    await waitFor(() => expect(chipLabels(header)).toEqual(["prod"]));
+
+    // Grid adds "grid" (in flight).
+    fireEvent.click(row.querySelector(".MuiChip-label"));
+    fireEvent.click(await screen.findByText("grid"));
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(1));
+    fireEvent.keyDown(document.activeElement || document.body, {
+      key: "Escape",
+    });
+
+    // The header shows the pending grid tag and adds "head" on top of it.
+    await waitFor(() => expect(chipLabels(header)).toEqual(["prod", "grid"]));
+    fireEvent.click(header.querySelector(".MuiChip-label"));
+    const options = await screen.findAllByText("head");
+    fireEvent.click(options[options.length - 1]);
+
+    gridSave.resolve({
+      data: { status: true, result: { id: "p1", tags: ["prod", "grid"] } },
+    });
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(2));
+    expect(axiosPatchMock.mock.calls[1]).toEqual([
+      "/tracer/project/p1/tags/",
+      { tags: ["prod", "grid", "head"] },
+    ]);
+  });
+
   it("keeps the header disabled until its tags have loaded, so a save cannot drop them", async () => {
     const firstRead = deferred();
     axiosGetMock.mockReturnValueOnce(firstRead.promise);
