@@ -26,6 +26,7 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
     create_hosted_job,
+    record_cleanup,
     register_attempt,
     request_cancellation,
 )
@@ -871,6 +872,34 @@ def test_attempt_terminal_failure_with_nul_crash_output_arrives(attempt_channel)
 
 
 @pytest.mark.parametrize(
+    "payload",
+    [
+        {"stage": "failed", "stage\x00": "completed", "reason": None},
+        {"stage": "completed", "reason\x00": "anything"},
+    ],
+    ids=["colliding-stage", "unlisted-reason"],
+)
+def test_attempt_terminal_event_whose_keys_need_cleaning_is_rejected(
+    attempt_channel, payload
+):
+    # Cleaned, these keys would read as a completed stage or an unchecked reason.
+    capability = attempt_channel
+    attempt = capability.attempt
+    job_state = attempt.job.state
+    terminal = _lifecycle_event(capability, 1, "terminal", payload["stage"], payload)
+    result = ingest_event_batch(attempt, [terminal])
+    assert [(item["sequence"], item["code"]) for item in result["rejected"]] == [
+        (1, "event_payload_invalid")
+    ]
+    attempt.refresh_from_db()
+    assert attempt.terminal_event_received is False
+    assert attempt.terminal_stage is None
+    # Left to the missing-terminal path (timeout or retry), not settled here.
+    attempt.job.refresh_from_db()
+    assert attempt.job.state == job_state
+
+
+@pytest.mark.parametrize(
     "field, value, code",
     [
         ("stage", "running\x00", "invalid_jsonb_string"),
@@ -1185,33 +1214,141 @@ def test_a_started_call_whose_result_was_refused_is_a_platform_failure(
         assert receipt.body["failure"]["domain"] in PLATFORM_FAILURE_DOMAINS
         assert receipt.body["failure"]["code"] == "result_not_received"
         assert call.status == CallExecution.CallStatus.FAILED
+        _assert_a_platform_loss_not_the_agents(receipt, call)
     else:
         assert receipt.status == "skipped"
         assert receipt.body["failure"] is None
         assert call.status == CallExecution.CallStatus.CANCELLED
 
 
+def _assert_a_platform_loss_not_the_agents(receipt, call):
+    """The lost result is the platform's: never charged, never the agent's failure."""
+    from simulate.services.harness_usage import is_billable_receipt
+
+    domain = receipt.body["failure"]["domain"]
+    assert domain == "platform_sync"
+    assert not is_billable_receipt(receipt.status, receipt.body.get("call"), domain)
+    # The run page reads this domain: anything but "agent" is not the agent failing.
+    assert call.call_metadata["hosted_harness_receipt"]["failure"]["domain"] == domain
+
+
+def _lose_a_started_calls_result(capability, objects, body):
+    _start_scenario(capability)
+    content = b'{"messages": [{"role": "user", "content": "hello", "at": 1e999}]}'
+    digest = _upload(capability, objects, content, "transcript")
+    body["call"]["transcript_artifact"] = f"sha256:{digest}"
+    response = _post_receipt(capability, objects, body, via_api=True)
+    assert response.status_code == 400, response.content
+    _complete_attempt(capability, 2)
+
+
+def test_a_completed_run_with_a_lost_result_settles_completed_without_a_rerun(
+    receipt_channel,
+):
+    job, capability, body = receipt_channel
+    _lose_a_started_calls_result(capability, {}, body)
+
+    record_cleanup(
+        capability.attempt.id,
+        provider_ref="sandbox-1",
+        verified_absent=True,
+        retry_pending=False,
+    )
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    call = job.scenario_registrations.get().call_execution
+    call.refresh_from_db()
+    assert call.status == CallExecution.CallStatus.FAILED
+    _assert_a_platform_loss_not_the_agents(receipt, call)
+
+
+def test_an_unreachable_sandbox_with_a_lost_result_and_no_retry_left_fails_the_run(
+    receipt_channel, monkeypatch
+):
+    """Deliberate: a started call has no result, so the run is not reported as
+    completed even though the guest said it was."""
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+    from simulate.services.hosted_sandbox.base import SandboxProviderError
+    from simulate.tests.test_hosted_harness_gateway import _Daytona
+
+    job, capability, body = receipt_channel
+    _lose_a_started_calls_result(capability, {}, body)
+    attempt = capability.attempt
+    attempt.refresh_from_db()
+    attempt.provider_ref = "sandbox-1"
+    attempt.heartbeat_at = datetime.now(UTC) - timedelta(minutes=30)
+    attempt.save(update_fields=["provider_ref", "heartbeat_at", "updated_at"])
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: (_ for _ in ()).throw(
+            SandboxProviderError("toolbox unavailable", status_code=502)
+        ),
+    )
+    monkeypatch.setattr(gateway, "_should_retry", lambda *args: False)
+
+    def _delete(stale_attempt, *, retry_pending=False):
+        assert retry_pending is False
+        return record_cleanup(
+            stale_attempt.id,
+            provider_ref=str(stale_attempt.provider_ref),
+            verified_absent=True,
+            retry_pending=retry_pending,
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", _delete)
+
+    reconciled = gateway.reconcile_completed(attempt)
+
+    assert reconciled.state == HostedHarnessJob.State.FAILED
+    attempt.refresh_from_db()
+    assert attempt.terminal_failure["code"] == "sandbox_unreachable"
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(job=job)
+    call = job.scenario_registrations.get().call_execution
+    call.refresh_from_db()
+    _assert_a_platform_loss_not_the_agents(receipt, call)
+
+
 @pytest.mark.parametrize(
-    "line",
+    ("line", "stored"),
     [
-        {"name": "lookup", "result": "private-tool said \x00 here"},
-        {"name": "lookup", "result": "private-\udfff"},
-        {"name": "lookup", "private-key\x00": "result"},
+        (
+            {"name": "lookup", "result": "private-tool said \x00 here"},
+            {"name": "lookup", "result": "private-tool said  here"},
+        ),
+        (
+            {"name": "lookup", "result": "private-\udfff"},
+            {"name": "lookup", "result": "private-\ufffd"},
+        ),
+        (
+            {"name": "lookup", "private-key\x00": "result"},
+            {"name": "lookup", "private-key": "result"},
+        ),
     ],
 )
 @pytest.mark.parametrize("via_api", [False, True])
-def test_receipt_rejects_unstorable_tool_trace_without_writes(
-    receipt_channel, line, via_api
+def test_receipt_stores_unstorable_tool_trace_in_a_storable_form(
+    receipt_channel, line, stored, via_api
 ):
     job, capability, body = receipt_channel
-    call = job.scenario_registrations.get().call_execution
-    before = _call_state(call)
     objects = {}
-    trace = json.dumps({"name": "lookup", "at": 1}) + "\n" + json.dumps(line) + "\n"
+    trace = json.dumps({"name": "ping"}) + "\n" + json.dumps(line) + "\n"
     _upload(capability, objects, trace.encode(), "tool_trace")
-    _assert_receipt_rejected(capability, objects, body, via_api=via_api)
-    assert not HostedHarnessReceipt.no_workspace_objects.filter(job=job).exists()
-    assert _call_state(call) == before
+    response = _post_receipt(capability, objects, body, via_api=via_api)
+    if via_api:
+        assert response.status_code == 200, response.content
+    # The graded result is kept, with the trace text in a form JSONB can store.
+    assert HostedHarnessReceipt.no_workspace_objects.filter(job=job).exists()
+    call = job.scenario_registrations.get().call_execution
+    call.refresh_from_db()
+    assert call.provider_call_data["livekit"]["tool_calls"] == [
+        {"name": "ping"},
+        stored,
+    ]
 
 
 def test_receipt_stores_valid_unicode_transcript_and_tool_trace(receipt_channel):

@@ -44,6 +44,7 @@ from simulate.services.hosted_harness import (
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
+    jsonb_keys_storable,
     receipt_call_times,
     storable_jsonb_strings,
     validate_jsonb_strings,
@@ -656,8 +657,14 @@ def _validate_event(
         return reject(
             "event_payload_invalid", "scenario events must contain storable text"
         )
+    if not jsonb_keys_storable(event["payload"]):
+        # Cleaning a key could merge it with another one the checks below read.
+        return reject(
+            "event_payload_invalid", "event payload keys must contain storable text"
+        )
+    # Check the copy that is stored and acted on (_store_event), not the text sent.
     payload_error = _event_payload_error(
-        event["type"], event["stage"], event["payload"]
+        event["type"], event["stage"], storable_jsonb_strings(event["payload"])
     )
     if payload_error:
         return reject("event_payload_invalid", payload_error)
@@ -1649,9 +1656,9 @@ def _read_hosted_tool_trace(
             if isinstance(value, dict):
                 calls.append(_rebased(value, base_time, field="tool trace artifact"))
         # These calls are stored in provider_call_data. Malformed lines are skipped
-        # above, but readable text Postgres cannot store fails the receipt instead.
-        validate_jsonb_strings(calls, field="tool trace artifact")
-        return calls
+        # above; text Postgres cannot store is stored cleaned, as for the transcript,
+        # so it does not refuse the graded receipt. The sealed artifact is unchanged.
+        return storable_jsonb_strings(calls)
     finally:
         if response is not None:
             response.close()
@@ -2245,7 +2252,8 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
 
     # The guest ended its run completed, so a call it started yet delivered no result
     # for was not skipped: its result was refused or never arrived. It is recorded as
-    # the platform's failure, which is not a delivered result, so the call runs again.
+    # the platform's failure: not a delivered result, never charged, and not the
+    # agent's failure. It runs again only where a retry is already pending.
     started: set[str] = set()
     if attempt.terminal_stage == "completed":
         started = {

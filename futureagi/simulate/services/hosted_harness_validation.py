@@ -48,6 +48,27 @@ def validate_jsonb_strings(value: object, *, field: str) -> None:
             )
 
 
+def jsonb_keys_storable(value: object) -> bool:
+    """Whether every key, at any depth, is text JSONB can store as sent.
+
+    Cleaning a key could merge it with another (``"stage"`` and ``"stage\\0"``),
+    so a payload whose keys need cleaning is refused rather than cleaned.
+    """
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            for key in item:
+                if isinstance(key, str) and (
+                    "\x00" in key or any("\ud800" <= char <= "\udfff" for char in key)
+                ):
+                    return False
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return True
+
+
 def storable_jsonb_strings(value: object) -> object:
     """A copy of ``value`` with text, keys included, that JSONB can store.
 
