@@ -558,8 +558,7 @@ def launch_gate(
     answers: int,
     priced_answers: int | None = None,
 ) -> None:
-    """Instant Eval's own checks before a launch: refuses with the reason, else None.
-    Every ask is Instant Eval's, so the capability is checked for each one.
+    """The checks before a launch: refuses with the reason, else None.
     ``priced_answers`` are the answers with a price per answer (all of them when not
     given); a question priced by use gets the shared evaluator's checks instead of a
     key and credits. Nothing is spent or kept here; a key that is read is dropped at
@@ -569,7 +568,6 @@ def launch_gate(
         raise LaunchRefused(
             "nothing_ready", "No selected call has the evidence these questions read."
         )
-    _check_capability(organization)
     by_use = [question for question in questions if question.priced_by_use]
     priced = [question for question in questions if not question.priced_by_use]
     for model in dict.fromkeys(question.decision_model for question in by_use):
@@ -631,17 +629,6 @@ def _usage_check(organization: Any, model: str) -> Any:
             "credit_check_unavailable",
             "Usage can't be checked right now, so the ask wasn't started. "
             "Please retry in a moment.",
-        ) from None
-
-
-def _check_capability(organization: Any) -> None:
-    from tfc.ee_gating import EEFeature, FeatureUnavailable, check_ee_feature
-
-    try:
-        check_ee_feature(EEFeature.INSTANT_EVAL, org_id=str(organization.id))
-    except FeatureUnavailable as denied:
-        raise LaunchRefused(
-            "ENTITLEMENT_DENIED", str(denied.detail), feature=denied.feature
         ) from None
 
 

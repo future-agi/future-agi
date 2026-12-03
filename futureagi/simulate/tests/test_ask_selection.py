@@ -793,16 +793,11 @@ def billing():
         yield check
 
 
-@pytest.fixture
-def entitled():
-    with patch("tfc.ee_gating.check_ee_feature") as gate:
-        yield gate
-
-
 @pytest.mark.django_db
-def test_an_organisation_without_instant_eval_is_refused_first(
+def test_an_organisation_without_instant_eval_passes_the_gate(
     organization, workspace, billing
 ):
+    """A run's ask is not Instant eval's: its capability is never asked."""
     from tfc.ee_gating import EEFeature, FeatureUnavailable
 
     with (
@@ -811,19 +806,16 @@ def test_an_organisation_without_instant_eval_is_refused_first(
             side_effect=FeatureUnavailable(EEFeature.INSTANT_EVAL),
         ) as gate,
         patch("evaluations.engine.instance._get_typesafe_api_key") as key,
-        pytest.raises(LaunchRefused) as refused,
     ):
         _gate(organization, workspace)
 
-    gate.assert_called_once_with(EEFeature.INSTANT_EVAL, org_id=str(organization.id))
-    assert refused.value.code == "ENTITLEMENT_DENIED"
-    key.assert_not_called()
-    billing.assert_not_called()
+    gate.assert_not_called()
+    key.assert_called_once()
 
 
 @pytest.mark.django_db
 def test_a_missing_key_is_refused_before_launch_and_nothing_is_charged(
-    organization, workspace, entitled, billing
+    organization, workspace, billing
 ):
     """A key the provider needs is checked before launch, and nothing is charged."""
     from agentic_eval.core_evals.run_prompt.litellm_models import (
@@ -848,7 +840,7 @@ def test_a_missing_key_is_refused_before_launch_and_nothing_is_charged(
 
 @pytest.mark.django_db
 def test_another_decision_models_missing_key_is_refused(
-    organization, workspace, entitled, billing
+    organization, workspace, billing
 ):
     pytest.importorskip("ee.jev.client")
     from ee.decisions.errors import DecisionGatewayError
@@ -873,9 +865,7 @@ def test_another_decision_models_missing_key_is_refused(
 
 
 @pytest.mark.django_db
-def test_an_unknown_decision_model_is_refused(
-    organization, workspace, entitled, billing
-):
+def test_an_unknown_decision_model_is_refused(organization, workspace, billing):
     with pytest.raises(LaunchRefused) as refused:
         _gate(organization, workspace, models=("no-such-model",))
 
@@ -884,7 +874,7 @@ def test_an_unknown_decision_model_is_refused(
 
 @pytest.mark.django_db
 def test_the_key_is_read_as_the_eval_runner_reads_it_and_never_kept(
-    organization, workspace, user, entitled, billing
+    organization, workspace, user, billing
 ):
     from tfc.middleware.workspace_context import (
         get_current_workspace,
@@ -917,7 +907,7 @@ def test_the_key_is_read_as_the_eval_runner_reads_it_and_never_kept(
 
 
 @pytest.mark.django_db
-def test_credits_the_organisation_lacks_are_refused(organization, workspace, entitled):
+def test_credits_the_organisation_lacks_are_refused(organization, workspace):
     from types import SimpleNamespace
 
     with (
@@ -937,9 +927,7 @@ def test_credits_the_organisation_lacks_are_refused(organization, workspace, ent
 
 
 @pytest.mark.django_db
-def test_credits_that_cannot_be_checked_refuse_the_launch(
-    organization, workspace, entitled
-):
+def test_credits_that_cannot_be_checked_refuse_the_launch(organization, workspace):
     from tracer.services.instant_eval_run import CreditCheckUnavailable
 
     with (
@@ -956,9 +944,7 @@ def test_credits_that_cannot_be_checked_refuse_the_launch(
 
 
 @pytest.mark.django_db
-def test_a_launch_that_passes_every_check_is_allowed(
-    organization, workspace, entitled, billing
-):
+def test_a_launch_that_passes_every_check_is_allowed(organization, workspace, billing):
     with patch("evaluations.engine.instance._get_typesafe_api_key", return_value="k"):
         assert _gate(organization, workspace, answers=10) is None
 
@@ -1011,7 +997,7 @@ def test_a_selection_checked_from_another_workspace_is_refused_as_not_found(
 
 @pytest.mark.django_db
 def test_a_launch_with_no_ready_answer_is_refused_before_anything_is_asked(
-    organization, workspace, entitled, billing
+    organization, workspace, billing
 ):
     with (
         patch("evaluations.engine.instance._get_typesafe_api_key") as key,
@@ -1342,7 +1328,7 @@ def test_gradings_that_cannot_finish_inside_the_jobs_time_are_refused_before_any
 
 @pytest.mark.django_db
 def test_a_gate_with_no_question_is_refused_before_any_key_is_read(
-    organization, workspace, entitled, billing
+    organization, workspace, billing
 ):
     with (
         patch.object(selection, "_check_key", side_effect=AssertionError("key")),
@@ -1377,7 +1363,7 @@ def test_a_kind_listed_twice_is_counted_once(organization, workspace, run, scena
 
 @pytest.mark.django_db
 def test_a_billing_refusal_with_no_message_of_ours_keeps_billings_reason(
-    organization, workspace, entitled
+    organization, workspace
 ):
     from types import SimpleNamespace
 
@@ -1434,7 +1420,7 @@ def test_the_service_reads_the_run_pages_own_filter_serializer_not_a_copy():
 
 @pytest.mark.django_db
 def test_the_workspace_is_put_back_after_a_refused_key_read(
-    organization, workspace, user, entitled, billing
+    organization, workspace, user, billing
 ):
     from agentic_eval.core_evals.run_prompt.litellm_models import (
         MissingProviderKeyError,

@@ -589,7 +589,6 @@ def test_the_gate_checks_usage_for_an_eval_priced_by_use_and_reads_no_decision_k
     refused = type("Check", (), {"allowed": False, "reason": "limit"})()
 
     with (
-        patch("simulate.services.ask_selection._check_capability") as instant_eval,
         patch("simulate.services.ask_selection._check_key") as key,
         patch("simulate.services.ask_selection._check_credits") as credits,
         patch("simulate.services.ask_selection._usage_check", return_value=allowed),
@@ -601,12 +600,9 @@ def test_the_gate_checks_usage_for_an_eval_priced_by_use_and_reads_no_decision_k
             answers=2,
         )
     key.assert_not_called()
-    # Every ask is Instant Eval's; a configured eval needs agent evals as well.
-    instant_eval.assert_called_once_with(organization)
     credits.assert_not_called()
 
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._usage_check", return_value=refused),
         pytest.raises(LaunchRefused) as stopped,
     ):
@@ -713,7 +709,6 @@ def test_a_usage_check_that_cannot_answer_refuses_the_launch(
     ).as_question()
 
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch(
             "ee.usage.services.metering.check_usage",
             side_effect=RuntimeError("billing is down"),
@@ -1023,7 +1018,9 @@ def _hide(template, hidden, organization, user):
 
 
 @pytest.mark.django_db
-def test_a_configured_only_ask_needs_instant_eval_too(organization, workspace, user):
+def test_a_configured_only_ask_does_not_need_instant_eval(
+    organization, workspace, user
+):
     from tfc.ee_gating import FeatureUnavailable
 
     template = _agent_template(organization, workspace, user)
@@ -1034,12 +1031,11 @@ def test_a_configured_only_ask_needs_instant_eval_too(organization, workspace, u
         raise FeatureUnavailable("instant_eval")
 
     with (
-        patch("tfc.ee_gating.check_ee_feature", side_effect=denied),
+        patch("tfc.ee_gating.check_ee_feature", side_effect=denied) as gate,
         patch(
             "simulate.services.ask_selection._agent_evals_allowed", return_value=True
         ),
         patch("simulate.services.ask_selection._usage_check", return_value=allowed),
-        pytest.raises(LaunchRefused) as refused,
     ):
         launch_gate(
             organization=organization,
@@ -1048,7 +1044,7 @@ def test_a_configured_only_ask_needs_instant_eval_too(organization, workspace, u
             answers=2,
         )
 
-    assert refused.value.code == "ENTITLEMENT_DENIED"
+    gate.assert_not_called()
 
 
 @pytest.mark.django_db

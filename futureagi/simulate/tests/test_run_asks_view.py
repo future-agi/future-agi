@@ -3,13 +3,13 @@ the launch, and reading what came back.
 
 The page sends the calls a person picked (the whole run, or the calls they
 ticked) and up to five typed questions. The check shows, per question, how many
-calls are ready and how many are unmeasured, and whether Instant Eval's gate would
+calls are ready and how many are unmeasured, and whether the launch gate would
 let the ask launch; it writes nothing and calls no model. The launch runs the same
 check again and is refused when what the person saw has changed. Reading an ask
 returns requested and the six counts, and one row per call and question that links
 back to its call. Stop cancels what nobody claimed. Every read and write stays
-inside the run's organisation and workspace, and every route is Enterprise-only
-(Instant eval's licence gate, 402 without it).
+inside the run's organisation and workspace, and no route asks for Instant eval's
+licence (the graders' own rules decide).
 """
 
 from __future__ import annotations
@@ -44,29 +44,6 @@ QUESTION = {
 RESULT = SimulateEvalResult.State
 
 # --- fixtures (copied, not imported, from the other simulate tests) ------------
-
-
-@pytest.fixture(autouse=True)
-def instant_eval_enabled(monkeypatch):
-    """Asking is Enterprise-only: these tests run it as a licensed install does
-    (copied from tracer/tests/test_instant_eval_scale.py). Every other capability
-    keeps its real decision. Returns the real ``check``, which the licence test
-    below puts back before configuring an open build."""
-    from tfc.capabilities import service as capability_service
-    from tfc.capabilities.service import CapabilityDecision
-
-    check = capability_service.check
-    monkeypatch.setattr(capability_service, "_configured", True)
-    monkeypatch.setattr(
-        capability_service,
-        "check",
-        lambda feature_id, **kw: (
-            CapabilityDecision(allowed=True, feature_id=feature_id)
-            if feature_id == "instant_eval"
-            else check(feature_id, **kw)
-        ),
-    )
-    return check
 
 
 @pytest.fixture
@@ -186,7 +163,6 @@ def calls(run, scenario):
 def gate_passes():
     """Instant Eval's gate passes and the ask is not billed per answer."""
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key"),
         patch("simulate.services.ask_selection._check_credits"),
         patch("simulate.services.ask_selection._credits", return_value=None),
@@ -416,7 +392,6 @@ def test_a_missing_key_shows_on_the_check_and_refuses_the_launch_unspent(
         "no_key", "Add a key for the decision model in AI providers first."
     )
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key", side_effect=refused),
         patch("simulate.services.ask_selection._check_credits") as credits,
         patch("simulate.services.ask_selection._credits", return_value=None),
@@ -489,7 +464,6 @@ def test_a_launch_whose_cost_changed_is_refused_with_the_new_cost(
     auth_client, run, calls, queued
 ):
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key"),
         patch("simulate.services.ask_selection._check_credits"),
         patch("simulate.services.ask_selection._credits", return_value=4.0),
@@ -506,7 +480,6 @@ def test_a_launch_whose_cost_changed_is_refused_with_the_new_cost(
 def priced():
     """Instant Eval's gate passes and the ask is billed 4 credits."""
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key"),
         patch("simulate.services.ask_selection._check_credits"),
         patch("simulate.services.ask_selection._credits", return_value=4.0),
@@ -997,7 +970,7 @@ def _ask_routes():
     return found
 
 
-def test_every_ask_route_takes_instant_evals_licence_gate():
+def test_no_ask_route_takes_instant_evals_licence_gate():
     from tracer.views._license import InstantEvalLicenseRequired
 
     routes = _ask_routes()
@@ -1010,15 +983,14 @@ def test_every_ask_route_takes_instant_evals_licence_gate():
         ("post", "<uuid:ask_id>/stop/"),
     }
     for _, _, view in routes:
-        assert issubclass(view, InstantEvalLicenseRequired), view.__name__
+        assert not issubclass(view, InstantEvalLicenseRequired), view.__name__
 
 
-@pytest.mark.django_db
-def test_the_open_build_refuses_every_ask_route_with_402_and_starts_nothing(
-    auth_client, run, calls, gate_passes, queued, monkeypatch, instant_eval_enabled
-):
-    """An install without the instant_eval entitlement (here the open build) gets
-    the shared 402 from every route, before the handler reads or writes anything."""
+@pytest.fixture
+def without_instant_eval(monkeypatch):
+    """An install whose capability service says no to Instant eval: the open
+    build, self-hosted with no licence. Every other capability answers as it
+    does there (Jev models and agent evaluations are not locked)."""
     from tfc.capabilities import service
     from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 
@@ -1030,44 +1002,50 @@ def test_the_open_build_refuses_every_ask_route_with_402_and_starts_nothing(
         "_configured",
     ):
         monkeypatch.setattr(service, name, getattr(service, name))
-    monkeypatch.setattr(service, "check", instant_eval_enabled)
     service.configure(
         flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
     )
-    before = _nothing_written()
-    ask_id = uuid.uuid4()
-    with (
-        patch("simulate.views.run_asks._execution_for_request") as reads,
-        patch("simulate.services.ask_engine.stop_ask") as stops,
-    ):
-        for method, route, _ in _ask_routes():
-            path = "/simulate/" + re.sub(
-                r"<uuid:(\w+)>",
-                lambda m: str(run.id if m.group(1) == "test_execution_id" else ask_id),
-                route,
-            )
-            body = _body(
-                accepted={"requested": len(calls), "credits_estimate": None},
-                launch_key=str(uuid.uuid4()),
-            )
-            response = (
-                auth_client.get(path)
-                if method == "get"
-                else auth_client.post(path, body, format="json")
-            )
-            assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, (
-                method,
-                route,
-                response.content,
-            )
-            body = response.json()
-            assert body["code"] == "EE_CODE_UNAVAILABLE", (method, route)
-            assert body["error"]["detail"]["feature"] == "instant_eval"
+    assert not service.check("instant_eval").allowed
+    assert service.check("jev_models").allowed
 
-    reads.assert_not_called()
-    stops.assert_not_called()
-    assert _nothing_written() == before
-    queued.assert_not_called()
+
+@pytest.mark.django_db
+def test_an_organisation_without_instant_eval_can_check_and_launch(
+    auth_client, run, calls, queued, without_instant_eval
+):
+    with (
+        patch("simulate.services.ask_selection._check_key"),
+        patch("simulate.services.ask_selection._check_credits"),
+        patch("simulate.services.ask_selection._credits", return_value=None),
+    ):
+        checked = _check(auth_client, run)
+        launched = _launch(auth_client, run, requested=3)
+
+    assert checked.status_code == status.HTTP_200_OK, checked.data
+    assert checked.data["refusal"] is None
+    assert launched.status_code == status.HTTP_201_CREATED, launched.data
+    queued.assert_called_once()
+    ask = SimulateAsk.objects.get()
+    for path in (ASKS.format(run.id), ASK.format(run.id, ask.id)):
+        response = auth_client.get(path)
+        assert response.status_code == status.HTTP_200_OK, (path, response.data)
+
+
+@pytest.mark.django_db
+def test_an_organisation_without_instant_eval_can_stop_an_ask(
+    auth_client, run, calls, queued, without_instant_eval
+):
+    with (
+        patch("simulate.services.ask_selection._check_key"),
+        patch("simulate.services.ask_selection._check_credits"),
+        patch("simulate.services.ask_selection._credits", return_value=None),
+    ):
+        _launch(auth_client, run, requested=3)
+    ask = SimulateAsk.objects.get()
+
+    response = auth_client.post(STOP.format(run.id, ask.id), {}, format="json")
+
+    assert response.status_code != status.HTTP_402_PAYMENT_REQUIRED, response.data
 
 
 # --- stop -------------------------------------------------------------------------------

@@ -250,7 +250,6 @@ def decision_model(settings):
 def gate_passes():
     """The check before launch's gate: capability, key and credits pass."""
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key"),
         patch("simulate.services.ask_selection._check_credits"),
         patch("simulate.services.ask_selection._credits", return_value=None),
@@ -360,7 +359,6 @@ def test_a_launch_the_check_refuses_writes_nothing_and_queues_nothing(
     organization, workspace, user, selection, queued
 ):
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch(
             "simulate.services.ask_selection._check_key",
             side_effect=LaunchRefused("JEV_KEY_MISSING", "No key"),
@@ -382,7 +380,6 @@ def test_a_launch_whose_cost_changed_since_it_was_shown_is_refused(
     organization, workspace, user, selection, queued
 ):
     with (
-        patch("simulate.services.ask_selection._check_capability"),
         patch("simulate.services.ask_selection._check_key"),
         patch("simulate.services.ask_selection._check_credits"),
         patch("simulate.services.ask_selection._credits", return_value=4.0),

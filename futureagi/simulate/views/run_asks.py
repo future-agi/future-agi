@@ -13,9 +13,8 @@ through a run its selection names. The work is in ``simulate.services.run_asks``
 (check, launch), ``simulate.services.ask_engine`` (stop) and
 ``simulate.selectors.run_asks`` (reads).
 
-Asking is Enterprise-only, as Observe's Instant eval is: every route takes
-Instant eval's own licence gate (``InstantEvalLicenseRequired``), which refuses
-with the shared 402 before the handler reads anything.
+Asking does not need Instant eval: no route takes its licence gate. What may be
+asked is decided by the graders' own rules, at the check and again at the launch.
 """
 
 from __future__ import annotations
@@ -66,7 +65,6 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.pagination import ExtendedPageNumberPagination
-from tracer.views._license import InstantEvalLicenseRequired
 
 logger = structlog.get_logger(__name__)
 
@@ -151,7 +149,7 @@ def _asks_of(request, execution: TestExecution):
     )
 
 
-class RunAskCheckView(InstantEvalLicenseRequired, APIView):
+class RunAskCheckView(APIView):
     """POST: what an ask over these calls would read, and whether it could launch."""
 
     permission_classes = [IsAuthenticated]
@@ -178,7 +176,7 @@ class RunAskCheckView(InstantEvalLicenseRequired, APIView):
         return Response(AskCheckResponseSerializer(checked).data)
 
 
-class RunAsksView(InstantEvalLicenseRequired, APIView):
+class RunAsksView(APIView):
     """GET: this run's asks, newest first. POST: launch an ask the person accepted."""
 
     permission_classes = [IsAuthenticated]
@@ -270,7 +268,7 @@ class RunAsksView(InstantEvalLicenseRequired, APIView):
         )
 
 
-class RunAskDetailView(InstantEvalLicenseRequired, APIView):
+class RunAskDetailView(APIView):
     """GET: one ask, its counts and a row per call and question."""
 
     permission_classes = [IsAuthenticated]
@@ -293,7 +291,7 @@ class RunAskDetailView(InstantEvalLicenseRequired, APIView):
         return Response(_detail(ask))
 
 
-class RunAskStopView(InstantEvalLicenseRequired, APIView):
+class RunAskStopView(APIView):
     """POST: stop an ask. The rows nobody claimed are cancelled and never charged;
     rows already claimed finish and land. A stop on a stopped ask changes nothing
     and its first cause stands; a finished ask is refused (409)."""
