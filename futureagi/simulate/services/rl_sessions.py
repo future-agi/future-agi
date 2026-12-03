@@ -854,16 +854,17 @@ def _boot(session_id) -> None:
             _secret_fragments,
         )
 
+        # A refusal may quote the request, which carried secret values: redacted whole,
+        # before the cut, so no secret's prefix survives it.
+        detail = _redact(
+            served.text, _secret_fragments(one["value"] for one in secrets.values())
+        )
         logger.warning(
             "rl serve refused session=%s status=%s detail=%s",
             session.id,
             served.status_code,
-            # A refusal may quote the request, which carried secret values: redacted
-            # whole, before the cut, so no secret's prefix survives it.
-            _redact(
-                served.text,
-                _secret_fragments(one["value"] for one in secrets.values()),
-            )[:600],
+            # The head names what failed; a process's last output, the why, is the tail.
+            detail if len(detail) <= 1500 else f"{detail[:300]} … {detail[-1200:]}",
         )
         raise _refuse(
             "sandbox_serve_failed", "the sandbox could not serve this lock", 503

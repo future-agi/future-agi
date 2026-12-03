@@ -1392,12 +1392,15 @@ class TestBuiltEnvironments:
         self, trainer, with_secret, provider, caplog
     ):
         provider.serve_refusal = lambda request: (
-            "the runtime lanes could not be started: build/build_failed (agent)"
+            "the runtime lanes could not be started: build/build_failed (agent): "
+            + "x" * 3000
+            + "ModuleNotFoundError: No module named 'openhands.tools'"
         )
         with caplog.at_level("DEBUG"):
             sid = _open(trainer)
             response = _create(trainer, sid, {"split": "train", "index": 0})
         assert "build/build_failed (agent)" in caplog.text
+        assert "No module named 'openhands.tools'" in caplog.text
         # The trainer gets the public code only: a sandbox's detail may quote hidden checks.
         assert "build_failed" not in response.content.decode()
 
