@@ -41,7 +41,6 @@ from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
-from simulate.services.harness_usage import require_rl_credits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import authored_modality
 
@@ -177,7 +176,7 @@ def start_run(
     environment = lock.environment
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
-    require_rl_credits(environment.organization_id)
+    rl_sessions.require_rl_usage(lock, environment.organization_id)
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",

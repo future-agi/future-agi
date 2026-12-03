@@ -110,62 +110,6 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
     _require_harness_action(str(job.organization_id), action)
 
 
-def require_rl_credits(organization_id) -> None:
-    """Refuse RL training for an organization whose ``text_call`` credits are used up: RL episodes
-    are charged as chat simulations, whatever the environment's own modality, so the check is on
-    the rail the charge lands on.
-
-    The refusal is the RL front door's own shape, 402 ``out_of_credits`` and not retryable, so a
-    trainer's SDK stops and reports it instead of waiting it out like a full organization."""
-    try:
-        _require_harness_action(str(organization_id), "text_call")
-    except Exception as exc:
-        refused = usage_limit_error(exc)
-        if refused is None:
-            raise
-        raise HostedHarnessError(
-            "out_of_credits",
-            f"Out of credits: {refused.message} Raise your credit limit to train again.",
-            status_code=402,
-        ) from exc
-
-
-def emit_rl_usage(
-    *,
-    organization_id: str,
-    workspace_id: str | None,
-    session_id: str,
-    task: str,
-    amount: int,
-    outcome: str,
-) -> None:
-    """One finished RL episode, charged as a chat simulation is: ``text_call``, amount = the
-    simulated people's tokens, platform-funded. Its id is the session's, so a repeat is one charge."""
-    if is_oss() or not amount:
-        return
-    from ee.usage.schemas.events import UsageEvent
-    from ee.usage.services.emitter import emit
-
-    emit(
-        UsageEvent(
-            event_id=str(uuid5(UUID(str(session_id)), "rl-episode")),
-            org_id=str(organization_id),
-            event_type="text_call",
-            amount=amount,
-            timestamp=timezone.now(),
-            properties={
-                "source": "rl_session",
-                "source_id": str(session_id),
-                "scenario_key": task,
-                "workspace_id": str(workspace_id or ""),
-                "funding": "platform",
-                "outcome": outcome,
-                "failure_domain": None,
-            },
-        )
-    )
-
-
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
     """Check authoring and any call rail that the submitted connector identifies."""
 

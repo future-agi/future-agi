@@ -93,7 +93,8 @@ class FakeSandbox:
         self.seen_queries = []
         # The tool calls this sandbox's world received.
         self.calls = []
-        # The simulated customer's tokens each answer reports as `futureagi_usage`, when set.
+        # The usage record the terminal answer carries as `futureagi_usage`, when set: the
+        # sandbox makes it with the chat simulation's own `_record_text_usage`.
         self.usage = None
         # Whether the terminal answer says the episode was graded.
         self.graded = True
@@ -147,10 +148,15 @@ class FakeSandbox:
             metadata = (
                 {"futureagi_grading": {"graded": self.graded}} if finished else {}
             )
-            if self.usage is not None:
+            if finished and self.usage is not None:
                 metadata["futureagi_usage"] = {
                     "action": "text_call",
+                    "scenario_key": "ep-1",
                     "amount": self.usage,
+                    "funding": "platform",
+                    "outcome": "completed",
+                    "failure_domain": None,
+                    "occurred_at": "2026-12-03T10:00:00+00:00",
                 }
             result = {
                 "ok": True,
@@ -772,7 +778,6 @@ class TestSweep:
             "cancelled_unlocked": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
-            "abandoned_charged": 0,
         }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None

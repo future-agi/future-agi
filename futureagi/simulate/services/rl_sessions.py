@@ -51,9 +51,16 @@ from simulate.models import (
 from simulate.models.harness_versioning import HashKind, TaskSplit
 from simulate.services import hosted_sandbox
 from simulate.services.harness_provider import request_organization, scope_jobs
-from simulate.services.harness_usage import emit_rl_usage, require_rl_credits
+from simulate.services.harness_usage import (
+    check_harness_action,
+    require_harness_call_usage,
+    usage_limit_error,
+)
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    PLATFORM_FAILURE_DOMAINS,
+    HostedHarnessError,
+)
 from simulate.services.hosted_sandbox import (
     SandboxCommandRequest,
     SandboxLaunchSpec,
@@ -67,6 +74,7 @@ from simulate.services.sandbox_relay import (
     sandbox_preview,
     target_url,
 )
+from tfc.ee_gating import is_oss
 
 logger = logging.getLogger(__name__)
 
@@ -484,7 +492,8 @@ def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
     require_admissions_open()
-    require_rl_credits(request_organization(request).id)
+    require_chat_environment(playable.lock)
+    require_rl_usage(playable.lock, request_organization(request).id)
     now = timezone.now()
     key = getattr(request, "org_api_key", None)
     if playable.lock is not None:
@@ -649,8 +658,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         _require_sandbox_capacity(session)
-        # One org-level check for both kinds of session: RL bills as chat calls.
-        require_rl_credits(session.organization_id)
+        require_rl_usage(session.locked_version, session.organization_id)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
     ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
@@ -782,12 +790,10 @@ def sweep_sessions() -> dict[str, int]:
         .order_by("ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
-    deleted = abandoned = 0
+    deleted = 0
     for session_id in pending:
         if _delete_sandbox(session_id):
             deleted += 1
-            # The sandbox is cleaned up once per session, so an abandoned episode is billed once.
-            abandoned += charge_abandoned_episode(session_id)
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
@@ -795,7 +801,6 @@ def sweep_sessions() -> dict[str, int]:
         "cancelled_unlocked": unlocked,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
-        "abandoned_charged": abandoned,
     }
 
 
@@ -1305,10 +1310,6 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         else None,
         "at": timezone.now().isoformat(),
     }
-    used = _usage_amount((output.get("metadata") or {}).get("futureagi_usage") or {})
-    if used:
-        # The episode's use so far, so an episode abandoned before the terminal tool is billed for what ran.
-        move["usage"] = used
     with transaction.atomic():
         session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
         moves = list(session.moves or [])
@@ -1323,78 +1324,127 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
                 reward=output.get("reward") if grading.get("graded") else None,
                 grading=grading,
             )
-            _charge_episode(session, metadata.get("futureagi_usage") or {}, grading)
+            _emit_episode_usage(session, metadata.get("futureagi_usage"))
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
-def _usage_amount(usage: Mapping[str, Any]) -> int:
-    """The simulated people's tokens a sandbox reported as ``text_call`` usage, or 0."""
-    if not isinstance(usage, Mapping) or usage.get("action") != "text_call":
-        return 0
-    try:
-        return max(int(usage.get("amount") or 0), 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _charge_episode(
-    session: RlSession, usage: Mapping[str, Any], grading: Mapping[str, Any]
-) -> None:
-    """Bill a finished episode as a chat simulation is billed, once the record is saved. Only the
-    sandbox's own count of the simulated people's tokens is charged.
-
-    An episode we failed to grade is not charged: as with a simulation's call ended by a platform
-    failure, a failure on our side is never billed, and the session reads "not scored"."""
-    if not grading.get("graded"):
-        return
-    amount = _usage_amount(usage)
-    if amount <= 0:
-        return
-    _emit_charge(session, amount, "completed")
-
-
-def _emit_charge(session: RlSession, amount: int, outcome: str) -> None:
-    values = {
-        "organization_id": str(session.organization_id),
-        "workspace_id": str(session.workspace_id) if session.workspace_id else None,
-        "session_id": str(session.id),
-        "task": session.task,
-        "amount": amount,
-        "outcome": outcome,
-    }
-    transaction.on_commit(lambda: emit_rl_usage(**values))
-
-
-# Sessions a trainer, its key, an unlock or idleness ended: the episode's moves ran on the
-# customer's side, so what they used is billed. A failed session (boot or sandbox lost) is ours.
-_ABANDONED_BILLABLE = (RlSession.State.CLOSED, RlSession.State.EXPIRED)
-
-
-def charge_abandoned_episode(session_id) -> bool:
-    """Bill an episode that ended without the terminal tool for the use its moves reported,
-    once, when its sandbox is cleaned up. Returns whether a charge was made.
-
-    The charge shares the finished episode's event id, so a session is never billed twice."""
-    session = RlSession.no_workspace_objects.get(id=session_id)
-    if (
-        session.finished_at is not None
-        or session.state not in _ABANDONED_BILLABLE
-        or not session.task
-    ):
-        return False
-    amount = max(
-        (
-            int(move.get("usage") or 0)
-            for move in session.moves or []
-            if isinstance(move, dict)
-        ),
-        default=0,
+def _out_of_credits(reason: str) -> HostedHarnessError:
+    return HostedHarnessError(
+        "out_of_credits",
+        f"Out of credits: {reason} Raise your credit limit to train again.",
+        status_code=402,
     )
-    if amount <= 0:
-        return False
-    with transaction.atomic():
-        _emit_charge(session, amount, "abandoned")
-    return True
+
+
+def require_rl_usage(
+    lock: HarnessLockedVersion | None, organization_id: str | uuid.UUID
+) -> None:
+    """Refuse an RL session or run the plan does not allow, with the simulation's own check:
+    ``require_harness_call_usage`` on the environment's job, which picks the chat or voice rail.
+    A ready environment has no job, so its chat rail is checked with ``check_harness_action``.
+
+    The existing refusal is translated for the trainer as 402 ``out_of_credits``, not retryable."""
+    try:
+        if lock is not None:
+            require_harness_call_usage(lock.environment)
+            return
+        decision = check_harness_action(str(organization_id), "text_call")
+    except Exception as exc:
+        refused = usage_limit_error(exc)
+        if refused is None:
+            raise
+        raise _out_of_credits(refused.message) from exc
+    if decision.get("allowed"):
+        return
+    raise _out_of_credits(
+        decision.get("reason") or "the organization's usage limit is reached"
+    )
+
+
+def require_chat_environment(lock: HarnessLockedVersion | None) -> None:
+    """RL episodes are chat: a voice environment is refused, as train-my-model refuses it, so a
+    session is only ever checked and charged on the chat rail. The modality is read the way the
+    credit check reads it (``require_harness_call_usage``), so the two never disagree."""
+    from simulate.services.hosted_harness import _resolve_scenario_modality
+
+    if lock is not None and _resolve_scenario_modality(lock.environment, {}) == "voice":
+        raise _refuse(
+            "environment_not_chat",
+            "RL sessions run chat environments only; this environment is a voice"
+            " environment.",
+            422,
+        )
+
+
+def _valid_usage_record(session: RlSession, record: Any) -> dict | None:
+    """The sandbox's record, checked by the same serializer the hosted path checks a simulation
+    call's record with, and only ever a chat call. An older sandbox sends no ``id``, so the
+    session's own deterministic id stands in. Anything else is logged and charges nothing."""
+    from simulate.serializers.harness_usage import HarnessUsageRecordSerializer
+
+    if not isinstance(record, Mapping):
+        return None
+    data = {"id": str(_usage_event_id(session)), **record}
+    serializer = HarnessUsageRecordSerializer(data=data)
+    if not serializer.is_valid() or serializer.validated_data["action"] != "text_call":
+        logger.warning(
+            "rl_usage_record_rejected",
+            extra={
+                "session_id": str(session.id),
+                "errors": serializer.errors if serializer.errors else "not a chat call",
+            },
+        )
+        return None
+    return dict(serializer.validated_data)
+
+
+def _usage_event_id(session: RlSession) -> uuid.UUID:
+    # The charge is keyed on the session, not on the sandbox record's own id (which only satisfies
+    # the serializer), so a repeated terminal answer with any record id is still one charge.
+    return uuid.uuid5(uuid.UUID(str(session.id)), "rl-episode")
+
+
+def _emit_episode_usage(session: RlSession, record: Any) -> None:
+    """Put the sandbox's usage record for a finished episode on the billing rail, as
+    ``emit_harness_usage`` puts a simulation call's: the record's own action, amount, funding and
+    outcome, one event per session, nothing for a platform failure, an empty amount or a record
+    the simulation's own serializer refuses."""
+    valid = _valid_usage_record(session, record)
+    if valid is None or not valid["amount"]:
+        return
+    if valid.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
+        return
+    values = {
+        "session": session,
+        "record": valid,
+    }
+    transaction.on_commit(lambda: _emit_usage_event(**values))
+
+
+def _emit_usage_event(*, session: RlSession, record: dict) -> None:
+    if is_oss():
+        return
+    from ee.usage.schemas.events import UsageEvent
+    from ee.usage.services.emitter import emit
+
+    emit(
+        UsageEvent(
+            event_id=str(_usage_event_id(session)),
+            org_id=str(session.organization_id),
+            event_type=record["action"],
+            amount=record["amount"],
+            timestamp=timezone.now(),
+            properties={
+                "source": "rl_session",
+                "source_id": str(session.id),
+                "scenario_key": session.task,
+                "workspace_id": str(session.workspace_id or ""),
+                "funding": record.get("funding", "platform"),
+                "outcome": record.get("outcome", "completed"),
+                "failure_domain": record.get("failure_domain"),
+            },
+        )
+    )
 
 
 def check_key(request, env_name: str | None) -> dict[str, Any]:
