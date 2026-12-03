@@ -1513,6 +1513,38 @@ class TestOneAgentPerRepository:
         assert AgentVersion.objects.count() == versions
         assert _definitions(user.organization).count() == agents
 
+    def test_a_reused_legacy_version_with_credential_names_is_refused(
+        self, client, user, workspace, gates
+    ):
+        names = [
+            "LIVEKIT_URL",
+            "ANTHROPIC_API_KEY",
+            "LIVEKIT_API_SECRET",
+            "DEEPGRAM_API_KEY",
+            "LIVEKIT_API_KEY",
+        ]
+        # The repository's connected agent is found, not named: the build takes it
+        # through its source, so it is reused and its production version is built.
+        self._named_legacy(user, workspace, names)
+        body = _repo()
+        assert "agent_definition_id" not in body["metadata"]
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        conversations = HostedHarnessConversation.no_workspace_objects.count()
+        versions = AgentVersion.objects.count()
+        agents = _definitions(user.organization).count()
+
+        response = _post(client, workspace, body)
+
+        assert response.status_code == 422, response.content
+        refusal = response.json()
+        assert refusal["error"] == "credential_missing"
+        assert refusal["names"] == sorted(names)
+        assert "enter them again" in refusal["message"]
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert HostedHarnessConversation.no_workspace_objects.count() == conversations
+        assert AgentVersion.objects.count() == versions
+        assert _definitions(user.organization).count() == agents
+
     def test_a_named_legacy_version_without_credential_names_is_bound(
         self, client, user, workspace, gates
     ):
