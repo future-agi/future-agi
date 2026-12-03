@@ -10,6 +10,16 @@ on:
       - "scripts/test_verify_platform_image_tags.py"
 permissions:
   contents: read
+concurrency:
+  # A new push to a pull request cancels its older run, freeing the runner.
+  # Reruns get their own run-id slot, so a rerun of an old head cannot cancel
+  # the newer head's run.
+  group: >-
+    ${{ github.workflow }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest

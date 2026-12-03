@@ -1117,6 +1117,14 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
     "${{ fromJSON(needs.changes.outputs.legs) }}",
   );
   assert.equal(jobs.e2e.strategy["fail-fast"], false);
+  // Only pull-request runs cap how many legs start at once; the cap delays
+  // legs, never drops one. The uncapped default must cover every leg.
+  assert.equal(
+    jobs.e2e.strategy["max-parallel"],
+    "${{ github.event_name == 'pull_request' && fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}",
+  );
+  const { E2E_SHARDS, E2E_STANDALONE_SHARDS } = workflow().env;
+  assert.ok(Number(E2E_SHARDS) + Number(E2E_STANDALONE_SHARDS) <= 256);
   // Once per stack: on the last shard, never on none.
   assert.equal(
     jobs.e2e.env.E2E_LAST_SHARD,

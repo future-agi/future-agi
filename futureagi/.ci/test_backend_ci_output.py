@@ -81,6 +81,24 @@ class MetricsShardTest(unittest.TestCase):
         gate = self.workflow.split("  backend-tests:\n", 1)[1]
         self.assertIn("        test,\n", gate.split("    if:", 1)[0])
 
+    def test_only_pull_request_runs_cap_how_many_legs_start_at_once(self):
+        # A cap delays legs, it never drops one. Merge groups, pushes and
+        # dispatches stay uncapped, and the uncapped default must cover every
+        # leg so a later shard bump is not silently throttled.
+        job = self.workflow.split("  test:\n", 1)[1].split("\n  saml-multiworker:", 1)[
+            0
+        ]
+        self.assertIn(
+            "      max-parallel: ${{ github.event_name == 'pull_request' && "
+            "fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}\n",
+            job,
+        )
+        splits = re.search(r'(?m)^  SPLITS: "(\d+)"$', self.workflow)
+        metrics = re.search(r'(?m)^  METRICS_SPLITS: "(\d+)"$', self.workflow)
+        self.assertIsNotNone(splits)
+        self.assertIsNotNone(metrics)
+        self.assertLessEqual(int(splits.group(1)) + int(metrics.group(1)), 256)
+
 
 class EvaluatorJobTest(unittest.TestCase):
     def test_standalone_evaluator_suite_is_a_required_backend_dependency(self):

@@ -457,6 +457,13 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # Pull-request runs (Retarget proof's calls included) start at most
+      # vars.PR_MAX_PARALLEL legs at once, so a burst of PR pushes cannot take
+      # every runner from queue and release jobs. Every leg still runs. Unset,
+      # empty or 0 means no cap: 256 is GitHub's matrix job limit, above the
+      # SPLITS + METRICS_SPLITS legs. Merge groups (via backend-queue-ci),
+      # pushes and dispatches are never capped. test_backend_ci_output.py pins it.
+      max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:

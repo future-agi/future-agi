@@ -621,6 +621,14 @@ jobs:
       # files (E2E_SHARD below). Work that runs once per stack runs on the last
       # shard (E2E_LAST_SHARD): the flow catalog check and the SDK live suites.
       # The last shard, because the longest spec file always goes to shard 1.
+      # Pull-request runs (Retarget proof's calls included) start at most
+      # vars.PR_MAX_PARALLEL legs at once, so a burst of PR pushes cannot take
+      # every runner from queue and release jobs. Every leg still runs. Unset,
+      # empty or 0 means no cap: 256 is GitHub's matrix job limit, above the
+      # E2E_SHARDS + E2E_STANDALONE_SHARDS legs. Merge groups, pushes and
+      # dispatches are never capped. The Skills cohorts keep their own cap
+      # below. scripts/shard.test.mjs pins this.
+      max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.legs) }}
     runs-on: ubuntu-latest
