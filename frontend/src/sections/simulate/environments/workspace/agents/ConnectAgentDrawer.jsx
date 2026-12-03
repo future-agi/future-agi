@@ -227,7 +227,8 @@ VersionField.propTypes = { agent: PropTypes.object.isRequired };
 
 // How many agents of the type the list shows; search finds the rest.
 const PAGE_SIZE = 25;
-// About seven agents; more scroll inside the list, keeping the version and fit close below.
+// About seven agents. Once one is picked, more scroll inside the list, keeping its version and
+// fit close below; with nothing below, the list takes the room it needs.
 const LIST_MAX_HEIGHT = 440;
 
 /* First a way to connect a new agent of the environment's type, then the ones
@@ -245,6 +246,15 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
       search,
       filters: { agent_type: [modality] },
     });
+  // Picking caps the list's height; the picked agent stays in view.
+  const listRef = useRef(null);
+  useEffect(() => {
+    if (!picked?.id) return;
+    listRef.current
+      ?.querySelector(`input[value="${CSS.escape(picked.id)}"]`)
+      ?.closest("label")
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [picked?.id]);
   // The list's end coming into view loads the next page.
   const [endRef, atEnd] = useInView();
   useEffect(() => {
@@ -353,7 +363,13 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
             ))}
           </Stack>
         ) : agents.length ? (
-          <Box sx={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
+          <Box
+            ref={listRef}
+            sx={{
+              maxHeight: picked ? LIST_MAX_HEIGHT : "none",
+              overflowY: "auto",
+            }}
+          >
             <RadioGroup
               aria-label={`Connected ${word} agents`}
               value={picked?.id || ""}
@@ -575,7 +591,9 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
     !noAgentTools &&
     !!fit &&
     fitQuery.counted &&
-    !connect.isPending;
+    !connect.isPending &&
+    // Sending the same pick while another connect runs gets the same refusal.
+    connect.error?.error !== "environment_connect_in_progress";
   const submit = () =>
     connect.mutate(
       {
