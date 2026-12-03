@@ -1567,15 +1567,21 @@ def filters_compare_empty_text(filters: list[Any] | None) -> bool:
         config = item.get("filter_config", item.get("filterConfig")) or {}
         if not isinstance(config, dict):
             continue
-        filter_type = config.get("filter_type", config.get("filterType"))
-        if filter_type not in (None, "text", "string"):
+        value = config.get("filter_value", config.get("filterValue"))
+        # The compiler's own type normalization ("str", "Text", ...). Column
+        # family is not gated: the legacy attribute fallback for other
+        # families accepts empty text through the same coercion.
+        filter_type = normalize_span_attribute_filter_type(
+            str(config.get("filter_type") or config.get("filterType") or ""),
+            value,
+        )
+        if filter_type not in ("", "text", "string"):
             continue
         operation = normalize_filter_op(
             str(config.get("filter_op") or config.get("filterOp") or "")
         )
         if operation not in {"equals", "not_equals", "in", "not_in"}:
             continue
-        value = config.get("filter_value", config.get("filterValue"))
         if value == "" or (isinstance(value, list | tuple) and "" in value):
             return True
     return False

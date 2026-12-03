@@ -2861,7 +2861,8 @@ def read_exact_annotation_graph(
                 )
                 # Aggregate contexts use a span-batch candidate scope while
                 # preserving whole-session/whole-user trace semantics. Plain
-                # trace graphs retain their historical trace predicate.
+                # trace graphs judge a span-attached Score by its owning
+                # trace, through the predicate scoped to the span batch.
                 use_span_scope = aggregation_context in {"session", "user"}
                 span_membership_predicate = (
                     span_predicate

@@ -300,6 +300,9 @@ def test_fractional_annotation_scalar_replay_is_scoped_to_score_batch():
         ({"filter_type": "text", "filter_op": "contains", "filter_value": ""}, False),
         ({"filter_type": "number", "filter_op": "equals", "filter_value": ""}, False),
         ({"filter_type": "boolean", "filter_op": "in", "filter_value": [""]}, False),
+        # The compiler's type aliases and casing.
+        ({"filter_type": "Text", "filter_op": "equals", "filter_value": ""}, True),
+        ({"filter_type": "str", "filter_op": "equals", "filter_value": ""}, True),
     ],
 )
 def test_empty_text_detection_follows_the_compiler_rule(config, expected):
@@ -785,9 +788,9 @@ def test_trace_annotation_counts_only_the_empty_winner(
     assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == [(1, 4)]
 
 
-def _stage_op_filter(op: str, value: str) -> dict:
+def _stage_op_filter(op: str, value: str | None, column: str = "stage") -> dict:
     return {
-        "column_id": "stage",
+        "column_id": column,
         "filter_config": {
             "col_type": "SPAN_ATTRIBUTE",
             "filter_type": "text",
@@ -797,39 +800,23 @@ def _stage_op_filter(op: str, value: str) -> dict:
     }
 
 
-@pytest.mark.integration
-@pytest.mark.parametrize(
-    ("stage_filter", "window", "expected"),
-    [
-        # The new empty-text operand in a one-microsecond window.
-        (_stage_op_filter("equals", ""), (E, E + US), [(1, 4)]),
-        # An ordinary non-empty filter dev already served, made sub-second.
-        (_stage_op_filter("equals", "prod"), (E, E + US), [(1, 1)]),
-        # A negated leaf: it must be decided on the span's own trace, not
-        # pass vacuously because that trace fell outside the replay scope.
-        (_stage_op_filter("not_equals", ""), (E, E + US), [(1, 1)]),
-        # Whole-second control on the historical builder.
-        (_stage_op_filter("equals", "prod"), (T, T + timedelta(seconds=1)), [(1, 1)]),
-    ],
-    ids=["empty-text-subsecond", "non-empty-subsecond", "negated", "whole-second"],
-)
-def test_trace_annotation_counts_span_attached_scores(
-    unmerged_stage_rows, monkeypatch, stage_filter, window, expected
-):
-    from tracer.tests.test_exact_aggregation_contract import _ScoreListManager
-
-    # Scores attached to a span of each trace. In a trace graph the span's
-    # membership is its owning trace's: b's winner is "", x's winner is
-    # "prod" (its obsolete "" version is still unmerged).
-    scores = [
+def _span_attached_scores(owning_trace: bool) -> list[dict]:
+    # One Score attached to a span of each trace. A span-only Score carries no
+    # trace id, so only the span-membership statement can decide it.
+    return [
         {
-            "trace_id": _trace(span),
+            "trace_id": _trace(span) if owning_trace else None,
             "observation_span_id": span,
             "created_at": E.replace(tzinfo=None),
             "value": {"rating": rating},
         }
         for span, rating in [("b", 4), ("x", 1)]
     ]
+
+
+def _stub_annotation_metadata(monkeypatch, scores: list[dict]) -> None:
+    from tracer.tests.test_exact_aggregation_contract import _ScoreListManager
+
     monkeypatch.setattr(
         exact_graph_reads,
         "Score",
@@ -840,6 +827,42 @@ def test_trace_annotation_counts_span_attached_scores(
         "get_annotation_labels_for_project",
         lambda *_: SimpleNamespace(get=lambda **_: SimpleNamespace(name="quality")),
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("owning_trace", [True, False], ids=["with-trace", "span-only"])
+@pytest.mark.parametrize(
+    ("stage_filter", "window", "expected"),
+    [
+        # The new empty-text operand in a one-microsecond window.
+        (_stage_op_filter("equals", ""), (E, E + US), [(1, 4)]),
+        # An ordinary non-empty filter dev already served, made sub-second.
+        (_stage_op_filter("equals", "prod"), (E, E + US), [(1, 1)]),
+        (_stage_op_filter("not_equals", ""), (E, E + US), [(1, 1)]),
+        # is_null compiles to a negated ``trace_id NOT IN (...)`` leaf: it must
+        # be decided on each span's own trace, never pass vacuously because
+        # that trace fell outside the replay scope.
+        (_stage_op_filter("is_null", None), (E, E + US), []),
+        (_stage_op_filter("is_null", None, "region"), (E, E + US), [(2, 2.5)]),
+        # Whole-second control on the historical builder.
+        (_stage_op_filter("equals", "prod"), (T, T + timedelta(seconds=1)), [(1, 1)]),
+    ],
+    ids=[
+        "empty-text-subsecond",
+        "non-empty-subsecond",
+        "not-equals-empty",
+        "is-null-present-key",
+        "is-null-absent-key",
+        "whole-second",
+    ],
+)
+def test_trace_annotation_counts_span_attached_scores(
+    unmerged_stage_rows, monkeypatch, owning_trace, stage_filter, window, expected
+):
+    # In a trace graph a span-attached Score counts when its span's owning
+    # trace matches: b's winner is "", x's winner is "prod" (its obsolete ""
+    # version is still unmerged). No span has a "region" attribute.
+    _stub_annotation_metadata(monkeypatch, _span_attached_scores(owning_trace))
     graph = exact_graph_reads.read_exact_annotation_graph(
         analytics=NativeAnalytics(unmerged_stage_rows),
         project_id=PROJECT,
@@ -849,7 +872,39 @@ def test_trace_annotation_counts_span_attached_scores(
         observe_type="trace",
     )
     assert graph["query_status"] == "complete"
-    assert [(p["primary_traffic"], p["value"]) for p in graph["data"]] == expected
+    counted = [
+        (p["primary_traffic"], p["value"])
+        for p in graph["data"]
+        if p["primary_traffic"]
+    ]
+    assert counted == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("owning_trace", [True, False], ids=["with-trace", "span-only"])
+@pytest.mark.parametrize(
+    "stage_filter",
+    [_stage_op_filter("equals", ""), _stage_op_filter("is_null", None)],
+    ids=["empty-text", "is-null"],
+)
+def test_annotation_graph_binds_every_placeholder(
+    monkeypatch, owning_trace, stage_filter
+):
+    import re
+
+    _stub_annotation_metadata(monkeypatch, _span_attached_scores(owning_trace))
+    analytics = _CapturingAnalytics()
+    exact_graph_reads.read_exact_annotation_graph(
+        analytics=analytics,
+        project_id=PROJECT,
+        filters=[_window_filter(E, E + US), stage_filter],
+        interval="hour",
+        req_data_config={"id": EVAL_CONFIG_ID, "output_type": "float"},
+        observe_type="trace",
+    )
+    assert analytics.calls
+    for query, params in analytics.calls:
+        assert set(re.findall(r"%\((\w+)\)s", query)) <= set(params)
 
 
 def _setup_eval_logger(client, settings, monkeypatch, output_type):
