@@ -314,7 +314,7 @@ def _strip_py_docstrings(text: str) -> str:
             or _DEF_LINE.fullmatch(last_line)
             or _ends_open_signature(header_lines)
         ):
-            out.append(text[pos:opener.start()])
+            out.append(text[pos : opener.start()])
             pos = end
         i = end
     out.append(text[pos:])
@@ -382,9 +382,7 @@ def _offending_rules(clause: str) -> list[str]:
     return found
 
 
-def ttl_delete_rules(
-    text: str, *, python: bool = False, go: bool = False
-) -> list[str]:
+def ttl_delete_rules(text: str, *, python: bool = False, go: bool = False) -> list[str]:
     """Every TTL rule in ``text`` (comments already stripped) that deletes.
 
     In Python or Go source a TTL clause is only counted when it carries an
@@ -632,9 +630,7 @@ def test_docstring_strip_closing_paren_needs_an_open_signature():
     # A closed one-line def earlier must not make a later ``):`` look like a
     # signature end.
     closed_def = (
-        "def f(a): return 1\n"
-        "if call(\n    a\n):\n"
-        '    """DELETE FROM t WHERE 1"""\n'
+        'def f(a): return 1\nif call(\n    a\n):\n    """DELETE FROM t WHERE 1"""\n'
     )
     assert mutation_counts(_strip_py(closed_def)) == {_DELETE_FROM: 1}
     # A multi-line signature still counts and its docstring is removed.
@@ -655,8 +651,15 @@ def test_docstring_strip_closing_paren_needs_an_open_signature():
 def test_shell_walk_skips_vendored_and_build_dirs(tmp_path, monkeypatch):
     monkeypatch.setitem(globals(), "REPO_ROOT", tmp_path)
     body = 'clickhouse-client -q "DELETE FROM db.t WHERE 1"\n'
-    for name in ("venv", "env", "site-packages", "dist", "build", "vendor",
-                 "third_party"):
+    for name in (
+        "venv",
+        "env",
+        "site-packages",
+        "dist",
+        "build",
+        "vendor",
+        "third_party",
+    ):
         skipped = tmp_path / "pkg" / name
         skipped.mkdir(parents=True)
         (skipped / "x.sh").write_text(body, encoding="utf-8")
@@ -687,9 +690,9 @@ def test_scanner_counts_each_occurrence():
 
 
 def test_scanner_reads_go_and_sql_ddl():
-    go_ddl = 'const ddl = `CREATE TABLE t (a Int8) TTL a + INTERVAL 1 DAY`'
+    go_ddl = "const ddl = `CREATE TABLE t (a Int8) TTL a + INTERVAL 1 DAY`"
     assert ttl_delete_rules(go_ddl, go=True)
-    go_move = 'const ddl = "TTL a + INTERVAL 1 DAY TO VOLUME \'cold\'"'
+    go_move = "const ddl = \"TTL a + INTERVAL 1 DAY TO VOLUME 'cold'\""
     assert ttl_delete_rules(go_move, go=True) == []
     assert ttl_delete_rules("ttl := time.Hour // cache TTL", go=True) == []
     assert _strip_go_comment_lines("  // DELETE FROM t WHERE 1\nx := 1").strip() == (
@@ -744,9 +747,9 @@ def test_python_ddl_declares_no_ttl_delete_or_ttl_only_drop_parts():
         found = ttl_delete_rules(text, python=True)
         assert not found, f"{rel}: TTL DELETE or actionless TTL in DDL: {found}"
         if _TTL_ONLY_DROP_PARTS.search(text):
-            assert (
-                rel in PY_TTL_ONLY_DROP_PARTS_ALLOWLIST
-            ), f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+            assert rel in PY_TTL_ONLY_DROP_PARTS_ALLOWLIST, (
+                f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+            )
     for rel in PY_TTL_ONLY_DROP_PARTS_ALLOWLIST:
         assert rel in sources, f"allowlisted file {rel} no longer exists"
 
@@ -761,9 +764,9 @@ def test_sql_outside_v2_schema_declares_no_ttl_delete_or_ttl_only_drop_parts():
     for rel, text in sources.items():
         found = ttl_delete_rules(text)
         assert not found, f"{rel}: TTL DELETE or actionless TTL in SQL: {found}"
-        assert not _TTL_ONLY_DROP_PARTS.search(
-            text
-        ), f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        assert not _TTL_ONLY_DROP_PARTS.search(text), (
+            f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        )
 
 
 def test_shell_and_deploy_files_declare_no_ttl_delete_or_ttl_only_drop_parts():
@@ -772,9 +775,9 @@ def test_shell_and_deploy_files_declare_no_ttl_delete_or_ttl_only_drop_parts():
     for rel, text in sources.items():
         found = ttl_delete_rules(text, python=True)
         assert not found, f"{rel}: TTL DELETE or actionless TTL: {found}"
-        assert not _TTL_ONLY_DROP_PARTS.search(
-            text
-        ), f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        assert not _TTL_ONLY_DROP_PARTS.search(text), (
+            f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        )
 
 
 def _require_collector_sources() -> dict[str, str]:
@@ -790,9 +793,9 @@ def test_collector_go_declares_no_ttl_delete_or_ttl_only_drop_parts():
     for rel, text in _require_collector_sources().items():
         found = ttl_delete_rules(text, go=True)
         assert not found, f"{rel}: TTL DELETE or actionless TTL in DDL: {found}"
-        assert not _TTL_ONLY_DROP_PARTS.search(
-            text
-        ), f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        assert not _TTL_ONLY_DROP_PARTS.search(text), (
+            f"{rel}: ttl_only_drop_parts = 1 is not allowed"
+        )
 
 
 def test_clickhouse_hard_deletes_stay_inside_the_allowlist():
