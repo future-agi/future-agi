@@ -3503,9 +3503,9 @@ def provision_job_scenarios(
             else:
                 definition = _bound_definition(job)
                 bound_id = str(definition.id) if definition is not None else None
-                if definition is not None and not definition.provider:
-                    # A repository's connected agent is its code, made as a text
-                    # agent: once that code is authored as voice, it is a voice agent.
+                if definition is not None and _build_made_code_agent(job, definition):
+                    # A build made this repository's agent as a text agent before its
+                    # code was read: once that code is authored as voice, it is voice.
                     _voice_code_agent(job, definition, modality)
             if guest_id and str(guest_id) != str(bound_id):
                 logger.info(
@@ -3675,6 +3675,41 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
         if authored in {"text", "voice"}:
             return authored
     return None
+
+
+def _build_made_code_agent(job: HostedHarnessJob, definition: Any) -> bool:
+    """Whether the job's agent is a repository code agent a build connected and no
+    reading has typed yet: no provider, its version connected from a GitHub or
+    uploaded source, and no stored reading. An agent made or read on the Agents page
+    keeps the type it was given."""
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.models.agent_setup import AgentVersionSetup
+    from simulate.services.harness_agent_versions import CONNECTED_OWNER
+
+    if definition.provider or not job.agent_version_id:
+        return False
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=job.agent_version_id,
+            agent_definition_id=definition.id,
+        )
+        .only("trigger", "source_kind", "agent_payload")
+        .first()
+    )
+    if runtime is None:
+        return False
+    Runtime = HarnessAgentVersionRuntime
+    if (
+        runtime.trigger != Runtime.Trigger.CONNECT
+        or runtime.source_kind
+        not in (Runtime.SourceKind.GITHUB, Runtime.SourceKind.ARCHIVE)
+        or (runtime.agent_payload or {}).get("definition_owner") != CONNECTED_OWNER
+    ):
+        return False
+    return not AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition_id=definition.id,
+        status=AgentVersionSetup.Status.STORED,
+    ).exists()
 
 
 def _voice_code_agent(job: HostedHarnessJob, definition: Any, modality: str) -> None:

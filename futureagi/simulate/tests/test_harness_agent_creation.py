@@ -25,6 +25,7 @@ from simulate.models import (
     HostedHarnessSecret,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.models.agent_setup import AgentVersionSetup
 from simulate.models.run_test import RunTest
 from simulate.serializers.harness_job import (
     CREDENTIAL_VALUE_MAX_CHARS,
@@ -1128,6 +1129,31 @@ class TestConnectedAgentCreationCheck:
             workspace=workspace,
         )
 
+    @pytest.mark.parametrize("reused", [True, False])
+    def test_the_maker_tells_the_bind_whether_the_agent_was_reused(
+        self, monkeypatch, user, workspace, reused
+    ):
+        seen = []
+        monkeypatch.setattr(service, "check_creation_credentials", lambda *a: None)
+        monkeypatch.setattr(
+            service,
+            "ensure_environment_agent",
+            lambda _job, **kwargs: seen.append(kwargs["agent_reused"]),
+        )
+        payload = {"agent": {"secret_refs": {}, "connector": "auto"}, "metadata": {}}
+
+        _environment_agent_maker(
+            user.organization,
+            payload,
+            {},
+            None,
+            None,
+            workspace=workspace,
+            agent_reused=reused,
+        )(None)
+
+        assert seen == [reused]
+
     def test_a_connected_agent_is_bound_without_a_creation_check(
         self, maker, user, agent, workspace
     ):
@@ -1559,6 +1585,39 @@ class TestOneAgentPerRepository:
         assert "authored as voice" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "voice"
+
+    @pytest.mark.parametrize(
+        "kind", ["read_on_agents_page", "not_connected_by_a_build"]
+    )
+    def test_an_agents_page_agent_is_never_retyped(
+        self, client, user, workspace, gates, kind
+    ):
+        # Only a repository agent a build made, and no reading has typed, follows its
+        # authored modality; an agent made or read on the Agents page keeps its type.
+        job = _job(_post(client, workspace, _repo(values=VALUES)))
+        version_id = job.agent_version_id
+        definition_id = job.agent_version.agent_definition_id
+        if kind == "read_on_agents_page":
+            AgentVersionSetup.no_workspace_objects.create(
+                agent_version_id=version_id, status=AgentVersionSetup.Status.STORED
+            )
+        else:
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            ).update(trigger=HarnessAgentVersionRuntime.Trigger.CREATION)
+        _authored_as(job, "voice")
+        attempt = register_attempt(
+            job.id, endpoint_base_url="https://harness.example.test"
+        ).attempt
+
+        with pytest.raises(HostedHarnessError) as refused:
+            provision_scenarios(attempt, _voice_provision())
+
+        assert "modality does not match" in refused.value.message
+        definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
+        assert definition.agent_type == "text"
+        version = AgentVersion._base_manager.get(id=version_id)
+        assert version.configuration_snapshot["agent_type"] == "text"
 
     def test_a_guest_saying_voice_never_retypes_a_text_repository_agent(
         self, client, user, workspace, gates
