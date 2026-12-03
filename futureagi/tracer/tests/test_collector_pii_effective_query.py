@@ -93,9 +93,24 @@ def make_hidden_project(organization, workspace):
 
 def link_production_project(agent, project):
     execute_one(
-        "UPDATE simulate_agent_definition SET production_project_id = %s"
-        " WHERE id = %s",
+        "UPDATE simulate_agent_definition SET production_project_id = %s WHERE id = %s",
         [project.id, agent.id],
+    )
+
+
+def link_provider(agent, project):
+    """Link the agent to a new observability provider of the project."""
+    provider = ObservabilityProvider.objects.create(
+        project=project,
+        provider="others",
+        enabled=True,
+        organization=project.organization,
+        workspace=project.workspace,
+    )
+    execute_one(
+        "UPDATE simulate_agent_definition SET observability_provider_id = %s"
+        " WHERE id = %s",
+        [provider.id, agent.id],
     )
 
 
@@ -152,22 +167,25 @@ def test_collector_pii_query_reads_a_hidden_project_from_its_provider_source(
     organization, workspace
 ):
     source = make_project(organization, workspace, PII_ON)
-    provider = ObservabilityProvider.objects.create(
-        project=source,
-        provider="others",
-        enabled=True,
-        organization=organization,
-        workspace=workspace,
-    )
     agent, hidden = make_hidden_project(organization, workspace)
     _, hidden_unlinked = make_hidden_project(organization, workspace)
-    execute_one(
-        "UPDATE simulate_agent_definition SET observability_provider_id = %s"
-        " WHERE id = %s",
-        [provider.id, agent.id],
-    )
+    link_provider(agent, source)
 
     result = read_effective(hidden, hidden_unlinked)
 
     assert result[str(hidden.id)] is True
     assert result[str(hidden_unlinked.id)] is False
+
+
+def test_collector_pii_query_reads_a_hidden_project_on_when_either_source_is_on(
+    organization, workspace
+):
+    production_off = make_project(organization, workspace)
+    provider_on = make_project(organization, workspace, PII_ON)
+    agent, hidden = make_hidden_project(organization, workspace)
+    link_production_project(agent, production_off)
+    link_provider(agent, provider_on)
+
+    result = read_effective(hidden)
+
+    assert result[str(hidden.id)] is True

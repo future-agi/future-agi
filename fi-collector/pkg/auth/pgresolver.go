@@ -849,27 +849,49 @@ func (r *PGResolver) ReadProjectPIIRedaction(ctx context.Context, ids []string) 
 
 // ReadProjectPIIRedactionIfIdle is ReadProjectPIIRedaction for the background
 // refresh. The write pool is small and shared with project auto-create, so it
-// never waits in line for it: with no idle connection, or none acquired
-// within piiAcquireTimeout, it returns errPIIPoolBusy having sent nothing.
-// Its statements run under piiStatementTimeout.
+// does not wait in line for it. It takes an idle connection when there is one,
+// with no liveness ping: a dead connection fails the statement instead. With
+// none idle and the pool below capacity, it opens a connection within
+// piiStatementTimeout. Only with the pool at capacity and nothing idle does it
+// return errPIIPoolBusy, having sent nothing; a failure to open a connection
+// is returned as an error. Its statements run under piiStatementTimeout.
 func (r *PGResolver) ReadProjectPIIRedactionIfIdle(ctx context.Context, ids []string) (map[string]PIIRead, error) {
-	if r.write.Stat().IdleConns() == 0 {
-		return nil, errPIIPoolBusy
-	}
-	acquireCtx, cancelAcquire := context.WithTimeout(ctx, piiAcquireTimeout)
-	conn, err := r.write.Acquire(acquireCtx)
-	timedOut := errors.Is(acquireCtx.Err(), context.DeadlineExceeded)
-	cancelAcquire()
+	conn, err := r.acquireForPIIRefresh(ctx)
 	if err != nil {
-		if timedOut && ctx.Err() == nil {
-			return nil, errPIIPoolBusy
-		}
-		return nil, fmt.Errorf("acquire for project PII settings: %w", err)
+		return nil, err
 	}
 	defer conn.Release()
 	stmtCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
 	defer cancel()
 	return readProjectPIIRedaction(stmtCtx, conn, ids)
+}
+
+// acquireForPIIRefresh takes one write-pool connection for the background
+// refresh, as ReadProjectPIIRedactionIfIdle describes.
+func (r *PGResolver) acquireForPIIRefresh(ctx context.Context) (*pgxpool.Conn, error) {
+	// AcquireAllIdle runs no liveness ping, unlike Acquire, so a slow ping
+	// can neither close a shared connection nor count as a busy pool. The
+	// connections it takes beyond the first go straight back.
+	if idle := r.write.AcquireAllIdle(ctx); len(idle) > 0 {
+		for _, extra := range idle[1:] {
+			extra.Release()
+		}
+		return idle[0], nil
+	}
+	// TotalConns counts connections being opened too.
+	if stat := r.write.Stat(); stat.TotalConns() >= stat.MaxConns() {
+		return nil, errPIIPoolBusy
+	}
+	// Below capacity, so Acquire opens a connection, and its budget is sized
+	// for a connect. It waits in line only if other callers fill the pool
+	// between the check above and this call.
+	acquireCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
+	defer cancel()
+	conn, err := r.write.Acquire(acquireCtx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire for project PII settings: %w", err)
+	}
+	return conn, nil
 }
 
 func readProjectPIIRedaction(ctx context.Context, q pgQuerier, ids []string) (map[string]PIIRead, error) {

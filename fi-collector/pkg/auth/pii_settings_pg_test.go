@@ -200,6 +200,10 @@ func TestPostgresPIIHiddenProjectSources(t *testing.T) {
 		{name: "provider source twin on", own: "{}", provider: provTwin, want: true},
 		{name: "NULL-workspace source on", own: "{}", production: nullOn, want: true},
 		{name: "both sources off, provider metadata on", own: "{}", production: prodOff, provider: provOff, want: false},
+		// With both sources linked, either one on is enough.
+		{name: "production source off, provider source on", own: "{}", production: prodOff, provider: provOn, want: true},
+		{name: "production source on, provider source off", own: "{}", production: prodOn, provider: provOff, want: true},
+		{name: "deleted production source, provider source on", own: "{}", production: deletedSource, provider: provOn, want: true},
 		{name: "deleted source", own: "{}", production: deletedSource, want: false},
 		{name: "NULL-workspace source off, on in a workspace", own: "{}", production: nullOff, want: false},
 		{name: "no source", own: "{}", want: false},
@@ -327,6 +331,35 @@ func TestPostgresPIIRefreshNeverWaitsForTheWritePool(t *testing.T) {
 	}
 	if waited := time.Since(start); waited > time.Second {
 		t.Fatalf("the refresh waited %v for the pool", waited)
+	}
+}
+
+// A write pool with no open connection, as when it was just created or its
+// connections were retired, is not busy: the background read opens a
+// connection and reads.
+func TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool(t *testing.T) {
+	pool := routingDatabase(t)
+	f := routingFixture{t: t, pool: pool}
+	ctx := context.Background()
+	org := uuid.NewString()
+	ws := f.workspace(org, true, true, false)
+	on := f.piiProject(org, &ws, "on", "observe", piiFlagOn, false, nil)
+
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	cfg.MinConns = 0
+	empty, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	if n := empty.Stat().TotalConns(); n != 0 {
+		t.Fatalf("the new pool has %d connections, want none", n)
+	}
+
+	got, err := routingResolver(empty, columnsPresent).ReadProjectPIIRedactionIfIdle(ctx, []string{on})
+	if err != nil || !got[on].Enabled {
+		t.Fatalf("refresh on an empty pool: %+v, %v", got, err)
 	}
 }
 

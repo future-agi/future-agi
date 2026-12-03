@@ -23,15 +23,15 @@ const (
 	// piiReadTimeout bounds the synchronous read that readers wait on.
 	piiReadTimeout = 2 * time.Second
 
-	// piiAcquireTimeout and piiStatementTimeout bound the background refresh
-	// on the write pool, which project auto-create shares: the refresh takes
-	// a connection only when one is free at once, and holds it briefly.
-	piiAcquireTimeout   = 50 * time.Millisecond
+	// piiStatementTimeout bounds the background refresh on the write pool,
+	// which project auto-create shares: opening a connection when the pool
+	// is below capacity, and each statement. The refresh never waits for a
+	// connection that is in use, and holds the one it takes briefly.
 	piiStatementTimeout = 2 * time.Second
 )
 
-// errPIIPoolBusy means the write pool had no free connection, so a
-// background refresh sent nothing.
+// errPIIPoolBusy means the write pool was at capacity with no idle
+// connection, so a background refresh sent nothing.
 var errPIIPoolBusy = errors.New("project PII settings refresh skipped: write pool busy")
 
 // PIIState says whether a PIIReading may be used as the setting. Only
@@ -86,8 +86,8 @@ type PIIReading struct {
 // PGResolver is the implementation.
 type piiSettingsReader interface {
 	ReadProjectPIIRedaction(ctx context.Context, ids []string) (map[string]PIIRead, error)
-	// ReadProjectPIIRedactionIfIdle never waits for a connection: it returns
-	// errPIIPoolBusy when none is free at once.
+	// ReadProjectPIIRedactionIfIdle never waits for a connection in use: it
+	// returns errPIIPoolBusy when the pool is at capacity with none idle.
 	ReadProjectPIIRedactionIfIdle(ctx context.Context, ids []string) (map[string]PIIRead, error)
 }
 
@@ -433,9 +433,10 @@ func (a *Authenticator) WatchPIISettings(ctx context.Context) {
 	}
 }
 
-// refreshPIISettings is one tick of WatchPIISettings. It never waits for the
-// write pool: with no free connection the tick is skipped, and a setting that
-// ages out meanwhile is read synchronously by the next caller that needs it.
+// refreshPIISettings is one tick of WatchPIISettings. It never waits for a
+// write-pool connection in use: with the pool at capacity and none idle the
+// tick is skipped, and a setting that ages out meanwhile is read
+// synchronously by the next caller that needs it.
 func (a *Authenticator) refreshPIISettings(ctx context.Context) {
 	ids := a.pii.active(a.now())
 	if len(ids) == 0 {
