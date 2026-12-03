@@ -110,3 +110,75 @@ describe("GuardrailConfigTab", () => {
     ]);
   });
 });
+
+describe("GuardrailConfigTab pipeline timeout", () => {
+  const timeoutInput = () =>
+    screen.getByRole("spinbutton", { name: "Timeout (ms)" });
+
+  it("shows an empty field labelled as the gateway default when no timeout is set", () => {
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={vi.fn()} />,
+    );
+
+    expect(timeoutInput()).toHaveValue(null);
+    expect(timeoutInput()).toHaveAttribute("placeholder", "Gateway default");
+    expect(screen.queryByDisplayValue("5000")).toBeNull();
+  });
+
+  it("does not write a timeout when other settings are saved without one", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fail Open" }));
+
+    const saved = onChange.mock.calls.at(-1)[0];
+    expect(saved).not.toHaveProperty("timeout_ms");
+    expect(saved).not.toHaveProperty("timeoutMs");
+  });
+
+  it.each([{ timeout_ms: 2500 }, { timeoutMs: 1500 }])(
+    "shows a configured timeout from %j",
+    (settings) => {
+      render(
+        <GuardrailConfigTab
+          guardrails={{ checks: {}, ...settings }}
+          onChange={vi.fn()}
+        />,
+      );
+
+      expect(timeoutInput()).toHaveValue(
+        settings.timeout_ms ?? settings.timeoutMs,
+      );
+    },
+  );
+
+  it("saves an edited timeout as a number", () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab guardrails={{ checks: {} }} onChange={onChange} />,
+    );
+
+    fireEvent.change(timeoutInput(), { target: { value: "3000" } });
+
+    expect(onChange).toHaveBeenCalledWith({ checks: {}, timeout_ms: 3000 });
+  });
+
+  it.each([{ timeout_ms: 2500 }, { timeoutMs: 1500 }])(
+    "removes the timeout instead of saving 0 when %j is cleared",
+    (settings) => {
+      const onChange = vi.fn();
+      render(
+        <GuardrailConfigTab
+          guardrails={{ checks: {}, ...settings }}
+          onChange={onChange}
+        />,
+      );
+
+      fireEvent.change(timeoutInput(), { target: { value: "" } });
+
+      expect(onChange).toHaveBeenCalledWith({ checks: {} });
+    },
+  );
+});

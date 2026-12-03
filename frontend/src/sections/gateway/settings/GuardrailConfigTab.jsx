@@ -811,6 +811,20 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
     onChange({ ...config, [field]: value });
   };
 
+  // An unset timeout means the gateway applies its own default, so the field
+  // stays empty and clearing it removes the key instead of saving 0.
+  const timeoutMs = config.timeout_ms ?? config.timeoutMs;
+  const handleTimeoutChange = (value) => {
+    if (value === "") {
+      const updated = { ...config };
+      delete updated.timeout_ms;
+      delete updated.timeoutMs;
+      onChange(updated);
+      return;
+    }
+    handlePipelineChange("timeout_ms", Number(value));
+  };
+
   const handleEdit = (checkName, meta) => {
     setEditingCheck(checkName);
     setEditingMeta(meta || null);
@@ -979,11 +993,11 @@ const GuardrailConfigTab = ({ guardrails, onChange }) => {
             size="small"
             label="Timeout (ms)"
             type="number"
-            value={config.timeout_ms ?? config.timeoutMs ?? 5000}
-            onChange={(e) =>
-              handlePipelineChange("timeout_ms", Number(e.target.value))
-            }
-            sx={{ width: 120 }}
+            value={timeoutMs ?? ""}
+            placeholder="Gateway default"
+            InputLabelProps={{ shrink: true }}
+            onChange={(e) => handleTimeoutChange(e.target.value)}
+            sx={{ width: 160 }}
           />
         </Stack>
       </Section>
