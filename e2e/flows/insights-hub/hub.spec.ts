@@ -94,7 +94,8 @@ async function pickProject(page: Page, name: string): Promise<void> {
 
 /** Opens the hub from the left nav, as a user does, from any dashboard page. */
 async function openHubFromNav(page: Page): Promise<void> {
-  // Scoped to the nav landmarks, so a link in page content that starts with "Insights" cannot match.
+  // Scoped to the nav landmarks, so a link in page content that starts with
+  // "Insights" cannot match.
   const item = page.getByRole('navigation').getByRole('link', { name: NAV_ITEM });
   await ui(item).toHaveAttribute('href', HUB);
   await ui(item.getByText(ENTERPRISE, { exact: true })).toBeVisible();
