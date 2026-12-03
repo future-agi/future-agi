@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Divider } from "@mui/material";
+import { Box, ButtonBase, Divider, Typography } from "@mui/material";
 import {
   DndContext,
   closestCenter,
@@ -25,7 +25,7 @@ import {
 import { useTabStoreShallow } from "src/sections/projects/LLMTracing/tabStore";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
 
-import { useSearchParams } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import FixedTab from "./FixedTab";
 import CustomViewTab from "./CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
@@ -37,6 +37,8 @@ import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
 
 // Fixed default tabs — matches backend DEFAULT_TABS
 const FIXED_TABS = [
@@ -141,6 +143,8 @@ const ObserveTabBar = ({
   }, [projectSource]);
   const { data: savedViewsData } = useGetSavedViews(projectId);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  // With the insightsHub flag on, "Insights ↗" opens this project in the hub.
+  const insightsHubEnabled = useInsightsHubEnabled();
   const { user } = useAuthContext();
   // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
@@ -397,6 +401,53 @@ const ObserveTabBar = ({
               }
             />
           ))}
+          {/* A link, not a tab: it leaves Observe for the Insights hub. Its
+              own name keeps it apart from the Insights tab. */}
+          {insightsHubEnabled && (
+            <CustomTooltip
+              show
+              title="Open in Insights hub"
+              placement="bottom"
+              arrow
+              size="small"
+              type="black"
+            >
+              <ButtonBase
+                component={RouterLink}
+                to={hubPath(projectId, HUB_TABS.REPORTS)}
+                aria-label="Open in Insights hub"
+                data-insights-hub-link
+                sx={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.5,
+                  height: 26,
+                  px: "5px",
+                  borderRadius: "4px",
+                  color: "text.secondary",
+                  transition: "background-color 100ms",
+                  "&:hover": {
+                    bgcolor: "background.neutral",
+                    color: "text.primary",
+                  },
+                }}
+              >
+                <Typography
+                  component="span"
+                  sx={{
+                    fontSize: 12,
+                    fontWeight: 500,
+                    color: "inherit",
+                    whiteSpace: "nowrap",
+                    lineHeight: "20px",
+                  }}
+                >
+                  Insights
+                </Typography>
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              </ButtonBase>
+            </CustomTooltip>
+          )}
         </Box>
 
         {/* Divider between fixed and custom tabs */}
