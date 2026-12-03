@@ -2141,6 +2141,7 @@ class TestUserApi:
                 "test_execution_id": str(baseline.test_execution_id),
                 "label": "baseline",
                 "state": baseline.state,
+                "cost_credits": None,
             }
         ]
         [shown] = body["candidates"]
