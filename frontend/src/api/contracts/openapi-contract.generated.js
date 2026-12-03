@@ -63323,6 +63323,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Livekit api secret",
           type: "string",
         },
+        livekit_agent_name: {
+          title: "Livekit agent name",
+          type: "string",
+          maxLength: 255,
+        },
+        livekit_config_json: {
+          title: "Livekit config json",
+          type: "object",
+          "x-nullable": true,
+        },
+        livekit_max_concurrency: {
+          title: "Livekit max concurrency",
+          type: "integer",
+          maximum: 25,
+          minimum: 1,
+        },
       },
     },
     AgentDefinitionBulkDeleteRequest: {
@@ -63892,6 +63908,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
     AgentDefinitionEditRequest: {
       type: "object",
       properties: {
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
+        },
         observability_enabled: {
           title: "Observability enabled",
           type: "boolean",
@@ -66471,6 +66492,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 25,
           minimum: 1,
+        },
+        source_version_id: {
+          title: "Source version id",
+          type: "string",
+          format: "uuid",
         },
         commit_message: {
           title: "Commit message",

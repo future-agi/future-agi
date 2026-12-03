@@ -1,21 +1,18 @@
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
+import React, { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import {
-  Autocomplete,
   Box,
   Button,
   Drawer,
   IconButton,
   Link,
   Stack,
-  TextField,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { useQuery } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -25,7 +22,6 @@ import {
   useObserveSetupCode,
   useSetObservability,
 } from "src/api/agents/agentDetail";
-import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 import { useAuthContext } from "src/auth/hooks";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import InstructionCodeCopy from "src/sections/project/NewProject/InstructionCodeCopy";
@@ -37,6 +33,7 @@ import { agentDetailPath } from "./agentDetailTabs";
 import { LineSkeleton } from "./bits";
 import { observeProjectPath } from "./observeProject";
 import BuildEnvironmentButton from "./BuildEnvironmentButton";
+import ObserveProjectPicker from "./ObserveProjectPicker";
 
 const LANGUAGES = [
   { label: "Python", value: "python", key: "Python" },
@@ -160,16 +157,6 @@ export function ConnectTracesDrawer({
   const linked = agent.observeProject;
   const [picked, setPicked] = useState(linked);
   const link = useLinkObserveProject(agent.id);
-  const projects = useQuery({
-    queryKey: ["project-list-observe"],
-    queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
-    retry: false,
-    enabled: open,
-  });
-  const options = useMemo(
-    () => (projects.data ?? []).map((p) => ({ id: p.id, name: p.name })),
-    [projects.data],
-  );
 
   const close = () => {
     setPicked(linked);
@@ -251,25 +238,12 @@ export function ConnectTracesDrawer({
             Observe project
           </Typography>
           <Stack direction="row" alignItems="center" spacing={1}>
-            <Autocomplete
+            <ObserveProjectPicker
               id="production-project"
-              size="small"
-              options={options}
               value={picked}
-              loading={projects.isLoading}
+              enabled={open}
               disabled={!canEdit}
-              onChange={(_, value) => setPicked(value)}
-              getOptionLabel={(o) => o.name}
-              isOptionEqualToValue={(a, b) => a.id === b?.id}
-              noOptionsText={
-                projects.isError
-                  ? "Couldn't load projects"
-                  : "No Observe projects"
-              }
-              sx={{ flex: 1 }}
-              renderInput={(params) => (
-                <TextField {...params} placeholder="Choose a project" />
-              )}
+              onChange={setPicked}
             />
             <Button
               size="small"
