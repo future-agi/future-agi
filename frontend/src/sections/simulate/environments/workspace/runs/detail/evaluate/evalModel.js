@@ -6,10 +6,10 @@ import { askBody } from "src/api/simulate-environments/runAsks";
   the API's shapes; no request of their own.
 */
 
-// The parts of a trial an input can read. Each is exactly one of the backend's
-// evidence kinds, and its value is that kind: an evaluation's input reads one
-// part, so it cannot read the conversation and the tool calls together (a typed
-// question can, through askModel.READS).
+// The parts of a trial an input can read: every evidence kind but the recording,
+// the rule a typed question has. Each value is exactly one kind: an evaluation's
+// input reads one part, so it cannot read the conversation and the tool calls
+// together (a typed question can, through askModel.READS).
 export const EVAL_READS = [
   {
     value: "transcript",
@@ -37,11 +37,31 @@ export const EVAL_READS = [
     about: "What the agent changed in the world",
   },
   {
+    value: "world_state_start",
+    label: "World at the start",
+    about: "The world as the trial began",
+  },
+  {
     value: "world_state_end",
     label: "World at the end",
     about: "The world as the trial ended",
   },
+  {
+    value: "check_results",
+    label: "Check results",
+    about: "What the run's task checks found",
+  },
+  {
+    value: "agent_traces",
+    label: "Agent traces",
+    about: "The agent's own steps, as traced",
+  },
 ];
+
+/** A kind's label, or the kind in words when the screen has none for it. */
+const readLabelOf = (read) =>
+  EVAL_READS.find((one) => one.value === read)?.label ??
+  String(read).replace(/_/g, " ");
 
 // What an input's own `source` (the eval table's piece of a call) reads by
 // default. A source with no entry (the recording) has no default: the person
@@ -129,10 +149,11 @@ export const kindsOfMapping = (mapping) => [
 /** "Output: Conversation · Expected: Caller's goal" */
 export const mappingLabelOf = (evaluation, mapping = {}) =>
   inputsOf(evaluation)
-    .map((input) => {
-      const read = EVAL_READS.find((one) => one.value === mapping[input.key]);
-      return read ? `${input.label}: ${read.label}` : null;
-    })
+    .map((input) =>
+      mapping[input.key]
+        ? `${input.label}: ${readLabelOf(mapping[input.key])}`
+        : null,
+    )
     .filter(Boolean)
     .join(" · ");
 
@@ -142,12 +163,7 @@ export const mappingLabelOf = (evaluation, mapping = {}) =>
  */
 export const mappingSummaryOf = (mapping = {}) =>
   Object.entries(mapping)
-    .map(
-      ([key, read]) =>
-        `${key.replace(/_/g, " ")}: ${
-          EVAL_READS.find((one) => one.value === read)?.label ?? read
-        }`,
-    )
+    .map(([key, read]) => `${key.replace(/_/g, " ")}: ${readLabelOf(read)}`)
     .join(" · ");
 
 /** Whether a saved ask scored its trials with an evaluation. */

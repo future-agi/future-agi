@@ -8,6 +8,7 @@ import {
   inputsOf,
   isMapped,
   kindsOfMapping,
+  mappingLabelOf,
   mappingOf,
   mappingSummaryOf,
   offeredEvaluationsOf,
@@ -101,14 +102,18 @@ describe("mapping", () => {
 describe("EVAL_READS", () => {
   // An evaluation's input reads exactly one part of a trial: its value is one
   // evidence kind, never a mix such as the conversation with its tool calls.
-  it("offers one evidence kind per entry, and no combined read", () => {
+  // Every kind but the recording can be mapped, as for a typed question.
+  it("offers one evidence kind per entry, every kind but the recording, and no combined read", () => {
     const KINDS = [
       "transcript",
       "tool_calls",
       "agent_instructions",
       "scenario",
       "world_changes",
+      "world_state_start",
       "world_state_end",
+      "check_results",
+      "agent_traces",
     ];
     expect(EVAL_READS.map((one) => one.value).sort()).toEqual(
       [...KINDS].sort(),
@@ -120,6 +125,32 @@ describe("EVAL_READS", () => {
     expect(EVAL_READS.some((one) => one.value === "conversation_tools")).toBe(
       false,
     );
+    expect(EVAL_READS.some((one) => one.value === "audio")).toBe(false);
+  });
+
+  it("names every input of a saved mapping, the three the server proposes none for included", () => {
+    const evaluation = {
+      inputs: [
+        { key: "start", label: "Start" },
+        { key: "checks", label: "Checks" },
+        { key: "traces", label: "Traces" },
+      ],
+    };
+    expect(
+      mappingLabelOf(evaluation, {
+        start: "world_state_start",
+        checks: "check_results",
+        traces: "agent_traces",
+      }),
+    ).toBe(
+      "Start: World at the start · Checks: Check results · Traces: Agent traces",
+    );
+  });
+
+  it("names a kind it has no label for by the kind, not by leaving the input out", () => {
+    expect(
+      mappingLabelOf({ inputs: [{ key: "x", label: "X" }] }, { x: "new_kind" }),
+    ).toBe("X: new kind");
   });
 
   it("leaves the combined read to typed questions", () => {
