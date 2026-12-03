@@ -126,12 +126,14 @@ def test_failed_selection_reason_in_empty_logs(
         assert isinstance(caught.value.cause, ActivityTimeoutError)
     else:
         assert isinstance(caught.value.cause, ApplicationError)
+        # EvalTaskSelectionRejected also subclasses the read-budget error, so
+        # it is checked first.
         if isinstance(error, ApplicationError):
             expected_type = error.type
-        elif isinstance(error, EvalTaskReadBudgetExceeded):
-            expected_type = "EvalTaskReadBudgetExceeded"
-        else:
+        elif isinstance(error, EvalTaskSelectionRejected):
             expected_type = "EvalTaskSelectionRejected"
+        else:
+            expected_type = "EvalTaskReadBudgetExceeded"
         assert caught.value.cause.type == expected_type
 
     def logs():

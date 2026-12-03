@@ -46,6 +46,7 @@ SOURCE_REVISIONS = {
     'v1.59.1': '1cca6b23710ca1a2b7aeae1fe974556173c4a71c',
     'v1.60.0': '6d454f0eae0e5a515fe8e5dc0ce4a6b37cb901bf',
     'v1.61.0': 'db7e78dc8cea606c5e2f41f9a003291eee46621b',
+    'v1.62.0': 'eff7d4c035dccc2d443c9d906497caa66cec0c63',
 }
 
 # Reviewed source-field contracts: type, nullability, max_length, FK label.
@@ -142,8 +143,8 @@ _V1_59_FIELDS = dict(LEGACY_SOURCE_FIELDS,
     Project=dict(LEGACY_SOURCE_FIELDS['Project'],
         analysis_source_generation=('PositiveBigIntegerField', False, None, None),
         sampling_contact_attribute=('CharField', False, 200, None)))
-# v1.59.1, v1.60.0 and v1.61.0 have the same EvalTask, Project and support models.
-SOURCE_FIELD_OVERRIDES = {version: _V1_59_FIELDS for version in ('v1.59.0', 'v1.59.1', 'v1.60.0', 'v1.61.0')}
+# v1.59.1, v1.60.0, v1.61.0 and v1.62.0 have the same EvalTask, Project and support models.
+SOURCE_FIELD_OVERRIDES = {version: _V1_59_FIELDS for version in ('v1.59.0', 'v1.59.1', 'v1.60.0', 'v1.61.0', 'v1.62.0')}
 
 # Keep the original exact legacy probe for manual journeys on other releases.
 # An unreviewed schema still fails PREPARE before any fixture writes.

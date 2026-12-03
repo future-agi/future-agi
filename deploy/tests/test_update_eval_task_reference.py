@@ -25,9 +25,9 @@ ENTRY = next(row for row in p.load_high_volume_registry()
              if row['database']=='postgres' and row['table']==TABLE)
 ARGS = dict(namespace='task-reference-source', email='task-reference@example.test', rows=100000,
     organization_id=str(uuid.UUID(int=1)), workspace_id=str(uuid.UUID(int=2)), source_version='v1.58.0')
-LATEST_SOURCE = 'v1.61.0'
+LATEST_SOURCE = 'v1.62.0'
 # Releases with the v1.59 source schema (reviewed field overrides).
-V1_59_SOURCES = ('v1.59.0', 'v1.59.1', 'v1.60.0', 'v1.61.0')
+V1_59_SOURCES = ('v1.59.0', 'v1.59.1', 'v1.60.0', 'v1.61.0', 'v1.62.0')
 CONTEXT = dict(user_id=str(uuid.UUID(int=3)), historical_at='2025-01-01T00:00:00+00:00')
 
 
