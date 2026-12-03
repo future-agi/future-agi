@@ -769,10 +769,7 @@ export default function RunDetail({
           {tab === "evaluate" && backed && (
             <EvaluateTab
               executionId={executionId}
-<<<<<<< HEAD
               environmentId={env?.id}
-              runLabel={identity ? `Run ${identity.ordinal}` : "This run"}
-=======
               runLabel={
                 fixRun
                   ? `Check run ${fixRun.label}`
@@ -780,7 +777,6 @@ export default function RunDetail({
                     ? `Run ${identity.ordinal}`
                     : "This run"
               }
->>>>>>> c3d4069bda
               disabledReason={
                 !access.canRun
                   ? "You don't have permission to ask about this run."
