@@ -1068,8 +1068,11 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
     try:
         organization = Organization.objects.get(id=organization_id)
 
+        # Only the user's id is needed (as the workspace creator). Loading just
+        # that column keeps the shipped accounts.0020 reseed working on a schema
+        # from before later User columns were added.
         if user_id:
-            user = User.objects.get(id=user_id)
+            user = User.objects.only("id").get(id=user_id)
             if not OrganizationMembership.no_workspace_objects.filter(
                 user=user, organization=organization, is_active=True
             ).exists():
@@ -1081,7 +1084,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
             org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
             ).values_list("user_id", flat=True)
-            user = User.objects.filter(id__in=org_user_ids).first()
+            user = User.objects.filter(id__in=org_user_ids).only("id").first()
             if not user:
                 logger.error(f"No users found for organization {organization_id}")
                 return {"error": "No users found for organization"}

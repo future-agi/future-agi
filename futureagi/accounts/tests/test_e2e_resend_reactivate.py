@@ -1765,9 +1765,9 @@ class TestAcceptedInviteRecordsTheAccount:
         # in at once, and its invite is marked accepted for it.
         email = "returning_member@test.com"
         member = _make_user(org, email, "Member", Level.MEMBER, default_ws)
-        OrganizationMembership.all_objects.filter(
-            user=member, organization=org
-        ).update(is_active=False)
+        OrganizationMembership.all_objects.filter(user=member, organization=org).update(
+            is_active=False
+        )
 
         with patch("accounts.utils.email_helper"):
             resp = _invite_user(
