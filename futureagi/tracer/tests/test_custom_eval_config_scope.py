@@ -44,7 +44,7 @@ def other_org(user, project):
         trace_type="observe",
     )
     template = EvalTemplate.no_workspace_objects.create(
-        name="Config scope other template",
+        name="config-scope-other-template",
         description="Owned by another organization",
         organization=organization,
         workspace=workspace,
