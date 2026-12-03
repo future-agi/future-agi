@@ -141,3 +141,22 @@ def test_rejected_token_logs_error(api_client, user_agent):
         "recaptcha verification failed", reason="rejected"
     )
     logger.info.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("token", [None, ""])
+def test_uptime_check_without_token_still_counts_as_a_failed_sign_in(
+    api_client, token
+):
+    # The sign-in throttle charges every attempt and refunds only when
+    # _sign_in_failed is false, so the probe must keep counting as a failure.
+    from django.test import RequestFactory
+
+    from accounts.authentication import AuthMonitoringMiddleware
+
+    response, _logger = _login(api_client, UPTIME_USER_AGENT, token)
+    request = RequestFactory().post("/accounts/token/")
+
+    assert AuthMonitoringMiddleware._sign_in_failed(request, response)
