@@ -8961,6 +8961,19 @@ class EditAndRunUserEvalView(APIView):
                 #     new version created with the edited config
                 # Both paths keep eval_metric.config and pinned_version.config_snapshot
                 # in lockstep (the invariant).
+                new_kb_id = request_data.get("kb_id")
+                kb_organization = (
+                    getattr(request, "organization", None) or request.user.organization
+                )
+                if (
+                    new_kb_id
+                    and str(new_kb_id) != str(eval_metric.kb_id or "")
+                    and not KnowledgeBaseFile.no_workspace_objects.filter(
+                        id=new_kb_id, organization=kb_organization
+                    ).exists()
+                ):
+                    return self._gm.bad_request("Knowledge base not found")
+
                 explicit_version_id = request_data.get("pinned_version_id")
                 version_switched = explicit_version_id and str(
                     explicit_version_id
@@ -9355,6 +9368,11 @@ class AddUserEvalView(CreateAPIView):
             if "reason_column" not in validated_data["config"]:
                 validated_data["config"]["reason_column"] = True
 
+            if kb_id and not KnowledgeBaseFile.no_workspace_objects.filter(
+                id=kb_id, organization=organization
+            ).exists():
+                return self._gm.bad_request("Knowledge base not found")
+
             user_eval_metric = UserEvalMetric.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
@@ -9373,18 +9391,6 @@ class AddUserEvalView(CreateAPIView):
                     "composite_weight_overrides"
                 ),
             )
-            if kb_id:
-                try:
-                    KnowledgeBaseFile.objects.get(
-                        id=kb_id,
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
-                    )
-                except KnowledgeBaseFile.DoesNotExist:
-                    pass
-            else:
-                pass
-
             if run:
                 with transaction.atomic():
                     # Use no_workspace_objects manager to avoid the outer join issue with select_for_update

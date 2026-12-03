@@ -4622,6 +4622,17 @@ def _validate_eval_metric_mapping(template, config):
         raise ValueError(f"Missing required mapping keys: {', '.join(missing_keys)}")
 
 
+def _kb_id_in_organization(kb_id, organization):
+    """True when ``kb_id`` is empty or names a live knowledge base in the org."""
+    if not kb_id:
+        return True
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        id=kb_id, organization=organization
+    ).exists()
+
+
 def _with_default_reason_column(config):
     config = dict(config or {})
     config.setdefault("reason_column", True)
@@ -4657,6 +4668,10 @@ def _create_eval_metrics_inline(
     Returns:
         List of created UserEvalMetric instances.
     """
+    for entry in eval_entries:
+        if not _kb_id_in_organization(entry.get("kb_id"), organization):
+            raise ValueError("Knowledge base not found")
+
     created = []
     for entry in eval_entries:
         template = EvalTemplate.no_workspace_objects.get(id=entry["template_id"])
@@ -5231,6 +5246,16 @@ def _diff_and_update_evals(
     """
     old_metrics = list(experiment.user_eval_template_ids.all())
     old_by_id = {str(m.id): m for m in old_metrics}
+
+    # Check every knowledge base before any write. An existing metric that
+    # keeps its stored kb_id is left as is, so older rows keep working.
+    for entry in new_eval_entries:
+        stored = old_by_id.get(str(entry["id"])) if entry.get("id") else None
+        new_kb_id = entry.get("kb_id")
+        if stored is not None and str(stored.kb_id or "") == str(new_kb_id or ""):
+            continue
+        if not _kb_id_in_organization(new_kb_id, organization):
+            raise ValueError("Knowledge base not found")
 
     # Build column_mapping for translating incoming mapping UUIDs (new evals only)
     column_mapping = _build_column_mapping_from_snapshot(experiment.snapshot_dataset)

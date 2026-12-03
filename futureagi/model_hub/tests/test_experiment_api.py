@@ -29,7 +29,13 @@ from model_hub.models.choices import (
     SourceChoices,
     StatusType,
 )
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.develop_dataset import (
+    Cell,
+    Column,
+    Dataset,
+    KnowledgeBaseFile,
+    Row,
+)
 from model_hub.models.evals_metric import (
     CompositeEvalChild,
     EvalTemplate,
@@ -1534,6 +1540,28 @@ class TestAddExperimentEvalView:
         ).exists()
 
 
+@pytest.fixture
+def own_knowledge_base(db, organization, workspace):
+    return KnowledgeBaseFile.objects.create(
+        name="Own Knowledge Base",
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+
+
+@pytest.fixture
+def other_org_knowledge_base(db):
+    other_org = Organization.objects.create(name="Other KB Organization")
+    return KnowledgeBaseFile.objects.create(
+        name="Other Knowledge Base",
+        organization=other_org,
+        status=StatusType.COMPLETED.value,
+        created_by="Other User",
+    )
+
+
 @pytest.mark.django_db
 class TestExperimentInlineEvalMetrics:
     def test_create_eval_metrics_inline_defaults_reason_column(
@@ -1712,6 +1740,264 @@ class TestExperimentInlineEvalMetrics:
             assert column.updated_at == column.deleted_at
             assert column.updated_at > previous_updates[column.id]
         assert eval_column.updated_at == reason_column.updated_at
+
+    def test_create_eval_metrics_inline_refuses_other_org_kb_id(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        other_org_knowledge_base,
+    ):
+        from model_hub.views.experiments import _create_eval_metrics_inline
+
+        with pytest.raises(ValueError, match="Knowledge base not found"):
+            _create_eval_metrics_inline(
+                eval_entries=[
+                    {
+                        "name": "inline-kb-first",
+                        "template_id": eval_template.id,
+                        "config": {"mapping": {"output": "output_column"}},
+                        "model": "turing_small",
+                    },
+                    {
+                        "name": "inline-kb-other-org",
+                        "template_id": eval_template.id,
+                        "config": {"mapping": {"output": "output_column"}},
+                        "model": "turing_small",
+                        "kb_id": other_org_knowledge_base.id,
+                    },
+                ],
+                experiment=experiment,
+                snapshot_dataset=dataset,
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            name__in=["inline-kb-first", "inline-kb-other-org"],
+            source_id=str(experiment.id),
+        ).exists()
+
+    def test_create_eval_metrics_inline_accepts_own_kb_id(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        own_knowledge_base,
+    ):
+        from model_hub.views.experiments import _create_eval_metrics_inline
+
+        (metric,) = _create_eval_metrics_inline(
+            eval_entries=[
+                {
+                    "name": "inline-kb-own",
+                    "template_id": eval_template.id,
+                    "config": {"mapping": {"output": "output_column"}},
+                    "model": "turing_small",
+                    "kb_id": own_knowledge_base.id,
+                }
+            ],
+            experiment=experiment,
+            snapshot_dataset=dataset,
+            organization=organization,
+            user=user,
+            workspace=workspace,
+        )
+
+        metric.refresh_from_db()
+        assert metric.kb_id == own_knowledge_base.id
+
+    @pytest.mark.parametrize("refused_entry", ["existing", "new"])
+    def test_diff_and_update_evals_refuses_other_org_kb_id(
+        self,
+        refused_entry,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        own_knowledge_base,
+        other_org_knowledge_base,
+    ):
+        from model_hub.views.experiments import _diff_and_update_evals
+
+        renamed = UserEvalMetric.objects.create(
+            name="update-kb-renamed",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            user=user,
+        )
+        switched = UserEvalMetric.objects.create(
+            name="update-kb-switched",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            user=user,
+            kb_id=own_knowledge_base.id,
+        )
+        experiment.user_eval_template_ids.add(renamed, switched)
+
+        entries = [
+            {
+                "id": renamed.id,
+                "name": "update-kb-renamed-new",
+                "template_id": eval_template.id,
+                "config": {"mapping": {"output": "output_column"}},
+            },
+            {
+                "id": switched.id,
+                "name": "update-kb-switched",
+                "template_id": eval_template.id,
+                "config": {"mapping": {"output": "output_column"}},
+                "kb_id": (
+                    other_org_knowledge_base.id
+                    if refused_entry == "existing"
+                    else own_knowledge_base.id
+                ),
+            },
+        ]
+        if refused_entry == "new":
+            entries.append(
+                {
+                    "name": "update-kb-new-other-org",
+                    "template_id": eval_template.id,
+                    "config": {"mapping": {"output": "output_column"}},
+                    "kb_id": other_org_knowledge_base.id,
+                }
+            )
+
+        with pytest.raises(ValueError, match="Knowledge base not found"):
+            _diff_and_update_evals(
+                experiment=experiment,
+                new_eval_entries=entries,
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        renamed.refresh_from_db()
+        switched.refresh_from_db()
+        assert renamed.name == "update-kb-renamed"
+        assert renamed.kb_id is None
+        assert switched.kb_id == own_knowledge_base.id
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            name="update-kb-new-other-org",
+            source_id=str(experiment.id),
+        ).exists()
+        kept_ids = set(experiment.user_eval_template_ids.values_list("id", flat=True))
+        assert kept_ids == {renamed.id, switched.id}
+
+    def test_diff_and_update_evals_accepts_own_kb_id(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        own_knowledge_base,
+    ):
+        from model_hub.views.experiments import _diff_and_update_evals
+
+        metric = UserEvalMetric.objects.create(
+            name="update-kb-own",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            user=user,
+        )
+        experiment.user_eval_template_ids.add(metric)
+
+        with patch("model_hub.views.experiment_runner.ExperimentRunner"):
+            rerun_ids = _diff_and_update_evals(
+                experiment=experiment,
+                new_eval_entries=[
+                    {
+                        "id": metric.id,
+                        "name": "update-kb-own",
+                        "template_id": eval_template.id,
+                        "config": {"mapping": {"output": "output_column"}},
+                        "kb_id": own_knowledge_base.id,
+                    }
+                ],
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        assert rerun_ids == [str(metric.id)]
+        metric.refresh_from_db()
+        assert metric.kb_id == own_knowledge_base.id
+
+    def test_diff_and_update_evals_keeps_unchanged_stored_kb_id(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        other_org_knowledge_base,
+    ):
+        """A row saved before the check keeps working while its kb_id is unchanged."""
+        from model_hub.views.experiments import _diff_and_update_evals
+
+        metric = UserEvalMetric.objects.create(
+            name="update-kb-stored",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            user=user,
+            kb_id=other_org_knowledge_base.id,
+        )
+        experiment.user_eval_template_ids.add(metric)
+
+        with patch("model_hub.views.experiment_runner.ExperimentRunner"):
+            rerun_ids = _diff_and_update_evals(
+                experiment=experiment,
+                new_eval_entries=[
+                    {
+                        "id": metric.id,
+                        "name": "update-kb-stored-renamed",
+                        "template_id": eval_template.id,
+                        "config": {"mapping": {"output": "output_column"}},
+                        "kb_id": other_org_knowledge_base.id,
+                    }
+                ],
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        assert rerun_ids == [str(metric.id)]
+        metric.refresh_from_db()
+        assert metric.name == "update-kb-stored-renamed"
+        assert metric.kb_id == other_org_knowledge_base.id
 
 
 @pytest.mark.django_db
