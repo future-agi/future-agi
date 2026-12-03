@@ -50366,7 +50366,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              enum: ["escalating", "for_review", "acknowledged", "resolved"],
+              enum: [
+                "escalating",
+                "for_review",
+                "reopened",
+                "acknowledged",
+                "resolved",
+              ],
             },
           },
           severity: {
@@ -82042,7 +82048,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["escalating", "for_review", "acknowledged", "resolved"],
+          enum: [
+            "escalating",
+            "for_review",
+            "reopened",
+            "acknowledged",
+            "resolved",
+          ],
         },
         severity: {
           title: "Severity",
@@ -132498,6 +132510,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "total_errors",
         "escalating",
         "for_review",
+        "reopened",
         "acknowledged",
         "resolved",
         "affected_users",
@@ -132514,6 +132527,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         for_review: {
           title: "For review",
+          type: "integer",
+        },
+        reopened: {
+          title: "Reopened",
           type: "integer",
         },
         acknowledged: {
@@ -169179,6 +169196,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status_revision: {
           title: "Status revision",
           type: "integer",
+        },
+        status_changed_at: {
+          title: "Status changed at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
         escalation: {
           $ref: "#/definitions/FeedEscalation",

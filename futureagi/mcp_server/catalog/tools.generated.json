@@ -6289,6 +6289,7 @@
             "enum": [
               "escalating",
               "for_review",
+              "reopened",
               "acknowledged",
               "resolved"
             ]

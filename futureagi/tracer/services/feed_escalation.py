@@ -44,7 +44,7 @@ def _eligible():
             target_type="error_feed",
             status_origin__in=AUTOMATIC_ORIGINS,
             source__in=settings.ERROR_FEED_ESCALATION_SOURCES,
-            status__in=["for_review", "escalating"],
+            status__in=["for_review", "reopened", "escalating"],
             project__workspace__isnull=False,
             project__deleted=False,
             project__workspace__deleted=False,
@@ -219,7 +219,7 @@ def evaluate_issue(cluster_id, *, now=None):
     if structural:
         # Membership invalidation ends only system-owned episodes. It never
         # changes F6 protection, and new volume requires fresh confirmation.
-        status, progress = "for_review", {}
+        status, progress = ("reopened" if status == "reopened" else "for_review"), {}
     error = None
     try:
         counts = count_occurrences(snapshot, boundary, now=now)
@@ -264,7 +264,7 @@ def evaluate_issue(cluster_id, *, now=None):
         if error:
             old_progress = dict(state.get("progress", {}))
             old_progress["entry_checks"] = old_progress["recovery_checks"] = 0
-            if status == "for_review":
+            if status in {"for_review", "reopened"}:
                 old_progress["frozen_baseline"] = None
             state["progress"] = old_progress
             state["evaluation_error"] = error

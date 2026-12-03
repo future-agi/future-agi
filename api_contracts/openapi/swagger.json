@@ -93499,6 +93499,7 @@
                         "enum": [
                             "escalating",
                             "for_review",
+                            "reopened",
                             "acknowledged",
                             "resolved"
                         ]
@@ -240468,6 +240469,12 @@
                     "title": "Status revision",
                     "type": "integer"
                 },
+                "status_changed_at": {
+                    "title": "Status changed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "escalation": {
                     "$ref": "#/definitions/FeedEscalation"
                 },
@@ -240675,6 +240682,7 @@
                 "total_errors",
                 "escalating",
                 "for_review",
+                "reopened",
                 "acknowledged",
                 "resolved",
                 "affected_users"
@@ -240691,6 +240699,10 @@
                 },
                 "for_review": {
                     "title": "For review",
+                    "type": "integer"
+                },
+                "reopened": {
+                    "title": "Reopened",
                     "type": "integer"
                 },
                 "acknowledged": {
@@ -240926,6 +240938,7 @@
                     "enum": [
                         "escalating",
                         "for_review",
+                        "reopened",
                         "acknowledged",
                         "resolved"
                     ]

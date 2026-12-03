@@ -127088,7 +127088,7 @@ export const TracerFeedIssuesListQueryParams = zod.object({
   project_id: zod.string().uuid().optional(),
   search: zod.string().optional(),
   status: zod
-    .enum(["escalating", "for_review", "acknowledged", "resolved"])
+    .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
     .optional(),
   severity: zod.enum(["critical", "high", "medium", "low"]).optional(),
   fix_layer: zod.string().optional(),
@@ -127129,6 +127129,7 @@ export const TracerFeedIssuesListResponse = zod.object({
           .enum(["system", "manual", "legacy_unknown"])
           .optional(),
         status_revision: zod.number().optional(),
+        status_changed_at: zod.string().datetime({ offset: true }).optional(),
         escalation: zod
           .object({
             current_count: zod.number(),
@@ -127214,6 +127215,7 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     total_errors: zod.number(),
     escalating: zod.number(),
     for_review: zod.number(),
+    reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
     affected_users: zod.number(),
@@ -127241,6 +127243,7 @@ export const TracerFeedIssuesReadResponse = zod.object({
         .enum(["system", "manual", "legacy_unknown"])
         .optional(),
       status_revision: zod.number().optional(),
+      status_changed_at: zod.string().datetime({ offset: true }).optional(),
       escalation: zod
         .object({
           current_count: zod.number(),
@@ -127353,7 +127356,7 @@ export const TracerFeedIssuesPartialUpdateParams = zod.object({
 export const TracerFeedIssuesPartialUpdateBody = zod.object({
   project_id: zod.string().uuid().optional(),
   status: zod
-    .enum(["escalating", "for_review", "acknowledged", "resolved"])
+    .enum(["escalating", "for_review", "reopened", "acknowledged", "resolved"])
     .optional(),
   severity: zod.enum(["critical", "high", "medium", "low"]).optional(),
   assignee: zod.string().email().min(1).optional(),
@@ -127371,6 +127374,7 @@ export const TracerFeedIssuesPartialUpdateResponse = zod.object({
         .enum(["system", "manual", "legacy_unknown"])
         .optional(),
       status_revision: zod.number().optional(),
+      status_changed_at: zod.string().datetime({ offset: true }).optional(),
       escalation: zod
         .object({
           current_count: zod.number(),
@@ -138113,6 +138117,7 @@ export const TracerSharedReadResponse = zod.object({
             .enum(["system", "manual", "legacy_unknown"])
             .optional(),
           status_revision: zod.number().optional(),
+          status_changed_at: zod.string().datetime({ offset: true }).optional(),
           escalation: zod
             .object({
               current_count: zod.number(),

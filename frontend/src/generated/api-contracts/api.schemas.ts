@@ -49757,6 +49757,7 @@ export interface TrendPointApi {
 export interface FeedListRowApi {
   status_origin?: FeedListRowApiStatusOrigin;
   status_revision?: number;
+  status_changed_at?: string;
   escalation?: FeedEscalationApi;
   /** Why the latest automatic escalation check failed; null when it succeeded. */
   escalation_error?: FeedListRowApiEscalationError;
@@ -49821,6 +49822,7 @@ export interface FeedStatsApi {
   total_errors: number;
   escalating: number;
   for_review: number;
+  reopened: number;
   acknowledged: number;
   resolved: number;
   affected_users: number;
@@ -49897,6 +49899,7 @@ export type FeedUpdateBodyApiStatus =
 export const FeedUpdateBodyApiStatus = {
   escalating: "escalating",
   for_review: "for_review",
+  reopened: "reopened",
   acknowledged: "acknowledged",
   resolved: "resolved",
 } as const;
@@ -63734,6 +63737,7 @@ export type TracerFeedIssuesListStatus =
 export const TracerFeedIssuesListStatus = {
   escalating: "escalating",
   for_review: "for_review",
+  reopened: "reopened",
   acknowledged: "acknowledged",
   resolved: "resolved",
 } as const;
