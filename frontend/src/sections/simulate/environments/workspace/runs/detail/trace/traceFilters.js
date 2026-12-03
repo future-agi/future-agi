@@ -27,6 +27,8 @@ export function toServerFilters(filters = {}) {
   if (filters.status?.length) next.status = filters.status;
   if (filters.status_not?.length) next.status_not = filters.status_not;
   if (filters.goal_outcome?.length) next.goal_outcome = filters.goal_outcome;
+  if (filters.scenario_result?.length)
+    next.scenario_result = filters.scenario_result;
   [...TEXT_KEYS, ...ENUM_KEYS, ...ENUM_KEYS.map((k) => `${k}_not`)].forEach(
     (key) => {
       if (filters[key]?.length) next[key] = filters[key];
@@ -139,14 +141,15 @@ export const countFilterValues = (filters) =>
   Object.values(filters).reduce((a, v) => a + (v?.length || 0), 0);
 
 // The status chip the filters select: one only when it alone describes them.
-export const statusChipOf = (filters) => {
-  if (filters.status_not?.length) return "";
-  if (filters.status?.length === 1) return filters.status[0];
-  return filters.status?.length ? "" : "all";
+// `key` is the filter the chips edit: `status` (calls) or `scenario_result`.
+export const statusChipOf = (filters, key = "status") => {
+  if (filters[`${key}_not`]?.length) return "";
+  if (filters[key]?.length === 1) return filters[key][0];
+  return filters[key]?.length ? "" : "all";
 };
 
-// The filters with a status chip picked: it replaces any status filter.
-export const withStatusChip = (filters, chip) => {
-  const { status: _status, status_not: _statusNot, ...rest } = filters;
-  return chip === "all" ? rest : { ...rest, status: [chip] };
+// The filters with a status chip picked: it replaces any filter on that key.
+export const withStatusChip = (filters, chip, key = "status") => {
+  const { [key]: _value, [`${key}_not`]: _not, ...rest } = filters;
+  return chip === "all" ? rest : { ...rest, [key]: [chip] };
 };

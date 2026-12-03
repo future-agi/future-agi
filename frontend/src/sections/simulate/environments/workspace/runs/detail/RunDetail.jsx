@@ -809,12 +809,17 @@ export default function RunDetail({
         trials={trialsOf(callNav.rows, openTask)}
         onPickTrial={(id) => {
           const row = callNav.rows.find((one) => one.id === id);
-          if (row)
-            showCall({
-              task: row,
-              source: openCall?.source ?? "table",
-              page: openCall?.page ?? null,
-            });
+          // A trial that isn't a loaded row (a scenario row lists them all)
+          // opens by id.
+          if (!row) {
+            openById(id);
+            return;
+          }
+          showCall({
+            task: row,
+            source: openCall?.source ?? "table",
+            page: openCall?.page ?? null,
+          });
         }}
         onOpenTrial={openById}
         executionId={backed ? executionId : null}

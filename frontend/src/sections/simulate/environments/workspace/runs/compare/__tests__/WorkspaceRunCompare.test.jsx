@@ -21,6 +21,11 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
     isLoading: false,
   }),
 }));
+// A voice call's column reads the voice drawer's panels; here it only has to
+// get the right call.
+vi.mock("../CompareVoiceColumn", () => ({
+  default: ({ callId }) => <p>{`Hello from ${callId}`}</p>,
+}));
 // The panel is the run detail's; here it only has to get the right fields.
 const filterPanel = vi.fn();
 vi.mock("src/components/filter-panel", () => ({
@@ -62,10 +67,6 @@ const { compareRunsResponse, RUN, CALL } = await import(
 );
 const { RunCompare } = await import("../WorkspaceRunCompare");
 const { AGENT_TYPES } = await import("src/sections/agents/constants");
-const { TRACE_COLUMNS } = await import(
-  "../../detail/trace/traceTable.constants"
-);
-const { SHARED_COLUMNS } = await import("../compare.constants");
 const { histogramRows } = await import("../CompareScoreChart");
 
 const env = { id: "env-1", name: "Refund Support" };
@@ -190,7 +191,7 @@ describe("RunCompare", () => {
     expect(pills[1]).toHaveTextContent(/ · 100% (\d+)\/\1$/);
     expect(within(pills[1]).queryByText("baseline")).toBeNull();
     expect(
-      screen.getByText("3 runs · 3 tasks · 3 ended differently"),
+      screen.getByText(/2 scenarios · 1 not in every run · 2 trials each$/),
     ).toBeInTheDocument();
   });
 
@@ -235,7 +236,7 @@ describe("RunCompare", () => {
     // The previous comparison stays on screen, its header and body alike.
     expect(screen.getAllByTestId("compare-run-pill")).toHaveLength(3);
     expect(
-      screen.getByText("3 runs · 3 tasks · 3 ended differently"),
+      screen.getByText(/2 scenarios · 1 not in every run · 2 trials each$/),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Remove run/ })).toBeNull();
   });
@@ -319,6 +320,84 @@ describe("RunCompare", () => {
     );
   });
 
+  it("sends what the panel applies, from Basic or Query alike: is, is not, text and several fields", async () => {
+    renderCompare();
+    await loaded();
+    // Both tabs hand back the same shape; "is not" arrives as `<field>_not`.
+    filterPanel.mock.calls.at(-1)[0].onApply({
+      goal: ["Refund a double charge"],
+      persona_not: ["Arjun Mehta"],
+      scenario: ["refund"],
+      status: ["failed", "error"],
+    });
+    await waitFor(() =>
+      expect(JSON.parse(lastParams().filters)).toEqual({
+        goal: ["Refund a double charge"],
+        persona_not: ["Arjun Mehta"],
+        scenario: ["refund"],
+        status: ["failed", "error"],
+      }),
+    );
+
+    expect(
+      screen.getByRole("button", { name: /Filter · 5/ }),
+    ).toBeInTheDocument();
+
+    // Clearing the panel drops every filter (the unfiltered page is cached).
+    filterPanel.mock.calls.at(-1)[0].onApply(null);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Filter · / })).toBeNull(),
+    );
+  });
+
+  it("asks the server for each grouping the picker offers", async () => {
+    renderCompare();
+    await loaded();
+    for (const [label, groupBy] of [
+      ["Status", "status"],
+      ["Task", "task"],
+    ]) {
+      fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+      await waitFor(() => expect(lastParams().group_by).toBe(groupBy));
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Group by/ }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "No grouping" }),
+    );
+    await waitFor(() => expect(lastParams()).not.toHaveProperty("group_by"));
+  });
+
+  it("filters by scenario result from the chips once the server counts scenarios", async () => {
+    const response = compareRunsResponse();
+    response.scenario_status_counts = {
+      all: 3,
+      passed: 1,
+      flaky: 1,
+      failed: 1,
+      running: 0,
+      not_scored: 0,
+    };
+    renderCompare({ response });
+    await loaded();
+    const flaky = screen.getByRole("button", { name: "Flaky" });
+    expect(within(flaky).getByText("1")).toBeInTheDocument();
+
+    fireEvent.click(flaky);
+    await waitFor(() =>
+      expect(lastParams().filters).toBe('{"scenario_result":["flaky"]}'),
+    );
+    expect(flaky).toHaveAttribute("aria-pressed", "true");
+    // All drops it again (the unfiltered page is cached).
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "All" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+  });
+
   it("goes back to the first page on a new grouping", async () => {
     const response = compareRunsResponse();
     response.total_pages = 3;
@@ -395,77 +474,37 @@ describe("RunCompare", () => {
     expect(statusCellRenders.mock.calls.length).toBe(before);
   });
 
-  it("shows the run detail's default columns plus Status", async () => {
+  it("shows the scenario, each run, then the picked run's figures", async () => {
     renderCompare();
     await loaded();
     const heads = (await screen.findAllByRole("columnheader")).map(
       (th) => th.textContent,
     );
-    // Scenario and its own columns lead, then each run's columns, Status
-    // first; evals come last.
-    const detailDefaults = TRACE_COLUMNS.filter(
-      (c) => c.defaultOn && c.key !== "scenario",
-    );
-    const label = (c) => c.label;
     expect(heads).toEqual([
       "Scenario",
-      ...detailDefaults.filter((c) => SHARED_COLUMNS.has(c.key)).map(label),
-      "Status",
-      ...detailDefaults.filter((c) => !SHARED_COLUMNS.has(c.key)).map(label),
+      "Run 1",
+      "Run 2",
+      "Run 3",
+      "CSAT",
+      "Turns",
+      "Latency",
+      "Tokens",
       "Refund correctness",
       "Tone",
     ]);
-    expect(heads.slice(0, 3)).toEqual(["Scenario", "Persona", "Status"]);
   });
 
-  it("leads with a scenario column turned on in the picker", async () => {
-    const user = userEvent.setup();
+  it("names each row once with its persona, and Not run for a run that skipped it", async () => {
     renderCompare();
     await loaded();
-    await user.click(screen.getByRole("button", { name: /Columns/ }));
-    await user.click(
-      screen.getByRole("menuitem", { name: "Conversation branch" }),
-    );
-    await user.keyboard("{Escape}");
-    const heads = (await screen.findAllByRole("columnheader")).map(
-      (th) => th.textContent,
-    );
-    expect(heads.slice(0, 4)).toEqual([
-      "Scenario",
-      "Persona",
-      "Conversation branch",
-      "Status",
-    ]);
-  });
-
-  it("draws a row's shared cells before its first run chip", async () => {
-    renderCompare();
-    await loaded();
-    const [firstLine] = document.querySelectorAll("tbody tr[data-run]");
-    const cells = [...firstLine.children];
-    const persona = cells.findIndex((td) =>
-      td.textContent.includes("Impatient caller"),
-    );
-    const chip = cells.findIndex((td) =>
-      td.querySelector('[role="img"][aria-label^="Run "]'),
-    );
-    expect(persona).toBe(1);
-    expect(chip).toBeGreaterThan(persona);
-  });
-
-  it("draws a scenario's own columns once across its run lines", async () => {
-    renderCompare();
-    await loaded();
-    // A row per refund trial: each draws its persona once, with a line per run
-    // and a Not run line for run 3.
+    // A row per refund trial, each named with its trial; run 3 played neither.
     expect(screen.getAllByText("Impatient caller")).toHaveLength(2);
     expect(screen.getAllByText("Not run")).toHaveLength(2);
-    // Each row is named as its calls are on the run detail, with its trial.
     expect(
-      screen.getAllByText("refund-double-charge · Trial 1")[0],
+      screen.getByText("refund-double-charge · Trial 1"),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByText("refund-double-charge · Trial 2")[0],
+      screen.getByText("refund-double-charge · Trial 2"),
     ).toBeInTheDocument();
   });
 
@@ -495,19 +534,6 @@ describe("RunCompare", () => {
     expect(within(head).getAllByText("100%").length).toBeGreaterThan(0);
   });
 
-  it("shows a group's eval as grading while a run's call waits on it", async () => {
-    const response = compareRunsResponse();
-    response.rows[0].calls[RUN.a][0].evaluations[0].status = "pending";
-    renderCompare({ response });
-    await loaded();
-    const [refund, escalate] = groupHeads();
-    // Refund correctness has no group score; only run 1's refund call grades.
-    expect(refund.querySelectorAll(".MuiSkeleton-root")).toHaveLength(1);
-    expect(escalate.querySelectorAll(".MuiSkeleton-root")).toHaveLength(0);
-    // A scored group eval reads as the run detail's: mean over scored calls.
-    expect(within(refund).getAllByText(/^Avg · \d+ scored$/).length).toBe(2);
-  });
-
   it("hides the voice-only columns for chat calls of runs with no agent type", async () => {
     const response = compareRunsResponse();
     response.runs.forEach((run) => {
@@ -530,24 +556,18 @@ describe("RunCompare", () => {
     expect(heads).not.toContain("AI interruptions");
   });
 
-  it("draws arrows against the baseline only with Show diff on", async () => {
+  it("shows the picked run's changes against the baseline, and what the baseline was with Show diff", async () => {
     renderCompare();
     await loaded();
-    expect(screen.queryAllByTestId("diff-arrow")).toHaveLength(0);
+    // Run 2 is picked first: its trial 1 is faster than the baseline's, said
+    // in words for a screen reader.
+    expect(screen.getByText("down 50ms, better")).toBeInTheDocument();
     expect(screen.queryByText("was Failed")).toBeNull();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Show diff" }));
 
-    // Run 2's trial 1 is faster than the baseline's trial 1: better, so down,
-    // said in words for a screen reader.
-    expect(screen.getByText("down 50ms, better")).toBeInTheDocument();
     // Run 2's trial 2 passed where the baseline's trial 2 failed.
     expect(screen.getAllByText("was Failed").length).toBeGreaterThan(0);
-    // The baseline's own lines carry none.
-    const baselineLines = document.querySelectorAll(`tr[data-run="${RUN.a}"]`);
-    baselineLines.forEach((tr) =>
-      expect(within(tr).queryAllByTestId("diff-arrow")).toHaveLength(0),
-    );
   });
 
   it("opens a row's calls side by side, one run per column", async () => {
@@ -612,7 +632,7 @@ describe("RunCompare", () => {
     await user.keyboard("{Enter}");
 
     expect(screen.queryByText(`Hello from ${CALL.aRefund1}`)).toBeNull();
-    expect(screen.queryByText(/Calls across runs/)).toBeNull();
+    expect(screen.queryByText(/Comparing \d runs/)).toBeNull();
   });
 
   it("marks an edited scenario once and names the runs that played it", async () => {
@@ -625,7 +645,6 @@ describe("RunCompare", () => {
     expect(screen.getAllByText("Edited")).toHaveLength(1);
     const cell = chip.closest("td");
     expect(cell).toHaveClass("compare-lead");
-    expect(within(cell).getByText("Escalate to a human")).toBeInTheDocument();
     expect(
       within(cell).getByText("Runs 2 and 3 played the edited version"),
     ).toBeInTheDocument();
@@ -698,7 +717,7 @@ describe("RunCompare", () => {
     renderCompare();
     await loaded();
     const [head] = groupHeads();
-    expect(within(head).getByText("3 tasks")).toBeInTheDocument();
+    expect(within(head).getByText("3")).toBeInTheDocument();
   });
 
   it("keeps the rows on screen while a new grouping loads", async () => {
@@ -771,6 +790,9 @@ describe("RunCompare", () => {
   });
 
   const plotted = () => bars.mock.calls.at(-1)[0].rows;
+  // The chart opens closed, as the design has it.
+  const openChart = () =>
+    fireEvent.click(screen.getByRole("button", { name: /Score distribution/ }));
 
   it("charts the first evaluation that has scores", async () => {
     const response = compareRunsResponse();
@@ -780,6 +802,7 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
+    openChart();
 
     // Refund correctness has no scores, so Tone is charted.
     expect(plotted()[5]).toMatchObject({ [RUN.a]: 1, [RUN.b]: 0, [RUN.c]: 0 });
@@ -801,6 +824,7 @@ describe("RunCompare", () => {
     });
     renderCompare({ response });
     await loaded();
+    openChart();
 
     expect(screen.queryByText("No evaluation scores in these runs")).toBeNull();
     expect(plotted()[9]).toMatchObject({ [RUN.a]: 2, [RUN.b]: 2, [RUN.c]: 2 });
@@ -812,6 +836,7 @@ describe("RunCompare", () => {
   it("charts the evaluation picked", async () => {
     renderCompare();
     await loaded();
+    openChart();
     expect(plotted()[0]).toMatchObject({ [RUN.a]: 1 });
 
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Evaluation" }));
@@ -827,6 +852,7 @@ describe("RunCompare", () => {
     response.runs[1].execution.ordinal = 9;
     renderCompare({ response });
     await loaded();
+    openChart();
 
     const { series } = bars.mock.calls.at(-1)[0];
     expect(series.map((one) => one.colorIndex)).toEqual([0, 1, 2]);

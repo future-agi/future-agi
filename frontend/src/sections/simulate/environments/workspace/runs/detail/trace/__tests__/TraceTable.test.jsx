@@ -259,18 +259,22 @@ describe("TraceTable — sub-goal verdicts", () => {
         ],
         activeCallId: "a1",
       });
+    // Passed sub-goals sit behind Show all; it stays open across refreshes.
+    const showAll = () => {
+      const button = within(activeRow()).queryByRole("button", {
+        name: "Show all",
+      });
+      if (button) fireEvent.click(button);
+    };
     const expectVerdicts = (verdicts) => {
+      showAll();
       const goals = within(activeRow()).getAllByText("Verify identity");
       expect(goals).toHaveLength(verdicts.length);
       goals.forEach((goal, index) => {
         const result = within(goal.parentElement);
-        if (verdicts[index] === "Inconclusive") {
-          expect(result.getByText("Inconclusive")).toBeInTheDocument();
-        } else {
-          expect(
-            result.getByRole("img", { name: verdicts[index] }),
-          ).toBeInTheDocument();
-        }
+        expect(
+          result.getByRole("img", { name: verdicts[index] }),
+        ).toBeInTheDocument();
       });
     };
 
@@ -330,20 +334,22 @@ describe("TraceTable — sub-goal verdicts", () => {
     const details = within(activeRow())
       .getAllByText("Scenario a1")[0]
       .closest("td");
+    // What failed leads; the one that passed waits behind Show all.
+    expect(
+      within(details).getByText("1 sub-goal failed · 1/3 sub-goals met"),
+    ).toBeInTheDocument();
+    expect(within(details).queryByText("Verify identity")).toBeNull();
+    fireEvent.click(within(details).getByRole("button", { name: "Show all" }));
     for (const [name, verdict] of [
       ["Verify identity", "Passed"],
       ["Create refund", "Failed"],
       ["Send confirmation", "Inconclusive"],
     ]) {
       const result = within(details).getByText(name).parentElement;
-      if (verdict === "Inconclusive") {
-        expect(within(result).getByText(verdict)).toBeInTheDocument();
-      } else {
-        expect(
-          within(result).getByRole("img", { name: verdict }),
-        ).toBeInTheDocument();
-        expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
-      }
+      expect(
+        within(result).getByRole("img", { name: verdict }),
+      ).toBeInTheDocument();
+      expect(within(result).queryByText(verdict)).not.toBeInTheDocument();
     }
   });
 

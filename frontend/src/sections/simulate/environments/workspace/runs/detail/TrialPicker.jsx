@@ -43,17 +43,19 @@ export default function TrialPicker({ trials, currentId, onPick }) {
       >
         {trials.map((trial) => {
           // Named and coloured as the run's calls table names a call's outcome.
-          const outcome = runOutcome(trial.status);
+          // A compared trial has one outcome per run, so it gets no dot.
+          const outcome = trial.status ? runOutcome(trial.status) : null;
+          let label = C.plain(trial.trialIndex);
+          if (outcome)
+            label = trial.whose
+              ? C.tooltipOf(trial.trialIndex, trial.whose, outcome.label)
+              : C.tooltip(trial.trialIndex, outcome.label);
           const on = trial.id === currentId;
           return (
-            <Tooltip
-              key={trial.id}
-              arrow
-              title={C.tooltip(trial.trialIndex, outcome.label)}
-            >
+            <Tooltip key={trial.id} arrow title={label}>
               <ButtonBase
                 aria-pressed={on}
-                aria-label={C.tooltip(trial.trialIndex, outcome.label)}
+                aria-label={label}
                 onClick={() => onPick(trial.id)}
                 sx={{
                   flexShrink: 0,
@@ -67,15 +69,17 @@ export default function TrialPicker({ trials, currentId, onPick }) {
                   fontWeight: on ? 600 : 400,
                 }}
               >
-                <Box
-                  component="span"
-                  sx={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: "50%",
-                    bgcolor: outcome.color,
-                  }}
-                />
+                {outcome && (
+                  <Box
+                    component="span"
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      bgcolor: outcome.color,
+                    }}
+                  />
+                )}
                 {trial.trialIndex}
               </ButtonBase>
             </Tooltip>
@@ -92,6 +96,8 @@ TrialPicker.propTypes = {
       id: PropTypes.string.isRequired,
       trialIndex: PropTypes.number.isRequired,
       status: PropTypes.string,
+      // Whose outcome the dot shows, when it isn't this call's (compare: the baseline).
+      whose: PropTypes.string,
     }),
   ),
   currentId: PropTypes.string,

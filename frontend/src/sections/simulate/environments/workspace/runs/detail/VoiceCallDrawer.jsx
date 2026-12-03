@@ -22,6 +22,7 @@ import CallTracesPanel from "./CallTracesPanel";
 import AttemptSelect from "./AttemptSelect";
 import CallWorkersPanel from "./CallWorkersPanel";
 import TrialPicker from "./TrialPicker";
+import CallHeadline from "./CallHeadline";
 import { OutcomeReason } from "./chatDrawerCells";
 import {
   CALL_TRACES_COPY,
@@ -291,11 +292,14 @@ export default function VoiceCallDrawer({
           onClose={onClose}
           wide={wide}
           headerLeading={
-            <TrialPicker
-              trials={trials}
-              currentId={task.id}
-              onPick={onPickTrial}
-            />
+            <>
+              <TrialPicker
+                trials={trials}
+                currentId={task.id}
+                onPick={onPickTrial}
+              />
+              <CallHeadline task={task} />
+            </>
           }
           scenarioId={data?.scenario_id}
           isLoading={isPending}

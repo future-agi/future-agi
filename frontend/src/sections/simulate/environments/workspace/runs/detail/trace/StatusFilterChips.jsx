@@ -20,6 +20,7 @@ export default function StatusFilterChips({
   onChange,
   blocked = [],
   firstLoad = false,
+  chips = STATUS_CHIPS,
 }) {
   return (
     <Stack
@@ -37,90 +38,92 @@ export default function StatusFilterChips({
         overflow: "hidden",
       }}
     >
-      {STATUS_CHIPS.filter(
-        (chip) =>
-          firstLoad ||
-          chip.id === "all" ||
-          chip.id === value ||
-          (counts[chip.id] ?? 0) > 0,
-      ).map((chip) => {
-        const active = value === chip.id;
-        const count = counts[chip.id] ?? 0;
-        const blockedByGrouping = blocked.includes(chip.id);
-        const disabled =
-          (chip.id !== "all" && count === 0) || blockedByGrouping;
-        return (
-          <CustomTooltip
-            key={chip.id}
-            show={blockedByGrouping}
-            arrow
-            title={
-              blockedByGrouping
-                ? "Not available while grouping by a failure view. Passing runs have no failure bucket"
-                : ""
-            }
-          >
-            <Box
-              role="button"
-              aria-label={chip.label}
-              aria-pressed={active}
-              tabIndex={disabled ? -1 : 0}
-              onClick={() => !disabled && onChange(chip.id)}
-              onKeyDown={(e) => {
-                if (!disabled && (e.key === "Enter" || e.key === " "))
-                  onChange(chip.id);
-              }}
-              sx={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 0.75,
-                // 26 + the group's 1px border = 28, the Columns button's height.
-                height: 26,
-                px: 1.25,
-                borderLeft: "1px solid",
-                borderColor: "divider",
-                "&:first-of-type": { borderLeft: "none" },
-                bgcolor: active ? "action.selected" : "transparent",
-                cursor: disabled ? "default" : "pointer",
-                opacity: disabled ? 0.5 : 1,
-                transition: "background-color 120ms",
-                "&:hover":
-                  disabled || active ? {} : { bgcolor: "action.hover" },
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: -2,
-                },
-              }}
+      {chips
+        .filter(
+          (chip) =>
+            firstLoad ||
+            chip.id === "all" ||
+            chip.id === value ||
+            (counts[chip.id] ?? 0) > 0,
+        )
+        .map((chip) => {
+          const active = value === chip.id;
+          const count = counts[chip.id] ?? 0;
+          const blockedByGrouping = blocked.includes(chip.id);
+          const disabled =
+            (chip.id !== "all" && count === 0) || blockedByGrouping;
+          return (
+            <CustomTooltip
+              key={chip.id}
+              show={blockedByGrouping}
+              arrow
+              title={
+                blockedByGrouping
+                  ? "Not available while grouping by a failure view. Passing runs have no failure bucket"
+                  : ""
+              }
             >
-              <Typography
+              <Box
+                role="button"
+                aria-label={chip.label}
+                aria-pressed={active}
+                tabIndex={disabled ? -1 : 0}
+                onClick={() => !disabled && onChange(chip.id)}
+                onKeyDown={(e) => {
+                  if (!disabled && (e.key === "Enter" || e.key === " "))
+                    onChange(chip.id);
+                }}
                 sx={{
-                  typography: "s2",
-                  fontWeight: 500,
-                  whiteSpace: "nowrap",
-                  color: disabled
-                    ? "text.disabled"
-                    : chip.role
-                      ? `status.${chip.role}.fg`
-                      : "text.primary",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 0.75,
+                  // 26 + the group's 1px border = 28, the Columns button's height.
+                  height: 26,
+                  px: 1.25,
+                  borderLeft: "1px solid",
+                  borderColor: "divider",
+                  "&:first-of-type": { borderLeft: "none" },
+                  bgcolor: active ? "action.selected" : "transparent",
+                  cursor: disabled ? "default" : "pointer",
+                  opacity: disabled ? 0.5 : 1,
+                  transition: "background-color 120ms",
+                  "&:hover":
+                    disabled || active ? {} : { bgcolor: "action.hover" },
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: -2,
+                  },
                 }}
               >
-                {chip.label}
-              </Typography>
-              <Typography
-                sx={{
-                  typography: "s3",
-                  fontWeight: 500,
-                  fontVariantNumeric: "tabular-nums",
-                  color: "text.secondary",
-                }}
-              >
-                {count}
-              </Typography>
-            </Box>
-          </CustomTooltip>
-        );
-      })}
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 500,
+                    whiteSpace: "nowrap",
+                    color: disabled
+                      ? "text.disabled"
+                      : chip.role
+                        ? `status.${chip.role}.fg`
+                        : "text.primary",
+                  }}
+                >
+                  {chip.label}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s3",
+                    fontWeight: 500,
+                    fontVariantNumeric: "tabular-nums",
+                    color: "text.secondary",
+                  }}
+                >
+                  {count}
+                </Typography>
+              </Box>
+            </CustomTooltip>
+          );
+        })}
     </Stack>
   );
 }
@@ -130,4 +133,12 @@ StatusFilterChips.propTypes = {
   onChange: PropTypes.func.isRequired,
   blocked: PropTypes.arrayOf(PropTypes.string),
   firstLoad: PropTypes.bool,
+  // Calls' outcomes by default; SCENARIO_CHIPS once the server counts scenarios.
+  chips: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      role: PropTypes.string,
+    }),
+  ),
 };

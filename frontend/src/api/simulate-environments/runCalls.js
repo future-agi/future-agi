@@ -113,15 +113,29 @@ export function mapCallRow(row, evalColumns = []) {
     // The receipt's typed failure: which side broke (agent, grading, infrastructure, ...) and how.
     failureDomain: row?.failure_domain ?? null,
     failureCode: row?.failure_code ?? null,
-    scenario: trialIndex
-      ? `${scenarioName} · Trial ${trialIndex}`
-      : scenarioName,
+    // A scenario row (`unit=scenario`) stands for every trial, so no trial
+    // number in its name.
+    scenario:
+      trialIndex && !row?.scenario_result
+        ? `${scenarioName} · Trial ${trialIndex}`
+        : scenarioName,
     sourceScenario: scenarioName,
     // The key a re-run sends; null on calls the harness never tagged.
     sourceScenarioKey: row?.source_scenario_key ?? null,
     harnessOutcomeStatus: row?.harness_outcome_status ?? outcome ?? null,
     outcomeReason: row?.outcome_reason ?? null,
     trialIndex,
+    // On a scenario row: the result across its trials, how many passed and
+    // ran, each trial in order, and why it failed. Null on a call row.
+    scenarioResult: row?.scenario_result ?? null,
+    trialsPassed: row?.trials_passed ?? null,
+    trialsRun: row?.trials_run ?? null,
+    trials: (row?.trials ?? []).map((trial) => ({
+      trialIndex: trial.trial_index,
+      callId: trial.call_id,
+      outcome: trial.outcome,
+    })),
+    cause: row?.cause ?? null,
     scenarioDetails: row?.scenario_details ?? null,
     idealOutcome: row?.ideal_outcome ?? null,
     conversationBranch: row?.conversation_branch ?? null,
@@ -237,6 +251,9 @@ export function mapGroupAggregates(group) {
     measured: group?.measured,
     passed: group?.outcomes?.passed ?? 0,
     passRate: group?.pass_rate ?? null,
+    // The group's scenarios by result, over the whole group; null from a
+    // server that only counts calls.
+    scenarioOutcomes: group?.scenario_outcomes ?? null,
     agg: {
       csat: aggregates.csat ?? null,
       turns: aggregates.turns ?? null,
@@ -279,7 +296,8 @@ export function fetchRunCalls(executionId, params) {
  * and the call drawer's page-crossing fetch both build it here, so they always
  * share one cache entry per page.
  * @param {string} executionId
- * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string }} [opts]
+ * @param {{ page?: number, limit?: number, search?: string, filters?: Object, groupBy?: string, unit?: "scenario" }} [opts]
+ *   `unit: "scenario"` asks for one row per scenario with its trials nested.
  */
 export function runCallsQueryOptions(executionId, opts = {}) {
   const {
@@ -288,6 +306,7 @@ export function runCallsQueryOptions(executionId, opts = {}) {
     search = "",
     filters = {},
     groupBy = "goal",
+    unit = null,
   } = opts;
   return {
     queryKey: [
@@ -298,6 +317,8 @@ export function runCallsQueryOptions(executionId, opts = {}) {
       search,
       filters,
       groupBy,
+      // Only when asked, so a call-row key stays what it was.
+      ...(unit ? [unit] : []),
     ],
     queryFn: () =>
       fetchRunCalls(executionId, {
@@ -306,6 +327,7 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         search,
         filters: JSON.stringify(filters),
         ...(groupBy ? { group_by: groupBy } : {}),
+        ...(unit ? { unit } : {}),
       }),
     staleTime: 1000 * 60,
   };
@@ -391,6 +413,8 @@ export function useRunCalls(executionId, opts = {}) {
       };
     }, [data]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
+  // Scenarios by result for the chips; null while the server counts calls.
+  const scenarioStatusCounts = data?.scenario_status_counts ?? null;
   const levelLabels = useMemo(() => data?.level_labels ?? {}, [data]);
 
   return {
@@ -401,6 +425,7 @@ export function useRunCalls(executionId, opts = {}) {
     facets,
     levelLabels,
     statusCounts,
+    scenarioStatusCounts,
     summary,
     totalPages,
     agentType: data?.execution?.agent_type ?? null,

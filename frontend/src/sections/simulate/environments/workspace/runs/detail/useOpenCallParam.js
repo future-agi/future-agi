@@ -101,6 +101,13 @@ export default function useOpenCallParam({
     pending && tableQuery
       ? page.tasks.find((task) => task.id === pending)
       : undefined;
+  // A scenario row lists its trials; a trial of a row on the page steps with the table.
+  const pageOwner =
+    pending && tableQuery && !pageRow
+      ? page.tasks.find((task) =>
+          task.trials?.some((trial) => trial.callId === pending),
+        )
+      : undefined;
   const pageSettled = !tableShown || (!!tableQuery && !page.isLoading);
 
   const detailWanted = !!pending && pageSettled && !pageRow;
@@ -117,7 +124,7 @@ export default function useOpenCallParam({
     } else if (detailWanted && detail.data) {
       showCall({
         task: taskFromCallDetail(detail.data),
-        source: "link",
+        source: pageOwner ? "table" : "link",
         page: null,
       });
     } else if (detailWanted && detail.error && reported.current !== pending) {
@@ -137,6 +144,7 @@ export default function useOpenCallParam({
     detailWanted,
     detail.data,
     detail.error,
+    pageOwner,
     showCall,
     writeRowId,
     openCall,

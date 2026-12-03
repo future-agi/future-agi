@@ -9,10 +9,10 @@ import {
   Alert,
   Box,
   Button,
-  FormControlLabel,
+  Fade,
+  LinearProgress,
   Pagination,
   Stack,
-  Switch,
   Typography,
 } from "@mui/material";
 
@@ -34,6 +34,7 @@ import {
   TraceGroupByPicker,
 } from "../detail/trace/TracePickers";
 import {
+  SCENARIO_CHIPS,
   VOICE_ONLY_COLUMNS,
   compactHiddenSx,
   isChatRun,
@@ -51,13 +52,14 @@ import StatusFilterChips from "../detail/trace/StatusFilterChips";
 import CallDrawer from "../detail/CallDrawer";
 import CompareRunPills from "./CompareRunPills";
 import CompareScoreChart from "./CompareScoreChart";
-import CompareTable from "./CompareTable";
+import CompareGrid from "./CompareGrid";
+import CompareTableBar from "./CompareTableBar";
+import MustPassBanner from "./MustPassBanner";
 import CompareRowDrawer from "./CompareRowDrawer";
 import {
-  COMPARE_COLUMNS,
+  FIGURE_COLUMNS,
   MIN_COMPARE_RUNS,
-  ROW_LEAD_COLUMNS,
-  defaultCompareColumns,
+  defaultFigureColumns,
   parseRunIds,
 } from "./compare.constants";
 
@@ -82,11 +84,13 @@ export function RunCompare({ env, envState }) {
   const [filters, setFilters] = useState({});
   const [filterAnchor, setFilterAnchor] = useState(null);
   const [page, setPage] = useState(1);
-  const [visibleColumns, setVisibleColumns] = useState(defaultCompareColumns);
+  const [visibleColumns, setVisibleColumns] = useState(defaultFigureColumns);
   const [hiddenEvals, setHiddenEvals] = useState(() => new Set());
   const [showDiff, setShowDiff] = useState(false);
   const [chartEvalId, setChartEvalId] = useState(null);
   const [openRowSnapshot, setOpenRowSnapshot] = useState(null);
+  const [openTrial, setOpenTrial] = useState(null);
+  const [numbersFor, setNumbersFor] = useState(null);
   const [openCall, setOpenCall] = useState(null);
   // The card is capped at the page's visible height, so the table scrolls in
   // its own box: its head stays pinned and its scrollbar and pager in reach.
@@ -206,8 +210,7 @@ export function RunCompare({ env, envState }) {
       ),
     );
   const hiddenColumns = useMemo(
-    () =>
-      new Set([...ROW_LEAD_COLUMNS, ...(chatOnly ? VOICE_ONLY_COLUMNS : [])]),
+    () => new Set(chatOnly ? VOICE_ONLY_COLUMNS : []),
     [chatOnly],
   );
   const shownColumns = useMemo(
@@ -249,8 +252,17 @@ export function RunCompare({ env, envState }) {
     ],
   );
   const filterCount = countFilterValues(filters);
-  // Counted under every filter but status, over every run's calls.
+  // Counted under every filter but status: scenarios by result once the
+  // server counts them, every run's calls before that.
+  const scenarioStatusCounts = data?.scenarioStatusCounts ?? null;
+  const chipKey = scenarioStatusCounts ? "scenario_result" : "status";
   const statusCounts = useMemo(() => {
+    if (scenarioStatusCounts) {
+      return {
+        all: Object.values(scenarioStatusCounts).reduce((a, n) => a + n, 0),
+        ...scenarioStatusCounts,
+      };
+    }
     const counts = { all: 0 };
     runs.forEach((run) =>
       Object.entries(run.statusCounts ?? {}).forEach(([key, n]) => {
@@ -259,7 +271,7 @@ export function RunCompare({ env, envState }) {
       }),
     );
     return counts;
-  }, [runs]);
+  }, [runs, scenarioStatusCounts]);
 
   // A refetch can leave fewer pages than the one shown: go to the last.
   useEffect(() => {
@@ -268,7 +280,11 @@ export function RunCompare({ env, envState }) {
     }
   }, [data, isPlaceholderData, page, setPage]);
 
-  const openRowFor = useCallback((row) => setOpenRowSnapshot(row), []);
+  // A trial line opens its scenario on that trial; the scenario line on its first.
+  const openRowFor = useCallback((row, trialIndex = null) => {
+    setOpenRowSnapshot(row);
+    setOpenTrial(trialIndex);
+  }, []);
   const rows = data?.rows ?? [];
   // A poll can move the open row off this page, filter or group; the drawer
   // keeps its last copy until the user closes it.
@@ -279,6 +295,73 @@ export function RunCompare({ env, envState }) {
     if (freshOpenRow) setOpenRowSnapshot(freshOpenRow);
   }, [freshOpenRow]);
   const openRow = freshOpenRow ?? openRowSnapshot;
+  // The drawer's arrows step through this page's scenarios in on-screen order.
+  const screenGroups = groupBy ? data?.groups ?? [] : [];
+  const byRowId = new Map(rows.map((r) => [r.rowId, r]));
+  const screenRows = screenGroups.length
+    ? [...new Set(screenGroups.flatMap((g) => g.rowIds))]
+        .map((id) => byRowId.get(id))
+        .filter(Boolean)
+    : rows;
+  // The open call's run's call for each trial of its scenario, for the call drawer's picker.
+  const callTrials = (openCall?.row?.trials ?? []).flatMap((trial) => {
+    const task = trial.calls[openCall.run.id]?.[0];
+    return task
+      ? [
+          {
+            id: task.id,
+            trialIndex: trial.trialIndex,
+            status: task.status,
+            task,
+          },
+        ]
+      : [];
+  });
+  // Runs that asked for different trial counts say theirs on their chip;
+  // otherwise the subtitle says it once.
+  const trialCounts = new Set(
+    runs.map((run) => run.trials).filter((n) => n != null),
+  );
+  const sameTrials = trialCounts.size === 1 ? [...trialCounts][0] : null;
+  const gridEvals = useMemo(
+    () => [
+      ...(shownColumns.has("subGoalEvals") ? subGoalEvals : []),
+      ...shownEvals,
+    ],
+    [shownColumns, subGoalEvals, shownEvals],
+  );
+  // The figure columns show one run's calls against the baseline's.
+  const baselineRun = runs.find((run) => run.isBaseline) ?? runs[0];
+  const numbersForId =
+    runs.find((run) => run.id === numbersFor)?.id ??
+    runs.find((run) => run !== baselineRun)?.id ??
+    baselineRun?.id;
+  // A server without scenario rows sends a row per trial; a scenario is its key.
+  const scenarioRows = rows.some((row) => row.results);
+  const onePage = data && data.totalPages <= 1;
+  const scenarioKeysOf = (list) => new Set(list.map((row) => row.scenarioKey));
+  let scenarioCount = null;
+  if (scenarioRows) scenarioCount = data.count;
+  else if (onePage) scenarioCount = scenarioKeysOf(rows).size;
+  // Scenarios some run left out, countable only when every row is on this page.
+  const notInEvery = onePage
+    ? scenarioKeysOf(
+        rows.filter((row) =>
+          runs.some(
+            (run) =>
+              (row.results?.[run.id]?.result ??
+                (row.calls[run.id]?.length ? "" : "not_run")) === "not_run",
+          ),
+        ),
+      ).size
+    : null;
+  const versionOf = (key) => {
+    const labels = new Set(runs.map((run) => run[key]).filter(Boolean));
+    return labels.size === 1 ? [...labels][0] : null;
+  };
+  const openIndex = openRow
+    ? screenRows.findIndex((r) => r.rowId === openRow.rowId)
+    : -1;
   const totalPages = data?.totalPages ?? 1;
 
   if (runIds.length < MIN_COMPARE_RUNS) {
@@ -349,8 +432,8 @@ export function RunCompare({ env, envState }) {
         evals={evals}
         hiddenEvals={hiddenEvals}
         onHiddenEvalsChange={setHiddenEvals}
-        columns={COMPARE_COLUMNS}
-        defaults={defaultCompareColumns}
+        columns={FIGURE_COLUMNS}
+        defaults={defaultFigureColumns}
       />
     </Stack>
   );
@@ -391,20 +474,31 @@ export function RunCompare({ env, envState }) {
   } else {
     body = (
       <Box
+        aria-busy={isPlaceholderData}
         sx={{
+          position: "relative",
           minHeight: 0,
           overflow: "auto",
           opacity: isPlaceholderData ? 0.6 : 1,
+          transition: (theme) => theme.transitions.create("opacity"),
         }}
       >
-        <CompareTable
+        {/* A new grouping or filter is loading: the old rows stay, dimmed, under a moving line. */}
+        <Fade in={isPlaceholderData} unmountOnExit>
+          <LinearProgress
+            aria-label={COMPARE_COPY.updating}
+            sx={{ position: "sticky", top: 0, left: 0, zIndex: 4, height: 2 }}
+          />
+        </Fade>
+        <CompareGrid
           runs={runs}
           rows={rows}
+          numbersFor={numbersForId}
+          baselineId={baselineRun?.id ?? null}
           // A response still loading for a new grouping has no groups yet.
           groups={groupBy && data.groups.length ? data.groups : null}
           columns={shownColumns}
-          evals={shownEvals}
-          subGoalEvals={subGoalEvals}
+          evals={gridEvals}
           showDiff={showDiff}
           onOpenRow={openRowFor}
         />
@@ -451,11 +545,17 @@ export function RunCompare({ env, envState }) {
               sx={{ typography: "s2", color: "text.subtitle" }}
             >
               {data
-                ? COMPARE_COPY.subtitle(
-                    runs.length,
-                    data.count,
-                    data.changedCount,
-                  )
+                ? [
+                    versionOf("environmentLabel") &&
+                      COMPARE_COPY.envVersion(versionOf("environmentLabel")),
+                    scenarioCount != null
+                      ? COMPARE_COPY.scenarios(scenarioCount)
+                      : null,
+                    notInEvery ? COMPARE_COPY.notInEveryRun(notInEvery) : null,
+                    sameTrials ? COMPARE_COPY.trialsEach(sameTrials) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
                 : COMPARE_COPY.heading}
             </Typography>
           </Box>
@@ -463,6 +563,7 @@ export function RunCompare({ env, envState }) {
         </Stack>
         <CompareRunPills
           runs={runs}
+          showTrials={trialCounts.size > 1}
           candidates={candidates}
           // From the URL: a loading comparison still shows the previous runs.
           canRemove={runIds.length > MIN_COMPARE_RUNS}
@@ -479,69 +580,44 @@ export function RunCompare({ env, envState }) {
               {COMPARE_COPY.notComparable(notComparable)}
             </Alert>
           )}
-          {data && runs.length > 0 && (
-            <CompareScoreChart
-              runs={runs}
-              evals={chartEvals}
-              evalId={chartEval}
-              onEvalChange={setChartEvalId}
-            />
-          )}
+          {data && <MustPassBanner runs={runs} />}
           <SectionCard
             sx={{
               display: "flex",
               flexDirection: "column",
               ...(cardMaxHeight && { maxHeight: cardMaxHeight }),
             }}
-            title={COMPARE_COPY.tableTitle}
-            subtitle={
-              data
-                ? COMPARE_COPY.tableSubtitle(
-                    data.changedCount,
-                    data.count,
-                    rows.length,
-                  )
-                : null
-            }
-            action={
-              <Stack direction="row" alignItems="center" spacing={1.5}>
+          >
+            {data && runs.length > 0 && (
+              <CompareScoreChart
+                runs={runs}
+                evals={chartEvals}
+                evalId={chartEval}
+                onEvalChange={setChartEvalId}
+              />
+            )}
+            <CompareTableBar
+              runs={runs}
+              baselineRun={data ? baselineRun : null}
+              changedCount={data?.changedCount ?? null}
+              numbersForId={numbersForId}
+              onNumbersFor={setNumbersFor}
+              chips={
                 <StatusFilterChips
-                  value={statusChipOf(filters)}
+                  value={statusChipOf(filters, chipKey)}
                   counts={statusCounts}
+                  chips={scenarioStatusCounts ? SCENARIO_CHIPS : undefined}
                   onChange={(value) => {
-                    setFilters((current) => withStatusChip(current, value));
+                    setFilters((current) =>
+                      withStatusChip(current, value, chipKey),
+                    );
                     setPage(1);
                   }}
                 />
-                <Stack direction="row" alignItems="center" spacing={0.5}>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        size="small"
-                        checked={showDiff}
-                        onChange={(e) => setShowDiff(e.target.checked)}
-                      />
-                    }
-                    label={COMPARE_COPY.showDiff}
-                    sx={{
-                      mr: 0,
-                      ".MuiFormControlLabel-label": { typography: "s2" },
-                    }}
-                  />
-                  <CustomTooltip
-                    show
-                    arrow
-                    size="small"
-                    title={COMPARE_COPY.showDiffHint}
-                  >
-                    <Box sx={{ display: "flex", color: "text.subtitle" }}>
-                      <Iconify icon="solar:info-circle-linear" width={14} />
-                    </Box>
-                  </CustomTooltip>
-                </Stack>
-              </Stack>
-            }
-          >
+              }
+              showDiff={showDiff}
+              onShowDiff={setShowDiff}
+            />
             {body}
             {!isPending && !failed && totalPages > 1 && (
               <Stack
@@ -574,7 +650,13 @@ export function RunCompare({ env, envState }) {
         filterFields={filterFields}
         currentFilters={filters}
         onApply={(result) => {
-          setFilters(panelResultToFilters(result));
+          // The scenario chips aren't a panel field: keep what they picked.
+          setFilters((current) => ({
+            ...panelResultToFilters(result),
+            ...(current.scenario_result && {
+              scenario_result: current.scenario_result,
+            }),
+          }));
           setPage(1);
         }}
         showAiFilter={false}
@@ -583,14 +665,25 @@ export function RunCompare({ env, envState }) {
       <CompareRowDrawer
         row={openRow}
         runs={runs}
+        trialIndex={openTrial}
+        onPickTrial={setOpenTrial}
+        hasPrev={openIndex > 0}
+        hasNext={openIndex >= 0 && openIndex < screenRows.length - 1}
+        onPrev={() => openRowFor(screenRows[openIndex - 1])}
+        onNext={() => openRowFor(screenRows[openIndex + 1])}
         onClose={() => setOpenRowSnapshot(null)}
         onOpenCall={(task, run) => {
+          setOpenCall({ task, run, row: openRow });
           setOpenRowSnapshot(null);
-          setOpenCall({ task, run });
         }}
       />
       <CallDrawer
         task={openCall?.task ?? null}
+        trials={callTrials}
+        onPickTrial={(id) => {
+          const pick = callTrials.find((one) => one.id === id);
+          if (pick) setOpenCall({ ...openCall, task: pick.task });
+        }}
         executionId={openCall?.run.id ?? null}
         agentType={openCall?.run.agentType}
         onClose={() => setOpenCall(null)}

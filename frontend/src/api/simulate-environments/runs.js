@@ -80,6 +80,10 @@ export function executionToRun(raw) {
     trialsPassed: raw.trials_passed,
     trialsEvaluated: raw.trials_evaluated,
     trialsInconclusive: raw.trials_inconclusive,
+    // Scenarios that passed every trial, 0-100, and the counts behind it; null
+    // from a server that only counts calls.
+    scenarioPassRate: raw.scenario_pass_rate ?? null,
+    scenarioCounts: raw.scenario_result_counts ?? null,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
     runState: runStateFor(raw.status, raw.stop),
