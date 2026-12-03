@@ -8,6 +8,7 @@ import enum
 import io
 import ipaddress
 import math
+import os
 import socket
 import threading
 import time
@@ -332,8 +333,21 @@ class _DeadlineHTTPSConnection(
     """Keep urllib3's TLS verification/SNI, sharing only the deadline hooks."""
 
 
+def configured_ca_locations() -> tuple[str | None, str | None]:
+    """The (CA file, CA directory) pinned HTTPS pools trust, in the order the
+    httpx clients use (``tfc.utils.ssrf_httpx.tls_verify``): SSL_CERT_FILE, then
+    SSL_CERT_DIR, then certifi's bundle. A deployment CA bundle reaches the pods
+    through these variables. Verification itself is never turned off."""
+    if cafile := os.environ.get("SSL_CERT_FILE"):
+        return cafile, None
+    if capath := os.environ.get("SSL_CERT_DIR"):
+        return None, capath
+    return certifi.where(), None
+
+
 def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
     if scheme == "https":
+        ca_certs, ca_cert_dir = configured_ca_locations()
         return urllib3.HTTPSConnectionPool(
             pinned_ip,
             port=port,
@@ -342,7 +356,8 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout):
             assert_hostname=host,
             server_hostname=host,
             cert_reqs="CERT_REQUIRED",
-            ca_certs=certifi.where(),
+            ca_certs=ca_certs,
+            ca_cert_dir=ca_cert_dir,
         )
     return urllib3.HTTPConnectionPool(
         pinned_ip, port=port, timeout=timeout, retries=False
