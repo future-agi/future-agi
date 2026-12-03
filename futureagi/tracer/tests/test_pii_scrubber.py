@@ -1512,6 +1512,33 @@ class TestJsonStringValues:
         stored.encode("utf-8")
         assert json.loads(stored) == {"note": "\ud800 mail <EMAIL_ADDRESS>"}
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '{"n": ' + "7" * 5000 + ', "to": "jane.doe@example.com"}',
+            "[" * 5000 + '"jane.doe@example.com"' + "]" * 5000,
+        ],
+        ids=["integer-past-digit-limit", "nesting-past-recursion-limit"],
+    )
+    def test_json_the_parser_refuses_is_scrubbed_as_text(self, text):
+        from tracer.utils import pii_scrubber
+
+        scanned = []
+
+        def scan(text, *, strict):
+            scanned.append(text)
+            return text.replace("jane.doe@example.com", "<EMAIL_ADDRESS>")
+
+        with (
+            mock.patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            mock.patch.object(pii_scrubber, "scrub_pii_in_string", side_effect=scan),
+        ):
+            stored = self._batch(text)
+
+        assert scanned == [text]
+        assert "jane.doe@example.com" not in stored
+        assert "<EMAIL_ADDRESS>" in stored
+
 
 # ---------------------------------------------------------------------------
 # scrub_pii_in_span_batch — results cached for one call only

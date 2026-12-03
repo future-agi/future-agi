@@ -551,7 +551,9 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
                     # Nothing redacted: keep the text exactly as it came.
                     return value
                 return _dumps_json(scrubbed)
-        except (json.JSONDecodeError, TypeError):
+        except (ValueError, TypeError, RecursionError):
+            # Not JSON, or JSON the parser refuses (an integer past the
+            # digit limit, nesting past the recursion limit): scan it as text.
             pass
         return _scrub_text(value, strict, cache)
     if isinstance(value, dict):
