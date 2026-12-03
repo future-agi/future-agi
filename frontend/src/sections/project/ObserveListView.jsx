@@ -22,7 +22,10 @@ import TagEditor from "./TagEditor";
 import { buildProjectListApiFilters } from "./common";
 import { toValidDate } from "src/utils/format-time";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { readObserveProjectPage } from "src/api/project/observe-project-list";
+import {
+  OBSERVE_PROJECTS_DEFAULT_VIEW,
+  observeProjectsPageQuery,
+} from "src/api/project/observe-project-list";
 
 // ── Helpers ──
 
@@ -81,8 +84,10 @@ const ObserveListView = forwardRef(
     const navigate = useNavigate();
     const theme = useTheme();
 
-    const [page, setPage] = useState(0);
-    const [pageSize, setPageSize] = useState(25);
+    const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
+    const [pageSize, setPageSize] = useState(
+      OBSERVE_PROJECTS_DEFAULT_VIEW.pageSize,
+    );
     const [sorting, setSorting] = useState([{ id: "last_active", desc: true }]);
     const [rowSelection, setRowSelection] = useState({});
 
@@ -109,32 +114,17 @@ const ObserveListView = forwardRef(
       error,
       refetch,
     } = useQuery({
-      queryKey: [
-        "observe-projects",
-        {
-          search: debouncedSearch,
-          page,
-          pageSize,
-          sortBy,
-          sortOrder,
-          apiFilters,
-        },
-      ],
-      queryFn: ({ signal }) =>
-        readObserveProjectPage({
-          signal,
-          params: {
-            name: debouncedSearch || null,
-            page_number: page,
-            page_size: pageSize,
-            sort_by: sortBy,
-            sort_direction: sortOrder,
-            ...(apiFilters && { filters: apiFilters }),
-          },
-        }),
-      retry: false,
+      // Same builder as the page wrapper's count, so the first view is one
+      // request shared by both.
+      ...observeProjectsPageQuery({
+        search: debouncedSearch,
+        page,
+        pageSize,
+        sortBy,
+        sortOrder,
+        apiFilters,
+      }),
       placeholderData: keepPreviousData,
-      staleTime: 30_000,
     });
 
     const items = apiData?.rows || [];
@@ -230,7 +220,14 @@ const ObserveListView = forwardRef(
           header: "Tags",
           size: 150,
           enableSorting: false,
-          cell: ({ row }) => <TagEditor projectId={row.original.id} />,
+          // The list row already carries the project's tags; passing them
+          // stops each row from reading /tracer/project/:id/ on its own.
+          cell: ({ row }) => (
+            <TagEditor
+              projectId={row.original.id}
+              tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+            />
+          ),
         },
         {
           // id matches the data field so getValue() resolves; fall back to
