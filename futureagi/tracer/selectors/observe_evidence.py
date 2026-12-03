@@ -24,7 +24,7 @@ from simulate.utils.session_comparison import parse_voice_span_transcripts
 from tracer.models.project import Project
 from tracer.services.analysis_retention import retained_spans
 from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.instant_eval_rows import message_text
+from tracer.services.instant_eval_rows import agent_text, message_text
 from tracer.utils.pii_scrubber import STRADDLE_CHARS, cut_clear
 
 logger = structlog.get_logger(__name__)
@@ -50,31 +50,6 @@ MAX_TOOL_CALLS = 100
 _NO_MEDIA = (r"[^\s\S]", r"[^\s\S]")
 _DATA_URI = re.compile(r"data:[\w.+-]+/[\w.+-]+;base64,[A-Za-z0-9+/=]*")
 _BASE64_RUN = re.compile(r"[A-Za-z0-9+/=]{200,}")
-_AGENT_ROLES = ("assistant", "ai", "agent", "model", "bot")
-# LangChain and LangGraph write a message's role as its ``type``, or as the class
-# named last in a serialised constructor object's ``id``.
-_LANGCHAIN_TYPES = ("human", "ai", "system", "tool", "function", "chat", "developer")
-_LANGCHAIN_CLASSES = {
-    "HumanMessage": "human",
-    "HumanMessageChunk": "human",
-    "AIMessage": "ai",
-    "AIMessageChunk": "ai",
-    "SystemMessage": "system",
-    "ToolMessage": "tool",
-    "FunctionMessage": "function",
-    "ChatMessage": "chat",
-}
-# The agent's text fields in an output object; never ``input`` or ``query``,
-# which hold the user's side.
-_AGENT_TEXT_KEYS = (
-    "content",
-    "text",
-    "message",
-    "output",
-    "answer",
-    "result",
-    "response",
-)
 
 
 @dataclass(frozen=True)
@@ -256,13 +231,13 @@ def head_and_tail(turns: list[Turn], keep: int) -> tuple[Turn, ...]:
 
 def _session_turns(roots: list[CHSpan]) -> list[Turn]:
     """A text session: each trace is one exchange, the user's text in its input
-    (``message_text``) then the agent's reply in its output (``_agent_text``)."""
+    (``message_text``) then the agent's reply in its output (``agent_text``)."""
     turns = []
     for root in roots:
         attrs = root.attrs_string or {}
         for role, value in (
             ("user", message_text(attrs.get("input.value") or root.input)),
-            ("agent", _agent_text(attrs.get("output.value") or root.output)),
+            ("agent", agent_text(attrs.get("output.value") or root.output)),
         ):
             turn = recorded_turn(role, value, str(root.trace_id), root.start_time)
             if turn is not None:
@@ -325,78 +300,6 @@ def recorded_turn(role, value: str, trace_id: str, at: datetime | None) -> Turn 
         trace_id=trace_id,
         at=at,
     )
-
-
-def _agent_text(value) -> str:
-    """The agent's reply in a root's output, which is JSON or plain text.
-
-    A chat (``_chat_messages``) gives the content of its last message whose role
-    is in ``_AGENT_ROLES``, and nothing when it holds none: its user message is
-    not the reply. Otherwise an object gives its first string field among
-    ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``. Anything else, including
-    text that is not JSON, is its raw text."""
-    text = value if isinstance(value, str) else json.dumps(value)
-    stripped = (text or "").strip()
-    if stripped[:1] not in ("[", "{"):
-        return text or ""
-    try:
-        parsed = json.loads(stripped)
-    except (ValueError, RecursionError):
-        return text
-    messages = _chat_messages(parsed)
-    if messages is not None:
-        for role, content in reversed(messages):
-            if role in _AGENT_ROLES:
-                if content is None:
-                    return ""
-                return content if isinstance(content, str) else json.dumps(content)
-        return ""
-    if isinstance(parsed, dict):
-        for key in _AGENT_TEXT_KEYS:
-            field = parsed.get(key)
-            if isinstance(field, str):
-                return field
-    return text
-
-
-def _chat_messages(parsed) -> list[tuple[str, object]] | None:
-    """A chat's messages as (role, content): the messages of an array, or of
-    one held under ``messages``. None when it holds no message, such as a list
-    of documents or content parts."""
-    messages = parsed.get("messages") if isinstance(parsed, dict) else parsed
-    if not isinstance(messages, list):
-        return None
-    found = [m for item in messages if (m := _as_message(item)) is not None]
-    return found or None
-
-
-def _as_message(item) -> tuple[str, object] | None:
-    """An item's role and content when it is a chat message: an object with a
-    string ``role``; a LangChain message, whose ``type`` (in ``_LANGCHAIN_TYPES``)
-    is its role when it has no role, and which has ``content``; or a LangChain
-    constructor object, whose role is ``kwargs.type`` or the class named last in
-    its ``id`` and whose content is ``kwargs.content``. A class name in ``type``
-    (``AIMessageChunk``) reads as its base role (``ai``). None otherwise."""
-    if not isinstance(item, dict):
-        return None
-    kwargs = item.get("kwargs")
-    constructor = item.get("lc") and item.get("type") == "constructor"
-    if constructor and isinstance(kwargs, dict):
-        ids = item.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named, kwargs.get("content")
-    role = item.get("role")
-    kind = item.get("type")
-    kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
-    if not role and kind in _LANGCHAIN_TYPES and "content" in item:
-        return kind, item["content"]
-    if isinstance(role, str):
-        return role, item.get("content")
-    return None
 
 
 def _tool_calls(
