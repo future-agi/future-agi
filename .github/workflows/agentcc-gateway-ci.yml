@@ -87,6 +87,14 @@ jobs:
         run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/...
 
       - uses: docker/setup-buildx-action@v3
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: Build gateway image
         uses: docker/build-push-action@v5

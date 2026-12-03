@@ -264,8 +264,13 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
         with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # No registry mirror here: the size budget reads docker.io :latest baselines
+          # through this builder and must see Docker Hub's current tag.
           # The builder container reaches the registry on the runner's loopback.
-          driver-opts: network=host
+          driver-opts: |
+            network=host
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
 
       - name: ghcr login (layer cache reads)
         # Fork PRs get no token and build cold until the cache packages are
@@ -620,6 +625,14 @@ jobs:
         run: scripts/reclaim-runner-disk.sh
 
       - uses: docker/setup-buildx-action@v3
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login (layer cache reads)
         uses: docker/login-action@v3

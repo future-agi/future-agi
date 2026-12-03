@@ -342,6 +342,14 @@ jobs:
           df -h / /mnt
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # BuildKit image pinned by digest on mirror.gcr.io (Google's Docker Hub cache).
+          # docker.io base images try mirror.gcr.io first, then Docker Hub.
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
 
       - name: ghcr login (layer cache reads)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
