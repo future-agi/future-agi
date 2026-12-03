@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  SimulateAgentDefinitionsListResponseItem,
+  SimulateAgentDefinitionsListResponse,
   SimulateApiAgentFixRunsLaunchOptionsResponse,
   SimulateApiAgentFixRunsListResponse,
   SimulateApiAgentFixRunsReadResponse,
@@ -80,7 +80,8 @@ describe("SIM-E2E-050's stubbed responses match the agent-fix-runs contracts", (
   // New epoch's agent and environment rows are stubbed with only what the drawer
   // reads: those fields, in the list contracts' own types.
   it("the New epoch drawer's agent row, in the fields it reads", () => {
-    const fields = SimulateAgentDefinitionsListResponseItem.pick({
+    const row = SimulateAgentDefinitionsListResponse.shape.results.element;
+    const fields = row.pick({
       id: true,
       agent_name: true,
       agent_type: true,

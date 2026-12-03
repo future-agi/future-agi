@@ -7,6 +7,8 @@ export const MIN_CONNECTED_CALLS = 15;
 export const TOO_FEW_CALLS_REASON = `You need at least ${MIN_CONNECTED_CALLS} connected calls to debug failures.`;
 export const NOTHING_FAILED_REASON =
   "Nothing failed in this run, so there’s nothing to debug.";
+export const UNKNOWN_COUNTS_REASON =
+  "Debug failure counts are not available for this run yet.";
 
 // The server's refusal codes for the two cases, so a refused request reads the same.
 export const DEBUG_FAILURES_REFUSALS: Readonly<Record<string, string>> = {

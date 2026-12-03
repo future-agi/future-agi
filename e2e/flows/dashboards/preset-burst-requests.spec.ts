@@ -11,9 +11,8 @@ import { authInitScript } from '../../lib/auth';
 // useDashboards posts widget reads to QUERY and adds `?refresh=true` only for a manual Refresh.
 const QUERY = '/tracer/dashboard/query/';
 const UI_READY = 60_000; // SPA boot + dashboard detail + each widget's own read.
-const PRESET_DEBOUNCE_MS = 500; // Three trusted clicks must be delivered inside this window.
+const PRESET_DEBOUNCE_MS = 500; // The preset debounce: three trusted clicks land inside it; Done's sentinel timer.
 const DEBOUNCE_FLOOR_MS = 450; // The 500 ms debounce, less timer slack.
-const CUSTOM_DISPATCH_MS = 450; // Done must not wait out that same debounce.
 const DAY_MS = 86_400_000;
 const PRIMARY = /MuiChip-colorPrimary/;
 // Assertion-only anchors (fallibility): never used by seeding or matchers.
@@ -64,7 +63,7 @@ test('DASH-E2E-018: rapid date presets query only the final range, custom Done a
     backendChecks: [
       'the preset burst sends exactly one time range per widget on POST /tracer/dashboard/query/, the 30-day one; no Today or 7D range is ever sent, the 30D chip is primary before the first 30D query, and that query starts at least 450 ms after the 30D click',
       'each completed, exact 30D response spans the expected start and end and contains 3 traces or 6 spans',
-      'custom Done sends exactly one range per widget, [local midnight today, local midnight tomorrow), dispatched under 450 ms after Done',
+      'custom Done sends exactly one range per widget, [local midnight today, local midnight tomorrow), dispatched after the Done click and before a 500 ms page timer armed at that click fires',
       'the custom-range responses are complete and exact with the seeded totals',
       'Refresh sends exactly one POST ?refresh=true per widget with the custom range, and a later response completes exactly with query_completed_at after the click and the seeded totals; Refreshing returns to Refresh and Last updated shows that completion',
     ],
@@ -232,7 +231,7 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     expect(Number.isFinite(n) && n >= 0, `missing, nonfinite or negative ${label}: ${n}`).toBe(true);
     return n;
   };
-  const timing = await page.evaluateHandle(() => ({ nav: performance.now.bind(performance), click: NaN }));
+  const timing = await page.evaluateHandle(() => ({ nav: performance.now.bind(performance), click: NaN, debounceDue: NaN }));
   const chip30 = chip(page, '30D');
   const highlight = await chip30.evaluateHandle((el, t) => {
     const state = { at: NaN };
@@ -251,12 +250,20 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
     return navTime(await read(), label);
   };
   const sinceNav = () => readNav(() => timing.evaluate(t => t.nav()), 'window start');
+  // Also arms a PRESET_DEBOUNCE_MS sentinel on the page's current setTimeout (the product's timer queue)
+  // from a window capture listener, so it is queued before any timer the product's click handler arms.
   const clickDispatch = async (target: Locator) => {
     await sameNavigation();
-    await target.evaluate((el, t) => {
-      t.click = NaN;
-      el.addEventListener('click', () => { t.click = t.nav(); }, { capture: true, once: true });
-    }, timing);
+    await target.evaluate((el, { t, debounceMs }) => {
+      t.click = NaN; t.debounceDue = NaN;
+      const onClick = (event: Event) => {
+        if (!(event.target instanceof Node) || !el.contains(event.target)) return;
+        window.removeEventListener('click', onClick, true);
+        t.click = t.nav();
+        setTimeout(() => { t.debounceDue = t.nav(); }, debounceMs);
+      };
+      window.addEventListener('click', onClick, true);
+    }, { t: timing, debounceMs: PRESET_DEBOUNCE_MS });
     await target.click();
     return readNav(() => timing.evaluate(t => t.click), 'click');
   };
@@ -410,15 +417,23 @@ async function exerciseDashboard(page: Page, { dashboardId, projectId, anchor }:
   });
 
   await test.step('API: Done sends exactly the custom range per widget, dispatched at once', async () => {
+    // Presets apply through setTimeout(500) armed in the click handler; Done applies synchronously
+    // (DatePicker handleCustomDate → applyCustomDatePreset). A Done routed through that debounce queues
+    // its timer after the sentinel and so dispatches after it fires. Runner load delays the sentinel
+    // too, instead of eating into a fixed wall-clock margin.
+    await sameNavigation();
+    await uiExpect.poll(() => timing.evaluate(t => Number.isFinite(t.debounceDue)), { message: 'debounce sentinel fired' }).toBe(true);
+    const debounceDueNav = await readNav(() => timing.evaluate(t => t.debounceDue), 'debounce sentinel');
     for (const metric of METRICS) {
       const custom = () => queries(metric, doneAt).filter(r => rangeKey(r.input as QueryInput) === customKey);
       await uiExpect.poll(() => custom().length, { message: `${metric} custom query sent` }).toBeGreaterThan(0);
       const sent = queries(metric, doneAt);
       await attach(`custom-${metric}`, sent.map(r => ({ input: r.input, runnerStartedAt: r.startedAt })));
-      // Dispatch time first: a debounced Done would only send the range ~500 ms later.
-      const elapsed = await firstNav(metric, customKey, doneNav) - clickedNavDone;
+      // Dispatch time first: a debounced Done would only send the range after the sentinel fires.
+      const first = await firstNav(metric, customKey, doneNav), elapsed = first - clickedNavDone;
+      await attach(`custom-dispatch-order-${metric}`, { clickedNavDone, debounceDueNav, dispatchNavMs: first, elapsed });
       expect(elapsed, `${metric} custom query follows Done`).toBeGreaterThanOrEqual(0);
-      expect(elapsed, `${metric} custom query is not debounced`).toBeLessThan(CUSTOM_DISPATCH_MS);
+      expect(first, `${metric} custom query is not debounced`).toBeLessThan(debounceDueNav);
       expect(distinctRanges(metric, doneAt), `${metric} custom ranges`).toEqual([customKey]);
     }
     for (const metric of METRICS) await settledExact(metric, doneAt, customKey);

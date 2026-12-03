@@ -3,11 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
-  Box,
   Button,
-  Checkbox,
-  FormControlLabel,
-  FormHelperText,
   MenuItem,
   Pagination,
   Stack,
@@ -21,15 +17,16 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useMyEnvironments } from "src/api/simulate-environments/environments";
 import { useCreateEvidenceImport } from "src/api/simulate-environments/evidenceImports";
 import { EVIDENCE_COPY, IMPORT_PARAM, errorText } from "./evidence.constants";
-import DatasetColumnsFields from "./DatasetColumnsFields";
+import { ADD_PARAM } from "./sourcePanel";
 
 const PAGE_SIZE = 25;
 
-// From Observe or a dataset: freeze the picked sessions, calls or rows as an
-// import for one environment, then open its review on that environment's
-// Scenarios tab. Dataset rows also need their columns and what the person says
-// about where they come from. A refusal keeps the dialog and the selection,
-// and says why.
+// Pick the environment for evidence picked outside it.
+// Dataset rows: the environment is the only thing asked here. Continue opens
+// that environment's Add scenarios drawer on the dataset, with the rows
+// ticked; the columns are set there, in the one mapping UI.
+// Observe sessions or calls: the import is created here and its review opens
+// on the environment's Scenarios tab. A refusal keeps the dialog and says why.
 export default function CreateEnvironmentTestDialog({
   open,
   onClose,
@@ -37,6 +34,7 @@ export default function CreateEnvironmentTestDialog({
   datasetId,
   sourceKind,
   ids,
+  selectedAllRows = false,
 }) {
   const rows = sourceKind === "dataset";
   const navigate = useNavigate();
@@ -50,12 +48,6 @@ export default function CreateEnvironmentTestDialog({
   });
   const create = useCreateEvidenceImport();
   const [envId, setEnvId] = useState("");
-  const [columns, setColumns] = useState({
-    conversation: "",
-    labels: [],
-    expected: "",
-  });
-  const [production, setProduction] = useState(false);
   const environments = data?.rows ?? [];
 
   // "None yet" only once the list has answered; until then, or when it fails,
@@ -109,21 +101,27 @@ export default function CreateEnvironmentTestDialog({
     );
   }
 
+  // The drawer reads `?add=` and the rows from router state (sourcePanel).
+  const handOff = () => {
+    onClose?.();
+    navigate(
+      `${paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios")}&${ADD_PARAM}=dataset&dataset=${encodeURIComponent(datasetId)}`,
+      {
+        state: {
+          source: "dataset",
+          row_ids: ids,
+          selected_all_rows: selectedAllRows,
+        },
+      },
+    );
+  };
+
   const onCreate = () =>
     create.mutate(
-      rows
-        ? {
-            envId,
-            datasetId,
-            sourceKind,
-            ids,
-            columns: { ...columns, expected: columns.expected || null },
-            production,
-          }
-        : { envId, projectId, sourceKind, ids },
+      { envId, projectId, sourceKind, ids },
       {
         onSuccess: (made) => {
-          onClose();
+          onClose?.();
           navigate(
             `${paths.dashboard.simulate.environments.workspaceTab(envId, "scenarios")}&${IMPORT_PARAM}=${made.id}`,
           );
@@ -137,15 +135,15 @@ export default function CreateEnvironmentTestDialog({
       open={open}
       onClose={onClose}
       title={EVIDENCE_COPY.dialogTitle}
-      actionBtnTitle={EVIDENCE_COPY.create}
-      isValid={Boolean(envId && ids.length && (!rows || columns.conversation))}
+      actionBtnTitle={rows ? EVIDENCE_COPY.continue : EVIDENCE_COPY.create}
+      isValid={Boolean(envId && (rows || ids.length))}
       isLoading={create.isPending}
-      onSubmit={onCreate}
+      onSubmit={rows ? handOff : onCreate}
     >
       <Stack spacing={2}>
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
           {rows
-            ? EVIDENCE_COPY.datasetDialogBody(ids.length)
+            ? EVIDENCE_COPY.datasetDialogBody
             : EVIDENCE_COPY.dialogBody(ids.length, sourceKind)}
         </Typography>
         <TextField
@@ -170,29 +168,6 @@ export default function CreateEnvironmentTestDialog({
             }}
           />
         )}
-        {rows ? (
-          <>
-            <DatasetColumnsFields
-              datasetId={datasetId}
-              value={columns}
-              onChange={setColumns}
-            />
-            <Box>
-              <FormControlLabel
-                control={
-                  <Checkbox
-                    checked={production}
-                    onChange={(event) => setProduction(event.target.checked)}
-                  />
-                }
-                label={EVIDENCE_COPY.rowsProduction}
-              />
-              <FormHelperText sx={{ mt: 0 }}>
-                {EVIDENCE_COPY.rowsProductionHelp}
-              </FormHelperText>
-            </Box>
-          </>
-        ) : null}
         {create.error ? (
           <Alert severity="error">{errorText(create.error)}</Alert>
         ) : null}
@@ -207,5 +182,7 @@ CreateEnvironmentTestDialog.propTypes = {
   projectId: PropTypes.string,
   datasetId: PropTypes.string,
   sourceKind: PropTypes.oneOf(["session", "call", "dataset"]).isRequired,
+  // Dataset rows under selectedAllRows: the rows left out.
   ids: PropTypes.arrayOf(PropTypes.string).isRequired,
+  selectedAllRows: PropTypes.bool,
 };

@@ -124,8 +124,35 @@ describe("DraftImports", () => {
         { name: "Resume" },
       ),
     );
-    expect(onResume).toHaveBeenCalledWith(listed[1].id);
+    expect(onResume).toHaveBeenCalledWith(listed[1].id, { drafting: false });
   });
+
+  // Resume opens drafting's progress until one draft is ready, then the review.
+  it.each([
+    [0, true],
+    [40, false],
+  ])(
+    "says how far a drafting import got (%i drafted) and resumes where it is",
+    async (drafted, drafting) => {
+      listed = [
+        item({ status: "drafting", case_count: 120, drafted_count: drafted }),
+      ];
+      const { onResume } = renderStrip();
+
+      const row = await screen.findByTestId(`draft-import-${listed[0].id}`);
+      expect(
+        within(row).getByText(
+          new RegExp(
+            `^120 sessions from Support agent · Drafting ${drafted} of 120 · `,
+          ),
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        within(row).getByRole("button", { name: "Resume" }),
+      );
+      expect(onResume).toHaveBeenCalledWith(listed[0].id, { drafting });
+    },
+  );
 
   it("discards an import never added after a confirm, and lists again", async () => {
     axios.delete.mockResolvedValue({ data: undefined });
@@ -135,7 +162,9 @@ describe("DraftImports", () => {
     await userEvent.click(within(row).getByRole("button", { name: "Discard" }));
     const dialog = screen.getByRole("dialog");
     // The confirm names the import it discards.
-    expect(dialog).toHaveTextContent("Discard “3 sessions from Support agent”?");
+    expect(dialog).toHaveTextContent(
+      "Discard “3 sessions from Support agent”?",
+    );
     expect(dialog).toHaveTextContent(
       "Its cases are removed, and nothing joins the suite. The sources stay in Observe.",
     );

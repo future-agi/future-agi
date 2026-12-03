@@ -48,6 +48,7 @@ const executionsPayload = () => ({
       success_rate: 100,
       outcome_status: "passed",
       pass_rate: 74,
+      graded_pass_rate: 74,
       trial_pass_rate: 74,
     },
     {
@@ -59,6 +60,7 @@ const executionsPayload = () => ({
       success_rate: 60,
       outcome_status: "failed",
       pass_rate: 55,
+      graded_pass_rate: 55,
       trial_pass_rate: 55,
     },
   ],
@@ -138,6 +140,7 @@ describe("buildRunStats", () => {
           outcome_skipped: 0,
           outcome_status: "running",
           pass_rate: 67,
+          graded_pass_rate: 67,
           trial_pass_rate: 67,
           scored: 3,
         },
@@ -1081,19 +1084,21 @@ describe("useRunDetail", () => {
         execution: {
           id: "ex-counts",
           status: "completed",
-          connected_calls: 14,
-          summary: { total: 16, outcomes: { failed: 2, error: 1 } },
+          connected_calls: 15,
+          summary: { total: 15, outcomes: { passed: 14, error: 1 } },
         },
       },
     });
+    axios.get.mockResolvedValueOnce({ data: { failing_calls: 0 } });
     const { result } = renderHook(() => useRunDetail("rt1", "ex-counts"), {
       wrapper: makeWrapper(),
     });
 
     await waitFor(() => expect(result.current.identity).not.toBeNull());
 
-    expect(result.current.stats.connected).toBe(14);
-    expect(result.current.stats.failed).toBe(3);
+    expect(result.current.stats.connected).toBe(15);
+    expect(result.current.stats.failed).toBe(1);
+    await waitFor(() => expect(result.current.stats.failingCalls).toBe(0));
   });
 
   it("reads no connected count from a backend that sends none", async () => {
