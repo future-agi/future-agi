@@ -23529,6 +23529,23 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "1-based page number. The URL also accepts `last`.",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {

@@ -13226,6 +13226,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
               },
             },
           },
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              default: 1,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
         },
         responses: {
           200: {
