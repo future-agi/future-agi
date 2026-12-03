@@ -2405,7 +2405,20 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
     lookup_value_regex = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
     def get_queryset(self):
-        return super().get_queryset().select_related("created_by", "updated_by")
+        # Dashboards always live in a workspace, so a request without one
+        # sees none, and every lookup stays inside the caller's organization.
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            return Dashboard.objects.none()
+        organization = (
+            getattr(self.request, "organization", None) or workspace.organization
+        )
+        return (
+            super()
+            .get_queryset()
+            .filter(workspace__organization=organization)
+            .select_related("created_by", "updated_by")
+        )
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -6112,7 +6125,13 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return simulation agents with their observability project links."""
         from simulate.models.agent_definition import AgentDefinition
 
+        # Without a workspace the filter below would match rows with no
+        # workspace in any organization, so return an empty list instead.
+        if getattr(request, "workspace", None) is None:
+            return self._gm.success_response({"agents": []})
+
         agents = AgentDefinition.objects.filter(
+            organization=request.organization,
             workspace=request.workspace,
             deleted=False,
         ).select_related(
