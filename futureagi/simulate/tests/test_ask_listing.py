@@ -107,6 +107,25 @@ def test_the_listing_has_the_agreed_shape(
 
 
 @pytest.mark.django_db
+def test_a_description_is_given_as_it_is_and_as_empty_text_when_there_is_none(
+    auth_client, organization, workspace, user, run
+):
+    described = _eval(organization, workspace, user, "described", criteria=CRITERIA)
+    bare = _eval(organization, workspace, user, "bare", criteria=CRITERIA)
+    EvalTemplate.no_workspace_objects.filter(id=described.id).update(
+        description="Checks the refund limit."
+    )
+    EvalTemplate.no_workspace_objects.filter(id=bare.id).update(description=None)
+
+    listed = _list(auth_client, run).data["evaluations"]
+
+    assert {one["name"]: one["description"] for one in listed} == {
+        "described": "Checks the refund limit.",
+        "bare": "",
+    }
+
+
+@pytest.mark.django_db
 def test_the_applied_ones_come_first_and_the_rest_by_name(
     auth_client, organization, workspace, user, run
 ):
