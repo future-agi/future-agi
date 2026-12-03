@@ -51,6 +51,7 @@ from simulate.selectors.agent_fix import (
     base_commit,
     default_max_minutes,
     fix_step,
+    held_back_keys,
     launch_options,
     measured_automatically,
     models_called,
@@ -58,7 +59,6 @@ from simulate.selectors.agent_fix import (
     scenario_results,
     source_failures,
     source_run_usage,
-    split_held_back,
     verdict_tiers,
 )
 from simulate.selectors.evidence_import import evidence_origins
@@ -300,14 +300,25 @@ def _failing_cases(ran: list[LaunchScenario], seed: str) -> dict[str, list[str]]
 
 
 def run_held_back(source_run: HostedHarnessJob, ran: list[LaunchScenario]) -> set[str]:
-    """Every case an Epoch on a run holds back, or might: the split of the run's failing
-    cases ``ran`` (its scenario_results), and the held-back cases of each Epoch and outside
-    attempt on it already, whoever started it. While the run is still going,
-    every failing case: the split changes as more cases fail."""
+    """Every case an Epoch on a run holds back, or might: of the run's failing cases
+    ``ran`` (its scenario_results), those a launch holds back (held_back_keys: its
+    locked version's test split, or off one, an earlier lock's test cases and a
+    sample), and the held-back cases of each Epoch and outside attempt on it already,
+    whoever started it. While the run is still going, every failing case: the split
+    changes as more cases fail."""
+    # Imported here, as agent_fix does.
+    from simulate.services.harness_versioning.locked_versions import (
+        run_locked_version,
+    )
+
     if source_run.state not in FINISHED_RUN_STATES:
         return {one.key for one in ran if one.failing_sub_goals}
     seed = str(source_run.id)
-    held = set(split_held_back(seed, _failing_cases(ran, seed)))
+    held = set(
+        held_back_keys(
+            source_run, _failing_cases(ran, seed), run_locked_version(source_run)
+        )
+    )
     for request in AgentFixRun.no_workspace_objects.filter(
         source_run=source_run
     ).values_list("request", flat=True):

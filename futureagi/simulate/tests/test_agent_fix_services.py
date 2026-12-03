@@ -671,11 +671,15 @@ class TestALockedVersion:
         assert (found.id, found.label) == (recorded.id, "2026.11.1")
         assert found.test_keys == frozenset([KEYS[0]])
 
-    def test_an_unlocked_version_holds_back_nothing_of_its_split(self, source_run):
+    def test_an_unlocked_version_is_none_but_its_test_cases_stay_held_back(
+        self, source_run
+    ):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
 
-        # Off a locked version the Epoch samples, as it always has.
+        # An unlocked version is no locked version of the run's...
         assert run_locked_version(source_run) is None
+        # ...but a case it tested stays held back, however few cases fail.
+        assert held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None) == [KEYS[0]]
 
     def test_a_member_keeps_the_split_its_lock_gave_it(self, source_run):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])

@@ -1889,19 +1889,27 @@ def unlocked_held_back(
 ) -> list[str]:
     """Off a locked version: every failing case in ``tested`` (those an earlier lock
     tested, which a later lock tests again), with its variations (keys of ``parents``),
-    however few, then split_held_back's sample of the rest."""
+    however few, then split_held_back's sample of every failing case, sized against all
+    of them so its floor of twelve counts the tested ones too. A case in both is held
+    back once. When the two together would hold back every failing case, only the
+    tested ones are, so something is left to learn from."""
     parents = parents or {}
     held = [
         key
         for key, names in failing.items()
         if names and parents.get(key, key) in tested
     ]
-    rest = {key: names for key, names in failing.items() if key not in held}
-    if not parents:
-        return held + split_held_back(seed, rest)
-    return held + split_held_back(
-        seed, rest, {key: parent for key, parent in parents.items() if key in rest}
+    sample = (
+        split_held_back(seed, failing, parents)
+        if parents
+        else split_held_back(seed, failing)
     )
+    combined = list(dict.fromkeys([*held, *sample]))
+    if held and all(key in combined for key, names in failing.items() if names):
+        # The tested cases and the sample together would leave nothing to learn from:
+        # the tested cases stay held back and prove the fix; the sample is dropped.
+        return held
+    return combined
 
 
 def held_back_keys(
@@ -1911,7 +1919,8 @@ def held_back_keys(
 ) -> list[str]:
     """The failing cases the worker never sees. On a run of a locked version they are the
     failing cases of its test split, however few. On any other run, the failing cases
-    an earlier lock tested, and a sample of the rest by split_held_back."""
+    an earlier lock tested, and split_held_back's sample of every failing case
+    (unlocked_held_back)."""
     if locked_version is None:
         from simulate.services.harness_versioning.locked_versions import (
             earlier_test_keys,

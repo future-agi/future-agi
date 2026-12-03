@@ -3903,9 +3903,10 @@ class TestLaunchOptionsHoldBack:
             for key in self.FAILING
         ]
 
-    def _options(self, client, source_run):
+    def _options(self, client, source_run, ran=None):
         with patch(
-            "simulate.selectors.agent_fix.scenario_results", return_value=self._ran()
+            "simulate.selectors.agent_fix.scenario_results",
+            return_value=self._ran() if ran is None else ran,
         ):
             response = client.get(
                 f"{EPOCHS}/launch-options/",
@@ -3939,6 +3940,31 @@ class TestLaunchOptionsHoldBack:
         assert options["held_back_scenario_keys"] == []
         text = json.dumps(options)
         assert [key for key in held if f'"{key}"' in text] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
+    def test_a_caller_that_is_not_a_session_never_reads_an_earlier_lock_s_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair has no lock now, but an earlier one put KEYS[0] in test: a
+        # launch holds it back, however few cases fail, though no sample would.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == {KEYS[1]}
+        assert options["suggested"]["target_scenario_keys"] == [KEYS[1]]
+        assert options["held_back_scenario_keys"] == []
 
     @pytest.mark.parametrize(
         "client", ["auth_client", "key_client"], ids=["mcp", "key"]

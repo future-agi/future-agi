@@ -152,9 +152,10 @@ def launch_fix_run(
             status_code=400,
         )
     locked_version = run_locked_version(source_run)
+    tested = run_test_keys(source_run, locked_version)
     # A must-pass case steers the search, so a test-split one would teach the fix. Off a
     # locked version, a case an earlier lock tested is still a test case.
-    if set(protected_scenario_keys) & run_test_keys(source_run, locked_version):
+    if set(protected_scenario_keys) & tested:
         raise HostedHarnessError(
             "fix_protected_in_test",
             "Cases in the test split can't be must-pass: the Epoch would learn from"
@@ -173,7 +174,9 @@ def launch_fix_run(
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
     held_back = held_back_keys(source_run, by_scenario, locked_version)
-    if len(held_back) == failing_cases:
+    # Refused when every failing case is a test case, not by the count held back: off a
+    # lock, split_held_back's sample is no test split.
+    if all(key in tested for key, names in by_scenario.items() if names):
         raise all_in_test_split(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
