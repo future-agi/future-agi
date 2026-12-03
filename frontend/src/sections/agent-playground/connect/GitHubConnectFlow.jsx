@@ -197,7 +197,8 @@ function PickFromGitHub({
           renderInput={(params) => (
             <TextField
               {...params}
-              label="Repository"
+              // The row above names the field.
+              inputProps={{ ...params.inputProps, "aria-label": "Repository" }}
               placeholder="Choose a repository"
               sx={{
                 "& .MuiInputBase-input": { typography: "s1", fontFamily: MONO },
