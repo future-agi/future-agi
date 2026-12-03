@@ -272,9 +272,14 @@ def test_silent_tls_handshake_respects_total_budget(monkeypatch):
 @pytest.mark.parametrize("path", ["/drip", "/headers", "/chunked", "/gzip"])
 def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, path):
     read_timeouts = []
+    # When each raw receive began, in seconds from the start of the fetch, so
+    # a slow run shows where its time went: before the first receive
+    # (connect, TLS) or between receives.
+    read_starts = []
     real_readinto = ssrf_guard._DeadlineReader.readinto
 
     def record_read_timeout(reader, buffer):
+        read_starts.append(round(time.monotonic() - started, 3))
         result = real_readinto(reader, buffer)
         # A read can raise before changing the socket timeout when its budget
         # is already gone. Record only the timeouts applied to completed reads.
@@ -303,7 +308,7 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
         assert elapsed >= 0.35  # Expired before any raw receive.
     # Without a deadline the progressing response takes over 7 s (and /gzip
     # would finish successfully rather than report a deadline).
-    assert elapsed < 5, elapsed
+    assert elapsed < 5, f"{elapsed=} {read_starts=} {read_timeouts=}"
     # Timeout must close the actual transport, not just abandon a future while
     # the socket continues occupying a worker in the background.
     if read_timeouts:
