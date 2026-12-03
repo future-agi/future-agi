@@ -14,6 +14,7 @@ Comprehensive tests for workspace_management.py endpoints:
 """
 
 from datetime import UTC, datetime
+from unittest.mock import ANY, Mock
 
 import pytest
 from rest_framework import status
@@ -1231,6 +1232,30 @@ class TestManageTeamViewPost:
             status.HTTP_200_OK,
             status.HTTP_201_CREATED,
         ]
+
+    def test_update_org_name_is_tracked_under_the_renaming_user(
+        self, auth_client, organization, user, monkeypatch
+    ):
+        """The rename goes to analytics under the user who made it, not the org."""
+        import accounts.views.workspace_management as wm
+
+        tracker = Mock()
+        monkeypatch.setattr(wm, "mixpanel_tracker", tracker)
+        response = auth_client.post(
+            "/accounts/team/users/",
+            {"org_name": "Updated Org Name", "members": []},
+            format="json",
+        )
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_201_CREATED,
+        ]
+        tracker.update_org_details.assert_called_once_with(
+            org_id=str(organization.id),
+            org_name="Updated Org Name",
+            subscription=ANY,
+            user_id=user.id,
+        )
 
     def test_member_specific_create_route_rejected_before_mutation(
         self, auth_client, member_user

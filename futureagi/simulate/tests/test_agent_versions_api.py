@@ -982,6 +982,28 @@ class TestUploadVersion:
         assert version.id == uploaded.id
         assert _versions(agent) == 1
 
+    def test_the_same_folder_after_a_provider_key_changed_makes_one_version(
+        self, agent, uploads, uploaded
+    ):
+        fingerprints = {"VAPI_API_KEY": "changed"}
+        newer = upload_version(
+            agent,
+            archive_artifact_id=uuid.UUID(
+                _uploaded(uploads, agent.organization_id, _packed(OTHER_FILES))
+            ),
+        )
+        # Only the fingerprints show a provider key, not the set's hash.
+        HarnessAgentVersionRuntime.objects.filter(agent_version_id=newer.id).update(
+            credential_fingerprints=fingerprints
+        )
+        AgentVersion.objects.filter(id=newer.id).update(status="active")
+        artifact = _uploaded(uploads, agent.organization_id, _packed(AGENT_FILES))
+
+        version = upload_version(agent, archive_artifact_id=uuid.UUID(artifact))
+
+        assert version.id not in (uploaded.id, newer.id)
+        assert _versions(agent) == 3
+
     def test_the_new_upload_is_read_once_however_many_versions_it_is_compared_with(
         self, agent, uploads, uploaded
     ):

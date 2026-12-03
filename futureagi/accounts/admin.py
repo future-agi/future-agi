@@ -299,6 +299,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         ("failed_auth_", "Failed Auth Attempts (Middleware)"),
         # 2FA challenge rate limiting (services/two_factor_challenge.py)
         ("2fa_challenge:", "2FA Challenge"),
+        ("2fa_challenge_attempts:", "2FA Challenge Attempts"),
         ("2fa_rate:", "2FA Rate Limit"),
         # Signup rate limiting (views/signup.py)
         ("activate_account_rate:", "Account Activation Rate Limit"),

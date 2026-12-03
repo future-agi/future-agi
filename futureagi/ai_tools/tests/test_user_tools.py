@@ -307,6 +307,40 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
+@pytest.mark.parametrize(
+    ("inviter_role", "invited_role", "allowed"),
+    [
+        ("Admin", "Owner", False),
+        ("Admin", "Admin", True),
+        ("Owner", "Owner", True),
+    ],
+)
+def test_an_invite_grants_at_most_the_inviters_level(
+    tool_context, inviter_role, invited_role, allowed
+):
+    from accounts.models.user import User
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    legacy = {
+        "Admin": (OrganizationRoles.ADMIN, Level.ADMIN),
+        "Owner": (OrganizationRoles.OWNER, Level.OWNER),
+    }[inviter_role]
+    actor = _acting_context(tool_context, legacy_role=legacy[0], level=legacy[1])
+    email = f"invited-{uuid.uuid4().hex[:8]}@example.com"
+
+    result = run_tool("invite_users", {"emails": [email], "role": invited_role}, actor)
+
+    assert result.is_error is not allowed, result.content
+    created = User.objects.filter(email=email).first()
+    if allowed:
+        assert created is not None
+        assert created.organization_role == invited_role
+    else:
+        assert "role above your own" in result.content
+        assert created is None
+
+
 def test_the_creator_of_a_key_revokes_it(tool_context):
     from accounts.models.user import OrgApiKey
     from tfc.constants.levels import Level
@@ -328,6 +362,25 @@ def test_the_creator_of_a_key_revokes_it(tool_context):
     assert not result.is_error, result.content
     own_key.refresh_from_db()
     assert own_key.enabled is False
+
+
+def test_the_platform_export_key_cannot_be_revoked(tool_context):
+    from accounts.models.user import OrgApiKey
+
+    emit = OrgApiKey.no_workspace_objects.create(
+        name="platform_emit_key",
+        organization=tool_context.organization,
+        workspace=tool_context.workspace,
+        type="platform_emit",
+        user=None,
+    )
+
+    result = run_tool("revoke_api_key", {"key_id": str(emit.id)}, tool_context)
+
+    assert result.is_error
+    assert "Not Found" in result.content
+    emit.refresh_from_db()
+    assert emit.enabled is True
 
 
 @pytest.mark.parametrize(

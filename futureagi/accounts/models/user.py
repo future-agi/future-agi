@@ -523,6 +523,7 @@ class OrgApiKey(BaseModel):
             ("mcp", "MCP"),
             ("ingest", "Ingest"),
             ("coding_agent", "Coding agent"),
+            ("platform_emit", "Platform emit"),
         ],
     )
     enabled = models.BooleanField(default=True)
@@ -590,6 +591,17 @@ class OrgApiKey(BaseModel):
                 violation_error_message=(
                     "Only one ingest API key is allowed per organization, "
                     "workspace and agent."
+                ),
+            ),
+            # The platform sends a workspace's spans to the collector with that
+            # workspace's own key, so concurrent first sends converge on one row.
+            models.UniqueConstraint(
+                fields=["organization", "workspace"],
+                condition=models.Q(type="platform_emit", deleted=False),
+                name="unique_platform_emit_api_key_per_org_workspace_not_deleted",
+                violation_error_message=(
+                    "Only one platform emit API key is allowed per organization "
+                    "and workspace."
                 ),
             ),
         ]
