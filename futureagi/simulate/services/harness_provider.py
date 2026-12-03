@@ -299,6 +299,15 @@ def _connected_build_source(runtime: Any, payload: dict[str, Any]) -> dict[str, 
         refs = (payload.get("agent") or {}).get("secret_refs") or {}
         apply_agent_version(payload, runtime)
         payload["agent"]["secret_refs"] = refs
+        if adaptation := (payload.get("metadata") or {}).get("adaptation"):
+            from simulate.services.harness_releases import agent_reference
+
+            # Applying the connected version can add call-direction settings. Bind the
+            # finalized configuration that publication will check, not the initial request.
+            agent = payload["agent"]
+            adaptation["agent"] = agent_reference(
+                runtime.agent_version, agent["connector"], agent.get("config") or {}
+            )
         return dict(payload.get("source") or {})
     return {**(payload.get("source") or {}), **version_source(runtime)}
 
