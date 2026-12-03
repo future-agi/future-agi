@@ -157,10 +157,16 @@ def _get_operator_config() -> dict:
 # Conversion stores the values of the ``fi.llm.*`` and ``raw.*`` keys in
 # ``_CONTENT_KEYS_EXACT`` as a span's input and output; ``query`` and
 # ``response`` are where the adapters copy the last user message and the first
-# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes, and its
-# tool-call arguments and result and its system instructions are model or user
-# text too.  All of them are matched by their whole name, before the other
-# rules, so no structural suffix can exclude them and siblings such as
+# output message.  The OTel GenAI adapter keeps ``gen_ai.*`` attributes as sent;
+# the ones listed here hold model or user text or personal data: tool-call
+# arguments and results, tool and agent descriptions and tool definitions,
+# system instructions, audio and voice transcripts and call summaries, the
+# caller's and callee's phone numbers, retrieval and reranker queries and
+# documents, computer-use text and results, evaluation explanations and
+# guardrail results and rewritten output.  Ids, counts, costs, token usage,
+# model names, durations, request parameters, URLs and media are left out.
+# Every key in the set is matched by its whole name, before the other rules, so
+# no structural suffix can exclude it and siblings such as
 # ``fi.llm.input_messages`` keep the handling the rules below give them.
 #
 # A tool call's ``.function.arguments`` hold model or user text, so they are
@@ -177,7 +183,25 @@ _CONTENT_KEYS_EXACT = frozenset(
         "response",
         "gen_ai.tool.call.arguments",
         "gen_ai.tool.call.result",
+        "gen_ai.tool.description",
+        "gen_ai.tool.definitions",
+        "gen_ai.agent.description",
         "gen_ai.system_instructions",
+        "gen_ai.audio.transcript",
+        "gen_ai.voice.transcript",
+        "gen_ai.voice.summary",
+        "gen_ai.voice.from_number",
+        "gen_ai.voice.to_number",
+        "gen_ai.retrieval.query",
+        "gen_ai.retrieval.documents",
+        "gen_ai.reranker.query",
+        "gen_ai.reranker.input_documents",
+        "gen_ai.reranker.output_documents",
+        "gen_ai.computer_use.text",
+        "gen_ai.computer_use.result",
+        "gen_ai.evaluation.explanation",
+        "gen_ai.guardrail.result",
+        "gen_ai.guardrail.modified_output",
     }
 )
 
@@ -480,11 +504,18 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     return value
 
 
+# Attributes that hold only a phone number. The analyser may not recognise a
+# bare number, so any non-empty string is stored as the token.
+_PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
+
+
 def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
     """Walk *attributes* dict and scrub content-bearing keys."""
     scrubbed = {}
     for key, value in attributes.items():
-        if _is_content_key(key):
+        if key in _PHONE_NUMBER_KEYS and isinstance(value, str) and value:
+            scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif _is_content_key(key):
             scrubbed[key] = scrub_pii_in_value(value, strict=strict)
         else:
             scrubbed[key] = value
