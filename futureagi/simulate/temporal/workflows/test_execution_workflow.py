@@ -416,6 +416,11 @@ class TestExecutionWorkflow:
         # that way. Newer runs reject a second child for the same call and
         # skip it. Only this workflow starts "call-exec-{id}" children (reruns
         # use their own prefix), and every fresh run starts new call ids.
+        # patched() is memoized per run: a run recorded before the patch keeps
+        # the old behaviour until its next continue-as-new. A skip can only
+        # meet a finished child after a resume from such an old checkpoint;
+        # a child that ended without signalling (terminated or timed out)
+        # is then not counted, as it would not have been before either.
         skip_existing = workflow.patched(SKIP_EXISTING_CALL_CHILD_PATCH)
 
         started = 0
@@ -443,7 +448,8 @@ class TestExecutionWorkflow:
                         if skip_existing
                         else WorkflowIDReusePolicy.ALLOW_DUPLICATE
                     ),
-                    # ABANDON allows children to continue running when parent does continue-as-new
+                    # ABANDON allows children to continue running when the
+                    # parent does continue-as-new
                     parent_close_policy=ParentClosePolicy.ABANDON,
                 )
             except WorkflowAlreadyStartedError:

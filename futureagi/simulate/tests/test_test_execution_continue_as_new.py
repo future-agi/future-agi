@@ -147,7 +147,13 @@ def fake_call_workflow(monkeypatch):
     _child_starts.clear()
 
 
-def _input(state: te_types.TestExecutionState | None = None):
+def _old_checkpoint(**fields) -> dict:
+    """A checkpoint as the workflow wrote it before workspace_id and
+    pending_call_ids existed: the payload has no such keys at all."""
+    return {"analyzing_calls": 0, **fields}
+
+
+def _input(state: te_types.TestExecutionState | dict | None = None):
     return te_types.TestExecutionInput(
         test_execution_id=str(uuid.uuid4()),
         run_test_id=str(uuid.uuid4()),
@@ -260,7 +266,7 @@ async def test_resume_from_old_checkpoint_skips_a_call_that_is_still_running(
             task_queue=QUEUE_L,
         )
 
-    legacy_state = te_types.TestExecutionState(
+    legacy_state = _old_checkpoint(
         status="LAUNCHING",
         total_calls=2,
         completed_calls=0,
@@ -268,11 +274,12 @@ async def test_resume_from_old_checkpoint_skips_a_call_that_is_still_running(
         launched_calls=1,
     )
 
-    result = await _run(
+    result, _first_run, history = await _run(
         acts,
         temporal_test_server_options,
         _input(legacy_state),
         prestart=start_running_child,
+        fetch_histories=True,
     )
 
     assert result.status == tew.TestExecutionModel.ExecutionStatus.COMPLETED
@@ -280,6 +287,13 @@ async def test_resume_from_old_checkpoint_skips_a_call_that_is_still_running(
     assert acts.unlaunched_lookups == 1
     starts = Counter(call_id for call_id, *_ in _child_starts)
     assert starts == Counter({running: 1, unstarted: 1})
+
+    # The new path (patch marker, then a start that finds the running child,
+    # then a skip) replays too.
+    kinds = {event.event_type for event in history.events}
+    assert EventType.EVENT_TYPE_MARKER_RECORDED in kinds
+    assert EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_FAILED in kinds
+    assert (await _replay(history)).replay_failure is None
 
 
 @workflow.defn(name="TestExecutionWorkflow")
@@ -421,7 +435,7 @@ async def test_resume_from_old_checkpoint_does_not_start_a_finished_call_again(
             task_queue=QUEUE_L,
         )
 
-    legacy_state = te_types.TestExecutionState(
+    legacy_state = _old_checkpoint(
         status="LAUNCHING",
         total_calls=2,
         completed_calls=1,
