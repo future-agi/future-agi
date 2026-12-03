@@ -55,6 +55,11 @@ class WorkflowLintTest(unittest.TestCase):
         self.assertIn('actionlint -no-color -oneline "$2") 2>&1 || true', lint)
         self.assertIn('shellcheck -f gcc "$2") 2>&1 || true', lint)
 
+    def test_no_comment_reads_as_a_shellcheck_directive(self):
+        # ShellCheck parses a comment starting with "shellcheck" as a directive;
+        # a malformed one (SC1073) stops it checking the rest of the script.
+        self.assertEqual(re.findall(r"^\s*#\s*shellcheck\b.*$", WORKFLOW, re.M), [])
+
     def test_pr_controlled_paths_never_reach_a_sed_script(self):
         lint = WORKFLOW.split("- name: Lint the changed files", 1)[1]
         self.assertIn("git diff -z --name-status -M", lint)

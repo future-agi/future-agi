@@ -85,9 +85,11 @@ jobs:
 
           # One finding per line, without its file name or positions (the
           # file's own position, and the script position actionlint adds to
-          # shellcheck findings in run: blocks), so a finding that only moved
-          # or whose file was renamed does not count as new. Plain sort keeps
-          # duplicates, so comm counts a second identical finding as new.
+          # the ShellCheck findings in run: blocks), so a finding that only
+          # moved or whose file was renamed does not count as new. Plain sort
+          # keeps duplicates, so comm counts a second identical finding as new.
+          # (No comment line here may start with the word "shellcheck": the
+          # tool reads such a line as a directive and stops checking.)
           normalize() {
             sed -E -e 's/^[^:]+:[0-9]+:[0-9]+: //' \
                    -e 's/(SC[0-9]+:[a-z]+:)[0-9]+:[0-9]+:/\1/g' | sort
