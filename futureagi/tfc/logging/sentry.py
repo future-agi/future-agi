@@ -140,6 +140,19 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "environment_values",
     "credential_values",
 )
+# Names whose value is a map of values a user supplied for code to read, such
+# as an agent's environment. MCP usage records apply the same rule
+# (mcp_server.usage_helpers).
+VALUE_MAP_NAMES = frozenset({"env", "environment"})
+
+
+def is_value_map_key(key: object) -> bool:
+    """Whether ``key`` names a map of user-supplied values: ``env``,
+    ``environment`` or any ``*_values`` name, ignoring case and hyphens."""
+    name = str(key).lower().replace("-", "_")
+    return name in VALUE_MAP_NAMES or name.endswith("_values")
+
+
 # LiteLLM caches by the full credential document, not by a digest. These
 # aliases can hold a string or a tuple, neither of which has fields to scrub.
 _CREDENTIAL_ALIASES = {
@@ -243,7 +256,7 @@ def _is_sensitive_key(key: Any) -> bool:
     if type(key) is not str or len(key) > 128:
         return True
     lowered = key.lower()
-    return any(s in lowered for s in _SENSITIVE_NAMES)
+    return is_value_map_key(lowered) or any(s in lowered for s in _SENSITIVE_NAMES)
 
 
 def _scrub_text(value: Any) -> str:
@@ -1087,6 +1100,7 @@ def _event_scrubber() -> Any:
         list(DEFAULT_DENYLIST)
         + sorted(_CREDENTIAL_ALIASES)
         + [k for k in SENSITIVE_KEY_SUBSTRINGS if k not in DEFAULT_DENYLIST]
+        + sorted(VALUE_MAP_NAMES | {"env_values", "secret_values"})
     )
 
     class FrameworkScrubber(EventScrubber):

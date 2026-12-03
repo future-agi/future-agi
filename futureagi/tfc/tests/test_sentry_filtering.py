@@ -360,6 +360,23 @@ def test_sensitive_key_detection():
 
 
 @pytest.mark.parametrize(
+    "key",
+    ["env", "ENV", "Environment", "env_values", "Secret-Values", "variable_values"],
+)
+def test_value_map_keys_follow_the_usage_record_rule(key):
+    from mcp_server.usage_helpers import is_redacted_param
+
+    assert _is_sensitive_key(key)
+    assert is_redacted_param(key)
+
+
+def test_event_scrubber_names_the_value_map_keys():
+    denylist = _event_scrubber().denylist
+    for name in ("env", "environment", "env_values", "secret_values"):
+        assert name in denylist
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "upstream rejected Bearer qa-opaque-value",

@@ -132,7 +132,6 @@ class _UUIDEncoder(json.JSONEncoder):
 
 
 REDACTED = "[Filtered]"
-_VALUE_MAP_NAMES = frozenset({"env", "environment"})
 
 
 def _param_name(key: object) -> str:
@@ -150,8 +149,10 @@ def _secret_param(key: object) -> bool:
 
 
 def _value_map_param(key: object) -> bool:
-    name = _param_name(key)
-    return name in _VALUE_MAP_NAMES or name.endswith("_values")
+    # One rule for usage records and Sentry, so neither keeps what the other drops.
+    from tfc.logging.sentry import is_value_map_key
+
+    return is_value_map_key(key)
 
 
 def is_redacted_param(key: object) -> bool:
