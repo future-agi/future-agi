@@ -575,6 +575,8 @@ def launch_gate(
     if not priced:
         return
     for model in dict.fromkeys(question.decision_model for question in priced):
+        _check_grader(model, organization)
+    for model in dict.fromkeys(question.decision_model for question in priced):
         _check_key(model, organization, workspace_id)
     _check_credits(
         organization, priced_answers if priced_answers is not None else answers
@@ -630,6 +632,16 @@ def _usage_check(organization: Any, model: str) -> Any:
             "Usage can't be checked right now, so the ask wasn't started. "
             "Please retry in a moment.",
         ) from None
+
+
+def _check_grader(model: str, organization: Any) -> None:
+    """The rules the engine applies when it grades with this model, asked now so
+    the check never says yes to what grading would refuse on every row."""
+    from simulate.ee_boundary import decision_model_refusal
+
+    refusal = decision_model_refusal(model, organization.id)
+    if refusal is not None:
+        raise LaunchRefused(*refusal)
 
 
 def _check_key(model: str, organization: Any, workspace_id: Any) -> None:

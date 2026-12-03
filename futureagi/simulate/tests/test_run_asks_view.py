@@ -14,7 +14,6 @@ licence (the graders' own rules decide).
 
 from __future__ import annotations
 
-import re
 import uuid
 from unittest.mock import patch
 
@@ -1046,6 +1045,46 @@ def test_an_organisation_without_instant_eval_can_stop_an_ask(
     response = auth_client.post(STOP.format(run.id, ask.id), {}, format="json")
 
     assert response.status_code != status.HTTP_402_PAYMENT_REQUIRED, response.data
+
+
+def _grader_refuses(reason):
+    """The grader's own rule says no: a build without Jev's code, or a plan
+    without Jev models."""
+    from tfc.capabilities.service import CapabilityDecision
+
+    if reason == "build":
+        return patch("tfc.ee_gates.jev_available", return_value=False)
+    return patch(
+        "tfc.capabilities.service.check",
+        return_value=CapabilityDecision(
+            allowed=False, feature_id="jev_models", reason_code="PLAN_LIMIT"
+        ),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reason", "code"), [("build", "JEV_UNAVAILABLE"), ("plan", "JEV_MODELS_DENIED")]
+)
+def test_a_typed_question_the_grader_would_refuse_is_refused_at_the_check_and_writes_nothing(
+    auth_client, run, calls, queued, reason, code
+):
+    with (
+        _grader_refuses(reason),
+        patch("simulate.services.ask_selection._check_key"),
+        patch("simulate.services.ask_selection._check_credits"),
+        patch("simulate.services.ask_selection._credits", return_value=None),
+    ):
+        before = _nothing_written()
+        checked = _check(auth_client, run)
+        launched = _launch(auth_client, run, requested=3)
+
+    assert checked.status_code == status.HTTP_200_OK, checked.data
+    assert checked.data["refusal"]["code"] == code
+    assert launched.status_code == status.HTTP_409_CONFLICT, launched.data
+    assert launched.data["code"] == code
+    assert _nothing_written() == before
+    queued.assert_not_called()
 
 
 # --- stop -------------------------------------------------------------------------------

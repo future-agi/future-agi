@@ -813,6 +813,82 @@ def test_an_organisation_without_instant_eval_passes_the_gate(
     key.assert_called_once()
 
 
+def _denies_jev_models():
+    from tfc.capabilities.service import CapabilityDecision
+
+    def check(feature_id, **_options):
+        return CapabilityDecision(
+            allowed=feature_id != "jev_models",
+            feature_id=feature_id,
+            reason_code=None if feature_id != "jev_models" else "PLAN_LIMIT",
+        )
+
+    return patch("tfc.capabilities.service.check", side_effect=check)
+
+
+@pytest.mark.django_db
+def test_an_organisation_that_may_not_use_jev_models_is_refused_at_the_gate(
+    organization, workspace, billing
+):
+    with (
+        _denies_jev_models(),
+        patch("evaluations.engine.instance._get_typesafe_api_key") as key,
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        _gate(organization, workspace)
+
+    assert refused.value.code == "JEV_MODELS_DENIED"
+    key.assert_not_called()
+    billing.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_build_without_jevs_code_is_refused_at_the_gate(
+    organization, workspace, billing
+):
+    from tfc.ee_gates import JEV_UNAVAILABLE_MESSAGE
+
+    with (
+        patch("tfc.ee_gates.jev_available", return_value=False),
+        patch("evaluations.engine.instance._get_typesafe_api_key") as key,
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        _gate(organization, workspace)
+
+    assert refused.value.code == "JEV_UNAVAILABLE"
+    assert refused.value.message == JEV_UNAVAILABLE_MESSAGE
+    key.assert_not_called()
+    billing.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_the_two_jev_refusals_are_told_apart_and_the_code_comes_first(
+    organization, workspace, billing
+):
+    with (
+        _denies_jev_models(),
+        patch("tfc.ee_gates.jev_available", return_value=False),
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        _gate(organization, workspace)
+
+    assert refused.value.code == "JEV_UNAVAILABLE"
+
+
+@pytest.mark.django_db
+def test_the_gate_asks_the_jev_models_rule_for_the_organisation(
+    organization, workspace, billing
+):
+    with (
+        _denies_jev_models() as check,
+        patch("evaluations.engine.instance._get_typesafe_api_key"),
+        pytest.raises(LaunchRefused),
+    ):
+        _gate(organization, workspace)
+
+    check.assert_any_call("jev_models", org_id=str(organization.id))
+
+
 @pytest.mark.django_db
 def test_a_missing_key_is_refused_before_launch_and_nothing_is_charged(
     organization, workspace, billing

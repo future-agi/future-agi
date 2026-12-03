@@ -103,6 +103,35 @@ def agent_criteria_read_context(criteria: str, data_injection: Any) -> bool:
     return any(on for flag, on in flags.items() if flag != "variables_only")
 
 
+# --- the graders' own rules ---------------------------------------------------------
+
+
+def decision_model_refusal(model: str, organization_id: Any) -> tuple[str, str] | None:
+    """Why the engine would refuse to grade with this decision model, as a code and
+    a message, or None. It asks what the engine asks at grading
+    (``evaluations.engine.instance``): the build must hold Jev's code, then, for a
+    model billed as Jev, the organisation must be allowed Jev models. Both are
+    answered by those rules as they stand, not decided here. Not a decision model:
+    None (the caller refuses an unknown model itself)."""
+    from evaluations.decision_models import is_decision_model, uses_jev_billing
+    from evaluations.engine import instance
+    from tfc.capabilities import service as capability_service
+    from tfc.capabilities.errors import CapabilityDenied
+
+    if not is_decision_model(model):
+        return None
+    try:
+        instance.reject_jev_without_code()
+    except CapabilityDenied as denied:
+        return "JEV_UNAVAILABLE", str(denied.detail)
+    if uses_jev_billing(model):
+        try:
+            capability_service.check_or_raise("jev_models", org_id=str(organization_id))
+        except CapabilityDenied as denied:
+            return "JEV_MODELS_DENIED", str(denied.detail)
+    return None
+
+
 # --- the decision model -----------------------------------------------------------------
 
 
