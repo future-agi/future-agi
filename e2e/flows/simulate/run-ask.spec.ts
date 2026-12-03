@@ -25,7 +25,7 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 // 5. update the call's eval_outputs between the copy and the launch (psql): the unchanged check names it.
 // 6. stop an unknown ask where the finished one is expected: 404, not 409.
 
-// Routes, pinned from simulate/urls.py at 0138's ask routes, served under /simulate/.
+// Routes, pinned from simulate/urls.py (the ask routes), served under /simulate/.
 const asks = (run: string) => `/simulate/v3/test-executions/${run}/asks/`;
 const checkRoute = (run: string) => `${asks(run)}check/`;
 const askRoute = (run: string, ask: string) => `${asks(run)}${ask}/`;
