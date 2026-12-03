@@ -98,8 +98,9 @@ class PushRequest(ReleaseRequest):
     labels = s.ListField(
         child=s.RegexField(limits.LABEL_RE), max_length=limits.MAX_LABELS, default=list
     )
+    # Omitted tags keep the skill's current tags; only a supplied list replaces them.
     tags = s.ListField(
-        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, default=list
+        child=s.RegexField(limits.TAG_RE), max_length=limits.MAX_TAGS, required=False
     )
     acknowledge_warnings = s.BooleanField(default=False)
 

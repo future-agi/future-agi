@@ -129,9 +129,14 @@ const ENV_AGENT_TYPE = {
 const sent = (obj, key) =>
   obj && Object.hasOwn(obj, key) ? obj[key] : NOT_PROVIDED;
 
+// The last run's pass rate as its run page and the Runs list read it
+// (`graded_pass_rate`), not the receipt-based `pass_rate`.
 const lastRunOf = (run) => {
   if (!run) return null;
-  return { rate: run.pass_rate ?? null, ordinal: run.run_number ?? null };
+  return {
+    rate: run.graded_pass_rate ?? null,
+    ordinal: run.run_number ?? null,
+  };
 };
 
 const versionLabelOf = (version) =>

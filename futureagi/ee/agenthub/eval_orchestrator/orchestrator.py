@@ -21,6 +21,7 @@ Mirrors JudgeAgent.run() + _execute_tool() + _compact_old_tool_results().
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -43,6 +44,16 @@ from ee.agenthub.eval_orchestrator.utils import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def _parse_kb_id(value: Any) -> uuid.UUID | None:
+    """Parse a knowledge base id in any form uuid.UUID accepts, else None."""
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +836,14 @@ class EvalOrchestrator:
     def _tool_search_kb(self, query: str, kb_id: str, top_k: int = 5) -> dict:
         """Search the connected knowledge base via KBIndexer."""
         from model_hub.utils.kb_indexer import KBIndexer
+
+        # Only the knowledge base connected on the eval config can be searched.
+        # Ids are compared as UUIDs so case and hyphenation do not matter.
+        connected_uuid = _parse_kb_id(self.eval_config.kb_id)
+        requested_uuid = _parse_kb_id(kb_id)
+        if connected_uuid is None or requested_uuid != connected_uuid:
+            return {"error": "Knowledge base not found.", "chunks": []}
+        kb_id = str(connected_uuid)
 
         try:
             chunks = KBIndexer().search(kb_id=kb_id, query=query, top_k=top_k)
