@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "source_contract": "swagger.json",
-  "tool_names_sha256": "5e69db15f2b517c34fe9bcc3305cd5fa7919d7107cec6c5e3131201d3d5333a1",
-  "tool_count": 184,
+  "tool_names_sha256": "7d5dc22d54ca9437a5bf801575c5f3b3b66bd2c63058e1642c01f91efd00b45e",
+  "tool_count": 218,
   "tools": [
     {
       "name": "whoami",
@@ -7914,82 +7914,8 @@
       }
     },
     {
-      "name": "list_scenarios",
-      "description": "List simulation scenarios in the current workspace.",
-      "group": "agents",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "search": {
-            "type": "string",
-            "default": ""
-          },
-          "agent_definition_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "agent_type": {
-            "anyOf": [
-              {
-                "type": "string",
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "page": {
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          }
-        },
-        "additionalProperties": false
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/scenarios/",
-        "parameters": {
-          "path": [],
-          "query": [
-            "search",
-            "agent_definition_id",
-            "agent_type",
-            "page",
-            "limit"
-          ],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_scenarios_list"
-      }
-    },
-    {
       "name": "list_test_executions",
-      "description": "List simulation test executions.",
+      "description": "List runs (test executions) in the current workspace, newest first, environment runs included. For one environment's runs use list_environment_runs; read a run with list_run_calls and get_run_analytics.",
       "group": "agents",
       "inputSchema": {
         "type": "object",
@@ -8042,104 +7968,140 @@
       }
     },
     {
-      "name": "get_test_execution",
-      "description": "Return a simulation test execution by its identifier.",
-      "group": "agents",
+      "name": "create_agent",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body.",
+      "group": "simulation",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "test_execution_id": {
-            "type": "string"
+          "agent_name": {
+            "title": "Agent name",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
           },
-          "search": {
+          "agent_type": {
+            "title": "Agent type",
+            "description": "The type of agent. One of: voice, text.",
+            "type": "string",
+            "enum": [
+              "voice",
+              "text"
+            ]
+          },
+          "commit_message": {
+            "title": "Commit message",
+            "type": "string",
+            "minLength": 1
+          },
+          "inbound": {
+            "title": "Inbound",
+            "type": "boolean",
+            "default": true
+          },
+          "target_speaks_first": {
+            "anyOf": [
+              {
+                "title": "Target speaks first",
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "title": "Description",
             "type": "string",
             "default": ""
           },
-          "filters": {
-            "type": "string",
-            "default": "[]",
-            "minLength": 1
-          },
-          "row_groups": {
-            "type": "string",
-            "default": "[]",
-            "minLength": 1
-          },
-          "group_keys": {
-            "type": "string",
-            "default": "[]",
-            "minLength": 1
-          },
-          "page": {
-            "type": "integer",
-            "default": 1,
-            "minimum": 1
-          },
-          "limit": {
-            "type": "integer",
-            "default": 30,
-            "minimum": 1,
-            "maximum": 100
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "test_execution_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/test-executions/{test_execution_id}/",
-        "parameters": {
-          "path": [
-            "test_execution_id"
-          ],
-          "query": [
-            "search",
-            "filters",
-            "row_groups",
-            "group_keys",
-            "page",
-            "limit"
-          ],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_test-executions_read"
-      }
-    },
-    {
-      "name": "run_simulation",
-      "description": "Start a saved simulation test asynchronously. Omit scenario_ids to run all configured scenarios. Uses existing provider/worker infrastructure and can incur usage charges. Poll get_test_execution with the returned execution_id, then read get_test_execution_analytics.",
-      "group": "agents",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "run_test_id": {
-            "type": "string"
-          },
-          "scenario_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "default": []
-          },
-          "simulator_id": {
+          "provider": {
             "anyOf": [
               {
-                "title": "Simulator id",
+                "title": "Provider",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "title": "Api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "title": "Assistant id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authentication_method": {
+            "anyOf": [
+              {
+                "title": "Authentication method",
+                "type": "string",
+                "enum": [
+                  "api_key"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "anyOf": [
+              {
+                "title": "Language",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "languages": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_number": {
+            "anyOf": [
+              {
+                "title": "Contact number",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledge_base": {
+            "anyOf": [
+              {
+                "title": "Knowledge base",
                 "type": "string",
                 "format": "uuid"
               },
@@ -8148,15 +8110,587 @@
               }
             ]
           },
-          "select_all": {
-            "title": "Select all",
+          "observability_enabled": {
+            "title": "Observability enabled",
             "type": "boolean",
             "default": false
+          },
+          "model": {
+            "anyOf": [
+              {
+                "title": "Model",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_details": {
+            "anyOf": [
+              {
+                "title": "Model details",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_url": {
+            "anyOf": [
+              {
+                "title": "Websocket url",
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_headers": {
+            "anyOf": [
+              {
+                "title": "Websocket headers",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replay_session_id": {
+            "anyOf": [
+              {
+                "title": "Replay session id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_url": {
+            "anyOf": [
+              {
+                "title": "Livekit url",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_key": {
+            "anyOf": [
+              {
+                "title": "Livekit api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_secret": {
+            "anyOf": [
+              {
+                "title": "Livekit api secret",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_agent_name": {
+            "anyOf": [
+              {
+                "title": "Livekit agent name",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_config_json": {
+            "anyOf": [
+              {
+                "title": "Livekit config json",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_max_concurrency": {
+            "anyOf": [
+              {
+                "title": "Livekit max concurrency",
+                "type": "integer",
+                "maximum": 25,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
         "required": [
-          "run_test_id"
+          "agent_name",
+          "agent_type",
+          "commit_message"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/create/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "agent_name",
+            "agent_type",
+            "commit_message",
+            "inbound",
+            "target_speaks_first",
+            "description",
+            "provider",
+            "api_key",
+            "assistant_id",
+            "authentication_method",
+            "language",
+            "languages",
+            "contact_number",
+            "knowledge_base",
+            "observability_enabled",
+            "model",
+            "model_details",
+            "websocket_url",
+            "websocket_headers",
+            "replay_session_id",
+            "livekit_url",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_create_create"
+      }
+    },
+    {
+      "name": "update_agent",
+      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. It does not make a version; to change the configuration a version runs, call change_agent_version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "observability_enabled": {
+            "title": "Observability enabled",
+            "type": "boolean"
+          },
+          "production_project_id": {
+            "anyOf": [
+              {
+                "title": "Production project id",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_name": {
+            "title": "Agent name",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "agent_type": {
+            "title": "Agent type",
+            "type": "string",
+            "enum": [
+              "voice",
+              "text"
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "title": "Description",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "title": "Provider",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "title": "Api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "title": "Assistant id",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authentication_method": {
+            "anyOf": [
+              {
+                "title": "Authentication method",
+                "type": "string",
+                "enum": [
+                  "api_key"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language": {
+            "anyOf": [
+              {
+                "title": "Language",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "languages": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contact_number": {
+            "anyOf": [
+              {
+                "title": "Contact number",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbound": {
+            "title": "Inbound",
+            "type": "boolean"
+          },
+          "target_speaks_first": {
+            "anyOf": [
+              {
+                "title": "Target speaks first",
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "knowledge_base": {
+            "anyOf": [
+              {
+                "title": "Knowledge base",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "title": "Model",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_details": {
+            "anyOf": [
+              {
+                "title": "Model details",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_url": {
+            "anyOf": [
+              {
+                "title": "Websocket url",
+                "type": "string",
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket_headers": {
+            "anyOf": [
+              {
+                "title": "Websocket headers",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_url": {
+            "anyOf": [
+              {
+                "title": "Livekit url",
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_key": {
+            "anyOf": [
+              {
+                "title": "Livekit api key",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_api_secret": {
+            "anyOf": [
+              {
+                "title": "Livekit api secret",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_agent_name": {
+            "anyOf": [
+              {
+                "title": "Livekit agent name",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_config_json": {
+            "anyOf": [
+              {
+                "title": "Livekit config json",
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "livekit_max_concurrency": {
+            "anyOf": [
+              {
+                "title": "Livekit max concurrency",
+                "type": "integer",
+                "maximum": 25,
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "PUT",
+        "path": "/simulate/agent-definitions/{agent_id}/edit/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": [
+            "source_version_id",
+            "observability_enabled",
+            "production_project_id",
+            "agent_name",
+            "agent_type",
+            "description",
+            "provider",
+            "api_key",
+            "assistant_id",
+            "authentication_method",
+            "language",
+            "languages",
+            "contact_number",
+            "inbound",
+            "target_speaks_first",
+            "knowledge_base",
+            "model",
+            "model_details",
+            "websocket_url",
+            "websocket_headers",
+            "livekit_url",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_edit_update"
+      }
+    },
+    {
+      "name": "scan_agent_source",
+      "description": "Find the agents in a GitHub repository (kind github: repository, optionally ref; a private one, visibility private, needs installation_id) or an uploaded folder (kind archive: archive_artifact_id), before connect_agent. It reads the source in a sandbox, which may incur usage charges. Returns the scan's id; poll get_agent_scan.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string",
+            "enum": [
+              "github",
+              "archive"
+            ]
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+            "minLength": 1
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]+$",
+            "minLength": 1
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string",
+            "enum": [
+              "public",
+              "private"
+            ],
+            "default": "public"
+          },
+          "installation_id": {
+            "title": "Installation id",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "repository_id": {
+            "title": "Repository id",
+            "type": "integer",
+            "minimum": 1
+          },
+          "archive_artifact_id": {
+            "title": "Archive artifact id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind"
         ]
       },
       "annotations": {
@@ -8167,16 +8701,18 @@
       },
       "request": {
         "method": "POST",
-        "path": "/simulate/run-tests/{run_test_id}/execute/",
+        "path": "/simulate/agents/scan/",
         "parameters": {
-          "path": [
-            "run_test_id"
-          ],
+          "path": [],
           "query": [],
           "body": [
-            "scenario_ids",
-            "simulator_id",
-            "select_all"
+            "kind",
+            "repository",
+            "ref",
+            "visibility",
+            "installation_id",
+            "repository_id",
+            "archive_artifact_id"
           ]
         }
       },
@@ -8184,12 +8720,1462 @@
         "unwrap": "result"
       },
       "source": {
-        "operationId": "simulate_run-tests_execute_create"
+        "operationId": "simulate_agents_scan_create"
+      }
+    },
+    {
+      "name": "get_agent_scan",
+      "description": "Return a scan from scan_agent_source, pending or running, then the agents it found (name, subfolder, entry, framework, confidence and the env_names its code reads), none, or why it failed. Pass the chosen agent's subfolder and entry to connect_agent.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "scan_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agents/scan/{scan_id}/",
+        "parameters": {
+          "path": [
+            "scan_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agents_scan_read"
+      }
+    },
+    {
+      "name": "connect_agent",
+      "description": "Connect a code agent and make its first version. kind github takes repository, and optionally ref, subfolder, entry and commit_sha; a private repository (visibility private) needs installation_id. kind archive takes an uploaded folder's archive_artifact_id. Both take a name and optionally env_values, the values its code reads; get_agent_scan gives subfolder and entry. The platform reads the code in a sandbox, which makes model calls and may incur usage charges. The same repository and folder connected again returns the agent already there (exists). Returns agent_id and version_id; poll get_agent_version until its check has passed, show the user what the reading found (get_agent_reading), and confirm it with confirm_agent_found_check before building.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string",
+            "enum": [
+              "github",
+              "archive"
+            ]
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+            "minLength": 1
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._/-]+$",
+            "minLength": 1
+          },
+          "visibility": {
+            "title": "Visibility",
+            "type": "string",
+            "enum": [
+              "public",
+              "private"
+            ],
+            "default": "public"
+          },
+          "installation_id": {
+            "title": "Installation id",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "repository_id": {
+            "title": "Repository id",
+            "type": "integer",
+            "minimum": 1
+          },
+          "archive_artifact_id": {
+            "title": "Archive artifact id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "commit_sha": {
+            "title": "Commit sha",
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{40}$",
+            "minLength": 1
+          },
+          "subfolder": {
+            "title": "Subfolder",
+            "type": "string",
+            "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+            "maxLength": 512
+          },
+          "entry": {
+            "title": "Entry",
+            "type": "string",
+            "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+            "maxLength": 512
+          },
+          "env_values": {
+            "title": "Env values",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536,
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "name"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agents/connect/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "kind",
+            "repository",
+            "ref",
+            "visibility",
+            "installation_id",
+            "repository_id",
+            "archive_artifact_id",
+            "name",
+            "commit_sha",
+            "subfolder",
+            "entry",
+            "env_values"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agents_connect_create"
+      }
+    },
+    {
+      "name": "get_agent_reading",
+      "description": "Return the agent as the platform stored it for one version, what its reading or build found (its kind, behaviour, tools, model, voice and framework), and whether that is stale. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/agent/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_agent_list"
+      }
+    },
+    {
+      "name": "confirm_agent_found_check",
+      "description": "Confirm what the first reading found about a connected agent, after the user has reviewed it with get_agent_reading. A connected agent is built or run only once this is confirmed; get_build_preflight reports it as found_check until then.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/{agent_id}/found-check/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_found-check_create"
+      }
+    },
+    {
+      "name": "change_agent_version",
+      "description": "Make a new version of an agent through the version engine, as the Agents page does. kind manual changes a prompt or provider agent's prompt and/or settings; sync reads a GitHub agent's branch head again (a Vapi or Retell agent syncs from its provider); upload takes a code agent's new upload (archive_artifact_id); credentials sets values (secret_values) or removes them (remove_names). Send only the fields of that kind. The same content again returns the version that already stands for it. Returns the version, created, up_to_date and missing_required_names. A new version of a connected agent is checked first: poll get_agent_version until its preflight_status has passed before building from it or making it production with set_production_version. It also works on an agent an environment made, except kind credentials, which is refused with managed_by_environment; the new version keeps that owner, but it is not recorded for any environment and is not made any environment's default, and such an agent has no production version. To change the agent one environment uses, use create_environment_agent_version instead.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string",
+            "enum": [
+              "sync",
+              "upload",
+              "credentials",
+              "manual"
+            ]
+          },
+          "archive_artifact_id": {
+            "title": "Archive artifact id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1
+          },
+          "settings": {
+            "$ref": "#/definitions/HarnessAgentConfigChange"
+          },
+          "secret_values": {
+            "title": "Secret values",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536,
+              "minLength": 1
+            }
+          },
+          "remove_names": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "maxLength": 128,
+              "minLength": 1
+            },
+            "maxItems": 200
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "kind"
+        ],
+        "definitions": {
+          "HarnessAgentConfigChange": {
+            "type": "object",
+            "properties": {
+              "phone_number": {
+                "title": "Phone number",
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              "agent_name": {
+                "title": "Agent name",
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              "target_speaks_first": {
+                "title": "Target speaks first",
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/change/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": [
+            "kind",
+            "archive_artifact_id",
+            "prompt",
+            "settings",
+            "secret_values",
+            "remove_names"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_change_create"
+      }
+    },
+    {
+      "name": "list_agent_versions",
+      "description": "List an agent's versions, newest first, with each version's source, check (preflight_status) and whether it is in production.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_list"
+      }
+    },
+    {
+      "name": "get_agent_version",
+      "description": "Return one agent version with its source, configuration and check (preflight_status, check_step and check_failure). Poll it after change_agent_version or connect_agent until the check has passed.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_read"
+      }
+    },
+    {
+      "name": "get_agent_version_values",
+      "description": "List the names of a version's values (never a value), each with whether the reading requires it, whether the test environment makes it itself and whether it is a voice provider's key, and the required names it has no value for. Set or remove values with change_agent_version kind credentials.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_values_list"
+      }
+    },
+    {
+      "name": "retry_agent_version",
+      "description": "Check an agent version whose check failed again, which may incur usage charges. Refused for a version that has no check. Poll get_agent_version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/retry/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_retry_create"
+      }
+    },
+    {
+      "name": "discard_agent_version",
+      "description": "Set an agent version aside so it is never built or made production, and stop its check. The production version cannot be discarded; make another production first.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_discard_create"
+      }
+    },
+    {
+      "name": "set_production_version",
+      "description": "Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/",
+        "parameters": {
+          "path": [
+            "agent_id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_versions_production_create"
+      }
+    },
+    {
+      "name": "list_agent_runs",
+      "description": "List an agent's latest runs (test executions) across its environments, newest first, with the version each ran. limit is at most 20.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/runs/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [
+            "limit"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_runs_list"
+      }
+    },
+    {
+      "name": "get_build_preflight",
+      "description": "Return what building an environment from this agent would use, version_id (the given version, else production, else the latest), and its checks (version, code, credentials, values, found_check), each ok, warning or blocked. ok is false when a check is blocked, and create_environment_build would then be refused. Writes nothing; call it before create_environment_build.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/agent-definitions/{agent_id}/build-preflight/",
+        "parameters": {
+          "path": [
+            "agent_id"
+          ],
+          "query": [
+            "version_id"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_agent-definitions_build-preflight_list"
+      }
+    },
+    {
+      "name": "list_harness_environments",
+      "description": "List simulation environments in the current workspace, optionally for one agent definition. Each environment ID is the `id` the other environment tools take.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "agent_definition_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project."
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "awaiting_approval",
+              "building",
+              "running",
+              "completed",
+              "failed"
+            ]
+          },
+          "agent_type": {
+            "type": "string",
+            "enum": [
+              "voice",
+              "chat"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/",
+        "parameters": {
+          "path": [],
+          "query": [
+            "page",
+            "limit",
+            "agent_definition_id",
+            "project_id",
+            "search",
+            "status",
+            "agent_type"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_list"
+      }
+    },
+    {
+      "name": "preflight_environment_build",
+      "description": "Check a new environment build before create_environment_build, with the same body create_environment_build will send (see its description). Required before building a Vapi, Retell, LiveKit or phone agent. It checks the provider live with the keys in credential_values (VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET; a LiveKit agent reached by phone may add LIVEKIT_URL and LIVEKIT_AGENT_NAME to check its routing). credential_values are write-only: used for this check only, never stored or returned. Build only when ready_to_submit is true; checks lists each failed check and its fix, and credentials.probe gives the provider's name for the agent as target_name. Nothing is created.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_focus": {
+            "title": "Test focus",
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1
+          },
+          "source_selection": {
+            "$ref": "#/definitions/HarnessDesignSourceSelection"
+          },
+          "schema_version": {
+            "title": "Schema version",
+            "type": "string",
+            "enum": [
+              "futureagi.harness-job.v1"
+            ],
+            "default": "futureagi.harness-job.v1"
+          },
+          "run_id": {
+            "title": "Run id",
+            "type": "string",
+            "format": "uuid"
+          },
+          "source": {
+            "$ref": "#/definitions/HarnessSource"
+          },
+          "agent": {
+            "$ref": "#/definitions/HarnessAgent"
+          },
+          "scenario_count": {
+            "title": "Scenario count",
+            "type": "integer",
+            "default": 10,
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "title": "Seed",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runtime": {
+            "$ref": "#/definitions/HarnessRuntime"
+          },
+          "security": {
+            "$ref": "#/definitions/HarnessSecurity"
+          },
+          "retry": {
+            "$ref": "#/definitions/HarnessRetry"
+          },
+          "artifacts": {
+            "$ref": "#/definitions/HarnessArtifact"
+          },
+          "platform_run_id": {
+            "anyOf": [
+              {
+                "title": "Platform run id",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metadata": {
+            "title": "Metadata",
+            "type": "object",
+            "additionalProperties": {
+              "description": "Any valid JSON value."
+            },
+            "default": {}
+          },
+          "credential_values": {
+            "title": "Credential values",
+            "description": "Target-provider values to verify live; used for this check only.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 65536
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "agent",
+          "artifacts"
+        ],
+        "definitions": {
+          "HarnessAgent": {
+            "description": "How the hosted agent is reached. Omitted for an agent connected on the Agents page: its provider, agent id and stored key are read from the version.",
+            "required": [
+              "connector"
+            ],
+            "type": "object",
+            "properties": {
+              "connector": {
+                "title": "Connector",
+                "type": "string",
+                "enum": [
+                  "livekit",
+                  "vapi",
+                  "retell",
+                  "retell_chat",
+                  "phone",
+                  "auto",
+                  "hosted_agent",
+                  "mcp_client"
+                ]
+              },
+              "mode": {
+                "anyOf": [
+                  {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                      "connect_only",
+                      "environment_backed",
+                      "provider_import"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "call_direction": {
+                "anyOf": [
+                  {
+                    "title": "Call direction",
+                    "description": "inbound: the simulated caller dials the agent. outbound: the agent dials the simulated caller. Voice connectors only.",
+                    "type": "string",
+                    "enum": [
+                      "inbound",
+                      "outbound"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "config": {
+                "title": "Config",
+                "type": "object",
+                "default": {}
+              },
+              "secret_refs": {
+                "title": "Secret refs",
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/definitions/SecretReference"
+                },
+                "default": {}
+              }
+            }
+          },
+          "HarnessArtifact": {
+            "required": [
+              "level"
+            ],
+            "type": "object",
+            "properties": {
+              "level": {
+                "title": "Level",
+                "type": "string",
+                "enum": [
+                  "metadata-only",
+                  "traces",
+                  "traces-and-recordings",
+                  "full"
+                ]
+              },
+              "retention_days": {
+                "title": "Retention days",
+                "type": "integer",
+                "default": 30,
+                "maximum": 3650,
+                "minimum": 1
+              },
+              "allow_bundle_download": {
+                "title": "Allow bundle download",
+                "type": "boolean",
+                "default": false
+              },
+              "max_artifact_bytes": {
+                "title": "Max artifact bytes",
+                "type": "integer",
+                "default": 1073741824,
+                "minimum": 0
+              }
+            }
+          },
+          "HarnessDesignSourceSelection": {
+            "type": "object",
+            "properties": {
+              "document_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "default": [],
+                "maxItems": 100
+              },
+              "document_purposes": {
+                "title": "Document purposes",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "enum": [
+                    "policy",
+                    "reference",
+                    "seed_records"
+                  ]
+                },
+                "default": {}
+              },
+              "knowledge_base": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/HarnessSourceSelection"
+                },
+                "default": []
+              }
+            }
+          },
+          "HarnessRetry": {
+            "type": "object",
+            "properties": {
+              "max_infrastructure_attempts": {
+                "title": "Max infrastructure attempts",
+                "type": "integer",
+                "default": 2,
+                "maximum": 5,
+                "minimum": 1
+              },
+              "initial_backoff_seconds": {
+                "title": "Initial backoff seconds",
+                "type": "number",
+                "default": 1.0,
+                "maximum": 60,
+                "minimum": 0
+              },
+              "max_backoff_seconds": {
+                "title": "Max backoff seconds",
+                "type": "number",
+                "default": 15.0,
+                "maximum": 300,
+                "minimum": 0
+              },
+              "retryable_domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "infrastructure",
+                    "connectivity",
+                    "platform_sync"
+                  ]
+                },
+                "default": [
+                  "infrastructure",
+                  "connectivity"
+                ]
+              }
+            },
+            "default": {
+              "max_infrastructure_attempts": 2,
+              "initial_backoff_seconds": 1.0,
+              "max_backoff_seconds": 15.0,
+              "retryable_domains": [
+                "infrastructure",
+                "connectivity"
+              ]
+            }
+          },
+          "HarnessRuntime": {
+            "type": "object",
+            "properties": {
+              "isolation": {
+                "title": "Isolation",
+                "type": "string",
+                "enum": [
+                  "dedicated_vm"
+                ],
+                "default": "dedicated_vm"
+              },
+              "cpu_units": {
+                "title": "Cpu units",
+                "type": "integer",
+                "default": 4,
+                "minimum": 1
+              },
+              "memory_mb": {
+                "title": "Memory mb",
+                "type": "integer",
+                "default": 8192,
+                "minimum": 1024
+              },
+              "parallelism": {
+                "title": "Parallelism",
+                "type": "integer",
+                "default": 1,
+                "maximum": 8,
+                "minimum": 1
+              },
+              "concurrency_weight": {
+                "title": "Concurrency weight",
+                "type": "integer",
+                "default": 1,
+                "maximum": 10,
+                "minimum": 1
+              },
+              "max_duration_seconds": {
+                "title": "Max duration seconds",
+                "type": "integer",
+                "default": 3600,
+                "maximum": 86400,
+                "minimum": 60
+              },
+              "network_policy": {
+                "title": "Network policy",
+                "type": "string",
+                "enum": [
+                  "live"
+                ],
+                "default": "live"
+              }
+            },
+            "default": {
+              "isolation": "dedicated_vm",
+              "cpu_units": 4,
+              "memory_mb": 8192,
+              "parallelism": 1,
+              "concurrency_weight": 1,
+              "max_duration_seconds": 3600,
+              "network_policy": "live"
+            }
+          },
+          "HarnessSecurity": {
+            "type": "object",
+            "properties": {
+              "untrusted_source": {
+                "title": "Untrusted source",
+                "type": "boolean",
+                "default": true
+              },
+              "read_only_source": {
+                "title": "Read only source",
+                "type": "boolean",
+                "default": true
+              },
+              "allow_privileged": {
+                "title": "Allow privileged",
+                "type": "boolean",
+                "default": false
+              },
+              "allow_host_runtime_control": {
+                "title": "Allow host runtime control",
+                "type": "boolean",
+                "default": false
+              },
+              "allowed_egress_domains": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[A-Za-z0-9-]+\\.)*[A-Za-z0-9-]+$",
+                  "minLength": 1
+                },
+                "default": []
+              }
+            },
+            "default": {
+              "untrusted_source": true,
+              "read_only_source": true,
+              "allow_privileged": false,
+              "allow_host_runtime_control": false,
+              "allowed_egress_domains": []
+            }
+          },
+          "HarnessSource": {
+            "required": [
+              "kind"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "github",
+                  "archive",
+                  "remote",
+                  "provider"
+                ]
+              },
+              "repository": {
+                "anyOf": [
+                  {
+                    "title": "Repository",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "ref": {
+                "anyOf": [
+                  {
+                    "title": "Ref",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]+$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "commit_sha": {
+                "anyOf": [
+                  {
+                    "title": "Commit sha",
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{40}$",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "commit_sha_explicit": {
+                "title": "Commit sha explicit",
+                "type": "boolean",
+                "default": false
+              },
+              "installation_id": {
+                "anyOf": [
+                  {
+                    "title": "Installation id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subfolder": {
+                "anyOf": [
+                  {
+                    "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "archive_artifact_id": {
+                "anyOf": [
+                  {
+                    "title": "Archive artifact id",
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endpoint": {
+                "anyOf": [
+                  {
+                    "title": "Endpoint",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "visibility": {
+                "title": "Visibility",
+                "type": "string",
+                "enum": [
+                  "public",
+                  "private"
+                ],
+                "default": "public"
+              },
+              "environment_values": {
+                "title": "Environment values",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 65536,
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "HarnessSourceSelection": {
+            "required": [
+              "kind",
+              "kb_id"
+            ],
+            "type": "object",
+            "properties": {
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "knowledge_base"
+                ]
+              },
+              "kb_id": {
+                "title": "Kb id",
+                "type": "string",
+                "format": "uuid"
+              },
+              "file_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "maxItems": 100
+              },
+              "whole_collection": {
+                "title": "Whole collection",
+                "type": "boolean",
+                "default": false
+              }
+            }
+          },
+          "SecretReference": {
+            "required": [
+              "manager",
+              "key",
+              "purpose"
+            ],
+            "type": "object",
+            "properties": {
+              "manager": {
+                "title": "Manager",
+                "type": "string",
+                "enum": [
+                  "platform-vault",
+                  "platform-config"
+                ]
+              },
+              "key": {
+                "title": "Key",
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "title": "Version",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "purpose": {
+                "title": "Purpose",
+                "type": "string",
+                "enum": [
+                  "target_provider",
+                  "simulator_provider",
+                  "source_checkout"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-jobs/preflight/",
+        "parameters": {
+          "path": [],
+          "query": [],
+          "body": [
+            "test_focus",
+            "source_selection",
+            "schema_version",
+            "run_id",
+            "source",
+            "agent",
+            "scenario_count",
+            "seed",
+            "runtime",
+            "security",
+            "retry",
+            "artifacts",
+            "platform_run_id",
+            "metadata",
+            "credential_values"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-jobs_preflight"
       }
     },
     {
       "name": "create_environment_build",
-      "description": "Start an environment builder job. Supply agent, artifacts and a fresh Idempotency-Key UUID for this build; reuse the key only for a retry of the same build. May incur usage charges. Poll get_harness_environment with the returned job.job_id.",
+      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent's version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8285,7 +10271,8 @@
           },
           "Idempotency-Key": {
             "type": "string",
-            "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID."
+            "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
+            "format": "uuid"
           }
         },
         "additionalProperties": false,
@@ -8842,19 +10829,24 @@
       }
     },
     {
-      "name": "get_scenario",
-      "description": "Return a simulation scenario by its identifier.",
+      "name": "get_environment_build",
+      "description": "Return an environment's build (the job create_environment_build started) with its status, stage, events and failure. Poll it until the build has finished; pass events_after, the last event number read, to read only new events. id is the environment's ID.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "scenario_id": {
+          "id": {
             "type": "string"
+          },
+          "events_after": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Only the builder chat events past this sequence, oldest first, `events_has_newer` saying whether more are left; the newest ones when absent. Messages are always the newest ones whole."
           }
         },
         "additionalProperties": false,
         "required": [
-          "scenario_id"
+          "id"
         ]
       },
       "annotations": {
@@ -8865,1447 +10857,13 @@
       },
       "request": {
         "method": "GET",
-        "path": "/simulate/scenarios/{scenario_id}/",
+        "path": "/simulate/api/harness-jobs/{id}/",
         "parameters": {
           "path": [
-            "scenario_id"
+            "id"
           ],
-          "query": [],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_scenarios_read"
-      }
-    },
-    {
-      "name": "get_test_execution_analytics",
-      "description": "Return aggregated analytics for a simulation test execution.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "test_execution_id": {
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "test_execution_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/test-executions/{test_execution_id}/analytics/",
-        "parameters": {
-          "path": [
-            "test_execution_id"
-          ],
-          "query": [],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_test-executions_analytics_list"
-      }
-    },
-    {
-      "name": "create_agent",
-      "description": "Create a text or voice agent definition and its first active version. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "agent_name": {
-            "title": "Agent name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "agent_type": {
-            "title": "Agent type",
-            "description": "The type of agent. One of: voice, text.",
-            "type": "string",
-            "enum": [
-              "voice",
-              "text"
-            ]
-          },
-          "commit_message": {
-            "title": "Commit message",
-            "type": "string",
-            "minLength": 1
-          },
-          "inbound": {
-            "title": "Inbound",
-            "type": "boolean",
-            "default": true
-          },
-          "target_speaks_first": {
-            "anyOf": [
-              {
-                "title": "Target speaks first",
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "description": {
-            "title": "Description",
-            "type": "string",
-            "default": ""
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "title": "Provider",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "title": "Api key",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "title": "Assistant id",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "authentication_method": {
-            "anyOf": [
-              {
-                "title": "Authentication method",
-                "type": "string",
-                "enum": [
-                  "api_key"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "language": {
-            "anyOf": [
-              {
-                "title": "Language",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "languages": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "contact_number": {
-            "anyOf": [
-              {
-                "title": "Contact number",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "knowledge_base": {
-            "anyOf": [
-              {
-                "title": "Knowledge base",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observability_enabled": {
-            "title": "Observability enabled",
-            "type": "boolean",
-            "default": false
-          },
-          "model": {
-            "anyOf": [
-              {
-                "title": "Model",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model_details": {
-            "anyOf": [
-              {
-                "title": "Model details",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "websocket_url": {
-            "anyOf": [
-              {
-                "title": "Websocket url",
-                "type": "string",
-                "format": "uri"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "websocket_headers": {
-            "anyOf": [
-              {
-                "title": "Websocket headers",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "replay_session_id": {
-            "anyOf": [
-              {
-                "title": "Replay session id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_url": {
-            "anyOf": [
-              {
-                "title": "Livekit url",
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_api_key": {
-            "anyOf": [
-              {
-                "title": "Livekit api key",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_api_secret": {
-            "anyOf": [
-              {
-                "title": "Livekit api secret",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_agent_name": {
-            "anyOf": [
-              {
-                "title": "Livekit agent name",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_config_json": {
-            "anyOf": [
-              {
-                "title": "Livekit config json",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_max_concurrency": {
-            "anyOf": [
-              {
-                "title": "Livekit max concurrency",
-                "type": "integer",
-                "maximum": 25,
-                "minimum": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "agent_name",
-          "agent_type",
-          "commit_message"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/simulate/agent-definitions/create/",
-        "parameters": {
-          "path": [],
-          "query": [],
-          "body": [
-            "agent_name",
-            "agent_type",
-            "commit_message",
-            "inbound",
-            "target_speaks_first",
-            "description",
-            "provider",
-            "api_key",
-            "assistant_id",
-            "authentication_method",
-            "language",
-            "languages",
-            "contact_number",
-            "knowledge_base",
-            "observability_enabled",
-            "model",
-            "model_details",
-            "websocket_url",
-            "websocket_headers",
-            "replay_session_id",
-            "livekit_url",
-            "livekit_api_key",
-            "livekit_api_secret",
-            "livekit_agent_name",
-            "livekit_config_json",
-            "livekit_max_concurrency"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_agent-definitions_create_create"
-      }
-    },
-    {
-      "name": "update_agent",
-      "description": "Edit an agent definition. Leave observability_enabled out to keep observability as it is; send true or false to turn it on or off. To use changed configuration in a versioned simulation, subsequently call create_agent_version, or supply the changes directly to create_agent_version.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "agent_id": {
-            "type": "string"
-          },
-          "source_version_id": {
-            "title": "Source version id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "observability_enabled": {
-            "title": "Observability enabled",
-            "type": "boolean"
-          },
-          "production_project_id": {
-            "anyOf": [
-              {
-                "title": "Production project id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "agent_name": {
-            "title": "Agent name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "agent_type": {
-            "title": "Agent type",
-            "type": "string",
-            "enum": [
-              "voice",
-              "text"
-            ]
-          },
-          "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "title": "Provider",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "title": "Api key",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "title": "Assistant id",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "authentication_method": {
-            "anyOf": [
-              {
-                "title": "Authentication method",
-                "type": "string",
-                "enum": [
-                  "api_key"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "language": {
-            "anyOf": [
-              {
-                "title": "Language",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "languages": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "contact_number": {
-            "anyOf": [
-              {
-                "title": "Contact number",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "inbound": {
-            "title": "Inbound",
-            "type": "boolean"
-          },
-          "target_speaks_first": {
-            "anyOf": [
-              {
-                "title": "Target speaks first",
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "knowledge_base": {
-            "anyOf": [
-              {
-                "title": "Knowledge base",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "anyOf": [
-              {
-                "title": "Model",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model_details": {
-            "anyOf": [
-              {
-                "title": "Model details",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "websocket_url": {
-            "anyOf": [
-              {
-                "title": "Websocket url",
-                "type": "string",
-                "format": "uri"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "websocket_headers": {
-            "anyOf": [
-              {
-                "title": "Websocket headers",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_url": {
-            "anyOf": [
-              {
-                "title": "Livekit url",
-                "type": "string",
-                "maxLength": 500
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_api_key": {
-            "anyOf": [
-              {
-                "title": "Livekit api key",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_api_secret": {
-            "anyOf": [
-              {
-                "title": "Livekit api secret",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_agent_name": {
-            "anyOf": [
-              {
-                "title": "Livekit agent name",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_config_json": {
-            "anyOf": [
-              {
-                "title": "Livekit config json",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_max_concurrency": {
-            "anyOf": [
-              {
-                "title": "Livekit max concurrency",
-                "type": "integer",
-                "maximum": 25,
-                "minimum": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "agent_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "PUT",
-        "path": "/simulate/agent-definitions/{agent_id}/edit/",
-        "parameters": {
-          "path": [
-            "agent_id"
-          ],
-          "query": [],
-          "body": [
-            "source_version_id",
-            "observability_enabled",
-            "production_project_id",
-            "agent_name",
-            "agent_type",
-            "description",
-            "provider",
-            "api_key",
-            "assistant_id",
-            "authentication_method",
-            "language",
-            "languages",
-            "contact_number",
-            "inbound",
-            "target_speaks_first",
-            "knowledge_base",
-            "model",
-            "model_details",
-            "websocket_url",
-            "websocket_headers",
-            "livekit_url",
-            "livekit_api_key",
-            "livekit_api_secret",
-            "livekit_agent_name",
-            "livekit_config_json",
-            "livekit_max_concurrency"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_agent-definitions_edit_update"
-      }
-    },
-    {
-      "name": "create_agent_version",
-      "description": "Snapshot agent configuration into a new version and activate it. Can also update agent configuration. Use the returned version when creating a simulation test; existing tests may remain pinned to an older version.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "agent_id": {
-            "type": "string"
-          },
-          "agent_name": {
-            "title": "Agent name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "agent_type": {
-            "title": "Agent type",
-            "type": "string",
-            "enum": [
-              "voice",
-              "text"
-            ]
-          },
-          "description": {
-            "anyOf": [
-              {
-                "title": "Description",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "title": "Provider",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "title": "Api key",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "title": "Assistant id",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "authentication_method": {
-            "anyOf": [
-              {
-                "title": "Authentication method",
-                "type": "string",
-                "enum": [
-                  "api_key"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "language": {
-            "anyOf": [
-              {
-                "title": "Language",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "languages": {
-            "anyOf": [
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "contact_number": {
-            "anyOf": [
-              {
-                "title": "Contact number",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "inbound": {
-            "title": "Inbound",
-            "type": "boolean"
-          },
-          "target_speaks_first": {
-            "anyOf": [
-              {
-                "title": "Target speaks first",
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "knowledge_base": {
-            "anyOf": [
-              {
-                "title": "Knowledge base",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model": {
-            "anyOf": [
-              {
-                "title": "Model",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "model_details": {
-            "anyOf": [
-              {
-                "title": "Model details",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_url": {
-            "title": "Livekit url",
-            "type": "string",
-            "maxLength": 500
-          },
-          "livekit_api_key": {
-            "title": "Livekit api key",
-            "type": "string",
-            "maxLength": 255
-          },
-          "livekit_api_secret": {
-            "title": "Livekit api secret",
-            "type": "string",
-            "maxLength": 500
-          },
-          "livekit_agent_name": {
-            "title": "Livekit agent name",
-            "type": "string",
-            "maxLength": 255
-          },
-          "livekit_config_json": {
-            "anyOf": [
-              {
-                "title": "Livekit config json",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "livekit_max_concurrency": {
-            "title": "Livekit max concurrency",
-            "type": "integer",
-            "maximum": 25,
-            "minimum": 1
-          },
-          "source_version_id": {
-            "title": "Source version id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "commit_message": {
-            "title": "Commit message",
-            "type": "string",
-            "default": ""
-          },
-          "observability_enabled": {
-            "title": "Observability enabled",
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "agent_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "POST",
-        "path": "/simulate/agent-definitions/{agent_id}/versions/create/",
-        "parameters": {
-          "path": [
-            "agent_id"
-          ],
-          "query": [],
-          "body": [
-            "agent_name",
-            "agent_type",
-            "description",
-            "provider",
-            "api_key",
-            "assistant_id",
-            "authentication_method",
-            "language",
-            "languages",
-            "contact_number",
-            "inbound",
-            "target_speaks_first",
-            "knowledge_base",
-            "model",
-            "model_details",
-            "livekit_url",
-            "livekit_api_key",
-            "livekit_api_secret",
-            "livekit_agent_name",
-            "livekit_config_json",
-            "livekit_max_concurrency",
-            "source_version_id",
-            "commit_message",
-            "observability_enabled"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_agent-definitions_versions_create_create"
-      }
-    },
-    {
-      "name": "create_scenario",
-      "description": "Create an agent or prompt simulation scenario of kind dataset, script or graph. Generation is asynchronous and may incur usage charges; poll get_scenario until ready before running tests. Requires the applicable plan entitlement.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "dataset_id": {
-            "title": "Dataset id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string",
-            "enum": [
-              "graph",
-              "script",
-              "dataset"
-            ],
-            "default": "dataset"
-          },
-          "script_url": {
-            "anyOf": [
-              {
-                "title": "Script url",
-                "type": "string",
-                "format": "uri",
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "agent_definition_id": {
-            "title": "Agent definition id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "agent_definition_version_id": {
-            "anyOf": [
-              {
-                "title": "Agent definition version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "custom_instruction": {
-            "title": "Custom instruction",
-            "type": "string"
-          },
-          "no_of_rows": {
-            "title": "No of rows",
-            "type": "integer",
-            "default": 20,
-            "maximum": 20000,
-            "minimum": 10
-          },
-          "generate_graph": {
-            "title": "Generate graph",
-            "type": "boolean",
-            "default": false
-          },
-          "graph": {
-            "anyOf": [
-              {
-                "title": "Graph",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "source_type": {
-            "title": "Source type",
-            "type": "string",
-            "enum": [
-              "agent_definition",
-              "prompt"
-            ],
-            "default": "agent_definition"
-          },
-          "prompt_template_id": {
-            "anyOf": [
-              {
-                "title": "Prompt template id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prompt_version_id": {
-            "anyOf": [
-              {
-                "title": "Prompt version id",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "add_persona_automatically": {
-            "title": "Add persona automatically",
-            "type": "boolean",
-            "default": false
-          },
-          "personas": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "custom_columns": {
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/ColumnDefinition"
-            },
-            "maxItems": 10
-          },
-          "agent_name": {
-            "title": "Agent name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "agent_prompt": {
-            "title": "Agent prompt",
-            "type": "string"
-          },
-          "voice_provider": {
-            "title": "Voice provider",
-            "type": "string",
-            "default": "elevenlabs",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "voice_name": {
-            "title": "Voice name",
-            "type": "string",
-            "default": "marissa",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "model": {
-            "title": "Model",
-            "type": "string",
-            "default": "gpt-4",
-            "maxLength": 100,
-            "minLength": 1
-          },
-          "llm_temperature": {
-            "title": "Llm temperature",
-            "type": "number",
-            "default": 0.7
-          },
-          "initial_message": {
-            "title": "Initial message",
-            "type": "string"
-          },
-          "max_call_duration_in_minutes": {
-            "title": "Max call duration in minutes",
-            "type": "integer",
-            "default": 30
-          },
-          "interrupt_sensitivity": {
-            "title": "Interrupt sensitivity",
-            "type": "number",
-            "default": 0.5
-          },
-          "conversation_speed": {
-            "title": "Conversation speed",
-            "type": "number",
-            "default": 1.0
-          },
-          "finished_speaking_sensitivity": {
-            "title": "Finished speaking sensitivity",
-            "type": "number",
-            "default": 0.5
-          },
-          "initial_message_delay": {
-            "title": "Initial message delay",
-            "type": "integer",
-            "default": 0
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "name"
-        ],
-        "definitions": {
-          "ColumnDefinition": {
-            "required": [
-              "name",
-              "data_type",
-              "description"
-            ],
-            "type": "object",
-            "properties": {
-              "name": {
-                "title": "Name",
-                "type": "string",
-                "maxLength": 50,
-                "minLength": 1
-              },
-              "data_type": {
-                "title": "Data type",
-                "type": "string",
-                "enum": [
-                  "text",
-                  "boolean",
-                  "integer",
-                  "float",
-                  "json",
-                  "array",
-                  "image",
-                  "images",
-                  "datetime",
-                  "audio",
-                  "document",
-                  "others",
-                  "persona"
-                ]
-              },
-              "description": {
-                "title": "Description",
-                "type": "string",
-                "maxLength": 200,
-                "minLength": 1
-              }
-            }
-          }
-        }
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": true
-      },
-      "request": {
-        "method": "POST",
-        "path": "/simulate/scenarios/create/",
-        "parameters": {
-          "path": [],
-          "query": [],
-          "body": [
-            "name",
-            "description",
-            "dataset_id",
-            "kind",
-            "script_url",
-            "agent_definition_id",
-            "agent_definition_version_id",
-            "custom_instruction",
-            "no_of_rows",
-            "generate_graph",
-            "graph",
-            "source_type",
-            "prompt_template_id",
-            "prompt_version_id",
-            "add_persona_automatically",
-            "personas",
-            "custom_columns",
-            "agent_name",
-            "agent_prompt",
-            "voice_provider",
-            "voice_name",
-            "model",
-            "llm_temperature",
-            "initial_message",
-            "max_call_duration_in_minutes",
-            "interrupt_sensitivity",
-            "conversation_speed",
-            "finished_speaking_sensitivity",
-            "initial_message_delay"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_scenarios_create_create"
-      }
-    },
-    {
-      "name": "update_scenario",
-      "description": "Edit supported scenario fields such as name, description, graph or prompt. This is not a dataset-row editor or a simulation execution.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "scenario_id": {
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string",
-            "maxLength": 255
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "graph": {
-            "anyOf": [
-              {
-                "title": "Graph",
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "prompt": {
-            "title": "Prompt",
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "scenario_id"
-        ]
-      },
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "PUT",
-        "path": "/simulate/scenarios/{scenario_id}/edit/",
-        "parameters": {
-          "path": [
-            "scenario_id"
-          ],
-          "query": [],
-          "body": [
-            "name",
-            "description",
-            "graph",
-            "prompt"
-          ]
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_scenarios_edit_update"
-      }
-    },
-    {
-      "name": "list_simulation_tests",
-      "description": "List saved simulation test configurations. A test configuration is distinct from its executions; use list_test_executions to inspect runs.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "search": {
-            "type": "string",
-            "default": ""
-          },
-          "simulation_type": {
-            "type": "string",
-            "enum": [
-              "",
-              "agent_definition",
-              "prompt"
-            ],
-            "default": ""
-          },
-          "prompt_template_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "page": {
-            "type": "integer",
-            "default": 1,
-            "minimum": 1,
-            "maximum": 100
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "summary": {
-            "type": "boolean",
-            "default": false,
-            "description": "Return the bounded list-card representation instead of the full nested run-test detail payload."
-          }
-        },
-        "additionalProperties": false
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/run-tests/",
-        "parameters": {
-          "path": [],
           "query": [
-            "search",
-            "simulation_type",
-            "prompt_template_id",
-            "page",
-            "limit",
-            "summary"
+            "events_after"
           ],
           "body": []
         }
@@ -10314,330 +10872,50 @@
         "unwrap": "result"
       },
       "source": {
-        "operationId": "simulate_run-tests_list"
+        "operationId": "simulate_api_harness-jobs_read"
       }
     },
     {
-      "name": "get_simulation_test",
-      "description": "Read a saved simulation test configuration, its agent/version and scenarios.",
+      "name": "cancel_environment_build",
+      "description": "Cancel an environment build that is still running. It cannot be resumed; build again with create_environment_build. id is the environment's ID.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "run_test_id": {
+          "id": {
             "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string",
+            "enum": [
+              "user_canceled",
+              "ttl_exceeded"
+            ],
+            "default": "user_canceled"
           }
         },
         "additionalProperties": false,
         "required": [
-          "run_test_id"
+          "id"
         ]
       },
       "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/run-tests/{run_test_id}/",
-        "parameters": {
-          "path": [
-            "run_test_id"
-          ],
-          "query": [],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_run-tests_read"
-      }
-    },
-    {
-      "name": "create_simulation_test",
-      "description": "Save a simulation test using name, agent_definition_id and scenario_ids, optionally agent_version and evaluations_config. Does not execute it; pass the returned test ID to run_simulation.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 1
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "agent_definition_id": {
-            "title": "Agent definition id",
-            "type": "string",
-            "format": "uuid"
-          },
-          "scenario_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "dataset_row_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 255,
-              "minLength": 1
-            }
-          },
-          "eval_config_ids": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "default": []
-          },
-          "evaluations_config": {
-            "description": "Evaluation configurations to create",
-            "type": "array",
-            "items": {
-              "$ref": "#/definitions/EvalConfigDefinition"
-            },
-            "default": []
-          },
-          "enable_tool_evaluation": {
-            "title": "Enable tool evaluation",
-            "description": "Enable automatic tool evaluation for this test run",
-            "type": "boolean",
-            "default": false
-          },
-          "replay_session_id": {
-            "anyOf": [
-              {
-                "title": "Replay session id",
-                "description": "Optional replay session ID to mark as completed after run test creation",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "agent_version": {
-            "anyOf": [
-              {
-                "title": "Agent version",
-                "description": "Optional agent version to bind to this test run",
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "agent_definition_id",
-          "scenario_ids"
-        ],
-        "definitions": {
-          "EvalConfigDefinition": {
-            "required": [
-              "template_id"
-            ],
-            "type": "object",
-            "properties": {
-              "template_id": {
-                "title": "Template id",
-                "description": "UUID of the evaluation template to use.",
-                "type": "string",
-                "format": "uuid"
-              },
-              "name": {
-                "title": "Name",
-                "description": "Name for this evaluation configuration. Defaults to 'Eval-<template_id>' if omitted.",
-                "type": "string"
-              },
-              "config": {
-                "title": "Config",
-                "description": "Template-specific configuration parameters.",
-                "type": "object",
-                "default": {},
-                "additionalProperties": true
-              },
-              "mapping": {
-                "title": "Mapping",
-                "description": "Maps test execution data fields to the evaluation template's expected inputs.",
-                "type": "object",
-                "default": {},
-                "additionalProperties": true
-              },
-              "filters": {
-                "description": "Canonical filter list to restrict which test results are evaluated.",
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "column_id": {
-                      "type": "string",
-                      "description": "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id."
-                    },
-                    "property_id": {
-                      "type": "string",
-                      "description": "Optional stable namespaced Property Registry identity."
-                    },
-                    "display_name": {
-                      "type": "string",
-                      "description": "Optional UI label for chips and saved views."
-                    },
-                    "source": {
-                      "type": "string",
-                      "description": "Optional source surface for mixed-source filters, for example traces, datasets, or simulation."
-                    },
-                    "output_type": {
-                      "type": "string",
-                      "description": "Optional metric output type metadata used by eval and annotation filters."
-                    },
-                    "group": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 2147483647,
-                      "description": "SKILL row-correlation group; omitted means 0. Groups are ANDed."
-                    },
-                    "filter_config": {
-                      "type": "object",
-                      "properties": {
-                        "filter_type": {
-                          "type": "string",
-                          "description": "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map."
-                        },
-                        "filter_op": {
-                          "type": "string",
-                          "description": "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null."
-                        },
-                        "filter_value": {
-                          "description": "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type."
-                        },
-                        "col_type": {
-                          "type": "string",
-                          "description": "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context."
-                        },
-                        "attribute_value_types": {
-                          "type": "array",
-                          "items": {
-                            "anyOf": [
-                              {
-                                "type": "string",
-                                "enum": [
-                                  "string",
-                                  "number",
-                                  "boolean"
-                                ]
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "description": "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values."
-                        }
-                      },
-                      "required": [
-                        "filter_type",
-                        "filter_op"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "column_id",
-                    "filter_config"
-                  ],
-                  "additionalProperties": false
-                },
-                "default": []
-              },
-              "error_localizer": {
-                "title": "Error localizer",
-                "description": "Enables granular error localization on evaluation failures.",
-                "type": "boolean",
-                "default": false
-              },
-              "model": {
-                "anyOf": [
-                  {
-                    "title": "Model",
-                    "description": "Model to use for running this evaluation.",
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "kb_id": {
-                "anyOf": [
-                  {
-                    "title": "Kb id",
-                    "description": "Knowledge base file to use for this evaluation.",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "eval_group": {
-                "anyOf": [
-                  {
-                    "title": "Eval group",
-                    "description": "Eval group that created this evaluation config.",
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            }
-          }
-        }
-      },
-      "annotations": {
         "readOnlyHint": false,
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false
       },
       "request": {
         "method": "POST",
-        "path": "/simulate/run-tests/create/",
+        "path": "/simulate/api/harness-jobs/{id}/cancel/",
         "parameters": {
-          "path": [],
+          "path": [
+            "id"
+          ],
           "query": [],
           "body": [
-            "name",
-            "description",
-            "agent_definition_id",
-            "scenario_ids",
-            "dataset_row_ids",
-            "eval_config_ids",
-            "evaluations_config",
-            "enable_tool_evaluation",
-            "replay_session_id",
-            "agent_version"
+            "reason"
           ]
         }
       },
@@ -10645,87 +10923,7 @@
         "unwrap": "result"
       },
       "source": {
-        "operationId": "simulate_run-tests_create_create"
-      }
-    },
-    {
-      "name": "list_harness_environments",
-      "description": "List simulation environments in the current workspace, optionally for one agent definition. Each environment ID is the `id` the other environment tools take.",
-      "group": "simulation",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "page": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 100
-          },
-          "agent_definition_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "project_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "Only environments of agents whose production traffic is this Observe project: linked to it, or its observability project."
-          },
-          "search": {
-            "type": "string",
-            "maxLength": 255
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "reading",
-              "awaiting_approval",
-              "building",
-              "running",
-              "completed",
-              "failed"
-            ]
-          },
-          "agent_type": {
-            "type": "string",
-            "enum": [
-              "voice",
-              "chat"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false
-      },
-      "request": {
-        "method": "GET",
-        "path": "/simulate/api/harness-environments/",
-        "parameters": {
-          "path": [],
-          "query": [
-            "page",
-            "limit",
-            "agent_definition_id",
-            "project_id",
-            "search",
-            "status",
-            "agent_type"
-          ],
-          "body": []
-        }
-      },
-      "response": {
-        "unwrap": "result"
-      },
-      "source": {
-        "operationId": "simulate_api_harness-environments_list"
+        "operationId": "simulate_api_harness-jobs_cancel"
       }
     },
     {
@@ -12710,7 +12908,7 @@
     },
     {
       "name": "run_environment",
-      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. For saved simulation tests use run_simulation. Check get_environment_run_plan first; read each trial with get_call_execution.",
+      "description": "Start one run of an environment against its agent for the chosen scenarios (scenario_ids) and trials. Pass seed (a whole number as text) to draw the same personas and variations again. It runs the agent and simulated people, so it may incur usage charges. Reuse the same idempotency_key to get the same run back instead of starting another. Use a fresh idempotency_key whenever any argument changes. scenario_ids are registration keys; omit them to run the whole suite (or the selected split). Pin versions with agent_version_id, environment_version_id and suite_version_id. Check get_environment_run_plan first; read each trial with get_call_execution.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -14581,6 +14779,1693 @@
       },
       "source": {
         "operationId": "simulate_api_harness-environments_capability_history"
+      }
+    },
+    {
+      "name": "create_environment_agent_version",
+      "description": "Make a new agent version for the agent one environment uses, from a new upload (archive_artifact_id), a prompt edit (prompt) or a settings edit (agent_payload). It starts from that environment's current agent version, is recorded as made for that environment, is checked next, which may incur usage charges, and is then made the environment's default unless make_default is false. Refused (agent_connected) when the environment's agent was connected on the Agents page; change that agent with change_agent_version. For an agent an environment made, this is the tool to use when the change is meant for that environment; a version from change_agent_version is not made any environment's default. Read it with list_environment_versions.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "archive_artifact_id": {
+            "title": "Archive artifact id",
+            "description": "A folder uploaded through source-upload.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1
+          },
+          "agent_payload": {
+            "$ref": "#/definitions/HarnessAgentPayloadChange"
+          },
+          "make_default": {
+            "title": "Make default",
+            "description": "False only checks the new version: once it passes, a run can pick it and a move makes it the default. Omitted, it is true, except for a coding agent key, whose push is never the default.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "definitions": {
+          "HarnessAgentConfigChange": {
+            "type": "object",
+            "properties": {
+              "phone_number": {
+                "title": "Phone number",
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              "agent_name": {
+                "title": "Agent name",
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 1
+              },
+              "target_speaks_first": {
+                "title": "Target speaks first",
+                "type": "boolean"
+              }
+            }
+          },
+          "HarnessAgentPayloadChange": {
+            "required": [
+              "config"
+            ],
+            "type": "object",
+            "properties": {
+              "config": {
+                "$ref": "#/definitions/HarnessAgentConfigChange"
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/agent/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "archive_artifact_id",
+            "prompt",
+            "agent_payload",
+            "make_default"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_create_agent_version"
+      }
+    },
+    {
+      "name": "retry_environment_agent_version",
+      "description": "Check again an agent version of the environment whose check failed, which may incur usage charges. Returns every version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/agent/{version_id}/retry/",
+        "parameters": {
+          "path": [
+            "id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_agent_retry_agent_version"
+      }
+    },
+    {
+      "name": "discard_environment_agent_version",
+      "description": "Set an agent version of the environment aside so no run picks it. Returns every version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/agent/{version_id}/discard/",
+        "parameters": {
+          "path": [
+            "id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_agent_discard_agent_version"
+      }
+    },
+    {
+      "name": "set_environment_default_version",
+      "description": "Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "piece": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "expected_default_id": {
+            "anyOf": [
+              {
+                "title": "Expected default id",
+                "description": "The default the caller saw; a newer default refuses the move.",
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "piece",
+          "version_id",
+          "expected_default_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/default/",
+        "parameters": {
+          "path": [
+            "id",
+            "piece",
+            "version_id"
+          ],
+          "query": [],
+          "body": [
+            "expected_default_id"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_move_default"
+      }
+    },
+    {
+      "name": "get_environment_version_diff",
+      "description": "Return what one agent, environment or suite version (piece) changed, against its parent or against another version of the same piece (against). Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "piece": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "against": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "piece",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/versions/{piece}/{version_id}/diff/",
+        "parameters": {
+          "path": [
+            "id",
+            "piece",
+            "version_id"
+          ],
+          "query": [
+            "against"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_version_diff"
+      }
+    },
+    {
+      "name": "list_suite_version_members",
+      "description": "List the scenarios in one suite version by number, each with the Error Feed issue it came from, if any.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/versions/suite/{version_id}/members/",
+        "parameters": {
+          "path": [
+            "id",
+            "version_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_suite_suite_members"
+      }
+    },
+    {
+      "name": "set_environment_agent_policy",
+      "description": "Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "policy": {
+            "title": "Policy",
+            "type": "string",
+            "enum": [
+              "follow",
+              "pinned"
+            ]
+          },
+          "version_id": {
+            "title": "Version id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "policy"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/agent-policy/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "policy",
+            "version_id"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_agent_policy"
+      }
+    },
+    {
+      "name": "preview_environment_lock",
+      "description": "Return whether the default environment and suite versions can be locked now, why not, and the train and test splits a lock would give. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/versions/lock-preview/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_lock_preview"
+      }
+    },
+    {
+      "name": "lock_environment_versions",
+      "description": "Lock an environment version and a suite version (environment_version_id and suite_version_id, the defaults from preview_environment_lock) with train and test splits, so scores stay comparable. Returns every version and the locked-version history.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "environment_version_id": {
+            "title": "Environment version id",
+            "description": "The default environment version the caller saw.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "suite_version_id": {
+            "title": "Suite version id",
+            "description": "The default suite version the caller saw.",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "environment_version_id",
+          "suite_version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/lock/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "environment_version_id",
+            "suite_version_id"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_lock_version"
+      }
+    },
+    {
+      "name": "unlock_environment_version",
+      "description": "Unlock a locked version (locked_version_id), as a workspace admin or owner. Its versions, splits and scores stay. Returns every version and the locked-version history.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "locked_version_id": {
+            "title": "Locked version id",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "locked_version_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/versions/unlock/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "locked_version_id"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_versions_unlock_version"
+      }
+    },
+    {
+      "name": "list_environment_nudges",
+      "description": "List the environment's offers to rebuild its environment or suite after something it depends on changed, such as a new agent version, newest first. state narrows the list (comma-separated pending, answered_no, queued, running, applied, no_change, replaced or failed).",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Comma-separated nudge states to list."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/nudges/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [
+            "state"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_nudges"
+      }
+    },
+    {
+      "name": "answer_environment_nudge",
+      "description": "Answer a pending rebuild offer from list_environment_nudges, answer yes to rebuild or no to skip it. A rebuild runs the environment's builder, which calls models and may incur usage charges. Returns the nudge.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nudge_id": {
+            "type": "string"
+          },
+          "answer": {
+            "title": "Answer",
+            "type": "string",
+            "enum": [
+              "yes",
+              "no"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "nudge_id",
+          "answer"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/answer/",
+        "parameters": {
+          "path": [
+            "id",
+            "nudge_id"
+          ],
+          "query": [],
+          "body": [
+            "answer"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_nudges_answer_nudge"
+      }
+    },
+    {
+      "name": "stop_environment_nudge",
+      "description": "Stop a queued or running rebuild started from a nudge; it can be run again. Returns the nudge.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nudge_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "nudge_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/nudges/{nudge_id}/stop/",
+        "parameters": {
+          "path": [
+            "id",
+            "nudge_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_nudges_stop_nudge"
+      }
+    },
+    {
+      "name": "amend_environment_scenarios",
+      "description": "Edit an environment's scenarios, one receipt per change. Each change has an op: drop, set_field (field and value) or set_persona (persona), on scenario (its name) or scenarios. Where the environment keeps drafts, the edit goes to its unsaved changes; save them with save_environment_drafts. rework false refuses a change that needs the scenarios proved again. id is the environment's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessScenarioChange"
+            }
+          },
+          "rework": {
+            "title": "Rework",
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "changes"
+        ],
+        "definitions": {
+          "HarnessScenarioChange": {
+            "required": [
+              "op"
+            ],
+            "type": "object",
+            "properties": {
+              "op": {
+                "title": "Op",
+                "type": "string",
+                "enum": [
+                  "drop",
+                  "set_field",
+                  "set_persona"
+                ]
+              },
+              "scenario": {
+                "title": "Scenario",
+                "type": "string"
+              },
+              "scenarios": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "field": {
+                "title": "Field",
+                "type": "string"
+              },
+              "value": {
+                "title": "Value",
+                "description": "Any valid JSON value."
+              },
+              "persona": {
+                "title": "Persona",
+                "type": "object",
+                "additionalProperties": {
+                  "description": "Any valid JSON value."
+                }
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-jobs/{id}/scenarios/amend/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "changes",
+            "rework"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-jobs_scenarios_amend_scenarios"
+      }
+    },
+    {
+      "name": "get_scenario_coverage",
+      "description": "Return the environment's scenario coverage grid over the whole suite. id is the environment's ID. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-jobs/{id}/scenarios/coverage/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-jobs_scenarios_scenario_coverage"
+      }
+    },
+    {
+      "name": "get_scenario_starting_records",
+      "description": "Return the seeded rows a scenario's facts name, each looked up by its key, held or missing from the seed. Writes nothing.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scenario_key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "scenario_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/",
+        "parameters": {
+          "path": [
+            "id",
+            "scenario_key"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_starting_records"
+      }
+    },
+    {
+      "name": "rework_scenario_starting_record",
+      "description": "Ask the environment's builder to rework a scenario so it starts from another seeded row (table and key, from get_scenario_records) in place of the starting record at path. The builder calls models, so it may incur usage charges; its rework goes to the environment's unsaved changes.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scenario_key": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The `path` of the starting record to change.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            },
+            "maxItems": 32,
+            "minItems": 1
+          },
+          "table": {
+            "title": "Table",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "key": {
+            "title": "Key",
+            "description": "The key of the seeded row to start from instead.",
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "scenario_key",
+          "path",
+          "table",
+          "key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/scenarios/{scenario_key}/starting-records/rework/",
+        "parameters": {
+          "path": [
+            "id",
+            "scenario_key"
+          ],
+          "query": [],
+          "body": [
+            "path",
+            "table",
+            "key"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_rework_starting_record"
+      }
+    },
+    {
+      "name": "decide_environment_draft_changes",
+      "description": "Accept or reject the changes review_environment_drafts lists, one by id, all of a kind, or every remaining one (remaining true), each with decision accepted or rejected. Pass expected_revisions, per piece the revision the review read. Returns the review.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "expected_revisions": {
+            "title": "Expected revisions",
+            "description": "Per piece, the draft revision the person reviewed.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HarnessReviewDecision"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "expected_revisions",
+          "decisions"
+        ],
+        "definitions": {
+          "HarnessReviewDecision": {
+            "required": [
+              "decision"
+            ],
+            "type": "object",
+            "properties": {
+              "id": {
+                "title": "Id",
+                "description": "One change; omit with `kind` or `remaining`.",
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "title": "Kind",
+                "type": "string",
+                "enum": [
+                  "tool",
+                  "rule",
+                  "contract_field",
+                  "sub_goal",
+                  "actor",
+                  "world_state",
+                  "source",
+                  "scenario",
+                  "file"
+                ]
+              },
+              "remaining": {
+                "title": "Remaining",
+                "description": "Every change not yet decided.",
+                "type": "boolean"
+              },
+              "decision": {
+                "title": "Decision",
+                "type": "string",
+                "enum": [
+                  "accepted",
+                  "rejected"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/drafts/review/decisions/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [],
+          "body": [
+            "expected_revisions",
+            "decisions"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_drafts_review_drafts_review_decisions"
+      }
+    },
+    {
+      "name": "discard_environment_draft",
+      "description": "Throw away the unsaved changes of one piece of the environment (piece environment or suite). Discarding none is not an error.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "piece": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "piece"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "DELETE",
+        "path": "/simulate/api/harness-environments/{id}/drafts/{piece}/",
+        "parameters": {
+          "path": [
+            "id",
+            "piece"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_discard_draft"
+      }
+    },
+    {
+      "name": "list_environment_runs",
+      "description": "List one environment's runs (test executions), newest first, with each run's status, success rate and call counts. run_test_id is the environment's run test, overview.run.run_test_id from get_harness_environment.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_test_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "run_test_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/run-tests/{run_test_id}/executions/",
+        "parameters": {
+          "path": [
+            "run_test_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_run-tests_executions_list"
+      }
+    },
+    {
+      "name": "list_run_calls",
+      "description": "Return one page of a run's calls (trials), the run's status and summary, and its status counts and evaluation columns; search, filters, ordering and group_by narrow it. test_execution_id is the run's ID, as run_environment returns it. Poll it while the run is going; read one trial with get_call_execution.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_execution_id": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string",
+            "default": ""
+          },
+          "filters": {
+            "type": "string",
+            "default": "{}"
+          },
+          "ordering": {
+            "type": "string",
+            "enum": [
+              "started_at",
+              "-started_at",
+              "duration_seconds",
+              "-duration_seconds",
+              "latency_ms",
+              "-latency_ms",
+              "turn_count",
+              "-turn_count",
+              "tokens",
+              "-tokens",
+              "cost_cents",
+              "-cost_cents",
+              "scenario",
+              "-scenario",
+              "goal",
+              "-goal",
+              "outcome",
+              "-outcome"
+            ],
+            "default": "-started_at"
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 50,
+            "minimum": 1,
+            "maximum": 100
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "",
+              "goal",
+              "sub_goal",
+              "accent",
+              "age",
+              "attack",
+              "task",
+              "status"
+            ],
+            "default": ""
+          },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "test_execution_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/v3/test-executions/{test_execution_id}/calls/",
+        "parameters": {
+          "path": [
+            "test_execution_id"
+          ],
+          "query": [
+            "search",
+            "filters",
+            "ordering",
+            "page",
+            "page_size",
+            "group_by",
+            "group_key"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_v3_test_execution_calls"
+      }
+    },
+    {
+      "name": "get_run_analytics",
+      "description": "Return a run's analytics, its summary, scenario risk, reliability, evaluations, failure breakdown, distributions, costs and trends. test_execution_id is the run's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_execution_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "test_execution_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/v3/test-executions/{test_execution_id}/analytics/",
+        "parameters": {
+          "path": [
+            "test_execution_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_v3_test_execution_analytics"
+      }
+    },
+    {
+      "name": "get_run_reliability",
+      "description": "Return a run's reliability alone, as the run header shows it. test_execution_id is the run's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_execution_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "test_execution_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/v3/test-executions/{test_execution_id}/reliability/",
+        "parameters": {
+          "path": [
+            "test_execution_id"
+          ],
+          "query": [],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_v3_test_execution_reliability"
+      }
+    },
+    {
+      "name": "get_run_trial_routes",
+      "description": "Line up one scenario's trials in a run (scenario_key, the source_scenario_key list_run_calls gives) by who asked whom, and the first step where they went different ways. tool_calls adds a column per tool; compare puts two trial numbers side by side, as 3,1.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_execution_id": {
+            "type": "string"
+          },
+          "scenario_key": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The scenario whose trials to line up: the key the run's calls list serves as `source_scenario_key`."
+          },
+          "tool_calls": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also a column for each tool called, by who called it and the tool."
+          },
+          "compare": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Two trial numbers to put side by side, as `3,1`: the response's `comparison` says, column by column, whether they went the same way."
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "test_execution_id",
+          "scenario_key"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/v3/test-executions/{test_execution_id}/trial-routes/",
+        "parameters": {
+          "path": [
+            "test_execution_id"
+          ],
+          "query": [
+            "scenario_key",
+            "tool_calls",
+            "compare"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_v3_test_execution_trial_routes"
+      }
+    },
+    {
+      "name": "get_run_call_traces",
+      "description": "Return the traces the agent sent for one call (call_execution_id) of a run. test_execution_id is the run's ID.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_execution_id": {
+            "type": "string"
+          },
+          "call_execution_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "test_execution_id",
+          "call_execution_id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/v3/test-executions/{test_execution_id}/traces/",
+        "parameters": {
+          "path": [
+            "test_execution_id"
+          ],
+          "query": [
+            "call_execution_id"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_v3_test_execution_traces"
+      }
+    },
+    {
+      "name": "compare_environment_runs",
+      "description": "Compare 2 to 8 finished runs of an environment scenario by scenario; runs is their test execution IDs, comma-separated, the first the baseline. search, filters, ordering (movement or scenario) and group_by narrow it.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string",
+            "default": ""
+          },
+          "filters": {
+            "type": "string",
+            "default": "{}"
+          },
+          "ordering": {
+            "type": "string",
+            "enum": [
+              "movement",
+              "scenario"
+            ],
+            "default": "movement"
+          },
+          "runs": {
+            "type": "string",
+            "minLength": 1,
+            "description": "2-8 comma-separated run ids; the first is the baseline."
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "",
+              "goal",
+              "sub_goal",
+              "accent",
+              "age",
+              "attack",
+              "task",
+              "status"
+            ],
+            "default": ""
+          },
+          "page": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "default": 25,
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "runs"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "request": {
+        "method": "GET",
+        "path": "/simulate/api/harness-environments/{id}/compare-runs/",
+        "parameters": {
+          "path": [
+            "id"
+          ],
+          "query": [
+            "search",
+            "filters",
+            "ordering",
+            "runs",
+            "group_by",
+            "page",
+            "page_size"
+          ],
+          "body": []
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_compare_runs"
+      }
+    },
+    {
+      "name": "add_run_evaluation",
+      "description": "Add an eval (name) to the environment from inside a finished run (execution_id, its test execution ID) and grade that run's calls with it. Grading calls models, so it may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "pass_threshold": {
+            "title": "Pass threshold",
+            "type": "number",
+            "maximum": 1,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "execution_id",
+          "name"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/",
+        "parameters": {
+          "path": [
+            "id",
+            "execution_id"
+          ],
+          "query": [],
+          "body": [
+            "name",
+            "required",
+            "pass_threshold"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_runs_add_run_evaluation"
+      }
+    },
+    {
+      "name": "rerun_run_evaluations",
+      "description": "Grade a finished run's calls again (execution_id, its test execution ID) with evals the environment already has (eval_config_ids); the calls are not run again and each previous score is replaced. enable_tool_evaluation turns the tool-call judge on or off first. Grading calls models, so it may incur usage charges.",
+      "group": "simulation",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "eval_config_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "minItems": 1
+          },
+          "enable_tool_evaluation": {
+            "anyOf": [
+              {
+                "title": "Enable tool evaluation",
+                "description": "Saved on the environment before grading starts; left as it is when absent.",
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "execution_id",
+          "eval_config_ids"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "request": {
+        "method": "POST",
+        "path": "/simulate/api/harness-environments/{id}/runs/{execution_id}/evaluations/run/",
+        "parameters": {
+          "path": [
+            "id",
+            "execution_id"
+          ],
+          "query": [],
+          "body": [
+            "eval_config_ids",
+            "enable_tool_evaluation"
+          ]
+        }
+      },
+      "response": {
+        "unwrap": "result"
+      },
+      "source": {
+        "operationId": "simulate_api_harness-environments_runs_evaluations_run_evaluations"
       }
     },
     {

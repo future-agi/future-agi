@@ -413,7 +413,9 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
             </Box>
           </Popover>
           {/* Tag editor */}
-          {observeId && <TagEditor projectId={observeId} />}
+          {/* Keyed by project: a switch mounts a fresh editor (no open
+              picker or saved state carried over to the next project). */}
+          {observeId && <TagEditor key={observeId} projectId={observeId} />}
           {/* Linked agent in header */}
           {observeId && projectDetail && (
             <ProjectAgentLink
