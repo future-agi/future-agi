@@ -213,6 +213,9 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                 # and Bland dispatch through one call. Each engine's
                 # create_outbound_call returns a payload with an "id" key.
                 from tracer.models.observability_provider import ProviderChoices
+                from tracer.services.simulation_mark import (
+                    simulation_provider_metadata,
+                )
 
                 try:
                     user_vsm = VoiceServiceManager(
@@ -227,9 +230,12 @@ async def initiate_call(input: InitiateCallInput) -> InitiateCallOutput:
                         from_phone_number=user_phone,
                         to_phone_number=setup_result.phone_number,
                         metadata={
+                            **metadata,
                             "test_type": "outbound_simulation",
                             "call_id": input.call_id,
-                            **metadata,
+                            **simulation_provider_metadata(
+                                call_execution_id=str(input.call_id)
+                            ),
                         },
                     )
                     provider_call_id = trigger_response.get("id")
