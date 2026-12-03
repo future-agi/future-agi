@@ -117,7 +117,9 @@ def _read_contract(version_id: str, **context: str) -> ReadOutcome:
     info = try_activity_info()
     try:
         outcome = read_version_contract(
-            version_id, check_id=info.workflow_run_id if info else None
+            version_id,
+            check_id=info.workflow_run_id if info else None,
+            environment_id=context.get("environment_id"),
         )
     except Exception as exc:
         retryable = bool(getattr(exc, "retryable", True))

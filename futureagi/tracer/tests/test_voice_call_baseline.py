@@ -390,6 +390,8 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
             # Called whatever the export did; nothing stored depends on it.
             pass
 
+    # The baseline project does not redact; the real lookup would need a database.
+    patch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     patch.setattr(tracer.selectors, "get_agent_api_key", _no_key)
     patch.setattr(vapi, "convert_audio_url_to_s3_sync", _leave_url)
     patch.setattr(

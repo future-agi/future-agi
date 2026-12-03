@@ -166,10 +166,15 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     from accounts.models.organization import Organization
     from accounts.models.user import User
     from accounts.models.workspace import Workspace
+    from mcp_server.oauth_provider import access_token_is_revoked
     from mcp_server.oauth_utils import decrypt_oauth_token
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
+        return None
+    # The token decrypts until it expires, so a revoked one is refused here.
+    if access_token_is_revoked(token):
+        logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
 
     try:
