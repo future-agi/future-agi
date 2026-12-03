@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,5 +121,109 @@ func TestCartesiaSynthesisEnforcesTheKeysModelRestrictions(t *testing.T) {
 				t.Errorf("Cartesia received models %v, want %v", upstreamModels, tc.forwarded)
 			}
 		})
+	}
+}
+
+// The speech relay reaches the vendor on the platform's credential. A key limited to its org's
+// providers is refused it unless the platform marked the key for its own speech (the hosted
+// harness's simulated caller): that key connects for transcription and synthesis alike. An
+// unmarked key, or one whose marker is not exactly "true", is still refused, and an internal
+// key is unaffected.
+func TestSpeechRelayPlatformCredentialNeedsThePlatformMarker(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer vendor.Close()
+
+	speechKey := func(name, key, keyType string, metadata map[string]string) config.AuthKeyConfig {
+		return config.AuthKeyConfig{
+			Name:      name,
+			Key:       key,
+			Owner:     "org-1",
+			KeyType:   keyType,
+			Providers: []string{"deepgram", "cartesia"},
+			Metadata:  metadata,
+		}
+	}
+	cfg := config.DefaultConfig()
+	cfg.Auth.Enabled = true
+	cfg.Auth.Keys = []config.AuthKeyConfig{
+		speechKey("harness", "sk-harness", "byok", map[string]string{"auth_platform_speech": "true"}),
+		speechKey("customer", "sk-customer", "byok", nil),
+		speechKey("not-quite", "sk-not-quite", "byok", map[string]string{"auth_platform_speech": "yes"}),
+		speechKey("internal-service", "sk-internal", "internal", nil),
+	}
+	for _, name := range []string{"deepgram", "cartesia"} {
+		cfg.Providers[name] = config.ProviderConfig{
+			BaseURL:   vendor.URL,
+			APIKey:    "platform-" + name + "-key",
+			APIFormat: name,
+		}
+	}
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("creating registry: %v", err)
+	}
+	keyStore := auth.NewKeyStore(cfg.Auth)
+	engine := pipeline.NewEngine(authplugin.New(keyStore, true))
+	srv := New(cfg, "", registry, engine, keyStore, nil, nil, nil, testModelDBPtr(), nil, nil)
+	srv.ready.Store(true)
+	gateway := httptest.NewServer(srv.httpServer.Handler)
+	defer gateway.Close()
+
+	paths := map[string]string{
+		"deepgram transcription": "/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000",
+		"cartesia synthesis":     "/cartesia/tts/websocket",
+	}
+	keys := []struct {
+		key     string
+		allowed bool
+	}{
+		{"sk-harness", true},
+		{"sk-customer", false},
+		{"sk-not-quite", false},
+		{"sk-internal", true},
+	}
+	for relay, path := range paths {
+		for _, k := range keys {
+			t.Run(relay+"/"+k.key, func(t *testing.T) {
+				url := "ws" + strings.TrimPrefix(gateway.URL, "http") + path
+				conn, resp, err := websocket.DefaultDialer.Dial(url, http.Header{"X-API-Key": {k.key}})
+				if conn != nil {
+					defer conn.Close()
+				}
+				if k.allowed {
+					if err != nil {
+						status := 0
+						if resp != nil {
+							status = resp.StatusCode
+						}
+						t.Fatalf("dial = %v (HTTP %d), want the relay to connect", err, status)
+					}
+					return
+				}
+				if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+					status := 0
+					if resp != nil {
+						status = resp.StatusCode
+					}
+					t.Fatalf("dial = %v (HTTP %d), want 403 for the platform's credential", err, status)
+				}
+				body, _ := io.ReadAll(resp.Body)
+				if !strings.Contains(string(body), "platform's credentials") {
+					t.Fatalf("403 body = %s, want the platform-credential refusal", body)
+				}
+			})
+		}
 	}
 }

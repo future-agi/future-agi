@@ -149,7 +149,7 @@ describe("ScenariosStep — pagination", () => {
     // Delete a row on the (now non-existent after shrink) last page.
     fireEvent.click(
       screen.getAllByRole("button", {
-        name: "Remove from this environment",
+        name: /^Remove .* from this environment$/,
       })[0],
     );
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
