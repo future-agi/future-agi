@@ -65,10 +65,6 @@ export const UI_ONLY_FEATURES = Object.freeze({
     label: "Actors",
     ask: "actors per environment with create, edit and remove",
   },
-  scenarioSources: {
-    label: "Scenario sources",
-    ask: "turning Error Feed issues, failing cases, production calls, datasets and scripts into scenarios",
-  },
   mustPass: { label: "Must-pass", ask: "a must-pass flag per scenario" },
   scenarioStates: {
     label: "Scenario states",

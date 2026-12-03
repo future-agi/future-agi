@@ -836,6 +836,9 @@ def create_composition(
         provision_alk_sim_run_test,
     )
     from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_versioning.release_versions import (
+        land_release_pair,
+    )
 
     if suite.organization_id not in (None, organization.id):
         raise _error("release_not_found", "suite release not found", 404)
@@ -998,6 +1001,8 @@ def create_composition(
             # A reconnect to an edited suite drops the scenarios the new one doesn't have.
             prune=bool(onto),
         )
+        # Its releases as versions, so it can be locked; never its default pointers.
+        land_release_pair(job)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED

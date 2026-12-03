@@ -1,9 +1,9 @@
 import PropTypes from "prop-types";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
@@ -68,6 +68,20 @@ const refusalText = (error) => {
   );
 };
 
+const REFUSAL_FIELDS = {
+  provider_agent_not_found: "agentId",
+  provider_key_rejected: "apiKey",
+};
+const BANNER_CODES = new Set(["provider_unreachable", "provider_rate_limited"]);
+const refusalOf = (error) => {
+  const body = error?.response?.data || error;
+  const code = body?.code;
+  if (REFUSAL_FIELDS[code])
+    return { field: REFUSAL_FIELDS[code], text: refusalText(error) };
+  if (BANNER_CODES.has(code)) return { banner: true, text: refusalText(error) };
+  return null;
+};
+
 /**
  * Connect an agent that runs on Vapi, Retell AI, a LiveKit project or a phone
  * number: voice, or chat on Retell. It is saved to Agents and opens there, or
@@ -99,8 +113,14 @@ export default function PlatformConnectFlow({
     inboundCalls: true,
     agentSpeaksFirst: false,
   });
-  const set = (field) => (value) =>
+  const [refusal, setRefusal] = useState(null);
+  const submitting = useRef(false);
+  const set = (field) => (value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    setRefusal((prev) => (prev?.field === field ? null : prev));
+  };
+  const fieldError = (field) =>
+    refusal?.field === field ? refusal.text : undefined;
 
   const dial = COUNTRY_BY_ISO[form.countryIso]?.dial || "";
   const byPhone = !chat && (spec.phoneOnly || form.simMode === "phone");
@@ -168,20 +188,40 @@ export default function PlatformConnectFlow({
     );
 
   const save = useMutation({
+    meta: { errorHandled: true },
     mutationFn: async () =>
       (await axios.post(endpoints.agentDefinitions.create, payload())).data,
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
-      enqueueSnackbar(`${form.name.trim()} connected`, { variant: "success" });
+      enqueueSnackbar(
+        data?.exists
+          ? "This agent is already connected"
+          : `${form.name.trim()} connected`,
+        { variant: data?.exists ? "info" : "success" },
+      );
       if (onConnected && agentId) onConnected(mapConnectedAgent(data.agent));
       else if (agentId)
         navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
       else navigate(CONNECTED_AGENTS_PATH);
     },
-    onError: (error) =>
-      enqueueSnackbar(refusalText(error), { variant: "error" }),
+    onError: (error) => {
+      const shown = refusalOf(error);
+      if (shown) setRefusal(shown);
+      else enqueueSnackbar(refusalText(error), { variant: "error" });
+    },
   });
+
+  const submit = () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setRefusal(null);
+    save.mutate(undefined, {
+      onSettled: () => {
+        submitting.current = false;
+      },
+    });
+  };
 
   const hint = !canConnect
     ? "You don't have permission to connect agents"
@@ -207,6 +247,7 @@ export default function PlatformConnectFlow({
             onChange={set("agentId")}
             autoComplete="new-password"
             mono
+            error={fieldError("agentId")}
             inputProps={{ "aria-label": spec.idLabel || "Agent ID" }}
           />
         )}
@@ -232,6 +273,7 @@ export default function PlatformConnectFlow({
             autoComplete="new-password"
             mono
             helper="Used only to call the agent on your behalf."
+            error={fieldError("apiKey")}
             inputProps={{ "aria-label": spec.keyLabel || "API key" }}
           />
         )}
@@ -265,6 +307,11 @@ export default function PlatformConnectFlow({
           />
         )}
       </Stack>
+      {refusal?.banner && (
+        <Alert severity="error" sx={{ mx: 2.5, mb: 1.5 }}>
+          {refusal.text}
+        </Alert>
+      )}
       <Stack
         direction="row"
         alignItems="center"
@@ -287,7 +334,7 @@ export default function PlatformConnectFlow({
           variant="contained"
           color="primary"
           disabled={!canConnect || missing.length > 0 || save.isPending}
-          onClick={() => save.mutate()}
+          onClick={submit}
           endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
           sx={ACTION_SX}
         >

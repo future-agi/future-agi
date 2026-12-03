@@ -104,17 +104,26 @@ export const AgentCell = ({ row }) => {
 };
 AgentCell.propTypes = { row: PropTypes.object };
 
+// At most one decimal, as the Runs list's Pass column shows the same rate.
+const PERCENT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
 export const LastRunCell = ({ row }) => {
   const lastRun = row?.original?.lastRun;
-  if (isMissing(lastRun) || lastRun.rate == null) return <Dash />;
+  if (isMissing(lastRun))
+    return (
+      <Typography sx={{ typography: "s1", color: "text.disabled" }}>
+        Not run yet
+      </Typography>
+    );
+  if (lastRun.rate == null) return <Dash />;
   const title =
     lastRun.ordinal != null
-      ? `Run ${lastRun.ordinal} · scenarios passed`
-      : "Scenarios passed";
+      ? `Run ${lastRun.ordinal} · calls passed`
+      : "Calls passed";
   return (
     <CustomTooltip show size="small" arrow title={title}>
       <Typography sx={{ ...NUM_SX, color: "text.primary", cursor: "default" }}>
-        {`${lastRun.rate}%`}
+        {`${PERCENT.format(lastRun.rate)}%`}
       </Typography>
     </CustomTooltip>
   );

@@ -6,10 +6,13 @@ import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
+import { stubDrafting } from './evidence-import-drafts.stubs';
 
 // Coverage this flow does not claim, and what covers it instead:
 // - What the review shows and the bundle holds, and that Observe offers no Replay to an
 //   environment-only org: SIM-E2E-003, on the same routes.
+// - Drafting: draft/ and review/ are served from the browser (evidence-import-drafts.stubs.ts),
+//   as in SIM-E2E-003. The import itself is real.
 // - The legacy Replay API itself: it stays open to environment-only orgs by design
 //   (accounts/services/simulate_access.py); only the UI hides it.
 
@@ -17,6 +20,9 @@ import { seedEnvironment } from '../../lib/environment-seed';
 const UI_READY = 60_000;
 // Bulk action, pinned from frontend/src/sections/simulate/environments/evidence/evidence.constants.js.
 const ACTION = 'Create environment test';
+// Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts and importCopy.ts.
+const CREATE = 'Create 1 draft · reproduce the failure';
+const READY = '1 draft ready';
 // The import routes, pinned from simulate/views/harness_environment.py
 // (`evidence-imports/` and `evidence-imports/{import_id}/`).
 const imports = (env: string) => `/simulate/api/harness-environments/${env}/evidence-imports/`;
@@ -46,17 +52,17 @@ test(
         "A person in an environment-only organisation creates an environment test from Observe and reaches only their own workspace's environments and projects, while another organisation or workspace can neither import into them nor read the import",
       steps: [
         "seed one session in a minted Observe project for each of two organisations' owners, A and B",
-        "seed three built, versioned environments: in A's workspace, in A's sibling workspace and in B's (lib/environment-seed.ts)",
-        "as A, open the project's Sessions, select the seeded session, choose Actions then Create environment test, and open the environment picker",
-        "pick A's environment and import; land on its review",
+        "seed three built, versioned environments: in A's workspace and in A's sibling workspace, each owned by an agent linked to A's project, and in B's (lib/environment-seed.ts)",
+        "as A, open the project's Sessions, select the seeded session, and choose Actions then Create environment test",
+        "land in A's environment's Add scenarios drawer with the session picked; continue and create the draft",
         'as A, and as A scoped to the sibling workspace, import naming another organisation\'s or workspace\'s environment or project',
         "as B, read A's import through A's environment and through B's own",
         "as a viewer of A's workspace, import into A's environment and draft A's import",
       ],
       backendChecks: [
         'both seeded sessions are stored for their own project in ClickHouse trace_sessions (FINAL)',
-        "A's organisation is environment-only, and the environment picker lists exactly A's environment: not the sibling workspace's, not B's",
-        "the import answers 201 and lands on the review; simulate_evidence_import has one row for A's organisation, A's environment and A's project, with one pending case for the seeded session",
+        "A's organisation is environment-only, and the hand-off goes straight to A's environment with no environment Menu: the sibling workspace's environment, linked to the same project, is not offered",
+        "the import answers 201 and its drafting shows in the drawer; simulate_evidence_import has one row for A's organisation, A's environment and A's project, with one pending case for the seeded session",
         "the import route answers 404 with its reason, and makes no simulate_evidence_import row, for A naming B's environment, A naming B's project, A in the sibling workspace naming A's environment, and A in the sibling workspace naming the sibling's environment with A's project",
         "B reading A's import answers 404, through A's environment and through B's own",
         "a viewer of A's workspace is refused the import and the draft with 403 (Viewers can't make changes in this workspace): A's organisation keeps its one import, still undrafted, with its case pending",
@@ -65,7 +71,7 @@ test(
   },
   async ({ browser, request, scopeActors, scopeProbe }, testInfo) => {
     // Seeding (four identities, two traces, three environments) + SPAN_VISIBLE 15 s + four
-    // UI_READY browser steps (sessions grid, picker, import, review) + headroom.
+    // UI_READY browser steps (sessions grid, hand-off, import, drafting) + headroom.
     test.setTimeout(360_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const owners: Record<Side, ScopeActor> = { a: scopeActors.ownerA, b: scopeActors.ownerB };
@@ -96,11 +102,6 @@ test(
         },
       });
     }
-    const environments = {
-      a: seedEnvironment({ organizationId: owners.a.organizationId, workspaceId: owners.a.workspaceId, name: names.environment.a }),
-      a2: seedEnvironment({ organizationId: owners.a.organizationId, workspaceId: scopeActors.emptyWorkspace.id, name: names.environment.a2 }),
-      b: seedEnvironment({ organizationId: owners.b.organizationId, workspaceId: owners.b.workspaceId, name: names.environment.b }),
-    };
     const projects = {} as Record<Side, string>;
     for (const side of ['a', 'b'] as const) {
       const rows = await scopeProbe.pg<{ id: string }>(
@@ -109,6 +110,15 @@ test(
       expect(rows).toHaveLength(1);
       projects[side] = rows[0].id;
     }
+    // A's and the sibling's environments both belong to agents linked to A's project. A
+    // project only links agents of its own organisation, so B's environment stays unlinked.
+    const environments = {
+      a: seedEnvironment({ organizationId: owners.a.organizationId, workspaceId: owners.a.workspaceId, name: names.environment.a,
+        owner: { projectId: projects.a } }),
+      a2: seedEnvironment({ organizationId: owners.a.organizationId, workspaceId: scopeActors.emptyWorkspace.id, name: names.environment.a2,
+        owner: { projectId: projects.a } }),
+      b: seedEnvironment({ organizationId: owners.b.organizationId, workspaceId: owners.b.workspaceId, name: names.environment.b }),
+    };
     await testInfo.attach('seeded', { contentType: 'application/json', body: JSON.stringify({ names, environments, projects }) });
 
     // Check 1: each session stored for its own project.
@@ -131,6 +141,8 @@ test(
 
     const context = await scopeActors.openContext(browser, owners.a);
     const page = await context.newPage();
+    // Draft/ and review/ come from the browser, so the import stays undrafted for check 6.
+    await stubDrafting(page, { environmentId: environments.a.environmentId, projectId: projects.a });
 
     await test.step('select the seeded session', async () => {
       await page.goto(`/dashboard/observe/${projects.a}/sessions`);
@@ -143,26 +155,30 @@ test(
       await expect(page.locator(`.ag-row.ag-row-selected[row-index="${index}"]`).first()).toBeVisible({ timeout: UI_READY });
     });
 
-    await test.step('open the environment picker', async () => {
+    await test.step('hand the session to the linked environment', async () => {
       await page.getByRole('button', { name: 'Actions', exact: true }).click();
       await page.getByRole('menuitem', { name: ACTION }).click();
-      await page.getByRole('dialog').getByRole('combobox').click();
-      // Check 2, second half. Exact: the sibling workspace's and B's environments are absent.
-      await expect(page.getByRole('option')).toHaveText([names.environment.a], { timeout: UI_READY });
+      // Check 2, second half. Straight into A's drawer, with no environment Menu: the
+      // sibling workspace's environment, linked to the same project, is not offered.
+      await expect(page).toHaveURL(
+        new RegExp(`/simulate/environments/${environments.a.environmentId}\\?tab=scenarios&add=production&kind=session$`),
+        { timeout: UI_READY });
+      await expect(page.getByTestId('observe-handoff-menu')).toHaveCount(0);
+      await expect(page.getByTestId('observe-panel').getByRole('checkbox', { name: /^Pick session / })).toHaveCount(1, { timeout: UI_READY });
     });
 
     let importId = '';
     await test.step("import into A's environment", async () => {
-      await page.getByRole('option', { name: names.environment.a }).click();
-      const created = page.waitForResponse((r) => r.url().endsWith(imports(environments.a.environmentId))
+      await page.getByRole('button', { name: 'Continue with 1 session' }).click();
+      const created = page.waitForResponse((r) => new URL(r.url()).pathname === imports(environments.a.environmentId)
         && r.request().method() === 'POST', { timeout: UI_READY });
-      await page.getByRole('dialog').getByRole('button', { name: ACTION }).click();
+      await page.getByRole('button', { name: CREATE }).click();
       const response = await created;
       // Check 3.
       expect(response.status()).toBe(201);
       importId = (await response.json() as { id: string }).id;
-      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${environments.a.environmentId}\\?tab=scenarios&import=${importId}$`), { timeout: UI_READY });
-      await expect(page.getByTestId('evidence-review').locator('[data-testid^="evidence-case-"]')).toHaveCount(1, { timeout: UI_READY });
+      await expect(page.getByTestId('drafting-progress').getByText(READY, { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(page).toHaveURL(new RegExp(`/simulate/environments/${environments.a.environmentId}\\?`));
     });
     await testInfo.attach('import', { contentType: 'application/json', body: JSON.stringify({ importId }) });
 
@@ -177,7 +193,7 @@ test(
     const cases = await readCases();
     expect(cases.map(({ source_id, status }) => ({ source_id, status }))).toEqual([{ source_id: sessions.a, status: 'pending' }]);
 
-    // Check 4: what the dialog posts (EvidenceImportCreateSerializer), naming what lies outside
+    // Check 4: what the drawer posts (EvidenceImportCreateSerializer), naming what lies outside
     // the caller's scope.
     const refusals: [string, ScopeActor, string, Side, string][] = [
       ["A naming B's environment", owners.a, environments.b.environmentId, 'a', NO_ENVIRONMENT],
@@ -208,7 +224,7 @@ test(
       { through: "B's environment", status: 404, detail: NO_IMPORT },
     ]);
 
-    // Check 6: a read-only role in A's own workspace. The import's body is the dialog's; the
+    // Check 6: a read-only role in A's own workspace. The import's body is the drawer's; the
     // draft's is EvidenceImportDraftSerializer's (case_ids), as the review's Draft sends it.
     const viewer = scopeActors.viewer;
     const writes = [

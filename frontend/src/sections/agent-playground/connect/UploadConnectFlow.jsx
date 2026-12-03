@@ -1,6 +1,6 @@
 import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
@@ -68,6 +68,7 @@ export default function UploadConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  const connecting = useRef(false);
   const check = useConnectPreflight();
 
   useEffect(() => {
@@ -167,7 +168,9 @@ export default function UploadConnectFlow({
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const connectAgent = () => {
+    if (connecting.current) return;
+    connecting.current = true;
     connect.mutate(
       {
         ...source,
@@ -195,8 +198,12 @@ export default function UploadConnectFlow({
           else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   const folderLine = (
     <Typography
@@ -280,6 +287,7 @@ export default function UploadConnectFlow({
             }}
             manualLabel={WHOLE_UPLOAD}
             failedManualLabel={WHOLE_UPLOAD}
+            rootLabel="the whole folder"
           />
         )}
       </>

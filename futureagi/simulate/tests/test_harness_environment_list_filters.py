@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
@@ -76,11 +77,21 @@ def test_list_query_count_does_not_grow_with_page_size(
         expected[str(job.id)] = "awaiting_approval" if minute % 2 else "building"
 
     # Warm authentication and middleware caches before comparing like requests.
+    # The full page too: each finished last run's pass rate is cached once read,
+    # so both requests below read it from the cache and compare like with like.
     _get(auth_client, workspace, limit=1)
+    _get(auth_client, workspace, limit=len(expected))
     with CaptureQueriesContext(connection) as one:
         small = _get(auth_client, workspace, limit=1)
     with django_assert_num_queries(len(one)):
         page = _get(auth_client, workspace, limit=len(expected))
+    # Cold: no last run's pass rate cached, so both requests read every one of them, still in like queries.
+    cache.clear()
+    with CaptureQueriesContext(connection) as cold_one:
+        _get(auth_client, workspace, limit=1)
+    cache.clear()
+    with django_assert_num_queries(len(cold_one)):
+        _get(auth_client, workspace, limit=len(expected))
     assert len(small["results"]) == 1
     assert {row["id"]: row["status"] for row in page["results"]} == expected
     assert page["status_counts"] == small["status_counts"]
@@ -110,7 +121,20 @@ def test_status_filter_matches_the_status_each_row_reports(
             )
         )
     }
+    reading = _payload(
+        _set(
+            _environment(agent, 9),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    awaiting = _set(
+        _environment(agent, 10), state=State.RECEIVED, current_stage="awaiting_approval"
+    )
     expected = {
+        "reading": {State.RECEIVED},
+        "awaiting_approval": {"awaiting"},
         "building": {State.QUEUED, State.PROVISIONING},
         "running": {State.RUNNING, State.FINALIZING, State.CLEANING_UP},
         "completed": {State.COMPLETED},
@@ -119,17 +143,110 @@ def test_status_filter_matches_the_status_each_row_reports(
 
     for wanted, states in expected.items():
         body = _get(auth_client, workspace, status=wanted)
-        assert _ids(body) == {str(by_state[s].id) for s in states}
+        assert _ids(body) == {
+            str(
+                awaiting.id
+                if s == "awaiting"
+                else reading.id
+                if s == State.RECEIVED
+                else by_state[s].id
+            )
+            for s in states
+        }
         assert {row["status"] for row in body["results"]} == {wanted}
 
     counts = _get(auth_client, workspace, status="failed")["status_counts"]
     assert counts == {
-        "awaiting_approval": 0,
+        "reading": 1,
+        "awaiting_approval": 1,
         "building": 2,
         "running": 3,
         "completed": 1,
         "failed": 2,
     }
+
+
+@pytest.mark.django_db
+def test_an_adaptation_and_a_design_review_both_wait_for_approval(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    adaptation = _payload(
+        _environment(agent, 1), metadata={"adaptation": {"mode": "review"}}
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": ADAPTATION_APPROVAL_PREFIX},
+    )
+    design = _payload(
+        _set(
+            _environment(agent, 2),
+            state=State.RECEIVED,
+            current_stage="awaiting_approval",
+        ),
+        metadata={"design_review": {"status": "awaiting_approval"}},
+    )
+    _set(_environment(agent, 3), state=State.QUEUED)
+
+    body = _get(auth_client, workspace, status="awaiting_approval")
+
+    assert _ids(body) == {str(adaptation.id), str(design.id)}
+    assert {row["status"] for row in body["results"]} == {"awaiting_approval"}
+    for wanted, count in body["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert body["status_counts"]["awaiting_approval"] == 2
+    assert body["status_counts"]["building"] == 1
+
+
+@pytest.mark.django_db
+def test_only_a_design_review_reading_the_agent_lists_as_reading(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    reading = _payload(
+        _set(
+            _environment(agent, 1),
+            state=State.RECEIVED,
+            current_stage="understanding_agent",
+        ),
+        metadata={"design_review": {"status": "reading"}},
+    )
+    hosted = _set(
+        _environment(agent, 2),
+        state=State.PROVISIONING,
+        current_stage="understanding_agent",
+    )
+    adaptation = _payload(
+        _set(
+            _environment(agent, 3),
+            state=State.PROVISIONING,
+            current_stage="understanding_agent",
+        ),
+        metadata={"adaptation": {"mode": "review"}},
+    )
+    HostedHarnessConversation.no_workspace_objects.create(
+        job=adaptation,
+        organization=organization,
+        workspace=workspace,
+        blocking_input={"prompt": "Should cancel take a reason?"},
+    )
+
+    listed = _get(auth_client, workspace)
+    building = _get(auth_client, workspace, status="building")
+
+    assert {row["id"]: row["status"] for row in listed["results"]} == {
+        str(reading.id): "reading",
+        str(hosted.id): "building",
+        str(adaptation.id): "building",
+    }
+    assert _ids(_get(auth_client, workspace, status="reading")) == {str(reading.id)}
+    assert _ids(building) == {str(hosted.id), str(adaptation.id)}
+    for wanted, count in listed["status_counts"].items():
+        assert count == _get(auth_client, workspace, status=wanted)["count"]
+    assert listed["status_counts"]["reading"] == 1
+    assert listed["status_counts"]["building"] == 2
 
 
 @pytest.mark.django_db

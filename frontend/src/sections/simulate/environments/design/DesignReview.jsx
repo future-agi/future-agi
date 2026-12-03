@@ -7,6 +7,7 @@ import {
   Collapse,
   Fade,
   Stack,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
@@ -16,6 +17,8 @@ import { formatFileSize } from "src/utils/utils";
 import SectionCard from "../components/SectionCard";
 import SideDrawer from "../components/SideDrawer";
 import UiOnlyFlag from "../components/UiOnlyFlag";
+import ViewerLock from "../components/ViewerLock";
+import { REVIEW_COPY } from "../workspace/designReview/designReview.constants";
 import { PERSONAL_DATA } from "../buildDrawer/starts/startUtils";
 import { focusRing } from "../buildDrawer/drawerStyles";
 import { extOf } from "../buildDrawer/forms/shared/buildFiles";
@@ -183,6 +186,11 @@ export default function DesignReview({
   onLeaveOut,
   live = false,
   disabled = false,
+  rowActions,
+  rowEditor,
+  afterParts = null,
+  viewerLocked = false,
+  approveHint = "",
 }) {
   const [adding, setAdding] = useState(false);
   const [openFile, setOpenFile] = useState(null);
@@ -293,21 +301,40 @@ export default function DesignReview({
               timeout={timeout}
               unmountOnExit
             >
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                // Approving drops files still in the add panel, so it waits.
-                disabled={
-                  disabled || reading || approveBlocked || building || adding
-                }
-                onClick={onApprove}
-                startIcon={
-                  <Iconify icon="solar:check-circle-linear" width={14} />
-                }
-              >
-                {building ? "Building…" : "Approve and build"}
-              </Button>
+              <Box sx={{ display: "flex" }}>
+                <ViewerLock
+                  locked={viewerLocked}
+                  title={REVIEW_COPY.viewerLocked}
+                >
+                  <Tooltip arrow title={approveHint}>
+                    <span>
+                      <Button
+                        size="small"
+                        variant="contained"
+                        color="primary"
+                        // Approving drops files still in the add panel, so it waits.
+                        disabled={
+                          disabled ||
+                          reading ||
+                          approveBlocked ||
+                          building ||
+                          adding ||
+                          Boolean(approveHint)
+                        }
+                        onClick={onApprove}
+                        startIcon={
+                          <Iconify
+                            icon="solar:check-circle-linear"
+                            width={14}
+                          />
+                        }
+                      >
+                        {building ? "Building…" : "Approve and build"}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                </ViewerLock>
+              </Box>
             </Fade>
           </>
         }
@@ -486,7 +513,11 @@ export default function DesignReview({
         <PlanRow label="Records" reading={pending("records")}>
           {records?.length ? (
             records.map((t) => (
-              <PlanLine key={t.name} src={t.src}>
+              <PlanLine
+                key={t.index ?? t.name}
+                src={t.src}
+                actions={rowActions?.("records", t)}
+              >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
                 </Box>
@@ -514,7 +545,11 @@ export default function DesignReview({
         <PlanRow label="Tools" reading={pending("tools")}>
           {tools?.length ? (
             tools.map((t) => (
-              <PlanLine key={t.name} src={t.src}>
+              <PlanLine
+                key={t.index ?? t.name}
+                src={t.src}
+                actions={rowActions?.("tools", t)}
+              >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
                 </Box>
@@ -540,11 +575,18 @@ export default function DesignReview({
 
         <PlanRow label="Rules" reading={pending("rules")}>
           {rules?.length ? (
-            rules.map((r) => (
-              <PlanLine key={`${r.src}-${r.text}`} src={r.src}>
-                {r.text}
-              </PlanLine>
-            ))
+            rules.map(
+              (r) =>
+                rowEditor?.("rules", r) || (
+                  <PlanLine
+                    key={r.index ?? `${r.src}-${r.text}`}
+                    src={r.src}
+                    actions={rowActions?.("rules", r)}
+                  >
+                    {r.text}
+                  </PlanLine>
+                ),
+            )
           ) : (
             <PlanLine empty>None yet</PlanLine>
           )}
@@ -552,12 +594,17 @@ export default function DesignReview({
 
         <PlanRow label="People" reading={pending("people")}>
           {(people || []).map((p) => (
-            <PlanLine key={p.name} src={p.src}>
+            <PlanLine
+              key={p.index ?? p.name}
+              src={p.src}
+              actions={rowActions?.("people", p)}
+            >
               {p.name}
               {p.note && <Quiet>{p.note}</Quiet>}
             </PlanLine>
           ))}
         </PlanRow>
+        {afterParts}
       </Stack>
 
       <FilePreview
@@ -586,4 +633,9 @@ DesignReview.propTypes = {
   onApprove: PropTypes.func.isRequired,
   // (fileId) to leave a file out after a failed check.
   onLeaveOut: PropTypes.func,
+  rowActions: PropTypes.func,
+  rowEditor: PropTypes.func,
+  afterParts: PropTypes.node,
+  viewerLocked: PropTypes.bool,
+  approveHint: PropTypes.string,
 };

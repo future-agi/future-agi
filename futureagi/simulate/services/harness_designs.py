@@ -27,7 +27,6 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
@@ -256,11 +255,11 @@ def design_source_basis(job, target_table, captured):
 
 
 def design_base_url(request) -> str:
-    """Where the gateway workflow reaches the platform, as seen from this request."""
-    return (
-        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-        or request.build_absolute_uri("/")
-    ).rstrip("/")
+    """Where the gateway workflow reaches the platform: the configured public URL,
+    never the request's Host."""
+    from simulate.services.hosted_harness_ingress import _public_base_url
+
+    return _public_base_url(request)
 
 
 def schedule_reviewed_design(job, base_url):
@@ -589,6 +588,12 @@ def continued_payload(organization, job: HostedHarnessJob) -> dict[str, Any]:
     if _was_approved(job):
         # Its checkpoint holds the approved design, so it builds rather than drafts.
         payload["metadata"]["design"]["approved"] = True
+    else:
+        from simulate.services.harness_design_edits import EDITS_KEY, carried_edits
+
+        carried = carried_edits(job)
+        if carried is not None:
+            payload["metadata"][EDITS_KEY] = carried
     previous = job.payload["metadata"]
     if previous.get("design_source_selection"):
         if not previous.get("design_source_pin"):

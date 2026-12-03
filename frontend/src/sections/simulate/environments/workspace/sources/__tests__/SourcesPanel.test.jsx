@@ -220,6 +220,14 @@ describe("SourcesSection", () => {
     });
     expectValid({
       ...generation,
+      state: "failed",
+      error: "source_generation_unsealed",
+      generated_scenarios: [],
+      suite_draft: null,
+      failed_before_generation: true,
+    });
+    expectValid({
+      ...generation,
       state: "completed",
       generated_scenarios: [
         {
@@ -846,6 +854,75 @@ describe("SourcesSection", () => {
       ),
     );
   });
+
+  // Only a generation refused before any paid call leaves the scenario edits savable.
+  it.each([
+    ["source_generation_unsealed", true, false],
+    ["source_generation_unsealed", false, true],
+    ["source_writer_failed", false, true],
+  ])(
+    "a failed generation (%s, failed before generation: %s) holds Save: %s",
+    async (error, before, held) => {
+      const failure = { error, failed_before_generation: before };
+      sources = [
+        {
+          source_id: "policy",
+          filename: "policy.pdf",
+          purpose: "policy",
+          review_id: "review-1",
+          unsaved: true,
+        },
+      ];
+      const generation = { id: "generation-1", state: "failed", ...failure };
+      serverReview = {
+        ...ready,
+        state: "accepted",
+        receipt: { draft: { id: "draft-1", revision: 1 } },
+        scenario_generation: generation,
+      };
+      const fallback = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path) => {
+        if (path.endsWith("/scenario-generation/")) return { data: generation };
+        if (path.endsWith("/drafts/"))
+          return {
+            data: {
+              environment: { id: "draft-1", parent_id: "env-v1", revision: 1 },
+              suite: { id: "suite-1", parent_id: "suite-v1", revision: 1 },
+            },
+          };
+        if (path.endsWith("/sources/"))
+          return {
+            data: {
+              sources,
+              draft: true,
+              scenario_generation: generation,
+              generation_review_id: "review-1",
+            },
+          };
+        return fallback(path);
+      });
+      mount(undefined, false, true);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Review and save" }),
+      );
+      const notReady =
+        "Prepare the sources again or discard the draft before saving.";
+      if (held) {
+        expect(
+          await screen.findByRole("button", { name: /^Save version\./ }),
+        ).toHaveAttribute("aria-disabled", "true");
+        expect(screen.getAllByText(notReady).length).toBeGreaterThan(0);
+      } else {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Save version", exact: true }),
+          ).not.toHaveAttribute("aria-disabled"),
+        );
+        expect(screen.queryByText(notReady)).toBeNull();
+      }
+      expect(api.post).not.toHaveBeenCalled();
+    },
+  );
 
   it("explains why records without a matching field cannot be added", async () => {
     sessionStorage.setItem(storageKey, ready.id);

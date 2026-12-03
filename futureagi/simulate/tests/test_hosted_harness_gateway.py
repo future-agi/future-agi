@@ -71,6 +71,7 @@ from simulate.services.hosted_harness_gateway import (
     _known_simulator_egress_inputs,
     _normalize_egress_domains,
     _platform_simulator_material,
+    _postgres_json_safe,
     _provider_egress_domains,
     _provider_import_authoring_material,
     _read_harness_spend,
@@ -561,6 +562,7 @@ def test_provider_import_authoring_gets_only_the_matching_target_key():
     assert material == {"RETELL_API_KEY": "retell-target-secret"}
     assert _provider_egress_domains({"RETELL_API_KEY": "opaque"}) == {
         "api.retellai.com",
+        "turn.retellai.com",
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
     }
@@ -795,6 +797,7 @@ def test_retell_connector_includes_default_livekit_cloud_egress(settings):
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
         "api.retellai.com",
+        "turn.retellai.com",
     }
 
 
@@ -811,6 +814,7 @@ def test_retell_job_allowlists_platform_simulator_livekit_signaling_and_turn(set
         "*.livekit.cloud",
         "*.turn.livekit.cloud",
         "api.retellai.com",
+        "turn.retellai.com",
         "livekit-eu.futureagi.com",
         "coturn.turn-eu.futureagi.com",
         "turn-eu.futureagi.com",
@@ -1004,6 +1008,18 @@ def test_fresh_authoring_archive_rejects_missing_scenarios(tmp_path):
         pack_authoring_archive(tmp_path)
 
 
+def test_postgres_json_safe_removes_nested_nul_bytes():
+    assert _postgres_json_safe({"output": ["SQLite\x00data"]}) == {
+        "output": ["SQLitedata"]
+    }
+
+
+def test_postgres_json_safe_removes_nul_bytes_from_keys_and_tuples():
+    assert _postgres_json_safe(
+        {"tool\x00name": {"out\x00": ("a\x00b", ["c\x00"])}}
+    ) == {"toolname": {"out": ("ab", ["c"])}}
+
+
 @pytest.mark.django_db
 def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monkeypatch):
     job, _ = create_hosted_job(
@@ -1014,6 +1030,7 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
         "/work/authoring/contract.json": b'{"modality":"voice"}',
         "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
         "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/harness-events.jsonl": b'{"event_id":"one","payload":{"text":"SQLite\\u0000data"}}\n',
         "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
         "/tmp/authoring-rerun.tar.gz": b"frozen-authoring",
     }
@@ -1034,6 +1051,9 @@ def test_unified_progress_freezes_authoring_for_saved_reruns(organization, monke
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
     store.assert_called_once_with(job, b"frozen-authoring", advance_lifecycle=False)
+    job.refresh_from_db()
+    assert "\x00" not in json.dumps(job.stage_outputs)
+    assert "SQLitedata" in json.dumps(job.stage_outputs)
 
 
 @pytest.mark.django_db
@@ -4269,6 +4289,101 @@ def test_a_result_that_lands_before_cleanup_is_not_run_again(organization):
     assert job.failure is None
     attempt.refresh_from_db()
     assert attempt.terminal_reason == "terminal_event_lost"
+
+
+def _completed_run_with_a_lost_result(organization, key: str, *, lost: bool):
+    """A two-call Run whose guest started both calls, then ended completed with its
+    manifest acknowledged. With ``lost``, scenario-2's result never reached the
+    platform, so the manifest's backfill records it as the platform's failure."""
+    from simulate.models import HostedHarnessEvent
+    from simulate.services.hosted_harness_ingestion import _backfill_missing_receipts
+
+    attempt = _delivered_run(organization, key, receipts=1 if lost else 2)
+    for sequence, name in enumerate(["scenario-1:0", "scenario-2:0"], start=1):
+        payload = {"scenario_key": name, "world_index": 0, "scenario_attempt": 1}
+        HostedHarnessEvent.no_workspace_objects.create(
+            event_id=f"{key}-started-{sequence}",
+            attempt=attempt,
+            sequence=sequence,
+            stage="running",
+            event_type="scenario_started",
+            payload=payload,
+            digest=canonical_digest(payload),
+            emitted_at=timezone.now(),
+        )
+    _deliver_terminal(attempt, "completed")
+    HostedHarnessAttempt.no_workspace_objects.filter(id=attempt.id).update(
+        manifest_acked=True
+    )
+    attempt.refresh_from_db()
+    _backfill_missing_receipts(attempt)
+    return attempt
+
+
+def _assert_the_lost_result_is_the_platforms(job: HostedHarnessJob) -> None:
+    """Never charged, and not the agent's failure on the run page."""
+    receipt = HostedHarnessReceipt.no_workspace_objects.get(
+        job=job, execution__execution_key="scenario-2:0"
+    )
+    failure = receipt.body["failure"]
+    assert receipt.status == "errored"
+    assert failure["domain"] == "platform_sync"
+    assert failure["code"] == "result_not_received"
+    assert not harness_usage.is_billable_receipt(
+        receipt.status, receipt.body.get("call"), failure["domain"]
+    )
+    call = receipt.execution.call_execution
+    call.refresh_from_db()
+    assert call.status == CallExecution.CallStatus.FAILED
+    assert call.call_metadata["hosted_harness_receipt"]["failure"]["domain"] == (
+        "platform_sync"
+    )
+
+
+@pytest.mark.django_db
+def test_a_completed_run_with_a_lost_result_settles_completed_without_a_rerun(
+    organization, monkeypatch
+):
+    attempt = _completed_run_with_a_lost_result(
+        organization, "run-lost-result-exit0", lost=True
+    )
+    gateway, captured = _exited_cleanly(monkeypatch)
+
+    job = gateway.reconcile_completed(attempt)
+
+    assert captured["retry_pending"] is False
+    assert job.state == HostedHarnessJob.State.COMPLETED
+    _assert_the_lost_result_is_the_platforms(job)
+
+
+@pytest.mark.django_db
+@override_settings(ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS=0)
+@pytest.mark.parametrize(
+    "lost, settled",
+    [
+        (False, HostedHarnessJob.State.COMPLETED),
+        # Deliberate: a started call has no result, so the Run is not reported
+        # completed even though its guest said it was.
+        (True, HostedHarnessJob.State.FAILED),
+    ],
+    ids=["all-delivered", "one-lost"],
+)
+def test_an_unreachable_sandbox_with_no_retry_left_fails_only_a_run_with_a_lost_result(
+    organization, monkeypatch, lost, settled
+):
+    attempt = _completed_run_with_a_lost_result(
+        organization, f"run-unreachable-lost-{lost}", lost=lost
+    )
+    gateway = _lost_by(monkeypatch, "sandbox_unreachable")
+    monkeypatch.setattr(gateway, "_should_retry", lambda *args: False)
+
+    job = gateway.reconcile_completed(attempt)
+
+    assert job.state == settled
+    if lost:
+        attempt.refresh_from_db()
+        assert attempt.terminal_failure["code"] == "sandbox_unreachable"
+        _assert_the_lost_result_is_the_platforms(job)
 
 
 def _retried_after_a_loss(organization, monkeypatch, name: str, code: str):

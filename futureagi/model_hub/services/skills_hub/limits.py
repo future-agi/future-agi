@@ -2,6 +2,16 @@
 
 NAME_RE = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 TAG_RE = r"^[a-z0-9][a-z0-9._-]{0,39}$"
+# Dots separate up to four nested keys. A segment that int() parses (such as 1,
+# -1 or 1_0) is rejected because Django's Postgres KeyTransform reads such a key
+# name as an array index.
+FRONTMATTER_KEY_RE = (
+    r"^(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}"
+    r"(?:\.(?!-?[0-9]+(?:_[0-9]+)*(?:\.|$))[A-Za-z0-9_-]{1,64}){0,3}$"
+)
+MAX_FRONTMATTER_KEY = 128
+MAX_FRONTMATTER_VALUE = 200
+MAX_FRONTMATTER_TERMS = 5
 LABEL_RE = r"^[a-z0-9][a-z0-9-]{0,39}$"
 RESERVED_LABELS = {"latest"}
 MAX_NAME = 64

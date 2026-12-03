@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  MutationCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { handleError } from "src/utils/queryErrorHandler";
 import PlatformConnectFlow from "../PlatformConnectFlow";
 
 const mockNavigate = vi.fn();
@@ -19,6 +24,13 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   };
 });
 
+const enqueueSnackbar = vi.fn();
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => enqueueSnackbar(...args),
+  useSnackbar: () => ({ enqueueSnackbar }),
+}));
+
 const auth = vi.hoisted(() => ({ role: "Member" }));
 vi.mock("src/auth/hooks", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -27,7 +39,14 @@ vi.mock("src/auth/hooks", async (importOriginal) => ({
 
 const renderFlow = (platform) =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          mutationCache: new MutationCache({ onError: handleError }),
+          defaultOptions: { mutations: { retry: false } },
+        })
+      }
+    >
       <PlatformConnectFlow platform={platform} />
     </QueryClientProvider>,
   );
@@ -39,12 +58,18 @@ const type = (name, value) =>
 const typeSecret = (label, value) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const connect = () => screen.getByRole("button", { name: "Connect agent" });
+const fillVapi = () => {
+  type("Agent name", "Returns line");
+  type("Assistant ID", "asst_123");
+  typeSecret("Vapi API key", "sk-test");
+};
 
 describe("PlatformConnectFlow", () => {
   beforeEach(() => {
     auth.role = "Member";
     mockNavigate.mockReset();
     mockPost.mockReset();
+    enqueueSnackbar.mockReset();
   });
 
   it("saves a Vapi assistant to Agents and opens it", async () => {
@@ -107,6 +132,154 @@ describe("PlatformConnectFlow", () => {
     expect(body.inbound).toBeUndefined();
     expect(body.contact_number).toBeUndefined();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("sends one request for two clicks in the same tick", async () => {
+    mockPost.mockReturnValue(new Promise(() => {}));
+    renderFlow("vapi");
+    type("Agent name", "Returns line");
+    type("Assistant ID", "asst_123");
+    typeSecret("Vapi API key", "sk-test");
+    const button = connect();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    await act(async () => {});
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [
+      "provider_agent_not_found",
+      "Assistant ID",
+      "Vapi has no assistant with this ID; check the ID and try again",
+    ],
+    [
+      "provider_key_rejected",
+      "Vapi API key",
+      "Vapi refused this API key; check the key and try again",
+    ],
+  ])(
+    "shows a %s refusal on its field until that field is edited",
+    async (code, label, message) => {
+      mockPost.mockRejectedValue({ code, error: message, statusCode: 422 });
+      renderFlow("vapi");
+      fillVapi();
+      fireEvent.click(connect());
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByLabelText(label)).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+      type("Agent name", "Returns line 2");
+      expect(screen.getByText(message)).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText(label), {
+        target: { value: "changed" },
+      });
+      expect(screen.queryByText(message)).toBeNull();
+      expect(screen.getByLabelText(label)).toHaveAttribute(
+        "aria-invalid",
+        "false",
+      );
+    },
+  );
+
+  it("shows an unreachable provider above the footer until a retry", async () => {
+    const message = "The provider could not be reached; try again";
+    mockPost.mockRejectedValueOnce({
+      code: "provider_unreachable",
+      error: message,
+      statusCode: 503,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+
+    mockPost.mockReturnValue(new Promise(() => {}));
+    fireEvent.click(connect());
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("shows a refusal once, on its field and nowhere else", async () => {
+    const message =
+      "Vapi has no assistant with this ID; check the ID and try again";
+    mockPost.mockRejectedValue({
+      code: "provider_agent_not_found",
+      error: message,
+      result: message,
+      statusCode: 422,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    expect(await screen.findAllByText(message)).toHaveLength(1);
+    await act(async () => {});
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("toasts any other refusal once", async () => {
+    mockPost.mockRejectedValue({
+      error: "Agent name already exists",
+      result: "Agent name already exists",
+      statusCode: 400,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalled());
+    await act(async () => {});
+    expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a rate-limited provider above the footer", async () => {
+    const message =
+      "The provider is limiting requests right now; try again in a minute";
+    mockPost.mockRejectedValueOnce({
+      code: "provider_rate_limited",
+      error: message,
+      statusCode: 503,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("keeps any other refusal as a toast", async () => {
+    mockPost.mockRejectedValue({
+      error: "Agent name already exists",
+      statusCode: 400,
+    });
+    renderFlow("vapi");
+    fillVapi();
+    fireEvent.click(connect());
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Agent name already exists",
+        { variant: "error" },
+      ),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("Assistant ID")).toHaveAttribute(
+      "aria-invalid",
+      "false",
+    );
   });
 
   it("asks a LiveKit project for its URL and secret too", () => {

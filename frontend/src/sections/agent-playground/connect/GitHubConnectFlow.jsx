@@ -411,6 +411,7 @@ export default function GitHubConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  const connecting = useRef(false);
   const check = useConnectPreflight();
   const message = GITHUB_INSTALL_OUTCOMES[outcome];
   const { role } = useAuthContext();
@@ -506,6 +507,7 @@ export default function GitHubConnectFlow({
         entry: chosenEntry,
         ...(manual ? {} : { scannedEntry }),
         envNames,
+        connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(manual ? null : picked, scanSource),
       });
       return;
@@ -520,7 +522,9 @@ export default function GitHubConnectFlow({
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const connectAgent = () => {
+    if (connecting.current) return;
+    connecting.current = true;
     connect.mutate(
       {
         ...scanSource,
@@ -550,8 +554,12 @@ export default function GitHubConnectFlow({
           else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   let appBody;
   if (github.isLoading) {

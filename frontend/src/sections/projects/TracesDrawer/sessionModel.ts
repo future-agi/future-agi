@@ -6,18 +6,20 @@
 // the whole history as the input, so the user turn is the input's LAST user
 // message and the agent turn the output's LAST agent message; a trace then adds
 // only its new exchange. The user side mirrors the backend's `message_text`
-// (tracer/services/instant_eval_rows.py), and the agent side's chat rule
-// mirrors `_agent_text` (tracer/selectors/observe_evidence.py), which Insights
-// reads sessions with.
+// (tracer/services/instant_eval_rows.py).
 //
-// The agent side deliberately differs from `_agent_text` in two cases:
-// - An object reads only the agent's keys (content, text, message, output,
-//   answer, result, response), never `input` or `query`; an object without
-//   an agent key shows its raw text. The backend falls back to `message_text`
-//   there, which can return the user's question.
-// - An array (or {"messages": [...]}) counts as chat only when some item has
-//   a role; any other array, e.g. a list of documents, shows its raw text. The
-//   backend returns nothing there, which would drop the Agent turn.
+// The agent side (`agentText`): an array, or one under `messages`, is a chat
+// when some item has a string `role`; it gives the content of its last item
+// whose role is assistant, ai, agent, model or bot, and nothing when there is
+// none. Any other object gives its first string field among content, text,
+// message, output, answer, result and response, never `input` or `query`.
+// Anything else shows its raw text.
+//
+// The backend's `_agent_text` (tracer/selectors/observe_evidence.py) applies
+// the same rule, and also reads LangChain and LangGraph messages as a chat:
+// items with a `type` (human, ai, ...) and `content` instead of a role, and
+// serialised constructor objects (`lc`, `kwargs`). This file does not, so an
+// output holding only those shows its raw text here.
 
 export interface SessionTraceRow {
   trace_id: string;

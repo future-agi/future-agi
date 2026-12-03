@@ -122,6 +122,7 @@ function SourceReviewEditor({
   actionsEl,
   inlineActions,
   onShown,
+  onAcceptable,
 }) {
   const { id, state, revision, draft_digest: digest, preview, scope } = review;
   // A page with its own header shows Cancel and Approve there, not at the foot.
@@ -139,7 +140,8 @@ function SourceReviewEditor({
   const timeout = usePrefersReducedMotion() ? 0 : "auto";
   const accepting = accept.isPending || state === "accepting";
   // A request in flight; a review the server is still accepting can be cancelled.
-  const requesting = accept.isPending || cancel.isPending || reprepare.isPending;
+  const requesting =
+    accept.isPending || cancel.isPending || reprepare.isPending;
   const pending = accepting || requesting;
   const editable = canEdit && !pending && !stale && unfinished.includes(state);
   const error = accept.error || cancel.error || reprepare.error;
@@ -228,6 +230,10 @@ function SourceReviewEditor({
         ),
       };
   const canRepair = changingTable || Boolean(repairBody.schema_repairs?.length);
+  const hasRepairButton =
+    (state === "needs_repair" && hasRepairControls) ||
+    (state === "ready" && changingTable) ||
+    rereading;
   const unmappedRecords = sources.filter(
     ({ pin }) =>
       pin?.role === "seed_records" &&
@@ -303,23 +309,52 @@ function SourceReviewEditor({
       })
       .catch(() => {}); // The mutation error is rendered in the review.
   };
+  const acceptBody = () => ({
+    expected_draft_digest: digest,
+    expected_schema_digest: scope.schema_digest,
+    decisions: buildSourceReview(preview, {
+      acceptedMappingIndexes: mappingIndexes,
+      stableMappingIndexes: stableIndexes,
+      acceptedRuleIds: ruleIds,
+      acceptedRelationshipIndexes: joinIndexes.filter((index) =>
+        validJoin(joins[index].relationship),
+      ),
+      testedAgent,
+      personalDataModes,
+    }),
+  });
   const doAccept = () => {
-    const body = {
-      expected_draft_digest: digest,
-      expected_schema_digest: scope.schema_digest,
-      decisions: buildSourceReview(preview, {
-        acceptedMappingIndexes: mappingIndexes,
-        stableMappingIndexes: stableIndexes,
-        acceptedRuleIds: ruleIds,
-        acceptedRelationshipIndexes: joinIndexes.filter((index) =>
-          validJoin(joins[index].relationship),
-        ),
-        testedAgent,
-        personalDataModes,
-      }),
-    };
+    const body = acceptBody();
     accept.mutate({ ...pins, ...body, idempotency_key: keyFor(body) });
   };
+  const acceptable =
+    onAcceptable && canAccept ? JSON.stringify(acceptBody()) : "";
+  const acceptKey = acceptable ? keyFor(JSON.parse(acceptable)) : "";
+  const acceptableReady = Boolean(acceptable) && !pending && !stale;
+  useEffect(() => {
+    if (!onAcceptable) return;
+    onAcceptable({
+      state,
+      ready: acceptableReady,
+      body: acceptable
+        ? {
+            review_id: id,
+            expected_revision: revision,
+            ...JSON.parse(acceptable),
+            idempotency_key: acceptKey,
+          }
+        : null,
+    });
+    return () => onAcceptable(null);
+  }, [
+    onAcceptable,
+    state,
+    acceptable,
+    acceptKey,
+    acceptableReady,
+    id,
+    revision,
+  ]);
   const changeRepair = (sourceId, field, value) =>
     setRepairs((current) => ({
       ...current,
@@ -735,6 +770,7 @@ function SourceReviewEditor({
         </Alert>
       ))}
       {unfinished.includes(state) &&
+        (!onAcceptable || hasRepairButton) &&
         withActions(
           <Stack
             direction="row"
@@ -761,22 +797,22 @@ function SourceReviewEditor({
                   }
             }
           >
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!canEdit || requesting}
-              onClick={() =>
-                cancel.mutate({
-                  ...pins,
-                  expected_draft_digest: digest || null,
-                })
-              }
-            >
-              {scope.kind === "environment" ? "Reject" : "Cancel review"}
-            </Button>
-            {((state === "needs_repair" && hasRepairControls) ||
-              (state === "ready" && changingTable) ||
-              rereading) && (
+            {!onAcceptable && (
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!canEdit || requesting}
+                onClick={() =>
+                  cancel.mutate({
+                    ...pins,
+                    expected_draft_digest: digest || null,
+                  })
+                }
+              >
+                {scope.kind === "environment" ? "Reject" : "Cancel review"}
+              </Button>
+            )}
+            {hasRepairButton && (
               <LoadingButton
                 variant="contained"
                 size="small"
@@ -789,7 +825,7 @@ function SourceReviewEditor({
                   : "Prepare again"}
               </LoadingButton>
             )}
-            {(state === "ready" || state === "accepting") && (
+            {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
                 variant="contained"
                 size="small"
@@ -834,6 +870,8 @@ SourceReviewEditor.propTypes = {
   // Called once the review's body has drawn in full.
   onShown: PropTypes.func,
   defaultPersonalDataMode: PropTypes.oneOf(Object.values(RECORD_MODES)),
+  // Another page's button accepts: reports { state, ready, body } and hides Cancel and Approve.
+  onAcceptable: PropTypes.func,
 };
 
 export default function SourceReviewPanel({
@@ -925,4 +963,5 @@ SourceReviewPanel.propTypes = {
   actionsEl: PropTypes.object,
   inlineActions: PropTypes.bool,
   onShown: PropTypes.func,
+  onAcceptable: PropTypes.func,
 };
