@@ -23,19 +23,21 @@ vi.mock("src/api/agents/agentDetail", () => ({
   }),
 }));
 // "Use with my agent"'s version pick and fit check; their own tests cover them.
-const fitOf = vi.hoisted(() => ({ fit: null }));
+const fitOf = vi.hoisted(() => ({ fit: null, reading: false }));
 vi.mock("../../../buildDrawer/starts/useAgentFit", () => ({
   useAdaptedVersion: (id) => ({ version: id ? { id: "ver-1" } : null }),
   useFit: ({ agentVersionId }) => ({
     fit: agentVersionId ? fitOf.fit : null,
+    reading: Boolean(agentVersionId) && fitOf.reading,
     counted: true,
     retry: () => {},
   }),
 }));
 // Agent reading is off, as locally.
+const reading = vi.hoisted(() => ({ on: false }));
 vi.mock("src/api/agents/agentConnect", () => ({
   useConnectAvailability: () => ({
-    data: { readingEnabled: false },
+    data: { readingEnabled: reading.on },
     isPending: false,
     isError: false,
   }),
@@ -67,6 +69,11 @@ vi.mock("src/sections/agent-playground/connect/PlatformConnectFlow", () => ({
         onConnected({ id: "agent-9", name: "Returns line", modality: "text" })
       }
     >{`Connect on ${platform} as ${agentType}`}</button>
+  ),
+}));
+vi.mock("src/sections/agent-playground/connect/GitHubConnectFlow", () => ({
+  default: ({ outcome, returnTo }) => (
+    <div>{`GitHub ${outcome}, back to ${returnTo}`}</div>
   ),
 }));
 vi.mock(
@@ -183,6 +190,31 @@ describe("ConnectAgentDrawer", () => {
     ).toBeInTheDocument();
   });
 
+  it("opens at GitHub when the install sends the browser back", async () => {
+    agents.list = [];
+    reading.on = true;
+    window.history.pushState(
+      {},
+      "",
+      "/env/1?tab=overview&connect=github&github=connected",
+    );
+    render(
+      <ConnectAgentDrawer
+        open
+        env={env}
+        resumeWay="github"
+        onClose={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "GitHub connected, back to /env/1?tab=overview&connect=github",
+      ),
+    ).toBeInTheDocument();
+    reading.on = false;
+    window.history.pushState({}, "", "/");
+  });
+
   it("checks the picked agent against the suite, and won't use one with no tools", async () => {
     agents.list = [
       agent(1),
@@ -196,7 +228,13 @@ describe("ConnectAgentDrawer", () => {
       platform_actions: [],
       agent_tools: [],
     };
-    render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
+    const client = new QueryClient();
+    const ui = () => (
+      <QueryClientProvider client={client}>
+        <ConnectAgentDrawer open env={env} onClose={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = renderPage(ui());
     // A phone agent has no tools to pair, so it can't be picked.
     expect(screen.getByRole("radio", { name: "Phone line" })).toBeDisabled();
     await userEvent.click(screen.getByRole("radio", { name: "Agent 1" }));
@@ -206,6 +244,15 @@ describe("ConnectAgentDrawer", () => {
     expect(
       screen.getByRole("button", { name: "Use Agent 1 here" }),
     ).toBeDisabled();
+    // A just-connected code agent is still being read: the drawer waits instead of refusing.
     fitOf.fit = null;
+    fitOf.reading = true;
+    rerender(ui());
+    expect(
+      await screen.findByText(
+        "Reading Agent 1's code. This takes a few minutes.",
+      ),
+    ).toBeInTheDocument();
+    fitOf.reading = false;
   });
 });

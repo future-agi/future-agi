@@ -114,6 +114,13 @@ export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
+// A code agent's tools are read from its code a few minutes after it connects; until then the
+// fit refuses with this code, so it's asked again for up to 10 minutes.
+const FIT_READ_POLL_MS = 10000;
+const FIT_READ_POLLS = 60;
+export const fitStillReading = (error, errorCount) =>
+  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
   return useQuery({
     queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
@@ -132,6 +139,10 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
+    refetchInterval: ({ state }) =>
+      fitStillReading(state.error, state.errorUpdateCount)
+        ? FIT_READ_POLL_MS
+        : false,
     meta: { errorHandled: true },
   });
 }

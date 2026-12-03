@@ -21,7 +21,10 @@ import {
   degradeReasonCopy,
 } from "../../parallelism.constants";
 import SideDrawer from "../../components/SideDrawer";
-import { AGENT_VERSIONS_PARAM } from "../helpers/useWorkspaceTab";
+import {
+  AGENT_VERSIONS_PARAM,
+  CONNECT_PARAM,
+} from "../helpers/useWorkspaceTab";
 import AgentVersionsPanel from "../agents/AgentVersionsPanel";
 import ConnectAgentDrawer from "../agents/ConnectAgentDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
@@ -104,6 +107,15 @@ export default function OverviewPanel({
     if (!params.has(AGENT_VERSIONS_PARAM)) return;
     const next = new URLSearchParams(params);
     next.delete(AGENT_VERSIONS_PARAM);
+    setParams(next, { replace: true });
+  };
+  const connectShown = connectOpen || params.has(CONNECT_PARAM);
+  const closeConnect = () => {
+    setConnectOpen(false);
+    if (!params.has(CONNECT_PARAM)) return;
+    const next = new URLSearchParams(params);
+    next.delete(CONNECT_PARAM);
+    next.delete("github");
     setParams(next, { replace: true });
   };
   // Agent versions are managed on real data, so only while versioning is on.
@@ -445,9 +457,10 @@ export default function OverviewPanel({
 
       {env.fromDesign && (
         <ConnectAgentDrawer
-          open={connectOpen && canConnect}
+          open={connectShown && canConnect}
           env={env}
-          onClose={() => setConnectOpen(false)}
+          resumeWay={params.get(CONNECT_PARAM)}
+          onClose={closeConnect}
         />
       )}
 

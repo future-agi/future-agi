@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useHarnessReleaseFit } from "src/api/harness/releases";
+import {
+  fitStillReading,
+  useHarnessReleaseFit,
+} from "src/api/harness/releases";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 
 // "Use with my agent"'s version pick and fit check, shared with an environment's Connect agent.
@@ -49,6 +52,9 @@ export function useFit(choice) {
     // False while the fit shown counts another pairing than the one asked for.
     counted: Boolean(query.data && !query.isPlaceholderData),
     isFetching: Boolean(query.isFetching),
+    // A just-connected code agent whose code is still being read.
+    reading:
+      query.isError && fitStillReading(query.error, query.errorUpdateCount),
     error: query.isError ? query.error : null,
     retry: query.refetch,
   };
