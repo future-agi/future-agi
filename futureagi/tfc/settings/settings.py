@@ -15,6 +15,7 @@ import json
 import os
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 # Structured logging configuration
@@ -823,7 +824,9 @@ AUTH_TRUSTED_PROXY_CIDRS = os.environ.get("AUTH_TRUSTED_PROXY_CIDRS", "")
 # a "rabbitmq" host that no longer ships; a legacy Celery worker needs
 # CELERY_BROKER_URL set explicitly. The Channels layer never reads it.
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "memory://")
-CELERY_RESULT_BACKEND = "django-db"  # If you want to use Django's ORM
+CELERY_RESULT_BACKEND = "tfc.result_backend:BatchedDatabaseBackend"
+# Keep the task below the Redis transport's one-hour visibility window.
+CELERY_TASK_ANNOTATIONS = {"celery.backend_cleanup": {"time_limit": 900}}
 # While results expire, beat schedules a daily celery.backend_cleanup task that
 # only a worker can run. Celery reads and writes through CELERY_BROKER_READ_URL
 # and CELERY_BROKER_WRITE_URL, each falling back to CELERY_BROKER_URL; when both
@@ -833,6 +836,11 @@ if all(
     for name in ("CELERY_BROKER_READ_URL", "CELERY_BROKER_WRITE_URL")
 ):
     CELERY_RESULT_EXPIRES = None
+# Opt in on beat only after workers with bounded cleanup consume this queue.
+# Without an override, Celery routes cleanup to its normal default queue.
+_cleanup_queue = os.getenv("CELERY_RESULT_CLEANUP_QUEUE", "").strip()
+if _cleanup_queue:
+    CELERY_TASK_ROUTES = {"celery.backend_cleanup": {"queue": _cleanup_queue}}
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
@@ -1249,6 +1257,11 @@ AGENT_FIX_MAX_TREE_FILES = int(os.getenv("AGENT_FIX_MAX_TREE_FILES", "20000"))
 AGENT_FIX_MAX_UPLOAD_BYTES = int(
     os.getenv("AGENT_FIX_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024))
 )
+# The JSON an outside attempt sends as its changed files, refused before it is parsed:
+# whole files, so more than the 2 MiB a change may make as a patch.
+AGENT_FIX_MAX_CHANGES_BYTES = int(
+    os.getenv("AGENT_FIX_MAX_CHANGES_BYTES", str(8 * 1024 * 1024))
+)
 ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS = int(
     os.getenv("ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS", "180")
 )
@@ -1323,6 +1336,10 @@ HARNESS_ACTORS_SHARE = (
 HARNESS_VERSIONING_NUDGES_ENABLED = os.getenv(
     "HARNESS_VERSIONING_NUDGES_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Run readiness offers its Fix groups; only takes effect while versioning is enabled.
+HARNESS_READINESS_FIX_ENABLED = os.getenv(
+    "HARNESS_READINESS_FIX_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # Accepting source.subfolder on a build; only once the sandbox's agent-learning-kit
 # reads it, else the harness would silently build from the repository root.
 HARNESS_SOURCE_SUBFOLDER_ENABLED = os.getenv(
@@ -1346,6 +1363,15 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 # again; only once the sandbox's agent-learning-kit takes --seed-contract.
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
@@ -1681,6 +1707,15 @@ RECAPTCHA_HOSTNAMES = tuple(
     if host.strip()
 )
 
+# Accounts that public signup may create from one client IP and for one email
+# domain within a 24-hour window (it starts at the first counted signup). Only
+# successful signups count; an IPv6 client counts per /64. 0 disables a cap.
+# OSS and local (ENV_TYPE=local) installs are never capped.
+SIGNUP_MAX_PER_IP_PER_DAY = int(os.getenv("SIGNUP_MAX_PER_IP_PER_DAY", "3") or "3")
+SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = int(
+    os.getenv("SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY", "5") or "5"
+)
+
 # Integration encryption key (Fernet) for storing external platform credentials
 INTEGRATION_ENCRYPTION_KEY = os.getenv("INTEGRATION_ENCRYPTION_KEY", "")
 if not INTEGRATION_ENCRYPTION_KEY and env_type == "local":
@@ -1735,6 +1770,7 @@ CHANNEL_LAYER_BACKEND, CHANNEL_LAYERS = channel_layer_settings(
 )
 
 
+CACHES: dict[str, dict[str, Any]]
 if os.getenv("DJANGO_CACHE_BACKEND") == "locmem":
     CACHES = {
         "default": {
@@ -1757,6 +1793,14 @@ else:
         }
     }
 
+# Schema responses can be several MB. Bound their storage separately from
+# application data; replacing a worker also discards its previous schema.
+CACHES["openapi"] = {
+    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+    "LOCATION": "openapi-responses",
+    "OPTIONS": {"MAX_ENTRIES": 12},
+}
+
 # Authentication Security Settings
 MAX_LOGIN_ATTEMPTS = 10  # Maximum failed login attempts before account lockout
 ACCOUNT_LOCKOUT_DURATION = 1800  # 30 minutes in seconds
@@ -1766,7 +1810,13 @@ IP_BLOCK_DURATION = 3600  # 1 hour in seconds
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
 FILE_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024 * 1024  # 1GB in bytes
+# The agent folder upload (and the frontend's MAX_UPLOAD_FILES) allows 1000 files.
 DATA_UPLOAD_MAX_NUMBER_FILES = 1000
+# A folder upload sends one `paths` field per file plus `name`, so the field
+# limit must cover the file limit with a little headroom; Django's default of
+# 1000 refused a 1000-file folder. Raised by a small, fixed margin rather than
+# lifted, so every other endpoint keeps the same protection.
+DATA_UPLOAD_MAX_NUMBER_FIELDS = DATA_UPLOAD_MAX_NUMBER_FILES + 24
 
 
 init_sentry(component="django")

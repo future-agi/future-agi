@@ -1,0 +1,92 @@
+"""Inspect the ORM query shapes without loading a large suite or running a service."""
+
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.db.models.query import QuerySet
+
+from simulate.models import HostedHarnessJob, HostedHarnessScenario
+from simulate.services.harness_environment import annotate_for_list, environment_rows
+from simulate.views.harness_environment import HarnessEnvironmentViewSet
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
+    from simulate.services.agent_fix_agents import EpochPickable
+
+    class ListAnnotations(EpochPickable):
+        last_execution_id: None
+        version_contract: dict[str, Any]
+        row_outputs: list[Any]
+
+
+def test_list_selects_the_page_without_joining_child_counts():
+    page = annotate_for_list(HostedHarnessJob.no_workspace_objects.all())[:2]
+    sql, _ = page.query.sql_with_params()
+
+    # Correlate each child relation separately; never multiply them on the page.
+    assert {
+        "registered_scenarios",
+        "simulation_run_count",
+    } <= page.query.annotations.keys()
+    assert f'JOIN "{HostedHarnessScenario._meta.db_table}"' not in sql
+    assert not page.query.group_by
+
+
+def test_identity_lookup_does_not_build_a_list_projection():
+    view = HarnessEnvironmentViewSet()
+    identifier = uuid4()
+    scoped = HostedHarnessJob.no_workspace_objects.filter(organization_id=uuid4())
+    with (
+        patch.object(view, "_scoped_jobs", return_value=scoped),
+        patch.object(QuerySet, "first", autospec=True) as first,
+    ):
+        view._job(object(), identifier)
+
+    lookup = first.call_args.args[0]
+    sql, params = lookup.query.sql_with_params()
+    assert identifier in params
+    assert not lookup.query.annotations
+    assert not lookup.query.group_by
+    assert HostedHarnessScenario._meta.db_table not in sql
+    assert not lookup._prefetch_related_lookups
+
+
+def test_page_uses_one_grouped_query_per_relation_and_supplies_missing_counts():
+    jobs = [
+        cast(
+            "WithAnnotations[HostedHarnessJob, ListAnnotations]",
+            HostedHarnessJob(id=uuid4(), scenario_count=7),
+        )
+        for _ in range(2)
+    ]
+    for job in jobs:
+        job.last_execution_id = None
+        job.epoch_pickable = False
+        job.version_contract = {"modality": "chat"}
+        job.row_outputs = []
+    grouped = []
+
+    def rows(queryset):
+        if queryset.model not in (HostedHarnessScenario, HostedHarnessJob):
+            return iter(())
+        sql, params = queryset.query.sql_with_params()
+        assert "GROUP BY" in sql
+        assert " IN (" in sql
+        assert {job.id for job in jobs}.issubset(params)
+        grouped.append(queryset.model)
+        if queryset.model is HostedHarnessScenario:
+            assert HostedHarnessJob._meta.db_table not in sql
+            return iter([(jobs[0].id, 3)])
+        assert HostedHarnessScenario._meta.db_table not in sql
+        return iter([(jobs[0].id, 4)])
+
+    with patch.object(QuerySet, "__iter__", rows):
+        result = environment_rows(jobs)
+
+    assert grouped.count(HostedHarnessScenario) == grouped.count(HostedHarnessJob) == 1
+    assert [(row["scenario_count"], row["runs_count"]) for row in result] == [
+        (3, 4),
+        (7, 0),
+    ]

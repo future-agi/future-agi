@@ -154,7 +154,7 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 	var allDetections []Detection
 
 	for _, msg := range msgPtrs {
-		text, ok := extractContentText(msg.Content)
+		text, ok := guardrails.ExtractContentText(msg.Content)
 		if !ok || text == "" {
 			continue
 		}
@@ -232,39 +232,6 @@ func (g *PIIGuardrail) buildResult(detections []Detection) *guardrails.CheckResu
 			"detections":     detailList,
 		},
 	}
-}
-
-// extractContentText extracts plain text from a Message's Content field.
-// Content can be a JSON string or an array of content parts.
-func extractContentText(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-
-	// Try string first.
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, true
-	}
-
-	// Try array of content parts.
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(raw, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" && p.Text != "" {
-				texts = append(texts, p.Text)
-			}
-		}
-		if len(texts) > 0 {
-			return strings.Join(texts, " "), true
-		}
-	}
-
-	return "", false
 }
 
 func marshalContentString(s string) json.RawMessage {

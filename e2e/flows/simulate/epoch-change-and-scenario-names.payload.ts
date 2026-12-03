@@ -140,6 +140,7 @@ function call(id: string, key: string, passed: boolean): Json {
     source_scenario_key: key,
     trial_index: 1,
     outcome: passed ? 'passed' : 'failed',
+    required_evals_failed: [],
     execution_status: 'completed',
     modality: 'text',
     provider: 'harness',
@@ -206,7 +207,8 @@ export function checkRunCalls(ids: Ids, executionId: string): Json {
     total_pages: 1,
     results,
     groups: [],
-    facets: { goal: [], sub_goal: [], status: [] },
+    facets: { goal: [], sub_goal: [], status: [], persona: [], age: [], attack: [], task: [] },
+    level_labels: {},
     status_counts: outcomes(passed ? 2 : 0, passed ? 0 : 2),
     evaluation_columns: [],
   };

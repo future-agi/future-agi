@@ -1,10 +1,12 @@
-"""A socket check that cannot complete refuses nothing.
+"""Pin the SAML socket's outage behavior and its transport boundary.
 
 When the database cannot be read, a SAML credential or membership check has no
-answer. The socket then stays open but pending: nothing is delivered or
-answered until a check succeeds, subscription requests are kept and answered
-afterwards, and only an outage that outlasts its window closes the socket, with
-a code the client retries. A refused credential still closes with 4001.
+answer. After a prior successful check, the socket stays open but pending:
+nothing is delivered or answered until a check succeeds, subscription requests
+are kept and answered afterwards, and only an outage that outlasts its window
+closes the socket with 1011. If the consumer's first SAML check cannot complete,
+the transport is accepted solely to deliver 1011; no group is joined and no
+application frame is sent. A refused credential still closes with 4001.
 """
 
 import asyncio
@@ -146,11 +148,13 @@ def test_unavailable_credential_check_at_connect_closes_with_a_retryable_code():
         socket.scope["auth_scope"] = types.SimpleNamespace(org_id=org.pk)
         socket.scope["auth_token_id"] = uuid4()
         try:
-            # Accepted first, so the client sees the retryable code.
-            connected, _ = await socket.connect(timeout=10)
-            assert connected
-            events = await outputs(socket, settle=0.5)
-            assert (frames(events), closed(events)) == ([], [RETRYABLE])
+            await socket.send_input({"type": "websocket.connect"})
+            events = [await socket.receive_output(timeout=10)]
+            events.extend(await outputs(socket, settle=0.5))
+            assert [(event["type"], event.get("code")) for event in events] == [
+                ("websocket.accept", None),
+                ("websocket.close", RETRYABLE),
+            ]
         finally:
             await socket.disconnect()
 
@@ -221,6 +225,30 @@ async def until_failed_checks(database, count):
     raise AssertionError(f"only {database['failed_checks']} failed checks")
 
 
+async def receive_frames(socket, count, timeout=10, settle=0.5):
+    """Wait up to ``timeout`` for ``count`` frames and return them.
+
+    Stops early on a close, and fails with what arrived if the count is not
+    met by the deadline, so a slow runner waits longer instead of seeing a
+    short list. Any event within one ``settle`` window after that fails."""
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    events = []
+    while len(frames(events)) < count and not closed(events):
+        if loop.time() >= deadline:
+            break
+        if not await socket.receive_nothing(timeout=0.05):
+            events.append(await socket.receive_output(timeout=5))
+    assert len(frames(events)) == count and closed(events) == [], (
+        f"expected {count} frames and no close within {timeout}s, got {events}"
+    )
+    if not await socket.receive_nothing(timeout=settle):
+        extra = await socket.receive_output(timeout=5)
+        raise AssertionError(f"unexpected event after {events}: {extra}")
+    return events
+
+
 async def send_to_target(org, target, message):
     from channels.layers import get_channel_layer
 
@@ -259,7 +287,7 @@ def test_subscription_sent_during_a_pending_check_is_answered_after_it(answered_
             else:
                 follow_up = {"marker": uuid4().hex}
                 await broadcast(org, follow_up)
-            confirmed, then = frames(await outputs(socket, settle=0.5))
+            confirmed, then = frames(await receive_frames(socket, 2))
             assert confirmed == {
                 "type": "subscription_confirmed",
                 "uuid": target,
@@ -270,7 +298,7 @@ def test_subscription_sent_during_a_pending_check_is_answered_after_it(answered_
             # The run's stream now reaches the socket.
             chunk = {"uuid": target, "chunk": "synthetic", "marker": uuid4().hex}
             await send_to_target(org, target, chunk)
-            events = await outputs(socket, settle=0.5)
+            events = await receive_frames(socket, 1)
             assert (frames(events), closed(events)) == ([chunk], [])
         finally:
             await socket.disconnect()
@@ -301,7 +329,7 @@ def test_subscriptions_kept_during_a_pending_check_are_bounded():
 
             database["available"] = True
             await socket.send_json_to({"type": "ping"})
-            answered = frames(await outputs(socket, settle=0.5))
+            answered = frames(await receive_frames(socket, 2))
         finally:
             await socket.disconnect()
         # Each subscribe replaces the socket's one subscription, so only the

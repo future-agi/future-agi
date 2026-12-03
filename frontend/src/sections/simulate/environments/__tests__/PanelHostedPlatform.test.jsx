@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { act, render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 const navigate = vi.fn();
 let keySeq = 0;
@@ -125,6 +125,41 @@ describe("PanelHostedPlatform", () => {
     expect(screen.getByText("Country Code")).toBeInTheDocument();
     expect(screen.getByText("Contact Number")).toBeInTheDocument();
     expect(screen.getByText("Inbound Calls")).toBeInTheDocument();
+  });
+
+  it.each(["vapi", "retell"])("%s locks Phone to calls from the platform to the agent", (platform) => {
+    render(<PanelHostedPlatform platformByType={{ voice: platform }} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Phone" }));
+    const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
+    expect(inbound).toBeChecked();
+    expect(inbound).toBeDisabled();
+    expect(screen.getByText(/The platform calls your agent's number/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Agent speaks first" })).toBeEnabled();
+  });
+
+  it.each(["vapi", "retell"])("%s refuses a restored outbound phone draft until the user chooses inbound", async (platform) => {
+    const draftKey = `outbound-${platform}`;
+    sessionStorage.setItem(draftKey, JSON.stringify({
+      platform, simMode: "phone", id: "agent_x", contactNumber: "4155550100", inboundCalls: false,
+    }));
+    render(<PanelHostedPlatform platformByType={{ voice: platform }} draftKey={draftKey} />);
+    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "test-key" } });
+    const saved = JSON.parse(sessionStorage.getItem(draftKey));
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
+    runPreflight();
+    expect(await screen.findByText(/Outbound phone tests aren't supported/)).toBeInTheDocument();
+    expect(preflightHarnessJob).not.toHaveBeenCalled();
+    expect(buildBtn()).toBeDisabled();
+    expect(saved.inboundCalls).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem(draftKey))).toEqual(saved);
+
+    const inbound = screen.getByRole("checkbox", { name: "Inbound Calls" });
+    expect(inbound).not.toBeChecked();
+    fireEvent.click(inbound);
+    expect(inbound).toBeChecked();
+    expect(inbound).toBeDisabled();
+    expect(JSON.parse(sessionStorage.getItem(draftKey)).inboundCalls).toBe(true);
+    expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
   });
 
   it("selects Others → System prompt instead of ID/key, phone-only contact, gated on the prompt", () => {
@@ -421,6 +456,25 @@ describe("PanelHostedPlatform", () => {
 
     await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
     expect(createdBody().credential_values).toEqual({ VAPI_API_KEY: "sk-new" });
+  });
+
+  it("builds once for two clicks in the same tick", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    createHarnessJob.mockReturnValue(new Promise(() => {}));
+    render(<PanelHostedPlatform />);
+    fillCreds();
+    runPreflight();
+    await waitFor(() => expect(buildBtn()).toBeEnabled());
+    const button = buildBtn();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
+    await act(async () => {});
+    expect(createHarnessJob).toHaveBeenCalledTimes(1);
   });
 
   it("shows a failed create's message and retries it under the same key", async () => {

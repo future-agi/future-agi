@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/hex"
+	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
+
+const usageDrainSubmitTimeout = 5 * time.Second
 
 // emitUsage accounts only for accepted traces, after project stamping/drops.
 // Storage-mode usage is their canonical OTLP protobuf size (including stamped
@@ -53,6 +56,10 @@ func (s *Server) buildPendingUsage(ctx context.Context, traces ptrace.Traces, re
 }
 
 func (s *Server) emitPendingUsage(u *pendingUsage, fallbackInline bool) {
+	s.emitPendingUsageContext(context.Background(), u, fallbackInline)
+}
+
+func (s *Server) emitPendingUsageContext(ctx context.Context, u *pendingUsage, fallbackInline bool) {
 	if u == nil {
 		return
 	}
@@ -68,31 +75,31 @@ func (s *Server) emitPendingUsage(u *pendingUsage, fallbackInline bool) {
 		report.NewItems = 0
 		report.ReusedItems = 0
 	}
-	if report.DedupApplied || fallbackInline || s.trajCfg.CompactSpanAttrs || s.trajCfg.BillDedupedBytes {
+	// Only a request whose spans were deduplicated (or restored inline after a
+	// failed items insert) emits the dedup event; every other request emits
+	// dev's legacy event, whatever the billing flag says.
+	if report.DedupApplied || fallbackInline {
 		if du, ok := s.usage.(DedupUsageEmitter); ok {
-			du.EmitIngestionDedup(
-				u.orgID,
-				u.traceCount,
-				u.spanCount,
-				u.rawBytes,
-				report.StoredTotalBytes(),
-				report.NewItemBytes,
-				report.DedupSavedBytes(),
-				report.NewItems,
-				report.ReusedItems,
-				s.trajCfg.BillDedupedBytes,
-				u.dedupKey,
-			)
+			if contextual, ok := s.usage.(ContextDedupUsageEmitter); ok {
+				contextual.EmitIngestionDedupContext(ctx,
+					u.orgID, u.traceCount, u.spanCount, u.rawBytes, report.StoredTotalBytes(),
+					report.NewItemBytes, report.DedupSavedBytes(), report.NewItems, report.ReusedItems,
+					s.trajCfg.BillsDedupedBytes(), u.dedupKey)
+			} else {
+				du.EmitIngestionDedup(
+					u.orgID, u.traceCount, u.spanCount, u.rawBytes, report.StoredTotalBytes(),
+					report.NewItemBytes, report.DedupSavedBytes(), report.NewItems, report.ReusedItems,
+					s.trajCfg.BillsDedupedBytes(), u.dedupKey)
+			}
 			return
 		}
 	}
 	s.usage.EmitIngestion(u.orgID, u.traceCount, u.spanCount, u.rawBytes, u.dedupKey)
 }
 
-// emitUsageWithReport emits either legacy EmitIngestion (preserving exact
-// byte-identical properties when trajectory features are off) or
-// EmitIngestionDedup with raw/stored/saved/item telemetry when dedup,
-// compaction, or dedup-adjusted billing is active.
+// emitUsageWithReport emits either legacy EmitIngestion (byte-identical to
+// dev whenever no span of the request was deduplicated) or
+// EmitIngestionDedup with raw/stored/saved/item telemetry.
 func (s *Server) emitUsageWithReport(ctx context.Context, traces ptrace.Traces, report trajectory.UsageReport) {
 	u := s.buildPendingUsage(ctx, traces, report)
 	if u == nil {

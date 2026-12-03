@@ -1025,46 +1025,22 @@ def _session_traces_map(
 ) -> dict[str, list[str]]:
     """{session_id: [trace_ids, newest first]} for sessions in one project.
 
-    Session membership is read from the spans table's ``trace_session_id``
-    (via ``CHSpanReader.session_trace_ids``), not the PG ``Trace.session`` FK:
-    post session-cutover that FK is ``None`` for every trace, so the old
-    ``Trace.objects.filter(session_id__in=…)`` walk returns EMPTY for ALL
-    sessions. ``session_trace_ids`` is multi-tenant-pinned, so it needs the
-    project the spans live under — every feed query is single-project, so the
-    caller already knows it and threads it in (no PG ``TraceSession`` read; that
-    dimension is ``None`` for net-new CH-only sessions). The CH method returns
-    DISTINCT trace_ids in no order, so we re-order each session's set
-    newest-first via one best-effort PG ``Trace`` read on ``created_at`` to
-    preserve the documented contract (the rep-trace map depends on ``[0]``
-    being the latest turn).
+    Membership and root start times both come from ClickHouse, scoped to
+    the issue's project. A trace may belong to more than one session.
     """
     if not session_ids:
         return {}
-
-    sid_set = {str(s) for s in session_ids if s}
-    if not sid_set:
-        return {}
-
-    # CH read: one call per session (no batch variant exists). Members resolve
-    # on a CH box from the spans' trace_session_id, remap-aware on both sides.
-    # All sessions in one call belong to the project being queried.
-    sid_to_trace_ids: dict[str, list[str]] = {}
-    all_trace_ids: set[str] = set()
-    start_times: dict[str, datetime | None] = {}
     with get_reader() as reader:
-        for sid in sid_set:
-            tids = reader.session_trace_ids(project_id, sid)
-            if tids:
-                sid_to_trace_ids[sid] = [str(t) for t in tids]
-                all_trace_ids.update(sid_to_trace_ids[sid])
+        sid_to_trace_ids = reader.session_trace_ids_map(project_id, session_ids)
+        all_trace_ids = {tid for tids in sid_to_trace_ids.values() for tid in tids}
         if not all_trace_ids:
             return {}
         # Order newest-first by the CH root-span start_time (session_trace_ids
         # returns an unordered DISTINCT set; callers require the latest turn
         # first). Cross-store PG ``Trace.created_at`` is gone post-cutover.
         # Single-project (see docstring) — pin the tenant so FINAL prunes by PK.
-        start_times = reader.per_trace_root_span_start_times(
-            list(all_trace_ids), [project_id]
+        start_times: dict[str, datetime | None] = (
+            reader.per_trace_root_span_start_times(list(all_trace_ids), [project_id])
         )
 
     def _rank(tid: str) -> datetime:
@@ -1075,7 +1051,8 @@ def _session_traces_map(
 
     out: dict[str, list[str]] = {}
     for sid, tids in sid_to_trace_ids.items():
-        out[sid] = sorted(tids, key=_rank, reverse=True)
+        if tids:
+            out[sid] = sorted(tids, key=_rank, reverse=True)
     return out
 
 
@@ -2471,8 +2448,13 @@ def _build_representative_trace(
     span_context: dict | None = None,
     judge: tuple[str | None, float | None] | None = None,
     _prefetched: bool = False,
+    project_id: str | None = None,
 ) -> RepresentativeTrace:
     """Turn a Trace into a RepresentativeTrace dataclass.
+
+    The single-trace root fallback reads the root span only in
+    ``project_id`` (the cluster's project); without it the root stays None,
+    since the same trace id can exist in another project or organization.
 
     Prefetched values (``root``, ``totals``, ``score``, ``investigation_report``)
     can be supplied by ``_fetch_representative_traces`` to avoid the per-
@@ -2486,8 +2468,8 @@ def _build_representative_trace(
     """
     trace_id_str = str(trace.id)
 
-    if not _prefetched and root is None:
-        root = _get_root_span(trace_id_str)
+    if not _prefetched and root is None and project_id:
+        root = _get_root_span(trace_id_str, project_id)
     if not _prefetched and totals is None:
         totals = _get_trace_totals(trace_id_str)
     latency, prompt_tokens, completion_tokens = totals or (None, None, None)
@@ -2759,6 +2741,7 @@ def _fetch_representative_traces(
             },
             judge=_judge_for(str(trace.id)),
             _prefetched=True,
+            project_id=project_id,
         )
         for trace in deduped
     ]
@@ -3924,6 +3907,27 @@ def _cluster_has_trace(
     return qs.exists()
 
 
+def _cluster_trace_project_id(
+    cluster_id: str, trace_id: str, project_ids: list[str] | None = None
+) -> str | None:
+    """The project of the accessible cluster that links ``trace_id``, or None.
+
+    One query, so the access check and the trace link are the same cluster
+    row. Deep analysis reads, bills and stores in this project: a trace id is
+    not unique across projects and organizations."""
+    project_id = (
+        _current_memberships()
+        .filter(
+            cluster__in=_cluster_qs_for_access(cluster_id, project_ids),
+            trace_id=trace_id,
+        )
+        .order_by("cluster__project_id")
+        .values_list("cluster__project_id", flat=True)
+        .first()
+    )
+    return str(project_id) if project_id else None
+
+
 def get_deep_analysis(
     cluster_id: str, trace_id: str, project_ids: list[str] | None = None
 ) -> DeepAnalysisResponse | None:
@@ -3933,14 +3937,12 @@ def get_deep_analysis(
     part of it. Otherwise always returns a response — the ``status``
     field tells the frontend whether data is available.
     """
-    if not _cluster_qs_for_access(cluster_id, project_ids).exists():
-        return None
-
-    if not _cluster_has_trace(cluster_id, trace_id, project_ids):
+    project_id = _cluster_trace_project_id(cluster_id, trace_id, project_ids)
+    if project_id is None:
         return None
 
     analysis = (
-        TraceErrorAnalysis.objects.filter(trace_id=trace_id)
+        TraceErrorAnalysis.objects.filter(trace_id=trace_id, project_id=project_id)
         .order_by("-analysis_date")
         .first()
     )
@@ -4005,13 +4007,13 @@ def dispatch_deep_analysis(
     # slow transitive imports (agentic_eval, CH vector clients, etc).
     from tracer.tasks import run_deep_analysis_on_demand
 
-    if not _cluster_qs_for_access(cluster_id, project_ids).exists():
+    project_id = _cluster_trace_project_id(cluster_id, trace_id, project_ids)
+    if project_id is None:
         return None
 
-    if not _cluster_has_trace(cluster_id, trace_id, project_ids):
-        return None
-
-    has_analysis = TraceErrorAnalysis.objects.filter(trace_id=trace_id).exists()
+    has_analysis = TraceErrorAnalysis.objects.filter(
+        trace_id=trace_id, project_id=project_id
+    ).exists()
 
     # Idempotent click: cached result exists and user didn't ask for a
     # re-run → no-op, frontend reads existing results from GET.
@@ -4025,6 +4027,8 @@ def dispatch_deep_analysis(
     if not claimed and not force:
         return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))
 
-    run_deep_analysis_on_demand.delay(str(trace_id), bool(force))
+    # The worker reads, bills and stores the analysis in the cluster's
+    # project: the same trace id can exist in another project or organization.
+    run_deep_analysis_on_demand.delay(str(trace_id), bool(force), project_id=project_id)
 
     return DeepAnalysisDispatchResponse(status="running", trace_id=str(trace_id))

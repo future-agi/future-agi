@@ -1,9 +1,17 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
 import { STOPPABLE_STATUSES } from "src/sections/common/simulation/constants/statusStyles";
-import { runStateFor } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import { kpisQueryOptions } from "src/hooks/useKpis";
+import {
+  ACTIVE_EXECUTION_STATUSES,
+  runStateFor,
+} from "src/sections/simulate/environments/workspace/runs/runs.constants";
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
 
@@ -75,6 +83,7 @@ export function executionToRun(raw) {
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
     runState: runStateFor(raw.status, raw.stop),
+    executionStatus: raw.status?.toLowerCase(),
     stop: raw?.stop ?? null,
     voice: raw?.agent_type === "voice",
     // Only a run that hasn't finished and isn't already stopping can be stopped.
@@ -99,6 +108,10 @@ export function executionToRun(raw) {
     pinnedAgentVersion: raw?.pinned_agent_version ?? null,
     environmentVersion: raw?.environment_version ?? null,
     suiteVersion: raw?.suite_version ?? null,
+    // The split the run took ("train" or "test") and the locked version
+    // ({id, label, locked}) it ran under; null for neither.
+    split: raw?.split ?? null,
+    lockedVersion: raw?.locked_version ?? null,
     agentDiffers: Boolean(raw?.agent_differs),
     durationS: raw?.duration ?? null,
   };
@@ -139,25 +152,47 @@ export function useEnvironmentRuns(
   { page = 0, pageSize = RUNS_PAGE_SIZE } = {},
 ) {
   const [params] = useSearchParams();
+  const client = useQueryClient();
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize],
-    queryFn: () =>
-      listRunTestExecutions(runTestId, {
+    queryFn: async ({ queryKey }) => {
+      const payload = await listRunTestExecutions(runTestId, {
         page: page + 1,
         limit: pageSize,
-      }).then((payload) => ({
-        runs: mapExecutions(payload, page * pageSize),
+      });
+      const runs = mapExecutions(payload, page * pageSize);
+      const liveIds = new Set(
+        (client.getQueryData(queryKey)?.runs ?? [])
+          .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
+          .map((run) => run.executionId),
+      );
+      for (const run of runs) {
+        if (
+          liveIds.has(run.executionId) &&
+          run.executionStatus &&
+          !ACTIVE_EXECUTION_STATUSES.has(run.executionStatus)
+        ) {
+          client.invalidateQueries({
+            queryKey: kpisQueryOptions(run.executionId).queryKey,
+          });
+        }
+      }
+      return {
+        runs,
         count: payload?.count ?? 0,
         coveredScenarioCount: payload?.covered_scenario_count ?? null,
-      })),
+      };
+    },
     enabled: !!runTestId && !mockRuns,
     placeholderData: keepPreviousData,
     refetchInterval: (query) =>
-      (query.state.data?.runs || []).some((run) => run.status === "running")
+      (query.state.data?.runs || []).some((run) =>
+        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+      )
         ? 2000
         : false,
   });
@@ -174,9 +209,11 @@ export function useEnvironmentRuns(
   if (runTestId) {
     return {
       runs: query.data?.runs ?? [],
-      count: query.data?.count ?? 0,
+      count: query.data?.count ?? null,
       coveredScenarioCount: query.data?.coveredScenarioCount ?? null,
       isLoading: query.isLoading,
+      error: query.error,
+      refetch: query.refetch,
     };
   }
   const localRuns = envState?.runs ?? [];

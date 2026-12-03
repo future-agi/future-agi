@@ -5,6 +5,8 @@ import {
   deleteConfirmText,
   deleteResultMessage,
   filtersToRows,
+  isPlatformSource,
+  isProviderSource,
   modalityIcon,
   humanize,
   modalityLabel,
@@ -65,6 +67,25 @@ describe("modalityIcon", () => {
   it("has no icon when the modality is unknown or missing", () => {
     expect(modalityIcon({ modality: null })).toBeNull();
     expect(modalityIcon({ modality: "video" })).toBeNull();
+  });
+});
+
+describe("isPlatformSource", () => {
+  it("covers agents whose setup the platform reads or keeps", () => {
+    ["vapi", "retell", "phone", "livekit"].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(true),
+    );
+  });
+
+  it("leaves code agents and unknown sources out", () => {
+    ["github", "archive", "bland", null, undefined].forEach((source) =>
+      expect(isPlatformSource(source)).toBe(false),
+    );
+  });
+
+  it("keeps Sync's provider wording to Vapi and Retell", () => {
+    expect(isProviderSource("phone")).toBe(false);
+    expect(isProviderSource("livekit")).toBe(false);
   });
 });
 
@@ -195,6 +216,25 @@ describe("agentNames", () => {
       ]),
     ).toBe(
       "Clinic and Billing are still used in environments. Delete those environments first.",
+    );
+  });
+
+  it("asks for no deletes when the page lists none of what holds an agent", () => {
+    const held = {
+      name: "Clinic",
+      environmentCount: 0,
+      testedByEnvironment: true,
+    };
+    expect(deleteBlockedReason([held])).toBe(
+      "Clinic is still used in an environment, so it can't be deleted.",
+    );
+    expect(
+      deleteBlockedReason([held, { name: "Billing", environmentCount: 2 }]),
+    ).toBe(
+      "Clinic and Billing are still used in environments, so they can't be deleted.",
+    );
+    expect(deleteConfirmText([{ name: "Billing" }], [held])).toBe(
+      "This deletes Billing with all its versions. Clinic is still used in an environment and stays.",
     );
   });
 });

@@ -1,3 +1,4 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -408,6 +409,7 @@ export default function GitHubConnectFlow({
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  const connecting = useRef(false);
   const check = useConnectPreflight();
   const message = GITHUB_INSTALL_OUTCOMES[outcome];
   const { role } = useAuthContext();
@@ -471,6 +473,7 @@ export default function GitHubConnectFlow({
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "github");
   const checkSource = () => ({
     kind: "repo",
     provider: "github",
@@ -479,6 +482,8 @@ export default function GitHubConnectFlow({
     subfolder: chosenFolder,
     commitSha: scan.data?.commitSha || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     visibility: scanSource?.visibility || "public",
     installationId: scanSource?.installation_id || null,
     displayName: name.trim(),
@@ -494,7 +499,9 @@ export default function GitHubConnectFlow({
           ...(scan.data?.commitSha ? { commitSha: scan.data.commitSha } : {}),
         },
         entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
+        connectedAgentId: manual ? null : picked?.connectedAgentId || null,
         name: defaultName(manual ? null : picked, scanSource),
       });
       return;
@@ -509,7 +516,9 @@ export default function GitHubConnectFlow({
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const connectAgent = () => {
+    if (connecting.current) return;
+    connecting.current = true;
     connect.mutate(
       {
         ...scanSource,
@@ -531,8 +540,12 @@ export default function GitHubConnectFlow({
           navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   let appBody;
   if (github.isLoading) {

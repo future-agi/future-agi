@@ -189,6 +189,13 @@ class InviteCreateAPIView(APIView):
                         continue
 
                 with transaction.atomic():
+                    # Read before the upsert below: an invite already pending
+                    # here means this call re-sends it, not a return.
+                    awaiting_accept = OrganizationInvite.objects.filter(
+                        organization=organization,
+                        target_email=email,
+                        status=InviteStatus.PENDING,
+                    ).exists()
                     invite, created = OrganizationInvite.objects.update_or_create(
                         organization=organization,
                         target_email=email,
@@ -207,10 +214,24 @@ class InviteCreateAPIView(APIView):
                         user,
                         target_org_level,
                         workspace_access,
+                        awaiting_accept=awaiting_accept,
                     )
 
                     existing = User.objects.filter(email=email).first()
-                    if existing and existing.is_active:
+                    # Accept only when this invite activated the membership.
+                    # A first invite of a user from another org stays pending
+                    # until they accept; marking it accepted here would hide
+                    # the invite while the membership is still inactive.
+                    if (
+                        existing
+                        and existing.is_active
+                        and OrganizationMembership.all_objects.filter(
+                            user=existing,
+                            organization=organization,
+                            is_active=True,
+                            deleted=False,
+                        ).exists()
+                    ):
                         invite.status = InviteStatus.ACCEPTED
                         invite.save(update_fields=["status"])
 
@@ -250,7 +271,13 @@ class InviteCreateAPIView(APIView):
         return gm.success_response(result)
 
     def _dual_write_legacy(
-        self, email, organization, inviter, org_level, workspace_access
+        self,
+        email,
+        organization,
+        inviter,
+        org_level,
+        workspace_access,
+        awaiting_accept=False,
     ):
         """
         Create/update User + OrganizationMembership + WorkspaceMembership
@@ -268,16 +295,21 @@ class InviteCreateAPIView(APIView):
             # would hit an IntegrityError for previously-removed members.
             # E1: For first-time invites of inactive users (no existing membership),
             # keep is_active=False so they go through the invite-accept flow.
-            # For re-invites (existing membership found, whether deactivated or
-            # soft-deleted), always reactivate so login doesn't hit
-            # requires_org_setup.
+            # Re-invites of an existing membership follow the rules in the
+            # else-branch below.
             existing_membership = OrganizationMembership.all_objects.filter(
                 user=existing_user, organization=organization
             ).first()
 
-            if existing_membership and existing_membership.is_active:
+            if (
+                existing_membership
+                and existing_membership.is_active
+                and not existing_membership.deleted
+            ):
                 # Already active member — only update org role if the new level
                 # is higher (avoid accidental demotion when just adding to a workspace).
+                # A soft-deleted row is not a current member, so it takes the
+                # branch below instead of being restored here.
                 update_fields = {
                     "invited_by": inviter,
                     "deleted": False,
@@ -290,14 +322,20 @@ class InviteCreateAPIView(APIView):
                     pk=existing_membership.pk
                 ).update(**update_fields)
             else:
-                # Existing inactive membership (deactivated or cancelled) →
-                # always reactivate so the user can log in instead of being
-                # stuck with requires_org_setup=True.
-                # Brand-new membership for an inactive user → keep False so
-                # they go through the invite-accept flow first.
-                membership_active = (
-                    True if existing_membership is not None else existing_user.is_active
-                )
+                # A user who has never had a membership here stays inactive,
+                # even if their account is active in another org. Their
+                # membership becomes active when they accept the invite.
+                membership_active = existing_membership is not None
+                if existing_user.is_active:
+                    # For an account that is active elsewhere, only a member
+                    # who was removed from this org comes back at once. A
+                    # membership still waiting on an earlier invite, or one
+                    # whose invite was cancelled, waits for the user to accept.
+                    membership_active = (
+                        existing_membership is not None
+                        and not existing_membership.deleted
+                        and not awaiting_accept
+                    )
                 OrganizationMembership.all_objects.update_or_create(
                     user=existing_user,
                     organization=organization,
@@ -340,13 +378,15 @@ class InviteCreateAPIView(APIView):
         # Use _base_manager (plain Django Manager) to bypass both soft-delete
         # and workspace context filtering — both can cause IntegrityError on
         # re-invite after cancel (soft-deleted row not found → INSERT → unique violation).
-        is_existing_active = existing_user is not None and existing_user.is_active
         org_membership = OrganizationMembership._base_manager.filter(
             deleted=False,
         ).get(
             user=target_user,
             organization=organization,
         )
+        # Workspace access follows the org membership. An account that is
+        # active in another org waits for its accept here as well.
+        is_existing_active = existing_user is not None and org_membership.is_active
         unfiltered_ws_qs = WorkspaceMembership._base_manager
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
@@ -488,6 +528,16 @@ class InviteCancelAPIView(APIView):
                     user=user,
                     workspace__organization=organization,
                 ).update(is_active=False, deleted=True, deleted_at=now)
+            else:
+                # An account active in another org that never accepted this
+                # invite: its waiting membership goes too, so a later invite
+                # asks again instead of restoring it.
+                OrganizationMembership._base_manager.filter(
+                    user=user,
+                    organization=organization,
+                    is_active=False,
+                    deleted=False,
+                ).update(deleted=True, deleted_at=timezone.now())
         except User.DoesNotExist:
             pass
 
@@ -955,27 +1005,58 @@ class MemberRemoveAPIView(APIView):
                 if (owner_count + legacy_owner_count) <= 1:
                     return gm.bad_request(get_error_message("LAST_OWNER_REMOVE"))
 
-            # Soft-deactivate org membership (row preserved for audit trail
-            # and future re-invite via update_or_create).
-            target_membership.is_active = False
-            target_membership.save(update_fields=["is_active"])
-
-            # Soft-deactivate workspace memberships linked via org_membership FK
-            WorkspaceMembership.objects.filter(
-                organization_membership=target_membership,
-                is_active=True,
-            ).update(is_active=False)
-
-            # Also deactivate ws memberships not linked via org_membership FK
-            # (covers legacy rows where organization_membership was never set)
+            was_active = target_membership.is_active
             target_user = User.objects.filter(id=user_id).first()
-            if target_user:
-                WorkspaceMembership.objects.filter(
+            pending_invites = (
+                OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=target_user.email,
+                    status=InviteStatus.PENDING,
+                )
+                if target_user
+                else OrganizationInvite.objects.none()
+            )
+
+            if not was_active and pending_invites.exists():
+                # This person has not joined yet, so removing them cancels
+                # the invite, as InviteCancelAPIView does: the invite is
+                # cancelled and the waiting org and workspace memberships are
+                # soft-deleted. A later invite waits for the user to accept.
+                pending_invites.update(status=InviteStatus.CANCELLED)
+                now = timezone.now()
+                OrganizationMembership._base_manager.filter(
+                    pk=target_membership.pk
+                ).update(is_active=False, deleted=True, deleted_at=now)
+                WorkspaceMembership._base_manager.filter(
                     user=target_user,
                     workspace__organization=organization,
+                ).update(is_active=False, deleted=True, deleted_at=now)
+            else:
+                # Soft-deactivate org membership (row preserved for audit trail
+                # and future re-invite via update_or_create).
+                target_membership.is_active = False
+                target_membership.save(update_fields=["is_active"])
+
+                # Soft-deactivate workspace memberships linked via org_membership FK
+                WorkspaceMembership.objects.filter(
+                    organization_membership=target_membership,
                     is_active=True,
                 ).update(is_active=False)
 
+                # Also deactivate ws memberships not linked via org_membership FK
+                # (covers legacy rows where organization_membership was never set)
+                if target_user:
+                    WorkspaceMembership.objects.filter(
+                        user=target_user,
+                        workspace__organization=organization,
+                        is_active=True,
+                    ).update(is_active=False)
+
+                # Removal ends any invite still open for this person here, so
+                # a later invite starts fresh and brings a removed member back.
+                pending_invites.update(status=InviteStatus.CANCELLED)
+
+            if target_user:
                 # Invalidate session cache
                 from accounts.views.workspace_management import clear_user_redis_cache
 
@@ -1035,10 +1116,14 @@ class MemberReactivateAPIView(APIView):
             return gm.bad_request(get_error_message("CANNOT_REACTIVATE_SELF"))
 
         try:
+            # Only a current (not soft-deleted) membership can be reactivated.
+            # A cancelled invite soft-deletes its waiting membership; that
+            # user joins through a new invite and their accept.
             target_membership = OrganizationMembership.all_objects.get(
                 user_id=user_id,
                 organization=organization,
                 is_active=False,
+                deleted=False,
             )
         except OrganizationMembership.DoesNotExist:
             return gm.bad_request(get_error_message("NO_DEACTIVATED_MEMBERSHIP"))
@@ -1053,6 +1138,24 @@ class MemberReactivateAPIView(APIView):
         if actor_level < Level.OWNER and actor_level <= target_level:
             return gm.forbidden_response(
                 get_error_message("REACTIVATE_LEVEL_FORBIDDEN")
+            )
+
+        # A membership still waiting on an invite becomes active only when the
+        # user accepts it.
+        target_email = (
+            User.objects.filter(id=user_id).values_list("email", flat=True).first()
+        )
+        if (
+            target_email
+            and OrganizationInvite.objects.filter(
+                organization=organization,
+                target_email__iexact=target_email,
+                status=InviteStatus.PENDING,
+            ).exists()
+        ):
+            return gm.bad_request(
+                "This user has not accepted their invite yet. "
+                "They join when they accept it."
             )
 
         # D1: Wrap DB operations in transaction.atomic()
