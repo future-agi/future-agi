@@ -85167,11 +85167,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     HarnessReleaseAgentRequest: {
-      required: ["suite_id", "agent_version_id", "name", "idempotency_key"],
+      required: ["agent_version_id", "name", "idempotency_key"],
       type: "object",
       properties: {
         suite_id: {
           title: "Suite id",
+          description:
+            "The ready environment's suite. Optional with environment_id.",
+          type: "string",
+          format: "uuid",
+        },
+        environment_id: {
+          title: "Environment id",
+          description:
+            "Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before.",
           type: "string",
           format: "uuid",
         },

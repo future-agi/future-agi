@@ -28778,7 +28778,10 @@ export interface HarnessAgentApi {
 }
 
 export interface HarnessReleaseAgentRequestApi {
-  suite_id: string;
+  /** The ready environment's suite. Optional with environment_id. */
+  suite_id?: string;
+  /** Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before. */
+  environment_id?: string;
   agent_version_id: string;
   agent?: HarnessAgentApi;
   credential_values?: HarnessReleaseAgentRequestApiCredentialValues;

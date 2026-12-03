@@ -63055,7 +63055,18 @@ export const simulateApiHarnessAdaptationsCreateBodyParallelismMax = 8;
 export const simulateApiHarnessAdaptationsCreateBodyModeDefault = `review`;
 
 export const SimulateApiHarnessAdaptationsCreateBody = zod.object({
-  suite_id: zod.string().uuid(),
+  suite_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe("The ready environment's suite. Optional with environment_id."),
+  environment_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Connect the agent onto this finished Build from scratch environment instead of making a new one; it is adapted to the suite that environment runs, and replaces an agent connected before.",
+    ),
   agent_version_id: zod.string().uuid(),
   agent: zod
     .object({
