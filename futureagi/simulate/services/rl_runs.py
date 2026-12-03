@@ -504,13 +504,24 @@ def _attempt_status(
     """An episode's status as the attempts list shows it, its reward, and why it stopped."""
 
     receipt = getattr(execution, "receipt", None)
+    value = None
     if receipt is not None:
         call = (receipt.body or {}).get("call") or {}
         value, _ = reward(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
-        return ("complete" if value is not None else "grading_error"), value, None
-    if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+    if value is not None:
+        return "complete", value, None
+    # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
+    # not grading, is why they have none.
+    if (
+        run.cancel_requested_at is not None
+        or run.state == HostedHarnessJob.State.CANCELED
+    ):
+        return "cancelled", None, (run.cancel_reason or run.state)
+    if receipt is not None:
+        return "grading_error", None, None
+    if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
 

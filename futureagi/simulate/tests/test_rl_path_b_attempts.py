@@ -157,6 +157,40 @@ class TestStoppingRuns:
             (row["status"], row["cancel_reason"], row["scored"]) for row in rows
         } == {("cancelled", "rl_key_revoked", False)}
 
+    @pytest.mark.parametrize("unlock", [False, True])
+    def test_a_stopped_runs_receipted_episode_reads_cancelled_with_why(
+        self, trainer, chat_agent, started, cancelled_workflows, user, unlock
+    ):
+        run = _run(trainer, chat_agent, trials=1)
+        attempt = register_attempt(
+            run.id, endpoint_base_url="https://p.example"
+        ).attempt
+        if unlock:
+            HarnessLockedVersion.no_workspace_objects.filter(id=chat_agent.id).update(
+                unlocked_at=timezone.now()
+            )
+        else:
+            OrgApiKey.all_objects.filter(id=_key_of(run).id).update(enabled=False)
+        rl_runs.stop_runs()
+        # The gateway closes the cancelled run's episode with a receipt that carries no reward.
+        [execution] = run.scenario_executions.all()
+        _receipt(run, attempt, execution, "errored", policy_calls=1)
+        HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
+            state=HostedHarnessJob.State.CANCELED
+        )
+
+        [row] = [
+            row
+            for row in rl_runs.attempt_rows(chat_agent.environment)
+            if row["run_id"] == str(run.id)
+        ]
+
+        assert (row["status"], row["cancel_reason"], row["scored"]) == (
+            "cancelled",
+            "rl_unlocked" if unlock else "rl_key_revoked",
+            False,
+        )
+
     def test_unlocking_the_environment_stops_its_live_run(
         self, trainer, chat_agent, started, cancelled_workflows
     ):
