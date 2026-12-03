@@ -955,7 +955,8 @@ class AskAlreadyFinished(Exception):
 def _lock_ask(ask_id) -> SimulateAsk | None:
     """The ask's row, locked until the transaction ends: every stop and every close
     of rows nobody will run takes it first, so they happen one after the other."""
-    return _asks().select_for_update().filter(id=ask_id).first()
+    ask: SimulateAsk | None = _asks().select_for_update().filter(id=ask_id).first()
+    return ask
 
 
 def _stop_ask(ask_id, cause: str) -> str:
@@ -982,7 +983,7 @@ def _close_unrun(ask_id, cause: str, *, created_before: datetime | None = None) 
         return 0
     with transaction.atomic():
         _lock_ask(ask_id)
-        closed = rows.update(
+        closed: int = rows.update(
             state=RESULT.INFRASTRUCTURE_ERROR, cause=cause, finished_at=timezone.now()
         )
         if closed:
@@ -1349,11 +1350,12 @@ def _failure(failed: Exception) -> dict[str, Any]:
 
 
 def _update_claimed(row, claimed, fields) -> int:
-    return (
+    updated: int = (
         _results()
         .filter(id=row.id, state=RESULT.PENDING, claimed_at=claimed)
         .update(**fields, finished_at=timezone.now())
     )
+    return updated
 
 
 def _write(row, claimed, **fields) -> None:

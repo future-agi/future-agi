@@ -324,7 +324,7 @@ def _read_one(read: _Read, kind: Kind) -> Evidence:
     in the reader itself."""
     try:
         return _READERS[kind](read)
-    except (*_store_errors(), RecursionError):
+    except _store_errors() + (RecursionError,):
         logger.exception(
             "call_evidence_kind_unreadable",
             call_execution_id=str(read.call.id),

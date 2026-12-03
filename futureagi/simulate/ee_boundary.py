@@ -76,7 +76,8 @@ def agent_message_too_large(
         rule_prompt=criteria, template_format=template_format
     )
     rendered = renderer._render_prompt(list(values), dict(values), [])
-    return len(rendered) > budget.PER_MESSAGE_CHARS_CAP
+    cap: int = budget.PER_MESSAGE_CHARS_CAP
+    return len(rendered) > cap
 
 
 def agent_run_deadline_seconds() -> float | None:
