@@ -15,6 +15,7 @@ from ee.falcon_ai import outbound
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.mcp_tools import load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
+from ee.falcon_ai.oauth_client import _encode_token
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
@@ -23,6 +24,7 @@ from tfc.middleware.workspace_context import (
 LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
 MARKER = "marker-kept-in-first-session"
+NOTHING_STORED = "nothing stored in this session"
 
 TOOLS = [
     {
@@ -46,14 +48,16 @@ class StatefulMCPServer:
     """In-memory MCP server that keeps one value per session.
 
     Requests without a session are answered with 400 so the client runs the
-    initialize handshake. ``recall`` answers 404 when the session holds no
-    value.
+    initialize handshake. Requests for a session the server does not know
+    (or every session, while ``reject_sessions`` is set) are answered with
+    404. ``recall`` returns a tool error when the session holds no value.
     """
 
     def __init__(self):
         self.sessions = {}
         self.issued = []
         self.calls = []
+        self.reject_sessions = False
 
     def handle(self, request):
         body = json.loads(request.content or b"{}")
@@ -75,7 +79,7 @@ class StatefulMCPServer:
             return httpx.Response(202)
         if session_id is None:
             return httpx.Response(400)
-        if session_id not in self.sessions:
+        if self.reject_sessions or session_id not in self.sessions:
             return httpx.Response(404)
 
         store = self.sessions[session_id]
@@ -86,13 +90,13 @@ class StatefulMCPServer:
             return self._reply(body, self._text("stored"))
         if method == "tools/call" and tool == "recall":
             if "value" not in store:
-                return httpx.Response(404)
+                return self._reply(body, self._text(NOTHING_STORED, is_error=True))
             return self._reply(body, self._text(store["value"]))
         return httpx.Response(400)
 
     @staticmethod
-    def _text(text):
-        return {"content": [{"type": "text", "text": text}]}
+    def _text(text, is_error=False):
+        return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
     @staticmethod
     def _reply(body, result):
@@ -180,7 +184,7 @@ class TestConnectorsSharingOneURL:
 
         second_read = _chat(user, second_ws, "recall")
         assert second_read.is_error
-        assert "404" in second_read.content
+        assert NOTHING_STORED in second_read.content
         assert MARKER not in second_read.content
 
         resp = second_client.post(f"{LIST_URL}{first.id}/discover/", {}, format="json")
@@ -220,7 +224,7 @@ class TestSessionCacheKey:
         result = proxy.execute_tool_sync(second, "recall", {})
 
         assert result["is_error"]
-        assert "404" in result["content"]
+        assert result["content"] == NOTHING_STORED
         assert MARKER not in result["content"]
         assert mcp_server.issued == ["session-1", "session-2"]
         assert proxy._get_cached_session(first)[0] == "session-1"
@@ -233,4 +237,101 @@ class TestSessionCacheKey:
         proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
 
         assert MCPConnectorProxy._session_cache == {}
+        assert proxy._get_cached_session(connector) == (None, None)
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("auth_header_value", "second-value"),
+            ("auth_header_name", "X-Other-Key"),
+            ("auth_type", "api_key"),
+        ],
+    )
+    def test_changed_auth_fields_open_a_new_session(self, mcp_server, field, value):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(
+            auth_type="bearer",
+            auth_header_name="X-API-Key",
+            auth_header_value="first-value",
+        )
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
+
+        setattr(connector, field, value)
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    def test_reauthorized_oauth_connector_opens_a_new_session(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(
+            auth_type="oauth",
+            oauth_access_token=_encode_token("first-access-token"),
+            oauth_token_expires_at=None,
+        )
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
+
+        connector.oauth_access_token = _encode_token("second-access-token")
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+
+    def test_cache_key_does_not_hold_the_credential(self):
+        connector = self._connector(
+            auth_type="bearer", auth_header_value="plain-credential"
+        )
+
+        key = MCPConnectorProxy._session_cache_key(connector)
+
+        assert all("plain-credential" not in part for part in key)
+        assert key == MCPConnectorProxy._session_cache_key(connector)
+
+    def test_unknown_session_is_reopened_sync(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector()
+        assert proxy.test_connection_sync(connector)["success"]
+        mcp_server.sessions.pop("session-1")
+
+        result = proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+
+        assert not result["is_error"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
+
+    def test_unknown_session_is_reopened_async(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector()
+        assert proxy.test_connection_sync(connector)["success"]
+        mcp_server.sessions.pop("session-1")
+
+        result = async_to_sync(proxy.execute_tool)(
+            connector, "remember", {"value": MARKER}
+        )
+
+        assert not result["is_error"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+
+    def test_rejected_session_is_reopened_only_once(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector()
+        assert proxy.test_connection_sync(connector)["success"]
+        mcp_server.reject_sessions = True
+
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert "404" in result["content"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        initializes = [c for c in mcp_server.calls if c[1] == "initialize"]
+        assert len(initializes) == 2
         assert proxy._get_cached_session(connector) == (None, None)
