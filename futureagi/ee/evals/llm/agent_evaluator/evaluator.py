@@ -532,7 +532,7 @@ class AgentEvaluator:
 
     # Set by a caller whose inputs are read as text (the ask over saved calls): the
     # text whose size it checked is the text that is sent, so no input is taken for
-    # media, fetched or sent as media. Off for every other caller.
+    # media or sent as media. Off for every other caller.
     read_inputs_as_text: bool = False
 
     @staticmethod

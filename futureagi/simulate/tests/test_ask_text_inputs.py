@@ -96,13 +96,13 @@ def detection():
     real_blocks = module._build_openai_media_blocks
     detect = MagicMock(side_effect=real_detect)
     blocks = MagicMock(side_effect=real_blocks)
-    sniffed = MagicMock(return_value={})
-    runner_sniffed = MagicMock(return_value="text")
+    type_check = MagicMock(return_value={})
+    runner_type_check = MagicMock(return_value="text")
     with (
         patch.object(AgentEvaluator, "detect_eval_media", detect),
         patch.object(module, "_build_openai_media_blocks", blocks),
-        patch("agentic_eval.core.utils.functions.detect_input_type", sniffed),
-        patch("model_hub.views.eval_runner.detect_input_type", runner_sniffed),
+        patch("agentic_eval.core.utils.functions.detect_input_type", type_check),
+        patch("model_hub.views.eval_runner.detect_input_type", runner_type_check),
         # The usage meter classifies every value too, in the enterprise usage
         # code; it is watched on its own below.
         patch(
@@ -111,7 +111,10 @@ def detection():
         ),
     ):
         yield MagicMock(
-            detect=detect, blocks=blocks, sniffed=sniffed, runner_sniffed=runner_sniffed
+            detect=detect,
+            blocks=blocks,
+            type_check=type_check,
+            runner_type_check=runner_type_check,
         )
 
 
@@ -129,8 +132,8 @@ def _ask_on_one_row(selection, organization, workspace, user, template):
 def _nothing_looked_for_media(detection):
     detection.detect.assert_not_called()
     detection.blocks.assert_not_called()
-    detection.sniffed.assert_not_called()
-    detection.runner_sniffed.assert_not_called()
+    detection.type_check.assert_not_called()
+    detection.runner_type_check.assert_not_called()
 
 
 # --- the four prompts that failed before: an ask's inputs are read as text ----------
@@ -227,8 +230,8 @@ def test_an_ask_never_reaches_the_runners_type_detection(
 
     assert _rows(ask)[0].state == STATE.ANSWERED
     assert mapped
-    detection.sniffed.assert_not_called()
-    detection.runner_sniffed.assert_not_called()
+    detection.type_check.assert_not_called()
+    detection.runner_type_check.assert_not_called()
 
 
 ADDRESS_HOST = "203.0.113.7"
