@@ -338,6 +338,37 @@ export function withNullableFields(name, schema) {
   return { ...(hasNullableFields(name) ? definition : schema), properties };
 }
 
+// A text call's detail sends null when no exact duration was reported or the
+// call has no text timeline. Only these x-nullable scalars become null unions,
+// so the other fields of these large responses keep their generated types.
+const NULLABLE_SCALAR_FIELDS = {
+  CallExecutionDetail: ["reported_duration_ms", "text_timeline_source"],
+  CallExecutionV3DetailResponse: [
+    "reported_duration_ms",
+    "text_timeline_source",
+  ],
+};
+
+function withNullableScalars(name, schema) {
+  const fields = NULLABLE_SCALAR_FIELDS[name];
+  if (!fields) return schema;
+  const properties = { ...schema.properties };
+  for (const field of fields) {
+    const property = properties[field];
+    if (!property || property["x-nullable"] !== true) {
+      throw new Error(
+        `${name}.${field} is not an x-nullable field in the spec; update the nullable scalar list`,
+      );
+    }
+    const { "x-nullable": _nullable, readOnly, ...rest } = property;
+    properties[field] = {
+      anyOf: [rest, { type: "null" }],
+      ...(readOnly ? { readOnly } : {}),
+    };
+  }
+  return { ...schema, properties };
+}
+
 // The Orval input transformer runs AFTER its validated Swagger-to-OpenAPI 3.1
 // upgrade. Never insert native unions/null types into the Swagger 2 input, or
 // disable validation to make a nonconforming input pass.
@@ -430,7 +461,10 @@ function normalizeManagementSpec(spec) {
             ? normalizeHostStatusSchema(schema)
             : featureSchemas.has(name)
               ? normalizeSwaggerSchema(schema)
-              : sharedSchema(name, withNullableFields(name, schema)),
+              : sharedSchema(
+                  name,
+                  withNullableScalars(name, withNullableFields(name, schema)),
+                ),
         ]),
       ),
     },

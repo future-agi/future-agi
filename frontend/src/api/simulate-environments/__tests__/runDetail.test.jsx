@@ -6,6 +6,7 @@ import {
   enrichTurns,
   computeCallMetrics,
 } from "src/components/VoiceDetailDrawerV2/transcriptUtils";
+import receiptDetail from "../../../../../futureagi/simulate/tests/text_receipt_timeline.json";
 
 // Mock only the axios default instance; keep the real `endpoints` so the URL
 // assertions below are genuine, not a tautology against our own mock.
@@ -713,6 +714,365 @@ describe("callTranscript", () => {
       null,
       null,
     ]);
+  });
+
+  it.each(receiptDetail.durations)("maps the detail GET for a $reported_duration_ms ms receipt", (duration) => {
+    const raw = { ...receiptDetail.timeline, ...duration };
+    const detail = mapCallDetail(raw);
+    expect(detail.durationS).toBe(duration.reported_duration_ms / 1000);
+    expect(detail.turns.at(-1).at).toBe(10);
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual([
+      "turn 0", "turn 1", "early", "before", "lookup", "turn 2", "after", "fractional",
+    ]);
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([0, null, 0, 0, 5, 8, 10, 10]);
+    expect(rows.find((row) => row.id === "early").end_time_seconds).toBe(0);
+    expect(rows.find((row) => row.id === "lookup").end_time_seconds).toBe(10);
+  });
+
+  it("shows the direct ALK result duration, not the bounded turn span", () => {
+    expect(mapCallDetail(receiptDetail.directAlk).durationS).toBe(11);
+  });
+
+  it.each([[null, 0.4], [0, 0]])("distinguishes a direct duration of %s from elapsed time", (reported, expected) => {
+    const raw = { ...receiptDetail.directAlk, duration: 0.4, duration_seconds: 0, reported_duration_ms: reported };
+    expect(mapCallDetail(raw).durationS).toBe(expected);
+  });
+
+  it("keeps direct ALK tools and world actions on the correct side of a clamped reply", () => {
+    const raw = receiptDetail.directAlk;
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual([
+      "start", "question", "planning:0", "lookup", "planning:1", "after",
+    ]);
+    const turns = mapCallDetail(raw).turns;
+    expect(turns.map((turn) => turn.at)).toEqual([0, 9, 10, 10, 10, 10]);
+    expect(turns[2].text).toBe("planning");
+    expect(turns[4].text).toBe("reply");
+    expect(enrichTurns(rows).map(({ id }) => id)).toEqual(rows.map(({ id }) => id));
+    expect(enrichTurns(rows)[4].content).toBe("reply");
+    expect(rows[3].end_time_seconds).toBe(10);
+  });
+
+  it("keeps a direct result's untimed turns in receipt order, ahead of timed tools", () => {
+    // Omitted turn offsets reach the API as null; tool rows keep their times.
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "alk_result",
+      transcript: [
+        { id: "question", speaker_role: "user", start_time_ms: null, content: "Check my order." },
+        { id: "reply", speaker_role: "assistant", start_time_ms: null, content: "Found it." },
+      ],
+      function_calls: [
+        { id: "approve", kind: "world_actor_action", start_time_ms: 6000 },
+        { id: "lookup", kind: "agent_call", start_time_ms: 4000 },
+      ],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["question", "reply", "lookup", "approve"]);
+    // Never shown with a time that wasn't observed.
+    expect(mapCallDetail(raw).turns.map((turn) => turn.at)).toEqual([null, null, 4, 6]);
+  });
+
+  it("keeps a direct result's untimed turn with its earlier timed turn", () => {
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "alk_result",
+      transcript: [
+        { id: "first", start_time_ms: 1000 },
+        { id: "untimed", start_time_ms: null },
+        { id: "last", start_time_ms: 8000 },
+      ],
+      function_calls: [
+        { id: "approve", kind: "world_actor_action", start_time_ms: 9000 },
+        { id: "lookup", kind: "agent_call", start_time_ms: 5000 },
+      ],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["first", "untimed", "lookup", "last", "approve"]);
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([1, null, 5, 8, 9]);
+  });
+
+  it("falls back to whole seconds for older receipts and message span for native chat", () => {
+    // Older responses did not say where the timeline came from.
+    const legacy = { ...receiptDetail.timeline, text_timeline_source: undefined, duration_seconds: 7 };
+    expect(mapCallDetail(legacy).durationS).toBe(7);
+    expect(mapCallDetail({ ...legacy, harness_outcome_status: null }).durationS).toBe(8);
+  });
+
+  it("uses whole seconds for a current receipt without an exact duration, whatever its verdict", () => {
+    const raw = { ...receiptDetail.timeline, reported_duration_ms: null, duration_seconds: 7 };
+    expect(mapCallDetail(raw).durationS).toBe(7);
+    expect(mapCallDetail({ ...raw, harness_outcome_status: null }).durationS).toBe(7);
+    // A direct result never reads the receipt's whole seconds.
+    expect(mapCallDetail({ ...raw, text_timeline_source: "alk_result" }).durationS).toBe(8);
+  });
+
+  it("keeps a hosted tool ahead of the reply it produced past the call end", () => {
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        { id: "question", start_time_ms: 9000, content: [{ role: "user", content: "question", start_time_ms: 9000 }] },
+        {
+          id: "reply",
+          start_time_ms: 10000,
+          content: [{ role: "assistant", content: "reply", start_time_ms: 10000, observed_start_time_ms: 11000 }],
+        },
+      ],
+      function_calls: [
+        { id: "late", kind: "agent_call", start_time_ms: 10000, observed_start_time_ms: 11500 },
+        { id: "lookup", kind: "agent_call", start_time_ms: 10000, observed_start_time_ms: 10500 },
+      ],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["question", "lookup", "reply", "late"]);
+    // Bounded for display; only the order reads when each was observed.
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([9, 10, 10, 10]);
+    // An older response keeps the order it always had.
+    const legacy = callTranscript({ ...raw, text_timeline_source: undefined });
+    expect(legacy.map((row) => row.id)).toEqual(["question", "reply", "late", "lookup"]);
+  });
+
+  it("places a hosted folded turn's parts around the provider tool it called", () => {
+    // The detail GET for a 10 s call whose folded answer ran past its end.
+    const calledTool = [{ name: "lookup" }];
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "q1",
+          speaker_role: "user",
+          start_time_ms: 1000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "Where is order A1?", start_time_ms: 1000 }],
+        },
+        {
+          id: "a1",
+          speaker_role: "assistant",
+          start_time_ms: 2000,
+          text_parts_projected: true,
+          content: [
+            { role: "assistant", content: "One moment" },
+            { role: "assistant", content: "Let me check", start_time_ms: 2000 },
+          ],
+        },
+        {
+          id: "q2",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "Thanks, go ahead", start_time_ms: 9000 }],
+        },
+        {
+          id: "a2",
+          speaker_role: "assistant",
+          start_time_ms: 10000,
+          observed_start_time_ms: 10200,
+          text_parts_projected: true,
+          start_time_seconds: 10,
+          started_at_seconds: 10,
+          latency_ms: 1200,
+          tokens: 30,
+          messages: ["Looking up A1", "Querying", "A1 shipped yesterday", "Anything else?"],
+          tool_calls: calledTool,
+          tool_label: "Tool call",
+          content: [
+            {
+              role: "assistant",
+              content: "Looking up A1",
+              tool_calls: calledTool,
+              start_time_ms: 10000,
+              observed_start_time_ms: 10200,
+            },
+            { role: "assistant", content: "Querying" },
+            {
+              role: "assistant",
+              content: "A1 shipped yesterday",
+              start_time_ms: 10000,
+              observed_start_time_ms: 11000,
+            },
+            { role: "assistant", content: "Anything else?" },
+          ],
+        },
+      ],
+      function_calls: [
+        {
+          id: "lookup",
+          name: "lookup",
+          kind: "agent_call",
+          tool_label: "Tool call",
+          start_time_ms: 10000,
+          observed_start_time_ms: 10500,
+        },
+      ],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual([
+      "q1", "a1:0", "a1:1", "q2", "a2:0", "a2:1", "lookup", "a2:2", "a2:3",
+    ]);
+    // An untimed part is never shown with a time, its own or its turn's.
+    expect(mapCallDetail(raw).turns.map((turn) => turn.at)).toEqual([
+      1, null, 2, 9, 10, null, 10, 10, null,
+    ]);
+    const parts = rows.filter((row) => row.id.startsWith("a2:"));
+    expect(parts.map((row) => row.content)).toEqual(raw.transcript[3].messages);
+    for (const part of parts) {
+      for (const key of [
+        "latency_ms",
+        "tokens",
+        "messages",
+        "tool_label",
+        "started_at_seconds",
+        "text_parts_projected",
+      ]) {
+        expect(part).not.toHaveProperty(key);
+      }
+      // The provider's own row shows the call.
+      expect(part.tool_calls).toBeNull();
+      expect(part.speaker_role).toBe("assistant");
+    }
+    expect(rows.filter((row) => row.tool_calls?.length)).toHaveLength(1);
+  });
+
+  it("keeps a folded part's tool calls when no provider row shows them", () => {
+    // Only a world actor's action was recorded, so no provider row shows the
+    // agent's call; the part that made it must keep it, and only that part.
+    const calledTool = [{ name: "lookup" }];
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "question",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "question", start_time_ms: 9000 }],
+        },
+        {
+          id: "answer",
+          speaker_role: "assistant",
+          start_time_ms: 10000,
+          text_parts_projected: true,
+          tool_calls: calledTool,
+          content: [
+            { role: "assistant", content: "Looking it up", tool_calls: calledTool, start_time_ms: 10000 },
+            { role: "assistant", content: "Approved", start_time_ms: 11000 },
+          ],
+        },
+      ],
+      function_calls: [{ id: "approve", kind: "world_actor_action", start_time_ms: 10500 }],
+    };
+    for (const functionCalls of [raw.function_calls, []]) {
+      const rows = callTranscript({ ...raw, function_calls: functionCalls });
+      const parts = rows.filter((row) => row.id.startsWith("answer:"));
+      expect(parts.map((row) => row.content)).toEqual(["Looking it up", "Approved"]);
+      expect(parts[0].tool_calls).toEqual(calledTool);
+      expect(parts[1].tool_calls).toBeNull();
+      // Shown once, on its part; no tool row repeats it.
+      expect(rows.filter((row) => row.tool_calls?.length)).toEqual([parts[0]]);
+      expect(rows.filter((row) => row.speaker_role === "tool")).toHaveLength(0);
+    }
+    expect(callTranscript(raw).map((row) => row.id)).toEqual([
+      "question", "answer:0", "approve", "answer:1",
+    ]);
+  });
+
+  it("places a leading untimed part at its own turn's observed time", () => {
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "question",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "question", start_time_ms: 9000 }],
+        },
+        {
+          id: "answer",
+          speaker_role: "assistant",
+          start_time_ms: 10000,
+          observed_start_time_ms: 10800,
+          text_parts_projected: true,
+          content: [
+            { role: "assistant", content: "One moment" },
+            { role: "assistant", content: "Found it", start_time_ms: 10000, observed_start_time_ms: 10800 },
+          ],
+        },
+      ],
+      // Observed after the turn's bounded start but before it was said.
+      function_calls: [{ id: "lookup", kind: "agent_call", start_time_ms: 10000, observed_start_time_ms: 10400 }],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["question", "lookup", "answer:0", "answer:1"]);
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([9, 10, null, 10]);
+  });
+
+  it("splits a current hosted receipt's folded turn when nothing was clamped", () => {
+    // Every time is inside the call, so no observed time is sent; the server's
+    // flag alone tells this turn from one stored before parts were projected.
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "question",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          text_parts_projected: true,
+          content: [{ role: "user", content: "question", start_time_ms: 9000 }],
+        },
+        {
+          id: "reply",
+          speaker_role: "assistant",
+          start_time_ms: 10200,
+          text_parts_projected: true,
+          content: [
+            { role: "assistant", content: "planning", start_time_ms: 10200 },
+            { role: "assistant", content: "reply", start_time_ms: 11000 },
+          ],
+        },
+      ],
+      function_calls: [{ id: "lookup", kind: "agent_call", start_time_ms: 10500 }],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["question", "reply:0", "lookup", "reply:1"]);
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([9, 10.2, 10.5, 11]);
+  });
+
+  it("keeps an older hosted receipt's folded turn whole and in its order", () => {
+    // Stored before per-part times were bounded: raw offsets, nothing observed,
+    // and no flag on its turns, which the server leaves as stored.
+    const raw = {
+      simulation_call_type: "text",
+      text_timeline_source: "hosted_receipt",
+      transcript: [
+        {
+          id: "question",
+          speaker_role: "user",
+          start_time_ms: 9000,
+          content: [{ role: "user", content: "question", start_time_ms: 9000 }],
+        },
+        {
+          id: "reply",
+          speaker_role: "assistant",
+          start_time_ms: 10200,
+          content: [
+            { role: "assistant", content: "planning", start_time_ms: 10200 },
+            { role: "assistant", content: "reply", start_time_ms: 11000 },
+          ],
+        },
+      ],
+      function_calls: [{ id: "lookup", kind: "agent_call", start_time_ms: 10500 }],
+    };
+    const rows = callTranscript(raw);
+    expect(rows.map((row) => row.id)).toEqual(["question", "reply", "lookup"]);
+    expect(rows[1].content).toBe(raw.transcript[1].content);
+    expect(rows.map((row) => row.start_time_seconds)).toEqual([9, 10.2, 10.5]);
   });
 
   it("keeps explicit zero offsets and equal timestamps in stable order", () => {

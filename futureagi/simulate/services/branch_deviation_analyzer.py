@@ -675,7 +675,7 @@ class BranchDeviationAnalyzer:
                         ChatMessageModel.RoleChoices.USER,
                     ],
                     deleted=False,
-                ).order_by("created_at")
+                ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
                 logger.info(
                     f"Found {messages.count()} messages for call execution {call_execution.id}"

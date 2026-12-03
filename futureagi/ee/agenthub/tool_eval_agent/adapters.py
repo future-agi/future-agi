@@ -242,7 +242,7 @@ class ChatToolCallAdapter:
             call_execution=call_execution,
             role=ChatMessageModel.RoleChoices.ASSISTANT,
             deleted=False,
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
         if not chat_messages.exists():
             logger.warning(

@@ -1,5 +1,6 @@
 import uuid
 
+from django.core.validators import MinValueValidator
 from django.db import models  # type: ignore[import-not-found]
 
 from accounts.models.organization import Organization
@@ -13,6 +14,8 @@ class ChatMessageModel(BaseModel):
     Model to store chat messages for call executions.
     Stores both input and output messages from chat sessions.
     """
+
+    TRANSCRIPT_ORDER = ("created_at", "receipt_ordinal", "pk")
 
     class RoleChoices(models.TextChoices):
         USER = "user", "User"
@@ -44,6 +47,11 @@ class ChatMessageModel(BaseModel):
         default=list,
         blank=True,
         help_text="Full message content as list of dictionaries (ChatMessage objects)",
+    )
+
+    # Internal receipt order when multiple deliveries share a stored timestamp.
+    receipt_ordinal = models.IntegerField(
+        null=True, blank=True, validators=[MinValueValidator(0)]
     )
 
     session_id = models.CharField(

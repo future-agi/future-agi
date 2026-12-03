@@ -385,7 +385,7 @@ def run_prompt_based_conversation(
         conversation_history = []
         existing_messages = ChatMessageModel.objects.filter(
             call_execution=call_execution
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
         for msg in existing_messages:
             for content_item in msg.content or []:

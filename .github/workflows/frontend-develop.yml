@@ -6,11 +6,14 @@ on:
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
+      # Backend fixture the frontend tests import.
+      - "futureagi/simulate/tests/text_receipt_timeline.json"
   pull_request:
     # Every base branch, so stacked PRs into feature branches get CI too.
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
+      - "futureagi/simulate/tests/text_receipt_timeline.json"
   merge_group:
     types: [checks_requested]
   schedule:
@@ -95,6 +98,7 @@ jobs:
           frontend_paths=(
             'frontend/**'
             '.github/workflows/frontend-develop.yml'
+            'futureagi/simulate/tests/text_receipt_timeline.json'
           )
           if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${frontend_paths[@]}"; then
             frontend=false

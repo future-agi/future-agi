@@ -380,7 +380,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  * @property {?string} direction     "Inbound"|"Outbound" (`call_type`); voice only.
  * @property {?string} phone         `phone_number`.
  * @property {?string} provider      `provider`.
- * @property {?number} durationS     `duration` (seconds).
+ * @property {?number} durationS     Call duration in seconds (reported duration for chat receipts).
  * @property {Array<{ role: "agent"|"customer"|string, text: string,
  *   at: ?number, toolCalls: ?any }>} turns  From `transcript`
  *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
@@ -476,6 +476,7 @@ export function functionCallTranscriptRows(calls = []) {
       ]
         .filter(Boolean)
         .join("\n"),
+      observed_start_time_ms: call.observed_start_time_ms,
       start_time_seconds: relativeTime(call),
       end_time_seconds: relativeTime(call, true),
       tool_calls: actor ? null : [call],
@@ -484,23 +485,129 @@ export function functionCallTranscriptRows(calls = []) {
   });
 }
 
+const observed = (row) => Number.isFinite(row?.observed_start_time_ms);
+const firstFinite = (...values) => values.find(Number.isFinite) ?? null;
+
+// Whether the server put this folded turn's parts on the call's clock. It says
+// so on each hosted receipt turn; one stored before then is left as stored.
+const partsProjected = (source, turn) =>
+  source === "alk_result" ||
+  (source === "hosted_receipt" && turn?.text_parts_projected === true);
+
+// What a part's row keeps of its turn: who spoke, never the turn's own timing,
+// latency, tokens, messages or tool label.
+const TURN_IDENTITY = [
+  "role",
+  "speaker_role",
+  "speaker_name",
+  "actor_id",
+  "actor_role",
+  "channel",
+  "session_id",
+];
+
+// Storage folds an assistant's tool loop and answer into one exchange. For
+// display, each part is its own row so separately recorded provider calls can
+// fall between them. A part is placed at its observed time, then its start;
+// an untimed part at the nearest earlier timed part of its turn, and a leading
+// one at the turn's observed time, then its start. The placement only orders.
+function partRows(turn, providerTools) {
+  const parts = turn.content;
+  if (
+    !Array.isArray(parts) ||
+    parts.length < 2 ||
+    !parts.some((p) => observed(p) || Number.isFinite(p?.start_time_ms))
+  ) {
+    return [{ turn }];
+  }
+  const identity = Object.fromEntries(
+    TURN_IDENTITY.filter((key) => key in turn).map((key) => [key, turn[key]]),
+  );
+  let placedMs = firstFinite(turn.observed_start_time_ms, turn.start_time_ms);
+  return parts.map((part, index) => {
+    placedMs =
+      firstFinite(part?.observed_start_time_ms, part?.start_time_ms) ??
+      placedMs;
+    return {
+      placedMs,
+      turn: {
+        ...identity,
+        id: `${turn.id}:${index}`,
+        content: messageText(part),
+        // The provider's own rows already show these calls.
+        tool_calls: providerTools ? null : (part?.tool_calls ?? null),
+        start_time_ms: part?.start_time_ms ?? null,
+        observed_start_time_ms: part?.observed_start_time_ms,
+      },
+    };
+  });
+}
+
+// When a bounded row was observed: its own value, else (for an unsplit chat
+// row) its earliest part, counting only rows where some part was bounded.
+function observedStartMs(row) {
+  if (Number.isFinite(row.observed_start_time_ms)) return row.observed_start_time_ms;
+  const parts = Array.isArray(row.content) ? row.content : [];
+  if (!parts.some((part) => Number.isFinite(part?.observed_start_time_ms))) return null;
+  const offsets = parts
+    .map((part) => part?.observed_start_time_ms ?? part?.start_time_ms)
+    .filter(Number.isFinite);
+  return offsets.length ? Math.min(...offsets) : null;
+}
+
 /** One stable timeline shared by the chat and voice drawers. */
 export function callTranscript(raw) {
   const transcript = Array.isArray(raw?.transcript) ? raw.transcript : [];
-  return [
-    ...transcript.map((turn) => ({
+  const providerTools = (
+    Array.isArray(raw?.function_calls) ? raw.function_calls : []
+  ).some((call) => call?.kind !== "world_actor_action");
+  const displayRows = transcript.flatMap((turn) =>
+    partsProjected(raw?.text_timeline_source, turn)
+      ? partRows(turn, providerTools)
+      : [{ turn }],
+  );
+  const placements = new Map();
+  const turns = displayRows.map(({ turn, placedMs }) => {
+    const row = {
       ...turn,
       start_time_seconds: relativeTime(turn),
       end_time_seconds: relativeTime(turn, true),
-    })),
-    ...functionCallTranscriptRows(raw?.function_calls),
-  ].sort((a, b) => {
-    const startA = a.start_time_seconds;
-    const startB = b.start_time_seconds;
-    if (startA == null) return startB == null ? 0 : 1;
-    if (startB == null) return -1;
-    return startA - startB;
+    };
+    if (placedMs != null) placements.set(row, placedMs);
+    return row;
   });
+  // Two deliveries beyond the call end display at the same second, but the
+  // tool that produced a reply must still precede it in the merged transcript.
+  const textTimeline = raw?.text_timeline_source != null;
+  // The API sends chat turns in receipt order. Keep an untimed turn with
+  // its preceding anchor, but never label it with a time we didn't observe.
+  // A receipt's turns may all be untimed; they still lead from the call start.
+  const anchoredChat =
+    textTimeline ||
+    (raw?.simulation_call_type === "text" &&
+      turns.some((turn) => turn.start_time_seconds != null));
+  const orderTime = (row) => {
+    const observedMs = textTimeline
+      ? (placements.get(row) ?? observedStartMs(row))
+      : null;
+    return observedMs != null ? observedMs / 1000 : row.start_time_seconds;
+  };
+  let anchor = anchoredChat ? 0 : Infinity;
+  let previousDisplay = null;
+  const ordered = turns.map((row) => {
+    const time = orderTime(row);
+    if (!anchoredChat) return { row, sortTime: time ?? Infinity };
+    if (time != null) {
+      // Receipt order wins between tied chat rows, even with noisy observations.
+      anchor = row.start_time_seconds === previousDisplay ? Math.max(anchor, time) : time;
+      previousDisplay = row.start_time_seconds;
+    }
+    return { row, sortTime: anchor };
+  });
+  for (const row of functionCallTranscriptRows(raw?.function_calls)) {
+    ordered.push({ row, sortTime: orderTime(row) ?? Infinity });
+  }
+  return ordered.sort((a, b) => a.sortTime - b.sortTime).map(({ row }) => row);
 }
 
 // One eval cell from an `eval_metrics[evalId]` entry, reusing the product's
@@ -653,6 +760,13 @@ export function mapCallDetail(raw) {
     0,
   );
 
+  // Old responses did not identify the timeline source. Keep their duration
+  // fallback, but never use the verdict to interpret a current result.
+  const preferWholeSeconds = raw.text_timeline_source === undefined
+    ? raw.harness_outcome_status != null
+    : raw.text_timeline_source === "hosted_receipt";
+  const exactDurationS = raw.reported_duration_ms != null ? raw.reported_duration_ms / 1000 : null;
+  const reportedDurationS = exactDurationS ?? (preferWholeSeconds ? raw.duration_seconds : null);
   const aiPct = raw.agent_talk_percentage ?? null;
   const evalMetrics = withScoringStatus(
     raw.eval_metrics && typeof raw.eval_metrics === "object"
@@ -687,7 +801,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
-    durationS: raw.duration ?? raw.duration_seconds ?? null,
+    // A receipt reports the whole call, independently of its chat message span.
+    durationS: (isChat ? reportedDurationS : null) ?? raw.duration ?? raw.duration_seconds ?? null,
     persona: raw.persona ?? null,
     // Absent without actors or faults.
     trial_state: raw.trial_state ?? null,

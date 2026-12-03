@@ -125,6 +125,8 @@ class SealedToolCall(TypedDict, total=False):
     at: float
     ended_at: float
     start_time_ms: float
+    # A text call's offset before display bounding, kept when it differs.
+    observed_start_time_ms: float
     worker_id: str
     worker_label: str
     delegated_to: str

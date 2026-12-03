@@ -6,6 +6,8 @@ on:
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-feature.yml"
+      # Backend fixture the frontend tests import.
+      - "futureagi/simulate/tests/text_receipt_timeline.json"
 
 permissions:
   contents: read

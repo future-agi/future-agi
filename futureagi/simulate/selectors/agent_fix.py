@@ -558,6 +558,9 @@ def _record(
     agent_broke_it = isinstance(failure, Mapping) and failure.get("domain") == "agent"
     call = receipt.get("call")
     duration_ms = call.get("duration_ms") if isinstance(call, Mapping) else None
+    if isinstance(duration_ms, bool) or not isinstance(duration_ms, (int, float)):
+        # A stored receipt says nothing usable about its length.
+        duration_ms = None
     return CheckRecord(
         scenario_key=scenario_key,
         trial=trial,
@@ -573,7 +576,7 @@ def _record(
             if one.get("name")
         },
         transcript=transcript,
-        duration_s=duration_ms / 1000 if duration_ms else None,
+        duration_s=duration_ms / 1000 if duration_ms is not None else None,
         models=usage.models if usage else [],
         spans_seen=usage.llm_spans if usage else 0,
         agent_cost_usd=usage.cost_usd if usage else None,
@@ -627,20 +630,22 @@ def models_called(usage: Mapping[str, CallUsage]) -> list[str]:
     return sorted({model for one in usage.values() for model in one.models})
 
 
-def _first_time_ms(content: Any, *, text_only: bool = False) -> int | None:
-    """When a chat row's first timed item was said, or with ``text_only`` its first
-    text, not a tool call or its result: hosted chat stores each segment's start time
-    on its item."""
-    return next(
-        (
-            item["start_time_ms"]
-            for item in content or []
-            if isinstance(item, Mapping)
-            and isinstance(item.get("start_time_ms"), int)
-            and not (text_only and (item.get("kind") or not item.get("content")))
-        ),
-        None,
-    )
+def _first_time_ms(
+    content: Any, *, observed: bool = False, text_only: bool = False
+) -> int | None:
+    """First timed item (or first timed text). Measure on the delivery clock,
+    but keep the existing order on the display clock."""
+    for item in content or []:
+        if not isinstance(item, Mapping):
+            continue
+        if text_only and (item.get("kind") or not item.get("content")):
+            continue
+        at = item.get("start_time_ms")
+        if observed:
+            at = item.get("observed_start_time_ms", at)
+        if isinstance(at, int):
+            return at
+    return None
 
 
 def _reply_latencies(calls: Iterable[CallExecution]) -> dict[Any, float | None]:
@@ -660,51 +665,41 @@ def _reply_latencies(calls: Iterable[CallExecution]) -> dict[Any, float | None]:
                 if call.avg_agent_latency_ms is not None
                 else None
             )
-    turns: dict[Any, list[tuple[int | None, Any, str, str, int | None]]] = defaultdict(
-        list
-    )
-    for (
-        call_id,
-        created_at,
-        row_id,
-        role,
-        content,
-    ) in ChatMessageModel.no_workspace_objects.filter(
+    turns: dict[Any, list[tuple[int | None, str, int | None]]] = defaultdict(list)
+    messages = ChatMessageModel.no_workspace_objects.filter(
         call_execution_id__in=chats,
         role__in=[
             ChatMessageModel.RoleChoices.USER,
             ChatMessageModel.RoleChoices.ASSISTANT,
         ],
-    ).values_list("call_execution_id", "created_at", "id", "role", "content"):
-        turns[call_id].append(
-            (
-                _first_time_ms(content),
-                created_at,
-                str(row_id),
-                role,
-                _first_time_ms(content, text_only=True),
-            )
+    ).order_by("call_execution_id", *ChatMessageModel.TRANSCRIPT_ORDER)
+    for call_id, role, content in messages.values_list(
+        "call_execution_id", "role", "content"
+    ):
+        measured_at = _first_time_ms(
+            content,
+            observed=True,
+            text_only=role == ChatMessageModel.RoleChoices.ASSISTANT,
         )
+        turns[call_id].append((_first_time_ms(content), role, measured_at))
     for call_id in chats:
         rows = turns[call_id]
-        # The conversation's order: its own times when every row has one, else the
-        # order the rows were stored in (each row's created_at is its own).
+        # If every turn was timed, use delivery order. Stable sort preserves the
+        # stored conversation order for ties; incomplete clocks use it throughout.
         if all(at is not None for at, *_ in rows):
-            rows.sort(key=lambda row: (row[0], row[1], row[2]))
-        else:
-            rows.sort(key=lambda row: (row[1], row[2]))
+            rows.sort(key=lambda row: row[0] or 0)
         gaps = []
         asked: int | None = None
         waiting = False
-        for at, _created_at, _row_id, role, answered in rows:
+        for _, role, measured_at in rows:
             if role == ChatMessageModel.RoleChoices.USER:
-                asked, waiting = at, True
+                asked, waiting = measured_at, True
                 continue
             # Rows of tool calls alone keep the user waiting for the text.
-            if not waiting or answered is None:
+            if not waiting or measured_at is None:
                 continue
-            if asked is not None and answered >= asked:
-                gaps.append(answered - asked)
+            if asked is not None and measured_at >= asked:
+                gaps.append(measured_at - asked)
             waiting = False
         latencies[call_id] = float(median(gaps)) if gaps else None
     return latencies
@@ -716,7 +711,7 @@ _CHAT_SPEAKERS = {
     ChatMessageModel.RoleChoices.ASSISTANT: "assistant",
     ChatMessageModel.RoleChoices.TOOL: "tool_call_result",
 }
-# Chat ingestion means one exchange's rows to share a time, its user turn first.
+# Native chat may store an exchange at one time without receipt ordinals.
 _USER_TURN_FIRST = Case(
     When(role=ChatMessageModel.RoleChoices.USER, then=Value(0)), default=Value(1)
 )
@@ -735,7 +730,9 @@ def _transcripts(call_ids: Iterable[Any]) -> dict[Any, str]:
     if chats := [one for one in ids if one not in lines]:
         messages = ChatMessageModel.no_workspace_objects.filter(
             call_execution_id__in=chats
-        ).order_by("call_execution_id", "created_at", _USER_TURN_FIRST)
+        ).order_by(
+            "call_execution_id", "created_at", "receipt_ordinal", _USER_TURN_FIRST, "pk"
+        )
         for call_id, *row in messages.values_list(
             "call_execution_id", "role", "messages", "content", "tool_calls"
         ):

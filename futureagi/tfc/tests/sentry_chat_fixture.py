@@ -142,8 +142,12 @@ def claimed_prompt_chat(monkeypatch):
         def count(self):
             return len(self.rows)
 
-        def order_by(self, key):
-            return sorted(self.rows, key=lambda row: getattr(row, key))
+        def order_by(self, *keys):
+            # Ascending with NULLs last, as PostgreSQL orders them.
+            def sort_key(row):
+                return [(getattr(row, k) is None, getattr(row, k)) for k in keys]
+
+            return sorted(self.rows, key=sort_key)
 
         def aggregate(self, **kwargs):
             return {name: sum(row.tokens or 0 for row in self.rows) for name in kwargs}

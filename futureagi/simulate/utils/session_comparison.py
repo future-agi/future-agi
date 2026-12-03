@@ -146,7 +146,7 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
 
     chat_messages = ChatMessageModel.objects.filter(
         call_execution=call_execution, role=role, deleted=False
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
 
     no_of_tool_calls = 0
     tool_calls = []
@@ -188,7 +188,7 @@ def fetch_call_execution_transcripts(call_execution: CallExecution):
         call_execution=call_execution,
         role__in=[ChatRole.USER, ChatRole.ASSISTANT],
         deleted=False,
-    ).order_by("created_at")
+    ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     chat_messages = ChatMessageSerializer(chat_messages, many=True).data
 
     return chat_messages
