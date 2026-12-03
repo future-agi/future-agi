@@ -58,6 +58,27 @@ import {
 import WorldFitReport from "../../buildDrawer/starts/WorldFitReport";
 import { pairedRows, pairingOf } from "../../buildDrawer/starts/worldFit";
 import ConnectReview from "./ConnectReview";
+import PlatformConnectFlow from "src/sections/agent-playground/connect/PlatformConnectFlow";
+import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
+import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
+import UploadDropZone from "src/sections/agent-playground/connect/UploadDropZone";
+import { saveConnectDraft } from "src/sections/agent-playground/connect/connectDraft";
+import { UPLOAD_SOURCE } from "src/sections/agent-playground/connect/connectSources";
+import { AGENT_TYPES } from "src/sections/agents/constants";
+
+// The ways that save a real agent here, each through the Agents page's own flow. A code agent is
+// a chat agent, so GitHub and upload are live for a chat environment only. Every other way still
+// finishes with a sample agent.
+const LIVE_PLATFORMS = { retell: "retell", vapi: "vapi" };
+const LIVE_CODE = new Set(["github", "upload"]);
+const liveFlowOf = (item, modality) => {
+  if (item?.setup?.panel === "hosted" && LIVE_PLATFORMS[item.id])
+    return { kind: "platform", platform: LIVE_PLATFORMS[item.id] };
+  if (modality === "text" && LIVE_CODE.has(item?.id)) return { kind: item.id };
+  return null;
+};
+// Drafts of a code connect started here stay apart from the Agents page's.
+const DRAFT_KEY = "environment-connect";
 
 // LiveKit and phone agents have no tools of their own to pair with a world's.
 const NO_TOOLS = new Set(["livekit", "phone"]);
@@ -72,7 +93,7 @@ const CONNECT_FORMS = {
   phone: PhoneForm,
 };
 
-function Header({ title, subtitle, uiOnly = false, onClose }) {
+function Header({ title, subtitle, uiOnly = false, onBack, onClose }) {
   return (
     <Stack
       direction="row"
@@ -86,6 +107,20 @@ function Header({ title, subtitle, uiOnly = false, onClose }) {
         flexShrink: 0,
       }}
     >
+      {onBack && (
+        <IconButton
+          aria-label="Back"
+          size="small"
+          onClick={onBack}
+          sx={{ ml: -0.75 }}
+        >
+          <Iconify
+            icon="solar:alt-arrow-left-linear"
+            width={20}
+            sx={{ color: "text.secondary" }}
+          />
+        </IconButton>
+      )}
       <Box flex={1} minWidth={0}>
         <Stack direction="row" alignItems="center" spacing={1}>
           <Typography
@@ -116,6 +151,7 @@ Header.propTypes = {
   title: PropTypes.string.isRequired,
   subtitle: PropTypes.string,
   uiOnly: PropTypes.bool,
+  onBack: PropTypes.func,
   onClose: PropTypes.func.isRequired,
 };
 
@@ -420,8 +456,9 @@ const refusalCopy = (error, word) =>
  * and the version to test, and Use it here starts connecting it onto this
  * environment. The check, the review and Connect follow in this same drawer,
  * which closes on the environment once the agent is on it. Connecting a new
- * agent in the second drawer is still UI only: it adds a sample agent, which
- * can't be used yet.
+ * agent in the second drawer saves it to Agents and brings it back picked, on
+ * Retell, Vapi, GitHub and upload; the other ways are still UI only and add a
+ * sample agent.
  */
 export default function ConnectAgentDrawer({ open, env, onClose }) {
   const reduce = usePrefersReducedMotion();
@@ -563,7 +600,28 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
       },
     [connecting, modality, setPicked],
   );
-  const Form = connecting?.item && CONNECT_FORMS[connecting.item.setup.panel];
+  // A code agent is a chat agent, so a voice environment has no code ways.
+  const connectWays = connectItemsFor(modality, ways.items).filter(
+    (it) => modality === "text" || !LIVE_CODE.has(it.id),
+  );
+  // With one way to connect there's nothing to choose: its form opens straight away.
+  const onlyWay =
+    !ways.pending && connectWays.length === 1 ? connectWays[0] : null;
+  const wayItem = connecting && (connecting.item || onlyWay);
+  const liveFlow = liveFlowOf(wayItem, modality);
+  const Form =
+    connecting?.item && !liveFlow && CONNECT_FORMS[connecting.item.setup.panel];
+  // A real agent comes back picked in the list, as a sample one does.
+  const onLiveConnected = (agent) => {
+    connecting?.onConnected?.(agent);
+    setConnecting(null);
+    setPicked(agent);
+  };
+  // Back from a way's form to the ways, or to the agent list when there's nothing else to pick.
+  const backFromConnect = () =>
+    connecting?.item && !onlyWay
+      ? setConnecting((c) => ({ ...c, item: null }))
+      : setConnecting(null);
   // Picking a way opens its form below the list, brought into view.
   const formRef = useRef(null);
   const pickedWay = connecting?.item?.id;
@@ -753,27 +811,74 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
           <Header
             title={connectTitleFor(modality)}
             subtitle={`This is a ${word} environment, so only ${word} connections are shown.`}
-            uiOnly
+            uiOnly={!!wayItem && !liveFlow}
+            onBack={backFromConnect}
             onClose={closeAll}
           />
-          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            <ConnectSection
-              items={connectItemsFor(modality, ways.items)}
-              availabilityNote={ways.note}
-              head={false}
-              selectedId={pickedWay}
-              onPick={(item) => setConnecting((c) => ({ ...c, item }))}
-            />
-            {Form && (
-              <Fade key={pickedWay} in appear timeout={reduce ? 0 : undefined}>
-                <Box ref={formRef} sx={{ mt: 2.5, scrollMarginTop: 16 }}>
-                  <ConnectModeContext.Provider value={connectMode}>
-                    <Form item={connecting.item} onBusyChange={() => {}} />
-                  </ConnectModeContext.Provider>
-                </Box>
-              </Fade>
-            )}
-          </Box>
+          {liveFlow ? (
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+              {liveFlow.kind === "platform" && (
+                <PlatformConnectFlow
+                  key={liveFlow.platform}
+                  platform={liveFlow.platform}
+                  agentType={
+                    modality === "voice" ? AGENT_TYPES.VOICE : AGENT_TYPES.CHAT
+                  }
+                  onConnected={onLiveConnected}
+                />
+              )}
+              {liveFlow.kind === "github" && (
+                <GitHubConnectFlow
+                  draftKey={DRAFT_KEY}
+                  returnTo={window.location.pathname}
+                  onConnected={onLiveConnected}
+                />
+              )}
+              {liveFlow.kind === "upload" && (
+                <UploadConnectFlow
+                  draftKey={DRAFT_KEY}
+                  onConnected={onLiveConnected}
+                />
+              )}
+            </Box>
+          ) : (
+            <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+              <ConnectSection
+                items={connectWays}
+                uploadSlot={({ item, onPick }) => (
+                  // A dropped folder is read here; the upload opens on the agents it found.
+                  <UploadDropZone
+                    onScanned={({ folder, scanId }) => {
+                      onPick(item);
+                      saveConnectDraft(
+                        { stage: "agents", folder, scanId },
+                        UPLOAD_SOURCE,
+                        DRAFT_KEY,
+                      );
+                    }}
+                  />
+                )}
+                availabilityNote={ways.note}
+                head={false}
+                selectedId={pickedWay}
+                onPick={(item) => setConnecting((c) => ({ ...c, item }))}
+              />
+              {Form && (
+                <Fade
+                  key={pickedWay}
+                  in
+                  appear
+                  timeout={reduce ? 0 : undefined}
+                >
+                  <Box ref={formRef} sx={{ mt: 2.5, scrollMarginTop: 16 }}>
+                    <ConnectModeContext.Provider value={connectMode}>
+                      <Form item={connecting.item} onBusyChange={() => {}} />
+                    </ConnectModeContext.Provider>
+                  </Box>
+                </Fade>
+              )}
+            </Box>
+          )}
         </Stack>
       </SideDrawer>
     </ConnectNewAgentContext.Provider>

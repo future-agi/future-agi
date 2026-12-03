@@ -40,7 +40,11 @@ const defaultName = (picked, folder) => folder?.name || picked?.name || "";
  * give it a name and its values, connect. The agent page then shows it being
  * read. A reload comes back to the same step; the upload is never sent twice.
  */
-export default function UploadConnectFlow({ onComplete, draftKey }) {
+export default function UploadConnectFlow({
+  onComplete,
+  draftKey,
+  onConnected,
+}) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
@@ -129,7 +133,11 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
-  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "archive");
+  const scannedEntry = soleScannedEntry(
+    scan.data,
+    manual ? null : picked,
+    "archive",
+  );
   const checkSource = () => ({
     kind: "upload",
     folderName: folder?.name || "",
@@ -172,14 +180,22 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
       },
       {
         onSuccess: (data) => {
-          clearConnectDraft(UPLOAD_SOURCE);
+          clearConnectDraft(UPLOAD_SOURCE, draftKey);
           enqueueSnackbar(
             data.exists
               ? "This agent is already connected"
               : `${name.trim()} connected; we're reading it now`,
             { variant: data.exists ? "info" : "success" },
           );
-          navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
+          // An environment's connect drawer takes the agent back; it's a chat agent.
+          if (onConnected)
+            onConnected({
+              id: data.agent_id,
+              name: name.trim(),
+              modality: "text",
+              source: "archive",
+            });
+          else navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
         onSettled: () => {
@@ -392,4 +408,6 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
 UploadConnectFlow.propTypes = {
   onComplete: PropTypes.func,
   draftKey: PropTypes.string,
+  // An environment's connect drawer takes the new agent back instead of opening it.
+  onConnected: PropTypes.func,
 };

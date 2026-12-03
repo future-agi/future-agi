@@ -58,6 +58,17 @@ vi.mock("src/api/harness/harness", () => ({
   harnessIdempotencyKey: () => "key-1",
   cancelHarnessJob: vi.fn(() => Promise.resolve()),
 }));
+// The Agents page's platform flow saves the agent; its own tests cover the form.
+vi.mock("src/sections/agent-playground/connect/PlatformConnectFlow", () => ({
+  default: ({ platform, agentType, onConnected }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onConnected({ id: "agent-9", name: "Returns line", modality: "text" })
+      }
+    >{`Connect on ${platform} as ${agentType}`}</button>
+  ),
+}));
 vi.mock(
   "src/sections/agent-playground/connected/detail/AgentVersionSelect",
   () => ({ default: ({ value }) => <div>{`version ${value}`}</div> }),
@@ -158,20 +169,18 @@ describe("ConnectAgentDrawer", () => {
     );
   });
 
-  it("offers a chat environment only the ways that bring a chat agent", async () => {
+  it("opens Retell, a chat environment's only way, straight away and brings the new agent back picked", async () => {
     agents.list = [];
     render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     await userEvent.click(
       screen.getByRole("button", { name: /Connect a new chat agent/ }),
     );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Connect on retell as text" }),
+    );
     expect(
-      screen.getByText(
-        "Code connections are unavailable because agent reading is turned off.",
-      ),
+      await screen.findByRole("button", { name: "Use Returns line here" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("GitHub")).toBeNull();
-    expect(screen.getByText("Retell AI")).toBeInTheDocument();
-    expect(screen.queryByText("Vapi")).toBeNull();
   });
 
   it("checks the picked agent against the suite, and won't use one with no tools", async () => {
