@@ -190,8 +190,7 @@ def _with_e2(environment):
 def _combined(environment, key):
     """The combined archive key a legacy environment was built with."""
     return (
-        f"harness-authoring/{environment.organization_id}/{environment.id}/"
-        f"{key}.tar.gz"
+        f"harness-authoring/{environment.organization_id}/{environment.id}/{key}.tar.gz"
     )
 
 
