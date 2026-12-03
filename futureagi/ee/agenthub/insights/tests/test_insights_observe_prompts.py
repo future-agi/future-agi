@@ -5,7 +5,6 @@ and users are byte for byte what they were (fingerprinted)."""
 from __future__ import annotations
 
 import hashlib
-
 from types import SimpleNamespace
 
 import pytest

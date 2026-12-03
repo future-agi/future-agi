@@ -54,6 +54,8 @@ from tracer.views._license import InsightsLicenseRequired
 logger = structlog.get_logger(__name__)
 
 ERRORS = observe.ERROR_RESPONSES
+# A write also answers a Viewer's 403, which the viewer_denied mark documents.
+WRITE_ERRORS = {code: body for code, body in ERRORS.items() if code != 403}
 
 
 class RunInsightConfigSerializer(serializers.Serializer):
@@ -174,7 +176,7 @@ class RunInsightConfigsView(InsightsLicenseRequired, APIView):
     @viewer_denied("save a report on calls")
     @validated_request(
         request_serializer=RunInsightConfigSerializer,
-        responses={200: observe.InsightConfigResponseSerializer, **ERRORS},
+        responses={200: observe.InsightConfigResponseSerializer, **WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """Save a report's setup over this run's calls, without running it."""
@@ -213,7 +215,7 @@ class RunInsightConfigDetailView(InsightsLicenseRequired, APIView):
 
     @viewer_denied("delete a report on calls")
     @validated_request(
-        responses={200: observe.InsightConfigResponseSerializer, **ERRORS}
+        responses={200: observe.InsightConfigResponseSerializer, **WRITE_ERRORS}
     )
     def delete(self, request, test_execution_id, config_id):
         """Delete a saved report and hide its runs."""
@@ -236,7 +238,7 @@ class RunInsightPreviewView(InsightsLicenseRequired, APIView):
     @viewer_denied("preview a report on calls")
     @validated_request(
         request_serializer=RunInsightPreviewSerializer,
-        responses={200: observe.InsightPreviewResponseSerializer, **ERRORS},
+        responses={200: observe.InsightPreviewResponseSerializer, **WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """What a report reads from up to three of the run's calls, on the
@@ -307,9 +309,10 @@ class RunInsightEstimateView(InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @viewer_denied("price a report on calls")
     @validated_request(
         request_serializer=EmptyRequestSerializer,
-        responses={200: RunInsightEstimateResponseSerializer, **ERRORS},
+        responses={200: RunInsightEstimateResponseSerializer, **WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """How many calls a report reads (all of them) and what it costs, for
@@ -345,7 +348,7 @@ class RunInsightRunsView(InsightsLicenseRequired, APIView):
     @viewer_denied("run a report on calls")
     @validated_request(
         request_serializer=RunInsightLaunchSerializer,
-        responses={200: observe.InsightRunCreatedResponseSerializer, **ERRORS},
+        responses={200: observe.InsightRunCreatedResponseSerializer, **WRITE_ERRORS},
     )
     def post(self, request, test_execution_id):
         """Start a report over every finished call of the run."""
@@ -496,9 +499,10 @@ class RunInsightAskView(InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @viewer_denied("ask about a report on calls")
     @validated_request(
         request_serializer=observe.InsightAskSerializer,
-        responses={200: observe.InsightAskResponseSerializer, **ERRORS},
+        responses={200: observe.InsightAskResponseSerializer, **WRITE_ERRORS},
     )
     def post(self, request, test_execution_id, run_id):
         """A question about a finished report: the same sequence as Observe's."""
