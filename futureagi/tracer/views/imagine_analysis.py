@@ -88,6 +88,8 @@ class ImagineAnalysisView(APIView):
             trace_uuid = uuid.UUID(str(trace_id))
         except ValueError:
             return False
+        if saved_view.project_id is None:
+            return False
         traces = Trace.no_workspace_objects.filter(
             project_workspace_scope_q(request),
             id=trace_uuid,
