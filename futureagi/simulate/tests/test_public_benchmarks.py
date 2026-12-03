@@ -207,12 +207,22 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
         assert retail["metric_name"] == "pass^k"
         assert retail["default_repeats"] == 4
         assert retail["upstream_total_tasks"] == 115
-        assert retail["default_splits"] == {"train": 500, "test": 115}
+        if retail.get("source_mode") == "upstream_checkout":
+            assert retail["default_splits"] == {
+                "train": 500,
+                "validation": 20,
+                "test": 115,
+            }
+        else:
+            assert retail["default_splits"] == {"train": 500, "test": 115}
         assert retail["test_only"] is False
         assert retail["rl_allowed"] is True
         assert retail["known_failure_task"] == "retail-17"
         assert len(retail["sample_tasks"]) == 20
-        assert retail["sample_tasks"][-1] == "retail-24"
+        if retail.get("source_mode") == "upstream_checkout":
+            assert retail["sample_tasks"][-1] == "retail_test_19"
+        else:
+            assert retail["sample_tasks"][-1] == "retail-24"
         assert retail["determinism"] == "deterministic"
         assert retail["non_deterministic_pinning"] is None
 
@@ -704,8 +714,12 @@ class TestValidationConfigDriftAndSplitIntegrity:
         )
         assert len(train_keys) == preset_lock.train_count == 30
         assert len(test_keys) == preset_lock.test_count == 10
-        assert all(key.startswith("retail-train-") for key in train_keys)
-        assert all(not key.startswith("retail-train-") for key in test_keys)
+        assert all(
+            key.startswith(("retail-train-", "retail_train_")) for key in train_keys
+        )
+        assert all(
+            not key.startswith(("retail-train-", "retail_train_")) for key in test_keys
+        )
         assert_benchmark_rl_allowed(preset_job)
 
 
@@ -1138,8 +1152,17 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
         assert official["subset_label"] == "Subset · 20 of 80 terminal tasks"
 
     def test_runtime_grader_tau_bench_db_hash_mismatch_fail_closed_and_anti_forgery(
-        self, auth_client, organization, workspace
+        self, auth_client, organization, workspace, monkeypatch, settings
     ):
+        for env_key in (
+            "HARNESS_TAU_BENCH_PATH",
+            "ALK_TAU_BENCH_PATH",
+            "HARNESS_TAU2_BENCH_PATH",
+            "ALK_TAU2_BENCH_PATH",
+        ):
+            monkeypatch.delenv(env_key, raising=False)
+        settings.HARNESS_TAU_BENCH_PATH = ""
+        settings.HARNESS_TAU2_BENCH_PATH = ""
         retail_locked = _import_and_lock(
             auth_client,
             benchmark_id="tau-bench-retail",
@@ -1598,8 +1621,17 @@ class TestPhaseAExecutableTauWorldsAndAntiForgery:
         assert "benchmark_trial_artifacts" in sdk_forged.errors
 
     def test_grade_benchmark_trial_anti_forgery_and_zero_leak_scenario_archive(
-        self, auth_client, release_archives, monkeypatch
+        self, auth_client, release_archives, monkeypatch, settings
     ):
+        for env_key in (
+            "HARNESS_TAU_BENCH_PATH",
+            "ALK_TAU_BENCH_PATH",
+            "HARNESS_TAU2_BENCH_PATH",
+            "ALK_TAU2_BENCH_PATH",
+        ):
+            monkeypatch.delenv(env_key, raising=False)
+        settings.HARNESS_TAU_BENCH_PATH = ""
+        settings.HARNESS_TAU2_BENCH_PATH = ""
         retail_locked = _import_and_lock(
             auth_client,
             benchmark_id="tau-bench-retail",
@@ -1748,8 +1780,17 @@ class TestPhaseAExecutableTauWorldsAndAntiForgery:
         assert read_exc.value.retryable is True
 
     def test_tau2_nl_assertions_ungraded_and_caller_assertion_forgery_rejected(
-        self, auth_client
+        self, auth_client, monkeypatch, settings
     ):
+        for env_key in (
+            "HARNESS_TAU_BENCH_PATH",
+            "ALK_TAU_BENCH_PATH",
+            "HARNESS_TAU2_BENCH_PATH",
+            "ALK_TAU2_BENCH_PATH",
+        ):
+            monkeypatch.delenv(env_key, raising=False)
+        settings.HARNESS_TAU_BENCH_PATH = ""
+        settings.HARNESS_TAU2_BENCH_PATH = ""
         tau2_locked = _import_and_lock(
             auth_client,
             benchmark_id="tau2-bench",
@@ -1926,6 +1967,13 @@ class TestPhaseAExecutableTauWorldsAndAntiForgery:
             id=locked["locked_suite_release_id"]
         )
         env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+
+        # Regression: GET /simulate/api/harness-jobs/<env_id>/ must serialize upstream tools cleanly (no KeyError: 'name')
+        job_detail = auth_client.get(f"/simulate/api/harness-jobs/{env_job.id}/")
+        assert job_detail.status_code == 200, job_detail.content
+        assert all(
+            isinstance(t, dict) and t.get("name") for t in (env_release.tools or [])
+        )
 
         env_tar_bytes = release_archives[env_release.object_key]
         suite_tar_bytes = release_archives[suite_release.object_key]
@@ -2764,9 +2812,11 @@ class TestPhaseAExecutableTauWorldsAndAntiForgery:
             tasks = [_FakeTask()]
             task_aliases: dict[str, str] = {}
 
+        target_org = organization
+
         class _FakeImport:
             id = uuid.uuid4()
-            organization = organization
+            organization = target_org
             upstream_revision = "59a200c"
             release_id = "tau-59a200c-retail-1"
             selected_task_ids = ["nonexistent_task_id"]

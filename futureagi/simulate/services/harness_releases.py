@@ -2217,8 +2217,28 @@ def composition_stage_outputs(job: HostedHarnessJob) -> list[dict[str, Any]]:
                 if connector == HOSTED_AGENT
                 else f"your {connector} agent",
                 "tools": [
-                    {"name": tool["name"], "description": tool.get("description") or ""}
-                    for tool in environment.tools
+                    {
+                        "name": (
+                            tool.get("name")
+                            or (
+                                tool.get("function", {}).get("name")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                        "description": (
+                            tool.get("description")
+                            or (
+                                tool.get("function", {}).get("description")
+                                if isinstance(tool.get("function"), dict)
+                                else ""
+                            )
+                            or ""
+                        ),
+                    }
+                    for tool in (environment.tools or [])
+                    if isinstance(tool, dict)
                 ],
                 "hard_constraints": [
                     rule.get("text") or rule["id"]

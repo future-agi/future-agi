@@ -516,6 +516,25 @@ def upstream_tools_and_policy(
             )
     if not tools_doc:
         tools_doc = fallback_tools
+    else:
+        normalized_tools: list[dict[str, Any]] = []
+        for item in tools_doc:
+            if not isinstance(item, Mapping):
+                continue
+            entry = dict(item)
+            fn = entry.get("function")
+            if isinstance(fn, Mapping):
+                if not entry.get("name") and fn.get("name"):
+                    entry["name"] = str(fn["name"])
+                if not entry.get("description") and fn.get("description"):
+                    entry["description"] = str(fn["description"])
+                if "parameters" not in entry and isinstance(
+                    fn.get("parameters"), Mapping
+                ):
+                    entry["parameters"] = dict(fn["parameters"])
+            if entry.get("name"):
+                normalized_tools.append(entry)
+        tools_doc = normalized_tools or fallback_tools
 
     policy_text = ""
     for rel_key in ("world/wiki.md", "world/policy.md"):
