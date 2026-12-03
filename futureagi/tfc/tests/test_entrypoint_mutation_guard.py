@@ -452,10 +452,8 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     # saw SIGTERM: bash defers its trap until the child exits, so the pod was
     # SIGKILLed with requests in flight at the end of the grace period.
     stub = tmp_path / "granian"
-    argv = tmp_path / "granian-argv"
     stub.write_text(
         "#!/bin/bash\n"
-        f'printf "%s\\n" "$@" > {argv}\n'
         "trap 'echo GRANIAN_TERM; exit 0' TERM\n"
         "echo GRANIAN_UP\n"
         "for _ in $(seq 1 50); do sleep 0.1; done\n"
@@ -486,8 +484,49 @@ def test_backend_forwards_sigterm_so_granian_drains_in_flight_requests(tmp_path)
     assert "GRANIAN_TERM" in output
     assert "GRANIAN_EXITED_UNSIGNALLED" not in output
     assert process.returncode == 0
-    # A worker still busy after the drain window is stopped by Granian, so
-    # the drain ends inside the pod's grace period rather than at SIGKILL.
-    args = argv.read_text().splitlines()
-    timeout = args[args.index("--workers-kill-timeout") + 1]
-    assert int(timeout) == 40
+
+
+def test_backend_stops_an_http_server_still_draining_at_the_deadline(tmp_path):
+    # A server that ignores TERM (a worker stuck in a long stream) is stopped
+    # with KILL once the drain deadline passes, so the drain ends before the
+    # pod's grace period rather than at its SIGKILL.
+    stub = tmp_path / "granian"
+    stub.write_text(
+        "#!/bin/bash\n"
+        "trap 'echo GRANIAN_TERM' TERM\n"
+        "echo GRANIAN_UP\n"
+        "for _ in $(seq 1 150); do sleep 0.1; done\n"
+        "echo GRANIAN_EXITED_UNSIGNALLED\n"
+    )
+    stub.chmod(0o755)
+    source = ENTRYPOINT.read_text()
+    script = tmp_path / "backend.sh"
+    script.write_text(
+        "set -e\nSERVICE_TYPE=backend\nENV_TYPE=prod\nNO_STARTUP_DB_MUTATIONS=true\n"
+        "ENABLE_HTTP=true\nENABLE_GRPC=false\nGRANIAN_WORKERS=4\nGRANIAN_THREADS=1\n"
+        "BACKEND_DRAIN_TIMEOUT_SECONDS=2\n"
+        f"{source[source.index('should_register_temporal_schedules()') :]}"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    process = subprocess.Popen(
+        ["bash", str(script)], stdout=subprocess.PIPE, text=True, env=env
+    )
+    try:
+        for line in process.stdout:
+            if line.strip() == "GRANIAN_UP":
+                break
+        time.sleep(0.3)  # let the script reach its wait, as a pod would
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        output, _ = process.communicate(timeout=12)
+        elapsed = time.monotonic() - signalled
+    finally:
+        process.kill()
+
+    assert "GRANIAN_TERM" in output
+    assert "still draining at the deadline" in output
+    assert "GRANIAN_EXITED_UNSIGNALLED" not in output
+    assert process.returncode == 0
+    # Stopped at the deadline (2 s, counted in whole seconds), well before the
+    # stub would have finished on its own (15 s).
+    assert 1 <= elapsed < 8

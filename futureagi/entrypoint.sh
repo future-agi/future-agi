@@ -421,10 +421,11 @@ case "$SERVICE_TYPE" in
         # On TERM Granian finishes in-flight requests but closes idle
         # keep-alive connections and leaves new ones unanswered, so the pod
         # needs a preStop delay to leave the load balancer first. The gRPC
-        # server has no TERM handler and exits at once. In production a worker
-        # still busy 40 s after TERM (a long WebSocket or stream) is stopped by
-        # Granian, so the drain ends before the pod's grace period (60 s, after
-        # a 15 s preStop) and its SIGKILL.
+        # server has no TERM handler and exits at once. An HTTP server still
+        # draining BACKEND_DRAIN_TIMEOUT_SECONDS (default 40) after TERM, for
+        # example a long WebSocket or stream, is stopped with KILL, so the
+        # drain ends before the pod's grace period and its SIGKILL. The bound
+        # is one deadline for the whole server, whatever the worker count.
         cleanup() {
             echo "Shutting down services..."
             if [ ! -z "$HTTP_PID" ]; then
@@ -434,6 +435,17 @@ case "$SERVICE_TYPE" in
             if [ ! -z "$GRPC_PID" ]; then
                 echo "Stopping gRPC server (PID: $GRPC_PID)..."
                 kill -TERM $GRPC_PID 2>/dev/null || true
+            fi
+            if [ ! -z "$HTTP_PID" ]; then
+                drain_deadline=$((SECONDS + ${BACKEND_DRAIN_TIMEOUT_SECONDS:-40}))
+                while kill -0 $HTTP_PID 2>/dev/null \
+                    && [ "$SECONDS" -lt "$drain_deadline" ]; do
+                    sleep 0.2
+                done
+                if kill -0 $HTTP_PID 2>/dev/null; then
+                    echo "HTTP server still draining at the deadline, stopping it"
+                    kill -KILL $HTTP_PID 2>/dev/null || true
+                fi
             fi
             wait $HTTP_PID $GRPC_PID 2>/dev/null || true
             exit 0
@@ -469,8 +481,7 @@ case "$SERVICE_TYPE" in
                     --port 80 \
                     --log-level warning \
                     --access-log \
-                    --respawn-failed-workers \
-                    --workers-kill-timeout 40 &
+                    --respawn-failed-workers &
             else
                 echo "Starting development backend server with Granian..."
                 # Use Granian's native --reload with ignore patterns for logs/media/static
