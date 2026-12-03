@@ -37,6 +37,20 @@ class TestDetectProvider:
         data = {"twilio": {"sid": "CA" + "0" * 32}}
         assert SpeakerRoleResolver.detect_provider(data) == ProviderChoices.TWILIO
 
+    @pytest.mark.parametrize("bucket", [{}, None])
+    def test_twilio_key_with_an_empty_bucket_is_still_twilio(self, bucket):
+        """An inbound Twilio result must not fall back to the VAPI speaker map."""
+        data = {"twilio": bucket}
+        assert SpeakerRoleResolver.detect_provider(data) == ProviderChoices.TWILIO
+        assert (
+            SpeakerRoleResolver.is_tested_agent(
+                "assistant",
+                provider=SpeakerRoleResolver.detect_provider(data),
+                is_outbound=False,
+            )
+            is True
+        )
+
 
 # -------------------------------------------------------------------
 # is_tested_agent

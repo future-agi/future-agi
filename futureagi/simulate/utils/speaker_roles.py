@@ -140,6 +140,10 @@ class SpeakerRoleResolver:
             return ProviderChoices.RETELL
         if provider_call_data.get(ProviderChoices.TWILIO.value):
             return ProviderChoices.TWILIO
+        # Ingest files a Twilio result under "twilio" even when its bucket is
+        # empty; that is still a Twilio call, not an unknown provider.
+        if ProviderChoices.TWILIO.value in provider_call_data:
+            return ProviderChoices.TWILIO
         logger.error(
             "speaker_role_resolver_unknown_provider",
             provider_call_data_keys=list(provider_call_data.keys()),
