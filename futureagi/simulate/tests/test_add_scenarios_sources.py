@@ -76,10 +76,7 @@ from simulate.services.evidence_reproduce import (
 from simulate.services.harness_versioning import archives
 from simulate.services.harness_versioning.read import list_versions
 from simulate.services.hosted_harness import HostedHarnessError, require_active_pick
-from simulate.services.production_project import (
-    ProductionProjectError,
-    link_production_project,
-)
+from simulate.services.production_project import link_production_project
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState, TraceGroupingScope
@@ -318,14 +315,9 @@ class TestProductionProjectAndWorkspaceGuard:
 
     def test_endpoint_and_unsetup_agents_can_link_production_project(self):
         _user, _org, ws, project, agent, _rt, _env = self._fixtures()
-        summary_mock = MagicMock(kind="endpoint")
-        with patch(
-            "simulate.services.production_project.agent_summary",
-            return_value=summary_mock,
-        ):
-            linked = link_production_project(
-                agent_definition=agent, project_id=project.id, workspace=ws
-            )
+        linked = link_production_project(
+            agent_definition=agent, project_id=project.id, workspace=ws
+        )
         assert linked is not None and linked.id == project.id
         assert observe_project(agent, "endpoint") == {
             "id": str(project.id),
@@ -335,32 +327,6 @@ class TestProductionProjectAndWorkspaceGuard:
             "id": str(project.id),
             "name": project.name,
         }
-
-        hosted_mock = MagicMock(kind="hosted")
-        with (
-            patch(
-                "simulate.services.production_project.agent_summary",
-                return_value=hosted_mock,
-            ),
-            pytest.raises(ProductionProjectError),
-        ):
-            link_production_project(
-                agent_definition=agent, project_id=project.id, workspace=ws
-            )
-
-        # Hosted-provider agent with no stored AgentVersionSetup (kind=None) is also refused.
-        vapi_agent = AgentDefinition.objects.create(
-            agent_name="VapiHostedAgent",
-            organization=_org,
-            workspace=ws,
-            inbound=True,
-            provider="vapi",
-        )
-        with pytest.raises(ProductionProjectError, match="Only a code agent"):
-            link_production_project(
-                agent_definition=vapi_agent, project_id=project.id, workspace=ws
-            )
-        assert observe_project(vapi_agent, None) is None
 
     def test_workspace_allow_production_scenarios_enforces_403_for_prod_only(self):
         _user, _org, ws, project, _agent, _rt, env = self._fixtures()

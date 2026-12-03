@@ -38,27 +38,14 @@ from simulate.selectors.agent_environments import (
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import environment_name, run_summaries
-from tracer.models.observability_provider import ProviderChoices
+from simulate.services.production_project import project_has_traces
+from tracer.models.project import Project
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 ENVIRONMENTS_PER_ROW = 5
 
-HOSTED_PROVIDERS = frozenset(
-    {
-        ProviderChoices.VAPI.value,
-        ProviderChoices.RETELL.value,
-        ProviderChoices.BLAND.value,
-        ProviderChoices.ELEVEN_LABS.value,
-    }
-)
-
-_OBSERVE_LINKED = Q(
-    observability_provider__enabled=True,
-    observability_provider__deleted=False,
-    observability_provider__project__deleted=False,
-)
 _ENVIRONMENT_CONDITIONS = {
     "with": Q(_in_environment=True),
     "without": Q(_in_environment=False),
@@ -171,16 +158,9 @@ def annotate_agent_rows(
         ),
         _observed=Case(
             When(
-                _agent_kind="source",
+                production_project_id__isnull=False,
                 production_project__deleted=False,
-                then=Value(True),
-            ),
-            When(_agent_kind="source", then=Value(False)),
-            When(_OBSERVE_LINKED, then=Value(True)),
-            When(
-                ~Q(_agent_kind="hosted")
-                & ~Q(_agent_kind__isnull=True, provider__in=HOSTED_PROVIDERS),
-                production_project__deleted=False,
+                production_project__simulation_agent__isnull=True,
                 then=Value(True),
             ),
             default=Value(False),
@@ -227,39 +207,39 @@ def observability_on(agent: AgentDefinition) -> bool:
     return bool(row and row.enabled and not row.deleted and not row.project.deleted)
 
 
-def is_hosted_agent(agent: AgentDefinition, kind: str | None) -> bool:
-    """True for a managed hosted-voice agent whose Observe project is created by
-    the observability switch rather than linked manually."""
-    if kind == "hosted":
-        return True
-    if kind in ("source", "endpoint"):
-        return False
-    return (agent.provider or "").strip() in HOSTED_PROVIDERS
-
-
-def observe_project(agent: AgentDefinition, kind: str | None) -> dict[str, str] | None:
+def observe_project(
+    agent: AgentDefinition, kind: str | None = None
+) -> dict[str, str] | None:
     """The Observe project the agent's production traces or calls land in.
 
-    Managed observability wins for hosted agents or when enabled on a non-code
-    agent; otherwise a code, endpoint, or unsetup non-hosted agent uses the
-    production project the user linked.
+    ``AgentDefinition.production_project`` is the single source of truth for
+    every agent kind (code, hosted voice, endpoint, and phone).
     """
-    if is_hosted_agent(agent, kind):
-        if observability_on(agent) and agent.observability_provider is not None:
-            project = agent.observability_provider.project
-            return {"id": str(project.id), "name": project.name}
+    del kind  # Retained for caller compatibility; production_project is unified.
+    if agent.production_project_id is None:
         return None
-    if (
-        kind != "source"
-        and observability_on(agent)
-        and agent.observability_provider is not None
-    ):
-        managed = agent.observability_provider.project
-        return {"id": str(managed.id), "name": managed.name}
-    linked = agent.production_project
-    if linked is None or linked.deleted:
+    if AgentDefinition.production_project.is_cached(agent):
+        project = agent.production_project
+    else:
+        project = (
+            Project.no_workspace_objects.filter(
+                pk=agent.production_project_id,
+                deleted=False,
+            )
+            .only("id", "name", "deleted", "simulation_agent_id")
+            .first()
+        )
+    if project is None or project.deleted or project.simulation_agent_id is not None:
         return None
-    return {"id": str(linked.id), "name": linked.name}
+    return {"id": str(project.id), "name": project.name}
+
+
+def observe_project_detail(agent: AgentDefinition) -> dict[str, Any] | None:
+    """Detail-only ``observe_project`` ref enriched with bounded ``has_traces``."""
+    ref = observe_project(agent)
+    if ref is None:
+        return None
+    return {**ref, "has_traces": project_has_traces(ref["id"])}
 
 
 def testing_environment_counts(agent_ids: list[UUID]) -> dict[UUID, int]:

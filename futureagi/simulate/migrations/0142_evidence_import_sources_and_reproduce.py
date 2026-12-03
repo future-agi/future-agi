@@ -8,7 +8,7 @@ UPDATE_SCOPE = ("postgres:tracer_trace_error_group",)
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0140_simulate_ask_and_eval_result"),
+        ("simulate", "0141_backfill_hosted_production_projects"),
         ("tracer", "0135_eval_put_back"),
     ]
 
