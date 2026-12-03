@@ -396,6 +396,145 @@ class AcceptancePlanTests(unittest.TestCase):
         self.assertNotIn('UPGRADE_SOURCE',workflow.split('\n  automatic-a-b-c:\n',1)[1])
         self.assertIn('      upgrade_source:\n',workflow.split('\non:\n',1)[1].split('\nconcurrency:',1)[0])
 
+    def test_scenario_selection_unset_runs_both_and_a_leg_runs_its_own(self):
+        self.assertEqual(acceptance.SCENARIO_ENV,'FAGI_UPDATE_SCENARIO')
+        requested=acceptance.requested_scenarios
+        self.assertEqual(requested('upgrade',None),['forward','restore'])
+        self.assertEqual(requested('upgrade','forward'),['forward'])
+        self.assertEqual(requested('upgrade','restore'),['restore'])
+        # An empty value is a mistyped workflow expression, not "unset".
+        for value in ('','both','Restore',' restore','forward,restore'):
+            with self.subTest(value=value),self.assertRaisesRegex(
+                    ValueError,'^FAGI_UPDATE_SCENARIO must be forward or restore$'):
+                requested('upgrade',value)
+        self.assertIsNone(requested('a-b-c',None))
+        for value in ('forward','restore',''):
+            with self.subTest(value=value),self.assertRaisesRegex(ValueError,'only to the upgrade mode'):
+                requested('a-b-c',value)
+        # What the installed-scheduler test then runs from the frozen inputs.
+        runs=real_automatic.scenarios_to_run
+        self.assertEqual(runs(dict(mode='upgrade')),('forward','restore'))
+        self.assertEqual(runs(dict(mode='upgrade',scenarios=['forward','restore'])),('forward','restore'))
+        self.assertEqual(runs(dict(mode='upgrade',scenarios=['restore'])),('restore',))
+        self.assertEqual(runs(dict(mode='upgrade',scenarios=['forward'])),('forward',))
+        self.assertEqual(runs(dict(mode='a-b-c')),('forward',))
+        for inputs in (dict(mode='upgrade',scenarios=[]),dict(mode='upgrade',scenarios='restore'),
+                       dict(mode='upgrade',scenarios=None),dict(mode='upgrade',scenarios=['sideways']),
+                       dict(mode='upgrade',scenarios=[['restore']]),dict(mode='upgrade',scenarios=['restore','restore']),
+                       dict(mode='a-b-c',scenarios=['forward']),dict(mode='other')):
+            with self.subTest(inputs=inputs),self.assertRaises(ValueError):
+                runs(inputs)
+
+    def test_each_upgrade_leg_freezes_the_same_inputs_except_its_scenario(self):
+        written={}
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            for value,expected in ((None,['forward','restore']),('forward',['forward']),('restore',['restore'])):
+                driver=acceptance.NativeAcceptance(Path(temp))
+                # One clock for all three runs: the deadline is per job, not per scenario.
+                driver.deadline=float(acceptance.JOB_SECONDS)
+                with patch.object(acceptance,'get_json',return_value={'tag_name':'v1.55.0'}), \
+                     patch.object(driver,'images_published',return_value=True), \
+                     patch.object(driver,'published',return_value=({'version':'v1.55.0'},Path(temp))), \
+                     patch.object(driver,'build_pr',return_value={'version':'v1.55.1'}), \
+                     patch.object(acceptance.subprocess,'run',return_value=subprocess.CompletedProcess([],1)), \
+                     patch.dict(os.environ,{'GITHUB_RUN_ID':'123'}):
+                    os.environ.pop(acceptance.SCENARIO_ENV,None)
+                    if value is not None:
+                        os.environ[acceptance.SCENARIO_ENV]=value
+                    self.assertEqual(driver.run_tests('upgrade',object()),1)
+                inputs=json.loads((Path(temp)/'inputs.json').read_bytes())
+                self.assertEqual(inputs.pop('scenarios'),expected,value)
+                written[value]=inputs
+        self.assertEqual(written['forward'],written[None])
+        self.assertEqual(written['restore'],written[None])
+        self.assertEqual(written[None]['versions'],['v1.55.0','v1.55.1'])
+
+    def test_a_bad_or_misplaced_scenario_fails_before_any_release_request(self):
+        for mode,value in (('upgrade',''),('upgrade','both'),('a-b-c','forward'),('a-b-c','restore')):
+            with tempfile.TemporaryDirectory(dir=Path.home()) as temp, self.subTest(mode=mode,value=value):
+                driver=acceptance.NativeAcceptance(Path(temp))
+                with patch.object(acceptance,'get_json') as get,patch.object(driver,'published') as published, \
+                     patch.object(driver,'build_pr') as build, \
+                     patch.dict(os.environ,{'GITHUB_RUN_ID':'123',acceptance.SCENARIO_ENV:value}):
+                    with self.assertRaisesRegex(ValueError,acceptance.SCENARIO_ENV):
+                        driver.run_tests(mode,object())
+                get.assert_not_called()
+                published.assert_not_called()
+                build.assert_not_called()
+                self.assertFalse((Path(temp)/'inputs.json').exists())
+        # a-b-c without the variable records no scenario selection.
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            driver=acceptance.NativeAcceptance(Path(temp))
+            with patch.object(driver,'published',return_value=({},Path(temp))), \
+                 patch.object(acceptance.subprocess,'run',return_value=subprocess.CompletedProcess([],1)), \
+                 patch.dict(os.environ,{'GITHUB_RUN_ID':'123'}):
+                os.environ.pop(acceptance.SCENARIO_ENV,None)
+                self.assertEqual(driver.run_tests('a-b-c',None),1)
+            self.assertNotIn('scenarios',json.loads((Path(temp)/'inputs.json').read_bytes()))
+
+    def test_a_restore_leg_keeps_its_budget_after_a_slow_qualification(self):
+        from types import SimpleNamespace
+        policy=SimpleNamespace(probe_timeout_seconds=90,stability_period_seconds=180,tick_timeout_seconds=5000)
+        # Setup: 4 observations of (90 + 180) s plus 600 s ancillary = 1680 s.
+        setup=real_automatic.setup_timeout_seconds(policy)
+        self.assertEqual(setup,1680)
+        # A fresh leg's deadline, counted from 0; qualification took 6600 s of it.
+        deadline,qualified=float(acceptance.JOB_SECONDS),6600.0
+        self.assertEqual(deadline,20400)
+        # One scheduled update: tick 5000 s + two cron periods (600 s) + 60 s = 5660 s.
+        wait=real_automatic.scheduler_wait_budget(policy,deadline,now=qualified)
+        self.assertEqual(wait,5660)
+        # The restore leg starts its only scenario now: 13800 s > 1680 + 5660 = 7340 s.
+        real_automatic.require_setup_and_update_budget(deadline-qualified,setup,wait)
+        # The single job ran forward first. If forward used its own guarded
+        # budget (7340 s), restore started at 13940 s with 6460 s left: enough
+        # for the scheduler wait alone (so that guard passes), not for setup too.
+        restore_start=qualified+setup+wait
+        wait=real_automatic.scheduler_wait_budget(policy,deadline,now=restore_start)
+        self.assertEqual(wait,5660)
+        with self.assertRaises(TimeoutError) as raised:
+            real_automatic.require_setup_and_update_budget(deadline-restore_start,setup,wait)
+        self.assertEqual(str(raised.exception),'setup and one scheduled update exceed remaining native job time: '
+                         'remaining 6460s <= setup_timeout_seconds 1680s + scheduler_wait_budget 5660s')
+        # The boundary: exactly setup plus the wait left is refused, one second more is not.
+        with self.assertRaisesRegex(TimeoutError,'remaining 7340s <= setup_timeout_seconds 1680s'):
+            real_automatic.require_setup_and_update_budget(7340,setup,wait)
+        real_automatic.require_setup_and_update_budget(7341,setup,wait)
+
+    def test_upgrade_job_runs_one_leg_per_scenario_on_identical_qualification_inputs(self):
+        from deploy.tests.test_update_release_static import load
+        job=load(ROOT/'.github/workflows/update-ci.yml')['jobs']['automatic-upgrade']
+        # GitHub names the legs "<name> (forward)" and "<name> (restore)", the
+        # names scripts/update-rehearsal-proven.sh accepts.
+        self.assertEqual(job['name'],'Real automatic latest-stable to PR and cold restore')
+        self.assertEqual(job['strategy'],{'fail-fast':'false','matrix':{'scenario':['forward','restore']}})
+        steps=job['steps']
+        uploads=[i for i,step in enumerate(steps) if step.get('uses','').startswith('actions/upload-artifact@')]
+        self.assertEqual(len(uploads),2)
+        for i in uploads:
+            self.assertIn('${{ matrix.scenario }}',steps[i]['with']['name'])
+        (run,)=[i for i,step in enumerate(steps) if 'acceptance.py --mode upgrade' in step.get('run','')]
+        (record,)=[i for i,step in enumerate(steps) if step.get('name') == 'Record the rehearsal this run proved']
+        self.assertLess(run,uploads[0])
+        self.assertLess(uploads[0],record)
+        self.assertLess(record,uploads[1])
+        def strings(node,path=()):
+            if isinstance(node,dict):
+                for key,value in node.items():
+                    yield from strings(value,path+(key,))
+            elif isinstance(node,list):
+                for index,value in enumerate(node):
+                    yield from strings(value,path+(index,))
+            elif isinstance(node,str):
+                yield path,node
+        # The leg reaches only the scenario selection, the artifact names and
+        # the marker's scenario field; every step before them is the same.
+        self.assertEqual({(path,value) for path,value in strings(job) if 'matrix' in value},{
+            (('steps',run,'env',acceptance.SCENARIO_ENV),'${{ matrix.scenario }}'),
+            (('steps',uploads[0],'with','name'),'automatic-upgrade-result-${{ matrix.scenario }}'),
+            (('steps',record,'env','SCENARIO'),'${{ matrix.scenario }}'),
+            (('steps',uploads[1],'with','name'),'real-rehearsal-proof-upgrade-${{ matrix.scenario }}')})
+
     def test_producer_refusal_is_clear_and_nonzero_without_echoing_private_diagnostics(self):
         with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
             driver=acceptance.NativeAcceptance(Path(temp))

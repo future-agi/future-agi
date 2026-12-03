@@ -332,7 +332,9 @@ def acceptance_reserve_seconds(mode):
     before every wait. Per fresh A install: one measured first boot (2x+60).
     Per update: a cron pickup (2 periods+60), a target start (2x boot+60) and
     the stability period. A restore adds the restored A start and the later
-    latched cron wake.
+    latched cron wake. In CI each upgrade scenario runs as its own leg, but the
+    reserve still covers both, so every leg stops qualification at the same
+    point as the one-job layout did.
     """
     # Each fresh A also needs setup; each update its pre-stop source passes.
     # Only their full stability periods are certain, which keeps this a LOWER bound.
@@ -353,6 +355,45 @@ def scheduler_wait_budget(policy, deadline, *, now=None):
     if deadline-now <= required:
         raise TimeoutError('measured acceptance budgets exceed remaining native job time')
     return required
+
+
+def require_setup_and_update_budget(remaining, setup_seconds, wait_seconds):
+    """Refuse a fresh setup unless it and one scheduled update fit in the job.
+
+    remaining is the job time left, setup_seconds setup_timeout_seconds(policy)
+    and wait_seconds scheduler_wait_budget(policy, deadline). The message names
+    all three, so a refusal says which term used the time.
+    """
+    if remaining <= setup_seconds+wait_seconds:
+        raise TimeoutError('setup and one scheduled update exceed remaining native job time: '
+                           'remaining %ds <= setup_timeout_seconds %ds + scheduler_wait_budget %ds'
+                           % (remaining, setup_seconds, wait_seconds))
+
+
+# The upgrade acceptance scenarios, in the order a run that takes both uses.
+UPGRADE_SCENARIOS = ('forward', 'restore')
+
+
+def scenarios_to_run(inputs):
+    """Names of the scenarios the frozen acceptance inputs select, in run order.
+
+    a-b-c runs its forward sequence only. An upgrade run takes the scenarios
+    acceptance.py recorded: one per Update CI leg, so each leg has the whole
+    job time for its scenario. Inputs without the field take both.
+    """
+    mode = inputs.get('mode')
+    if mode == 'a-b-c':
+        if 'scenarios' in inputs:
+            raise ValueError('a-b-c acceptance has no scenario selection')
+        return ('forward',)
+    if mode != 'upgrade':
+        raise ValueError('unknown acceptance mode')
+    selected = inputs.get('scenarios', list(UPGRADE_SCENARIOS))
+    if (not isinstance(selected, list) or not selected
+            or not all(isinstance(name, str) and name in UPGRADE_SCENARIOS for name in selected)
+            or len(set(selected)) != len(selected)):
+        raise ValueError('upgrade scenarios must be forward, restore or both')
+    return tuple(name for name in UPGRADE_SCENARIOS if name in selected)
 
 
 def native_launcher_path(environ):

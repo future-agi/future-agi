@@ -1602,6 +1602,53 @@ class NativeBoundaryTests(unittest.TestCase):
             self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions,versions])
             self.assertEqual(publisher.hide_releases.call_count,2)
 
+    def test_each_upgrade_leg_qualifies_the_same_graph_then_runs_only_its_scenario(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from deploy.tests import test_update_e2e_automatic as automatic
+        versions=('v1.55.0','v1.55.1')
+        for scenarios,restores in ((['forward'],[False]),(['restore'],[True])):
+            with tempfile.TemporaryDirectory(dir=Path.home()) as temp, self.subTest(scenarios=scenarios):
+                inputs=dict(mode='upgrade',versions=versions,base=temp,candidates={v:{} for v in versions},
+                    deployment_dirs={},run_id=123,deadline_monotonic=9999999999,scenarios=scenarios)
+                path=Path(temp)/'inputs.json'
+                path.write_text(json.dumps(inputs))
+                publisher=Mock()
+                publisher.transition.return_value='measured-stable-pr'
+                harness=Mock()
+                harness.automatic_publisher.return_value=nullcontext(publisher)
+                case=automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
+                with patch.dict(os.environ,{'FAGI_UPDATE_ACCEPTANCE_INPUTS':str(path)}), \
+                     patch.object(automatic.e2e,'Harness',return_value=harness), \
+                     patch.object(automatic,'acceptance_policy',return_value='measured-policy'), \
+                     patch.object(case,'exercise') as exercise:
+                    case.test_one_opt_in_scheduled_A_B_C()
+                # Qualification and its time reserve do not depend on the leg.
+                self.assertEqual([c.args for c in publisher.prepare.call_args_list],[(v,) for v in versions])
+                self.assertEqual(harness.automatic_publisher.call_args.kwargs['acceptance_reserve_seconds'],
+                                 real.acceptance_reserve_seconds('upgrade'))
+                self.assertEqual([c.kwargs['restore'] for c in exercise.call_args_list],restores)
+                self.assertEqual([c.args[1] for c in exercise.call_args_list],[versions])
+                self.assertEqual(publisher.hide_releases.call_count,1)
+
+    def test_an_unknown_scenario_input_fails_before_qualification(self):
+        from unittest.mock import Mock
+        from deploy.tests import test_update_e2e_automatic as automatic
+        versions=('v1.55.0','v1.55.1')
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temp:
+            inputs=dict(mode='upgrade',versions=versions,base=temp,candidates={v:{} for v in versions},
+                deployment_dirs={},run_id=123,deadline_monotonic=9999999999,scenarios=['sideways'])
+            path=Path(temp)/'inputs.json'
+            path.write_text(json.dumps(inputs))
+            harness=Mock()
+            case=automatic.AutomaticLifecycleE2E('test_one_opt_in_scheduled_A_B_C')
+            with patch.dict(os.environ,{'FAGI_UPDATE_ACCEPTANCE_INPUTS':str(path)}), \
+                 patch.object(automatic.e2e,'Harness',return_value=harness) as factory:
+                with self.assertRaisesRegex(ValueError,'upgrade scenarios'):
+                    case.test_one_opt_in_scheduled_A_B_C()
+            factory.assert_not_called()
+            harness.automatic_publisher.assert_not_called()
+
     def test_test_only_fault_stops_only_exact_pre_success_candidate_after_migrations(self):
         h=real.ProductHarness(Path.home()/'fagi-unit-fixed-fault',ROOT,'fagi-upd-e2e-real-unit')
         h.ports={'BACKEND_PORT':1234}

@@ -37,7 +37,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0,str(ROOT))
 
 from deploy.tests.update_e2e.real_automatic import (
-    CONTEXT, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
+    CONTEXT, UPGRADE_SCENARIOS, failed_command_tail, home_path, native_ci, redacted_tail, tail_operation)
 from deploy.tests.update_e2e.oci_registry import DockerHubMirror, MIRROR_HOST, OCIRegistry, REGISTRY_IMAGE
 from deploy.update.manifest import (COMPONENT_REPOSITORIES, COMPONENT_TAG_SUFFIX, PRODUCT,
                                     canonical_json, deployment_hashes, hash_path, parse_version,
@@ -74,6 +74,27 @@ UPGRADE_SOURCE_ENV = 'FAGI_UPDATE_E2E_UPGRADE_SOURCE'
 # it while the newest has no complete image set. After that a release without
 # images is broken, and the rehearsal fails on it.
 SOURCE_IMAGE_GRACE_SECONDS = 24*60*60
+# Update CI runs the upgrade job as two legs, forward and restore, each with its
+# own job time: one slow qualification can no longer leave the restore scenario
+# without time. Unset (a local run) takes both scenarios in one run.
+SCENARIO_ENV = 'FAGI_UPDATE_SCENARIO'
+
+
+def requested_scenarios(mode, value):
+    """The upgrade scenarios one run takes, from SCENARIO_ENV (value None when unset).
+
+    None for a-b-c, which has no scenarios. An empty or unknown value is an
+    error: a mistyped workflow value must not silently run both scenarios.
+    """
+    if mode != 'upgrade':
+        if value is not None:
+            raise ValueError(SCENARIO_ENV+' applies only to the upgrade mode')
+        return None
+    if value is None:
+        return list(UPGRADE_SCENARIOS)
+    if value not in UPGRADE_SCENARIOS:
+        raise ValueError(SCENARIO_ENV+' must be forward or restore')
+    return [value]
 
 
 class _NoReleaseRedirects(HTTPRedirectHandler):
@@ -758,6 +779,8 @@ class NativeAcceptance:
                 continue
 
     def run_tests(self,mode,registry):
+        # Before any release or registry request: a bad value fails in seconds.
+        scenarios=requested_scenarios(mode,os.environ.get(SCENARIO_ENV))
         versions=['v1.53.0','v1.54.0','v1.55.0']
         if mode == 'upgrade':
             source=os.environ.get(UPGRADE_SOURCE_ENV,'')
@@ -779,9 +802,13 @@ class NativeAcceptance:
             versions.append(target['version']); candidates[target['version']]=target
             deployments[target['version']]=str(ROOT)
         config=self.out/'inputs.json'
-        config.write_bytes(canonical_json(dict(mode=mode,versions=versions,candidates=candidates,deployment_dirs=deployments,
+        inputs=dict(mode=mode,versions=versions,candidates=candidates,deployment_dirs=deployments,
             base=str(self.out/'acceptance'),run_id=int(os.environ['GITHUB_RUN_ID']),
-            deadline_monotonic=self.deadline,collector_binary=self.collector_binary)))
+            deadline_monotonic=self.deadline,collector_binary=self.collector_binary)
+        # The one input the Update CI leg chooses; nothing above depends on it.
+        if scenarios is not None:
+            inputs['scenarios']=scenarios
+        config.write_bytes(canonical_json(inputs))
         config.chmod(0o600)
         env=dict(command_environment(),FUTURE_AGI_UPDATE_E2E='1',FAGI_UPDATE_ACCEPTANCE_INPUTS=str(config))
         progress('acceptance start mode=%s' % (mode if mode in ('a-b-c','upgrade') else 'other'))

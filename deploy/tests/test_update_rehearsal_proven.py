@@ -705,6 +705,36 @@ class ProvenProbeTest(ProvenTestCase):
         w["jobs"] = [j for j in w["jobs"] if j["name"] != UPGRADE_JOB + " (restore)"]
         self.assertNotProven(self.probe(w)[0], "has no '%s' job" % UPGRADE_JOB)
 
+    def test_both_legs_prove_and_a_failed_or_missing_restore_leg_does_not(self):
+        # Both legs succeeded, each with its own marker: proven.
+        self.assertProven(self.probe(self.world(legs=True))[0])
+
+        # The forward leg passing proves nothing about restore. A failed leg
+        # writes no marker (its record step runs only on success).
+        w = self.world(legs=True)
+        (restore,) = [j for j in w["jobs"] if j["name"] == UPGRADE_JOB + " (restore)"]
+        restore["conclusion"] = "failure"
+        w["upgrades"].pop()
+        w["run_artifacts"] = [
+            a for a in w["run_artifacts"] if a["name"] != UPGRADE_ARTIFACT + "-restore"
+        ]
+        self.assertNotProven(self.probe(w)[0], "has 2 upgrade legs but 1 upgrade markers")
+
+        # Even with its marker, a leg that did not succeed is not a proof.
+        w = self.world(legs=True)
+        (restore,) = [j for j in w["jobs"] if j["name"] == UPGRADE_JOB + " (restore)"]
+        restore["conclusion"] = "failure"
+        self.assertNotProven(self.probe(w)[0], "run %d has no successful restore upgrade leg" % RUN)
+
+        # Only the forward leg ran, with its marker.
+        w = self.world(legs=True)
+        w["jobs"] = [j for j in w["jobs"] if j["name"] != UPGRADE_JOB + " (restore)"]
+        w["upgrades"].pop()
+        w["run_artifacts"] = [
+            a for a in w["run_artifacts"] if a["name"] != UPGRADE_ARTIFACT + "-restore"
+        ]
+        self.assertNotProven(self.probe(w)[0], "has no '%s' job" % UPGRADE_JOB)
+
     def test_only_a_same_repository_pull_request_into_main_without_the_label(self):
         for overrides, reason in (
             ({"EVENT_NAME": "push"}, "not a pull request"),
