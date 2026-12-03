@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   renderWithRouter,
   screen,
@@ -111,6 +112,25 @@ describe("UploadConnectFlow", () => {
     expect(
       screen.getByText("Connect the uploaded folder anyway"),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("found-agent-support")).toHaveTextContent(
+      "the whole folder · agent.py",
+    );
+    expect(screen.queryByText(/repository root/)).toBeNull();
+  });
+
+  it("sends one connect for two clicks until the first settles", () => {
+    startAt({ status: "completed", agents: [] });
+    fireEvent.click(screen.getByText("Connect the uploaded folder anyway"));
+    fireEvent.click(screen.getByRole("button", { name: /^Next/ }));
+    const button = screen.getByRole("button", { name: /^Connect agent/ });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+
+    act(() => mockConnect.mock.calls[0][1].onSettled());
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(2);
   });
 
   it("connects the whole upload when the agent isn't listed", () => {

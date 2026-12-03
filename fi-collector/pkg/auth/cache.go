@@ -135,6 +135,16 @@ func (c *cache) addProjectTypesScoped(key string, expected *ResolveResult, types
 	return c.projectEntry(key, expected) == e
 }
 
+// addProjectPIIRedactionScoped mirrors project PII redaction settings into a
+// cache entry under the same scope check as addProjectsScoped.
+func (c *cache) addProjectPIIRedactionScoped(key string, expected *ResolveResult, settings map[string]bool) bool {
+	e := c.projectEntry(key, expected)
+	if e == nil || !expected.SetProjectPIIRedactionInWorkspace(expected.WorkspaceID, settings) {
+		return false
+	}
+	return c.projectEntry(key, expected) == e
+}
+
 // evictProjectID drops every name mapped to projectID from all cached entries
 // so the next ingest re-resolves it from PG. Returns entries touched.
 func (c *cache) evictProjectID(projectID string) int {
