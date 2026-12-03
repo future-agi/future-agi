@@ -1393,19 +1393,34 @@ class TestOneAgentPerRepository:
         assert again.created is False
         assert again.definition.id == job.agent_version.agent_definition_id
 
+    def test_a_build_on_the_default_branch_naming_no_entry_is_the_agents_page_agent(
+        self, client, user, workspace, gates
+    ):
+        body = _repo(values=VALUES)
+        del body["source"]["ref"]
+        with patch(
+            "simulate.services.agent_connect._default_branch", return_value="main"
+        ):
+            job = _job(_post(client, workspace, body))
+            again = _connected_from_agents_page(user, workspace, entry="agent.py")
+
+        assert again.created is False
+        assert again.definition.id == job.agent_version.agent_definition_id
+        assert _definitions(user.organization).count() == 1
+
     @pytest.mark.parametrize(
-        "other",
+        ("base_entry", "other"),
         [
-            {"subfolder": "billing"},
-            {"entry": "billing/agent.py"},
-            {"ref": "dev"},
+            (None, {"subfolder": "billing"}),
+            ("support/agent.py", {"entry": "billing/agent.py"}),
+            (None, {"ref": "dev"}),
         ],
         ids=["folder", "entry", "branch"],
     )
     def test_another_folder_entry_or_branch_gets_its_own_agent(
-        self, client, user, workspace, gates, other
+        self, client, user, workspace, gates, base_entry, other
     ):
-        base = _job(_post(client, workspace, _repo(values=VALUES)))
+        base = _job(_post(client, workspace, _repo(values=VALUES, entry=base_entry)))
         entry = other.pop("entry", None)
 
         job = _job(_post(client, workspace, _repo(values=VALUES, entry=entry, **other)))

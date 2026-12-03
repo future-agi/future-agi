@@ -6,10 +6,18 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from django.core.cache import cache
 
+from accounts.models.workspace import Workspace
+from integrations.services.github_app import GitHubAppError
 from integrations.services.source_hosts import Repository, RepositoryPage
 from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
-from simulate.services.agent_connect import connect_agent, start_scan
+from simulate.services.agent_connect import (
+    connect_agent,
+    default_branch_key,
+    existing_connected_agent,
+    start_scan,
+)
 from simulate.services.harness_github import GitHubResponse
 from simulate.services.hosted_harness import HostedHarnessError
 
@@ -266,3 +274,308 @@ class TestScanMarksConnectedAgents:
             "support/agent.py": str(connected.definition.id),
             "billing/agent.py": None,
         }
+
+
+FINGERPRINT = "simulate.services.agent_connect.uploaded_fingerprint"
+
+
+def _github_answers(default_branch="main", lookup_status="ok"):
+    def answer(repository, *, credential, purpose):
+        if purpose == "connect" and lookup_status != "ok":
+            return GitHubResponse(lookup_status)
+        body = {"id": 7, "private": False}
+        if purpose == "connect":
+            body["default_branch"] = default_branch
+        return GitHubResponse("ok", body)
+
+    return answer
+
+
+@pytest.fixture
+def github():
+    with (
+        patch(FINGERPRINT, return_value=None),
+        patch(LOOKUP, side_effect=_github_answers()) as looked_up,
+    ):
+        yield looked_up
+
+
+def _lookups(looked_up):
+    return [
+        one for one in looked_up.call_args_list if one.kwargs["purpose"] == "connect"
+    ]
+
+
+def _connect(organization, workspace, user, **fields):
+    source = {**PUBLIC, **fields}
+    return connect_agent(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        source={name: value for name, value in source.items() if value is not None},
+        name="Harbor",
+    )
+
+
+def _marked(auth_client, organization, workspace):
+    scan = AgentScan.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        source={name: value for name, value in PUBLIC.items() if name != "ref"},
+        status=AgentScan.Status.FOUND,
+        report={
+            "agents": [
+                {"name": "support", "subfolder": "", "entry": "support/agent.py"},
+                {"name": "billing", "subfolder": "", "entry": "billing/agent.py"},
+            ]
+        },
+    )
+    response = auth_client.get(f"{SCAN}{scan.id}/")
+    assert response.status_code == 200, response.content
+    return {
+        agent["entry"]: agent["connected_agent_id"]
+        for agent in response.json()["agents"]
+    }
+
+
+class TestOneAgentPerBranch:
+    @pytest.mark.usefixtures("github")
+    @pytest.mark.parametrize(
+        ("first", "second"), [(None, "main"), ("main", None)], ids=["blank", "main"]
+    )
+    def test_a_blank_branch_is_the_default_branch(
+        self, organization, workspace, user, first, second
+    ):
+        made = _connect(organization, workspace, user, ref=first)
+        again = _connect(organization, workspace, user, ref=second)
+
+        assert made.created is True
+        assert again.created is False
+        assert again.definition.id == made.definition.id
+
+    def test_a_default_branch_other_than_main_is_read_from_github(
+        self, organization, workspace, user, github
+    ):
+        github.side_effect = _github_answers(default_branch="master")
+
+        made = _connect(organization, workspace, user, ref=None)
+        master = _connect(organization, workspace, user, ref="master")
+        main = _connect(organization, workspace, user, ref="main")
+
+        assert master.created is False
+        assert master.definition.id == made.definition.id
+        assert main.created is True
+        assert main.definition.id != made.definition.id
+
+    @pytest.mark.usefixtures("github")
+    def test_a_named_branch_that_is_not_the_default_is_its_own_agent(
+        self, organization, workspace, user
+    ):
+        made = _connect(organization, workspace, user, ref=None)
+        dev = _connect(organization, workspace, user, ref="dev")
+
+        assert dev.created is True
+        assert dev.definition.id != made.definition.id
+
+    @pytest.mark.parametrize("status", ["error", "rate_limited", "not_found"])
+    def test_when_github_cannot_say_branches_match_only_as_written(
+        self, organization, workspace, user, github, status
+    ):
+        github.side_effect = _github_answers(lookup_status=status)
+
+        made = _connect(organization, workspace, user, ref=None)
+        main = _connect(organization, workspace, user, ref="main")
+        again = _connect(organization, workspace, user, ref=None)
+
+        assert main.created is True
+        assert main.definition.id != made.definition.id
+        assert again.created is False
+        assert again.definition.id == made.definition.id
+
+    def test_a_private_blank_branch_is_the_default_branch(
+        self, organization, workspace, user
+    ):
+        with (
+            patch(CONNECTED, return_value=True),
+            patch(LISTED, return_value=_page("acme/agent")),
+            patch(FINGERPRINT, return_value=None),
+        ):
+            made = _connect(organization, workspace, user, **{**PRIVATE, "ref": None})
+            again = _connect(organization, workspace, user, **PRIVATE)
+
+        assert made.created is True
+        assert again.created is False
+        assert again.definition.id == made.definition.id
+
+    def test_a_private_repository_github_cannot_list_matches_as_written(
+        self, organization, workspace, user
+    ):
+        with (
+            patch(CONNECTED, return_value=True),
+            patch(LISTED, return_value=_page("acme/agent")),
+            patch(FINGERPRINT, return_value=None),
+        ):
+            made = _connect(organization, workspace, user, **PRIVATE)
+        with patch(LISTED, side_effect=GitHubAppError("github_down", "down")):
+            blank = existing_connected_agent(
+                organization.id, workspace.id, {**PRIVATE, "ref": ""}
+            )
+            main = existing_connected_agent(organization.id, workspace.id, PRIVATE)
+
+        assert blank is None
+        assert main[0].id == made.definition.id
+
+    @pytest.mark.usefixtures("github")
+    def test_a_private_source_without_its_installation_asks_github_nothing(
+        self, organization, workspace, user
+    ):
+        _connect(organization, workspace, user, ref="main")
+        source = {"kind": "github", "repository": "acme/agent", "visibility": "private"}
+
+        with patch(LISTED) as listed:
+            found = existing_connected_agent(organization.id, workspace.id, source)
+
+        assert found is None
+        listed.assert_not_called()
+
+
+class TestOneAgentPerEntry:
+    @pytest.mark.usefixtures("github")
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [(None, "support/agent.py"), ("support/agent.py", None)],
+        ids=["no-entry-first", "entry-first"],
+    )
+    def test_a_source_naming_no_entry_is_the_one_agent_there(
+        self, organization, workspace, user, first, second
+    ):
+        made = _connect(organization, workspace, user, entry=first)
+        again = _connect(organization, workspace, user, entry=second)
+
+        assert made.created is True
+        assert again.created is False
+        assert again.definition.id == made.definition.id
+
+    @pytest.mark.usefixtures("github")
+    def test_two_named_entries_stay_two_agents(self, organization, workspace, user):
+        support = _connect(organization, workspace, user, entry="support/agent.py")
+        billing = _connect(organization, workspace, user, entry="billing/agent.py")
+        whole = _connect(organization, workspace, user, entry=None)
+
+        assert billing.created is True
+        assert billing.definition.id != support.definition.id
+        assert whole.created is True
+        assert whole.definition.id not in {support.definition.id, billing.definition.id}
+
+    @pytest.mark.usefixtures("github")
+    def test_a_legacy_agent_with_a_blank_branch_and_no_entry_is_reused(
+        self, organization, workspace, user
+    ):
+        legacy = _connect(organization, workspace, user, ref=None)
+        runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=legacy.version.id
+        )
+
+        picked = _connect(
+            organization, workspace, user, ref="main", entry="support/agent.py"
+        )
+
+        assert runtime.source.get("ref", "") == ""
+        assert "entry" not in runtime.agent_payload
+        assert picked.created is False
+        assert picked.definition.id == legacy.definition.id
+
+    def test_agents_already_doubled_answer_the_oldest(
+        self, organization, workspace, user, github
+    ):
+        github.side_effect = _github_answers(lookup_status="error")
+        oldest = _connect(organization, workspace, user, ref="main")
+        doubled = _connect(organization, workspace, user, ref=None)
+        github.side_effect = _github_answers()
+        cache.delete(default_branch_key(workspace.id, "acme/agent"))
+
+        answers = {
+            _connect(organization, workspace, user, ref=ref).definition.id
+            for ref in ("main", None, "main")
+        }
+
+        assert doubled.definition.id != oldest.definition.id
+        assert answers == {oldest.definition.id}
+
+
+class TestMatchScope:
+    @pytest.mark.usefixtures("github")
+    def test_another_workspace_gets_its_own_agent(self, organization, workspace, user):
+        other = Workspace.objects.create(
+            name="Other", organization=organization, created_by=user
+        )
+
+        made = _connect(organization, workspace, user, ref=None)
+        elsewhere = _connect(organization, other, user, ref="main")
+
+        assert elsewhere.created is True
+        assert elsewhere.definition.id != made.definition.id
+
+    def test_an_upload_matches_its_entry_as_written(
+        self, organization, workspace, user, github
+    ):
+        def connect(**fields):
+            return connect_agent(
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                source={**ARCHIVE, **fields},
+                name="Harbor",
+            )
+
+        with patch(ARCHIVE_EXISTS, return_value=True):
+            picked = connect(entry="support/agent.py")
+            whole = connect()
+            again = connect(entry="support/agent.py")
+
+        assert whole.created is True
+        assert whole.definition.id != picked.definition.id
+        assert again.definition.id == picked.definition.id
+        assert _lookups(github) == []
+
+    @pytest.mark.usefixtures("github")
+    def test_one_folder_written_three_ways_is_one_agent(
+        self, settings, organization, workspace, user
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+
+        agents = {
+            _connect(organization, workspace, user, subfolder=folder).definition.id
+            for folder in ("agent/", "/agent", "agent")
+        }
+
+        assert len(agents) == 1
+
+
+class TestScanMarksTheDefaultBranch:
+    def test_a_scan_with_a_blank_branch_marks_the_agent_on_the_default_branch(
+        self, auth_client, organization, workspace, user, github
+    ):
+        connected = _connect(organization, workspace, user, entry="support/agent.py")
+        github.reset_mock()
+
+        marked = _marked(auth_client, organization, workspace)
+
+        assert marked == {
+            "support/agent.py": str(connected.definition.id),
+            "billing/agent.py": None,
+        }
+        assert len(_lookups(github)) == 1
+
+    def test_github_is_asked_once_for_every_agent_found(
+        self, auth_client, organization, workspace, user, github
+    ):
+        _connect(organization, workspace, user, entry="support/agent.py")
+        github.side_effect = _github_answers(lookup_status="error")
+        github.reset_mock()
+
+        first = _marked(auth_client, organization, workspace)
+        second = _marked(auth_client, organization, workspace)
+
+        assert first == second == {"support/agent.py": None, "billing/agent.py": None}
+        assert len(_lookups(github)) == 1

@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -28,6 +29,9 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.hosted_harness import HostedHarnessError
 
+if TYPE_CHECKING:
+    from integrations.services.source_hosts import Repository
+
 logger = structlog.get_logger(__name__)
 
 Trigger = HarnessAgentVersionRuntime.Trigger
@@ -44,6 +48,8 @@ SOURCE_KEYS = (
     "repository_id",
     "archive_artifact_id",
 )
+DEFAULT_BRANCH_CACHE_SECONDS = 300
+UNKNOWN_BRANCH_CACHE_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -115,18 +121,27 @@ def _check_source(
     return checked
 
 
-def installation_repository_id(installation_id: str, repository: str) -> int:
-    from integrations.services.github_app import GitHubAppError, list_repositories
+def _installation_repository(
+    installation_id: str, repository: str
+) -> Repository | None:
+    from integrations.services.github_app import list_repositories
 
     wanted = repository.lower()
     page: int | None = 1
+    while page is not None:
+        listed = list_repositories(installation_id, query=repository, page=page)
+        for candidate in listed.repositories:
+            if candidate.full_name.lower() == wanted:
+                return candidate
+        page = listed.next_page
+    return None
+
+
+def installation_repository_id(installation_id: str, repository: str) -> int:
+    from integrations.services.github_app import GitHubAppError
+
     try:
-        while page is not None:
-            listed = list_repositories(installation_id, query=repository, page=page)
-            for candidate in listed.repositories:
-                if candidate.full_name.lower() == wanted:
-                    return candidate.id
-            page = listed.next_page
+        found = _installation_repository(installation_id, repository)
     except GitHubAppError as exc:
         raise HostedHarnessError(
             "source_unreachable",
@@ -135,6 +150,8 @@ def installation_repository_id(installation_id: str, repository: str) -> int:
             retryable=exc.retryable,
             details={"status": exc.code},
         ) from exc
+    if found is not None:
+        return found.id
     logger.info(
         "agent_connect_private_repository_not_found",
         installation_id=installation_id,
@@ -146,6 +163,62 @@ def installation_repository_id(installation_id: str, repository: str) -> int:
         " GitHub",
         status_code=422,
     )
+
+
+def default_branch_key(workspace_id: Any, repository: str) -> str:
+    return f"agent-connect:default-branch:{workspace_id}:{repository.lower()}"
+
+
+def _default_branch(
+    organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
+) -> str:
+    from simulate.services.harness_github import safe_repository
+
+    repository = str(source.get("repository") or "")
+    installation_id = str(source.get("installation_id") or "")
+    private = source.get("visibility") == "private"
+    if (private and not installation_id) or not safe_repository(repository):
+        return ""
+    key = default_branch_key(workspace_id, repository)
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    if private:
+        branch = _private_default_branch(installation_id, repository)
+    else:
+        branch = _public_default_branch(organization_id, workspace_id, repository)
+    cache.set(
+        key,
+        branch,
+        DEFAULT_BRANCH_CACHE_SECONDS if branch else UNKNOWN_BRANCH_CACHE_SECONDS,
+    )
+    return branch
+
+
+def _private_default_branch(installation_id: str, repository: str) -> str:
+    from integrations.services.github_app import GitHubAppError
+
+    try:
+        found = _installation_repository(installation_id, repository)
+    except GitHubAppError as exc:
+        logger.info("agent_connect_default_branch_unknown", code=exc.code)
+        return ""
+    return found.default_branch if found is not None else ""
+
+
+def _public_default_branch(
+    organization_id: Any, workspace_id: Any, repository: str
+) -> str:
+    from simulate.services.harness_agent_changes import github_repository
+    from simulate.services.harness_github import read_credential
+
+    with read_credential(organization_id, workspace_id, allow_public=True) as held:
+        response = github_repository(repository, credential=held, purpose="connect")
+    body = response.body if response.status == "ok" else None
+    if not isinstance(body, Mapping):
+        logger.info("agent_connect_default_branch_unknown", code=response.status)
+        return ""
+    return str(body.get("default_branch") or "")
 
 
 def _require_public_repository(
@@ -211,25 +284,26 @@ def start_scan(
 def connect_lock_name(
     organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
 ) -> str:
-    """One name per agent a source connects, so two connects of it queue."""
+    """One name per repository folder or upload, so connects that could stand for
+    one agent queue whatever branch or entry file they name."""
     if source.get("kind") == "archive":
         identity = f"archive:{source.get('archive_artifact_id')}"
     else:
         identity = (
-            f"github:{str(source.get('repository') or '').lower()}"
-            f":{source.get('subfolder') or ''}:{source.get('ref') or ''}"
+            f"github:{str(source.get('repository') or '').lower()}:{_subfolder(source)}"
         )
-    return (
-        f"agent-connect:{organization_id}:{workspace_id}:{identity}"
-        f":{source.get('entry') or ''}"
-    )
+    return f"agent-connect:{organization_id}:{workspace_id}:{identity}"
+
+
+def _subfolder(source: Mapping[str, Any]) -> str:
+    return str(source.get("subfolder") or "").strip().removeprefix("./").strip("/")
 
 
 def _picked(
     source: Mapping[str, Any], agent_payload: Mapping[str, Any]
 ) -> tuple[str, str, str]:
     return (
-        str(source.get("subfolder") or ""),
+        _subfolder(source),
         str(agent_payload.get("entry") or ""),
         str(source.get("ref") or ""),
     )
@@ -239,7 +313,10 @@ def existing_connected_agent(
     organization_id: Any, workspace_id: Any, source: Mapping[str, Any]
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
-    upload) and entry file in the workspace, with its first version."""
+    upload) and entry file in the workspace, with its first version. A blank branch
+    is the repository's default one. From GitHub, a source naming no entry file is
+    the one agent of its folder and branch, and an agent connected with no entry
+    file stands for any entry picked there."""
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         organization_id=organization_id,
         workspace_id=workspace_id,
@@ -257,15 +334,28 @@ def existing_connected_agent(
             source_kind=SourceKind.GITHUB,
             source__repository__iexact=str(source.get("repository") or ""),
         )
-    wanted = _picked(source, source)
-    match = next(
-        (
-            row
-            for row in rows.order_by("created_at")
-            if _picked(row.source or {}, row.agent_payload or {}) == wanted
-        ),
-        None,
-    )
+    subfolder, entry, ref = _picked(source, source)
+    candidates = []
+    for row in rows.order_by("created_at", "id"):
+        row_subfolder, row_entry, row_ref = _picked(
+            row.source or {}, row.agent_payload or {}
+        )
+        if row_subfolder == subfolder:
+            candidates.append((row, row_entry, row_ref))
+    default = ""
+    if any(bool(row_ref) != bool(ref) for _, _, row_ref in candidates):
+        default = _default_branch(organization_id, workspace_id, source)
+    on_branch = [
+        (row, row_entry)
+        for row, row_entry, row_ref in candidates
+        if (row_ref or default) == (ref or default)
+    ]
+    match = next((row for row, row_entry in on_branch if row_entry == entry), None)
+    if match is None and source.get("kind") != "archive":
+        if entry:
+            match = next((row for row, row_entry in on_branch if not row_entry), None)
+        elif len(on_branch) == 1:
+            match = on_branch[0][0]
     if match is None:
         return None
     return match.agent_definition, match.agent_version
