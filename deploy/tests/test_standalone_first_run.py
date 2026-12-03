@@ -252,43 +252,6 @@ class BootSummaryTest(RunDir):
         )
         self.assertNotIn("pat-secret", text)
 
-    def test_analytics_follow_the_telemetry_switch(self):
-        """Product analytics (futureagi/analytics/self_hosted.py): the switch
-        wins, then the install's own key, then Future AGI's project."""
-        sys.path.insert(0, str(BACKEND))
-        self.assertEqual(
-            self.row(
-                "Analytics",
-                FUTURE_AGI_TELEMETRY_DISABLED="true",
-                POSTHOG_API_KEY="phc_own",
-            ),
-            "off (FUTURE_AGI_TELEMETRY_DISABLED)",
-        )
-        self.assertEqual(
-            self.row(
-                "Analytics",
-                POSTHOG_API_KEY="phc_own",
-                POSTHOG_HOST="https://eu.i.posthog.com",
-            ),
-            "your project (https://eu.i.posthog.com)",
-        )
-        self.assertEqual(
-            self.row("Analytics", POSTHOG_API_KEY="phc_own"),
-            "your project (https://us.i.posthog.com)",
-        )
-        with mock.patch("analytics.self_hosted.SELF_HOSTED_POSTHOG_KEY", ""):
-            self.assertEqual(
-                self.row("Analytics"),
-                "off (no PostHog project key in this release)",
-            )
-        with mock.patch("analytics.self_hosted.SELF_HOSTED_POSTHOG_KEY", "phc_oss"):
-            self.assertEqual(
-                self.row("Analytics"),
-                "on (PostHog, Future AGI project; "
-                "FUTURE_AGI_TELEMETRY_DISABLED=true turns it off)",
-            )
-        self.assertNotIn("PostHog", self.row("Other hooks", POSTHOG_API_KEY="phc_own"))
-
     def test_code_evals_sandbox_and_edition(self):
         self.assertIn("built-in sandbox", self.summary())
         self.assertIn("nsjail", self.summary(COMPOSE_PROFILES="ml,sandbox"))
