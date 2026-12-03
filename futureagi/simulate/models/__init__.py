@@ -43,6 +43,7 @@ from .harness_versioning import (
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HarnessTaskSplit,
+    HarnessTaskSplitChoice,
     TaskSplit,
 )
 from .hosted_harness import (
@@ -122,6 +123,7 @@ __all__ = [
     "HarnessSuiteValidation",
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
+    "HarnessTaskSplitChoice",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",
