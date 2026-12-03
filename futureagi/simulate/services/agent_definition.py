@@ -5,11 +5,13 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
 from simulate.services.types.agent_definition import ProviderCredentialsInput
+from tfc.routers import force_primary
 
 MASKED_VALUE = "********"
 SERVER_URL_CHANGE_NEEDS_SECRETS = (
@@ -215,33 +217,172 @@ def _apply_non_secrets(
             creds.max_concurrency = int(max_concurrency)
 
 
-def _adopt_legacy_credentials(version):
-    """Migrate credentials from the old agent_definition FK to this version."""
+_KEY_STORAGE = {"vapi": "vapi", "bland": "vapi", "retell": "retell"}
+_REENTER_KEY = "Enter a new API key for this provider."
+
+
+def provider_family(provider):
+    name = str(provider or "").strip().lower()
+    return "livekit" if name == "livekit_bridge" else name
+
+
+def _recorded_provider(version):
+    snapshot = getattr(version, "configuration_snapshot", None)
+    return snapshot.get("provider") if isinstance(snapshot, dict) else None
+
+
+def credential_row_matches(row, version, provider):
+    """Check the pin and both possible owners before reading or adopting a key."""
+    if row.agent_definition_id not in (None, version.agent_definition_id):
+        return False
+    provider = provider_family(provider)
+    if provider not in _KEY_STORAGE:
+        return True
+    if row.provider_type != _KEY_STORAGE[provider]:
+        return False
+    recorded = _recorded_provider(version)
+    if recorded and provider_family(recorded) != provider:
+        return False
+    # Migration 0071 encoded Bland as Vapi. The current definition is mutable;
+    # it cannot fill in missing provenance on either version.
+    if provider == "bland" and not recorded:
+        return False
+    if row.agent_version_id is None:
+        current = provider_family(version.agent_definition.provider)
+        if provider == "bland" or (provider == "vapi" and current != provider):
+            assistant = row.assistant_id.strip()
+            snapshot = version.configuration_snapshot or {}
+            if not isinstance(snapshot, dict):
+                return False
+            pinned = snapshot.get("assistant_id")
+            if not isinstance(pinned, str):
+                return False
+            return bool(assistant) and pinned.strip() == assistant
+        return True
+    owner = version if row.agent_version_id == version.pk else row.agent_version
+    if owner.agent_definition_id != version.agent_definition_id:
+        return False
+    owner_provider = _recorded_provider(owner)
+    if not owner_provider and provider != "bland":
+        owner_provider = version.agent_definition.provider
+    return provider_family(owner_provider) == provider
+
+
+def _key_row(agent, version, *, allow_legacy=True):
+    own = getattr(version, "credentials", None)
+    if own is not None and own.api_key:
+        return own
+    if allow_legacy:
+        return getattr(agent, "credentials_legacy", None)
+    return None
+
+
+def _save_key_row(agent, version, provider, *, allow_legacy=True):
+    own = getattr(version, "credentials", None)
+    # An empty Vapi row can use the definition fallback. Do not fill it from
+    # an older legacy row just because no new key was typed.
+    if provider == "vapi" and own is not None and agent.api_key:
+        return own
+    return _key_row(agent, version, allow_legacy=allow_legacy)
+
+
+def validate_provider_key(agent, version, provider, api_key, *, allow_legacy=True):
+    """Inspect the pre-edit definition and source before a mask can be resolved."""
+    key = (api_key or "").strip()
+    provider = provider_family(provider)
+    if provider not in _KEY_STORAGE or _typed(key):
+        return
+    source = provider_family(_recorded_provider(version) or agent.provider)
+    if provider != source or provider != provider_family(agent.provider):
+        if is_masked(key) or agent.api_key:
+            raise CredentialsNeedReentry(_REENTER_KEY)
+        saved = ProviderCredentials.all_objects.filter(
+            Q(agent_definition=agent) | Q(agent_version__agent_definition=agent)
+        )
+        if saved.exclude(api_key="", api_secret="").exists():
+            raise CredentialsNeedReentry(_REENTER_KEY)
+    row = _save_key_row(agent, version, provider, allow_legacy=allow_legacy)
+    if row is None or not row.api_key:
+        return
+    if version is None:
+        if (
+            provider == "bland"
+            or row.agent_version_id is not None
+            or row.provider_type != _KEY_STORAGE[provider]
+        ):
+            raise CredentialsNeedReentry(_REENTER_KEY)
+    elif not credential_row_matches(row, version, provider):
+        raise CredentialsNeedReentry(_REENTER_KEY)
+
+
+def key_for_version_save(agent, version, provider, api_key):
+    """Resolve retained generic keys against the source, never the new version."""
+    provider = provider_family(provider)
+    validate_provider_key(agent, version, provider, api_key)
+    if _typed(api_key or "") or version is None:
+        return api_key
+    if provider not in _KEY_STORAGE:
+        source = _recorded_provider(version) or agent.provider
+        same_family = provider_family(provider) == provider_family(source)
+        if not same_family or not is_masked(api_key or ""):
+            return None
+    row = _save_key_row(agent, version, provider)
+    if row is None or not credential_row_matches(row, version, provider):
+        return None
     try:
-        agent = version.agent_definition
-        legacy = agent.credentials_legacy
-        if legacy and not legacy.agent_version:
-            legacy.agent_version = version
-            legacy.agent_definition = None
-            legacy.save(update_fields=["agent_version", "agent_definition"])
-            return True
-    except ProviderCredentials.DoesNotExist:
-        pass
-    return False
+        value = row.get_api_key()
+        if row.api_key and not value:
+            raise CredentialsNeedReentry(_REENTER_KEY)
+        return value or None
+    except ValueError as exc:
+        raise CredentialsNeedReentry(_REENTER_KEY) from exc
 
 
-def sync_provider_credentials(version, data: ProviderCredentialsInput):
+def _adopt_legacy_credentials(version, provider):
+    """Migrate credentials from the old agent_definition FK to this version."""
+    legacy = getattr(version.agent_definition, "credentials_legacy", None)
+    if legacy is None or legacy.agent_version_id is not None:
+        return False
+    if not credential_row_matches(legacy, version, provider):
+        return False
+    legacy.agent_version = version
+    legacy.agent_definition = None
+    legacy.save(update_fields=["agent_version", "agent_definition"])
+    return True
+
+
+@transaction.atomic
+@force_primary()
+def sync_provider_credentials(
+    version, data: ProviderCredentialsInput, *, allow_legacy=True
+):
     """Create or update version-scoped ProviderCredentials."""
+    agent = AgentDefinition.no_workspace_objects.select_for_update(of=("self",)).get(
+        pk=version.agent_definition_id
+    )
+    target = AgentVersion.no_workspace_objects.select_for_update(of=("self",)).get(
+        pk=version.pk, agent_definition=agent
+    )
+    target.agent_definition = agent
+    recorded = _recorded_provider(target)
+    provider = data.provider.strip()
+    family = provider_family(provider)
+    allow_legacy = allow_legacy or family not in _KEY_STORAGE
     if not _has_credential_fields(data):
-        # When no credential fields are provided, attempt to adopt legacy
-        # credentials from the old agent_definition FK if they exist.
-        if version.pk is not None:
-            _adopt_legacy_credentials(version)
+        if (
+            allow_legacy
+            and not getattr(target, "credentials", None)
+            and _adopt_legacy_credentials(target, recorded or agent.provider)
+        ):
+            version.credentials = target.credentials
         return
 
-    provider = (data.provider or "").strip()
+    validate_provider_key(
+        agent, target, provider, data.api_key, allow_legacy=allow_legacy
+    )
+    family_changed = provider_family(recorded or agent.provider) != family
 
-    if provider in ("livekit", "livekit_bridge"):
+    if family == "livekit":
         provider_type = ProviderCredentials.ProviderType.LIVEKIT
         api_key = (data.livekit_api_key or "").strip()
         api_secret = (data.livekit_api_secret or "").strip()
@@ -250,7 +391,7 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
         agent_name = (data.livekit_agent_name or "").strip()
         config_json = data.livekit_config_json
         max_concurrency = data.livekit_max_concurrency
-    elif provider == "retell":
+    elif family == "retell":
         provider_type = ProviderCredentials.ProviderType.RETELL
         api_key = (data.api_key or "").strip()
         api_secret = ""
@@ -269,17 +410,24 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
         config_json = None
         max_concurrency = data.livekit_max_concurrency
 
-    try:
-        creds = ProviderCredentials.objects.get(agent_version=version)
-    except ProviderCredentials.DoesNotExist:
-        if _adopt_legacy_credentials(version):
-            creds = ProviderCredentials.objects.get(agent_version=version)
+    authored_key = family in _KEY_STORAGE and _typed(api_key)
+    creds = getattr(target, "credentials", None)
+    if creds is None:
+        if (
+            allow_legacy
+            and not family_changed
+            and (recorded == provider or not authored_key)
+            and _adopt_legacy_credentials(target, provider)
+        ):
+            creds = target.credentials
         else:
             creds = ProviderCredentials(
-                agent_version=version,
+                agent_version=target,
                 provider_type=provider_type,
             )
-    provider_changed = creds.provider_type != provider_type
+    if creds.agent_definition_id not in (None, agent.pk):
+        raise CredentialsNeedReentry("This credential belongs to a different agent.")
+    provider_changed = family_changed or creds.provider_type != provider_type
     if not provider_changed and (creds.api_key or creds.api_secret):
         refuse_moved_secrets(
             stored_url=creds.server_url,
@@ -302,6 +450,15 @@ def sync_provider_credentials(version, data: ProviderCredentialsInput):
         provider_changed=provider_changed,
     )
     creds.save()
+    version.credentials = creds
+    if recorded != provider and (data.provider_was_provided or authored_key):
+        # In particular, two different authored providers can share one row type.
+        target.configuration_snapshot = {
+            **(target.configuration_snapshot or {}),
+            "provider": provider,
+        }
+        target.save(update_fields=["configuration_snapshot"])
+        version.configuration_snapshot = target.configuration_snapshot
 
 
 def resolve_api_key_for_version(version):
@@ -314,25 +471,12 @@ def resolve_api_key_for_version(version):
     """
     if version is None:
         return None
-    try:
-        creds = version.credentials
-        if creds and creds.get_api_key():
-            return creds.get_api_key()
-    except AgentVersion.credentials.RelatedObjectDoesNotExist:
-        pass
-    # Fallback: check legacy credentials linked to the agent definition.
-    # Before migration 0076, ProviderCredentials was OneToOne to
-    # AgentDefinition (related_name="credentials_legacy"). Older versions
-    # that are not the latest may not have been backfilled with their own
-    # agent_version FK.
-    try:
-        agent = version.agent_definition
-        legacy = agent.credentials_legacy
-        if legacy and legacy.get_api_key():
-            return legacy.get_api_key()
-    except ProviderCredentials.DoesNotExist:
-        pass
-    return None
+    agent = version.agent_definition
+    provider = _recorded_provider(version) or agent.provider
+    row = _key_row(agent, version)
+    if row is None or not credential_row_matches(row, version, provider):
+        return None
+    return row.get_api_key() or None
 
 
 def resolve_api_secret_for_version(version):

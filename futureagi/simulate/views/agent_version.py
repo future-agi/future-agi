@@ -32,6 +32,8 @@ from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import (
     CredentialsNeedReentry,
     is_masked,
+    key_for_version_save,
+    provider_family,
     refuse_moved_secrets,
     resolve_api_key_for_version,
     resolve_api_secret_for_version,
@@ -47,6 +49,7 @@ from simulate.utils.eval_summary import (
     _get_completed_call_executions_for_agent_version,
     _get_eval_config_for_agent_version,
 )
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
@@ -153,12 +156,14 @@ class CreateAgentVersionView(APIView):
         },
         reject_unknown_fields=True,
     )
+    @transaction.atomic
+    @force_primary()
     def post(self, request, agent_id, *args, **kwargs):
         """
         Create a new version of an agent definition.
         """
         try:
-            agent = AgentDefinition.objects.get(
+            agent = AgentDefinition.objects.select_for_update(of=("self",)).get(
                 id=agent_id,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -186,6 +191,12 @@ class CreateAgentVersionView(APIView):
                 and is_masked(incoming_livekit_api_secret)
             )
             active_version = agent.active_version or agent.latest_version
+            provider = validated.get("provider", agent.provider) or ""
+            same_family = provider_family(provider) == provider_family(agent.provider)
+            allow_legacy = active_version is None and same_family
+            api_key = key_for_version_save(
+                agent, active_version, provider, incoming_api_key
+            )
             if preserve_livekit_api_key or preserve_livekit_api_secret:
                 refuse_moved_secrets(
                     stored_url=resolve_server_url_for_version(active_version),
@@ -255,27 +266,16 @@ class CreateAgentVersionView(APIView):
                 # resends the LiveKit key/secret masked (it never holds the real
                 # value), so without this a new version blanks them → the hosted
                 # runner authenticates with empty creds and room create returns 401.
-                existing_api_key = None
                 existing_livekit_api_key = None
                 existing_livekit_api_secret = None
-                if (
-                    preserve_existing_api_key
-                    or preserve_livekit_api_key
-                    or preserve_livekit_api_secret
-                ):
-                    if active_version:
-                        if preserve_existing_api_key:
-                            existing_api_key = resolve_api_key_for_version(
-                                active_version
-                            )
-                        if preserve_livekit_api_key:
-                            existing_livekit_api_key = resolve_api_key_for_version(
-                                active_version
-                            )
-                        if preserve_livekit_api_secret:
-                            existing_livekit_api_secret = (
-                                resolve_api_secret_for_version(active_version)
-                            )
+                if active_version and preserve_livekit_api_key:
+                    existing_livekit_api_key = resolve_api_key_for_version(
+                        active_version
+                    )
+                if active_version and preserve_livekit_api_secret:
+                    existing_livekit_api_secret = resolve_api_secret_for_version(
+                        active_version
+                    )
 
                 version = agent.create_version(
                     description=agent.description,
@@ -285,12 +285,8 @@ class CreateAgentVersionView(APIView):
                 version.activate()
 
                 creds_input = ProviderCredentialsInput(
-                    provider=validated.get("provider") or agent.provider or "",
-                    api_key=(
-                        existing_api_key
-                        if preserve_existing_api_key
-                        else validated.get("api_key")
-                    ),
+                    provider=provider,
+                    api_key=api_key,
                     assistant_id=validated.get("assistant_id"),
                     livekit_url=validated.get("livekit_url"),
                     livekit_api_key=(
@@ -357,7 +353,11 @@ class CreateAgentVersionView(APIView):
                     and not has_setting_value
                     and agent_is_source(agent)
                 ):
-                    sync_provider_credentials(version, creds_input)
+                    # A retained key was selected from the pre-edit source. The
+                    # new snapshot's assistant cannot authorize a different row.
+                    sync_provider_credentials(
+                        version, creds_input, allow_legacy=allow_legacy
+                    )
 
                 if observability_enabled is None:
                     # An absent field leaves a code agent's switch as it is.

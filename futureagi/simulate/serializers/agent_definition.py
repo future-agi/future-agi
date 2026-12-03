@@ -18,10 +18,12 @@ from simulate.services.agent_definition import (
     is_masked,
     merge_websocket_secrets,
     sync_provider_credentials,
+    validate_provider_key,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tfc.permissions.utils import cached_is_read_only_user
+from tfc.routers import force_primary
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.observability_switch import observability_is_on
 
@@ -66,6 +68,19 @@ def _save_credentials(version, creds_input):
         sync_provider_credentials(version, creds_input)
     except CredentialsNeedReentry as error:
         raise serializers.ValidationError(error.message) from error
+
+
+def _credential_edit(instance, validated_data):
+    version = instance.active_version or instance.latest_version
+    provider = validated_data.get("provider", instance.provider) or ""
+    creds = _extract_credentials_input(validated_data, fallback_provider=provider)
+    try:
+        validate_provider_key(instance, version, provider, creds.api_key)
+    except CredentialsNeedReentry as error:
+        raise serializers.ValidationError({"api_key": error.message}) from error
+    if is_masked(creds.api_key or ""):
+        validated_data.pop("api_key", None)
+    return version, creds
 
 
 def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
@@ -473,24 +488,17 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         return instance
 
     @transaction.atomic
+    @force_primary()
     def update(self, instance, validated_data):
         instance = AgentDefinition.objects.select_for_update(of=("self",)).get(
             pk=instance.pk
         )
         validated_data.update(_merged_websocket(validated_data, instance))
 
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
-
-        new_api_key = validated_data.get("api_key")
-        if new_api_key is not None and is_masked(new_api_key):
-            validated_data.pop("api_key")
+        version, creds_input = _credential_edit(instance, validated_data)
 
         instance = super().update(instance, validated_data)
 
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
         if version:
             _save_credentials(version, creds_input)
         return instance
@@ -640,6 +648,8 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
                 organization=organization
             )
 
+    @transaction.atomic
+    @force_primary()
     def update(self, instance, validated_data):
         # Serialize concurrent writes on this agent (see
         # AgentDefinitionSerializer.update for the same pattern).
@@ -647,9 +657,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             pk=instance.pk
         )
 
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
+        version, creds_input = _credential_edit(instance, validated_data)
 
         instance.agent_name = validated_data.get("agent_name", instance.agent_name)
         instance.language = validated_data.get("language", instance.language)
@@ -677,8 +685,6 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             instance.knowledge_base = validated_data.get("knowledge_base")
         instance.save()
 
-        creds_input.provider = instance.provider or creds_input.provider
-        version = instance.active_version or instance.latest_version
         if version:
             _save_credentials(version, creds_input)
         return instance

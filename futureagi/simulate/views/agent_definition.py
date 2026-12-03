@@ -48,10 +48,11 @@ from simulate.services.agent_definition import (
     delete_agent,
     delete_agents,
     is_masked,
+    key_for_version_save,
     merge_websocket_secrets,
-    resolve_api_key_for_version,
     resolve_stored_api_key,
     sync_provider_credentials,
+    validate_provider_key,
 )
 from simulate.services.agent_overview import (
     annotate_agent_rows,
@@ -91,6 +92,7 @@ from simulate.services.provider_profile import (
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from tfc.ee_stub import _ee_stub
+from tfc.routers import force_primary
 
 try:
     from ee.voice.services.vapi_service import VapiService
@@ -1098,12 +1100,19 @@ class EditAgentDefinitionView(APIView):
                 changed_fields.append("knowledge_base")
             # Only what this request set: a full save of this copy could undo an
             # observability link another request wrote meanwhile.
-            with transaction.atomic():
-                current = (
-                    AgentDefinition.objects.select_for_update(of=("self",))
-                    .only("id", "websocket_url", "websocket_headers")
-                    .get(pk=agent.pk)
+            with transaction.atomic(), force_primary():
+                current = AgentDefinition.objects.select_for_update(of=("self",)).get(
+                    pk=agent.pk
                 )
+                version = current.active_version or current.latest_version
+                provider = validated.get("provider", current.provider) or ""
+                if preserve_existing_api_key:
+                    api_key = key_for_version_save(
+                        current, version, provider, incoming_api_key
+                    )
+                else:
+                    validate_provider_key(current, version, provider, incoming_api_key)
+                    api_key = incoming_api_key
                 for field, value in merge_websocket_secrets(
                     validated, current.websocket_url, current.websocket_headers
                 ).items():
@@ -1113,22 +1122,9 @@ class EditAgentDefinitionView(APIView):
                 # Route livekit_* fields to ProviderCredentials so they
                 # actually persist (setattr on the model is a no-op for these
                 # since they aren't real columns).
-                if preserve_existing_api_key:
-                    version = agent.active_version or agent.latest_version
-                    existing_api_key = (
-                        resolve_api_key_for_version(version) if version else None
-                    )
-                else:
-                    existing_api_key = None
-                version = agent.active_version or agent.latest_version
-
                 creds_input = ProviderCredentialsInput(
-                    provider=validated.get("provider") or agent.provider or "",
-                    api_key=(
-                        existing_api_key
-                        if preserve_existing_api_key
-                        else validated.get("api_key")
-                    ),
+                    provider=provider,
+                    api_key=api_key,
                     assistant_id=validated.get("assistant_id"),
                     livekit_url=validated.get("livekit_url"),
                     livekit_api_key=validated.get("livekit_api_key"),
