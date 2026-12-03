@@ -97,8 +97,12 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             await self.close(code=4003)
             return
 
-        # Resolve workspace
+        # Resolve workspace. Without one, only organization-wide roles may chat:
+        # tools treat a missing workspace as covering the whole organization.
         self.workspace = await self._get_workspace()
+        if self.workspace is None and not await self._has_global_workspace_access():
+            await self.close(code=4003)
+            return
 
         # The per-user group lets membership changes close this socket.
         self.user_group_name = user_socket_group(self.user.id)
@@ -157,6 +161,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
     async def _handle_chat(self, content):
+        # Workspace access was checked at connect; it can be revoked since.
+        # Check it again before any lookup, fetch, write or agent run.
+        if not await self._workspace_still_allowed():
+            await self._stop_all_agent_runs()
+            await self.close(code=4003)
+            return
+
         conversation_id = content.get("conversation_id")
         message_content = content.get("message", "")
         # Context can be a string or an object {page: "...", path: "...", entity_type: "...", entity_id: "..."}
@@ -728,9 +739,17 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_workspace(self):
-        from accounts.models import Workspace
+        """Resolve a workspace in the organization that the user can access.
 
-        if not self.organization_id:
+        Every step checks ``can_access_workspace``, as the REST workspace
+        resolver does. The organization's default workspace is used only when
+        the user can access it; with no accessible workspace this is None.
+        """
+        from accounts.models import Workspace
+        from accounts.models.workspace import WorkspaceMembership
+
+        user = self.user
+        if user is None or not self.organization_id:
             return None
 
         # Prefer workspace_id from query params
@@ -741,13 +760,13 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     organization_id=self.organization_id,
                     is_active=True,
                 )
-                if self.user.can_access_workspace(workspace):
+                if user.can_access_workspace(workspace):
                     return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         # Fallback to user.config
-        user_config = getattr(self.user, "config", {}) or {}
+        user_config = getattr(user, "config", {}) or {}
         preferred_workspace_id = user_config.get(
             "currentWorkspaceId"
         ) or user_config.get("defaultWorkspaceId")
@@ -759,20 +778,55 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     organization_id=self.organization_id,
                     is_active=True,
                 )
-                if self.user.can_access_workspace(workspace):
+                if user.can_access_workspace(workspace):
                     return workspace
-            except (Workspace.DoesNotExist, ValueError):
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
-        # Fallback to default workspace
-        try:
-            return Workspace.objects.get(
-                organization_id=self.organization_id,
-                is_default=True,
+        # Fallback to the default workspace, when the user can access it
+        default_workspace = Workspace.objects.filter(
+            organization_id=self.organization_id, is_default=True, is_active=True
+        ).first()
+        if default_workspace and user.can_access_workspace(default_workspace):
+            return default_workspace
+
+        # Fallback to a workspace the user is a member of in this organization
+        membership = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization_id=self.organization_id,
+                workspace__is_active=True,
+                workspace__deleted=False,
                 is_active=True,
             )
-        except Workspace.DoesNotExist:
-            return None
+            .select_related("workspace")
+            .order_by("created_at", "id")
+            .first()
+        )
+        if membership and user.can_access_workspace(membership.workspace):
+            return membership.workspace
+        return None
+
+    @database_sync_to_async
+    def _has_global_workspace_access(self) -> bool:
+        """Whether the user's organization role covers every workspace."""
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        has_access: bool = user.has_global_workspace_access(self.organization)
+        return has_access
+
+    @database_sync_to_async
+    def _workspace_still_allowed(self) -> bool:
+        """Whether the user can still use this socket's workspace."""
+        user = self.user
+        if user is None or self.organization is None:
+            return False
+        if self.workspace is None:
+            allowed: bool = user.has_global_workspace_access(self.organization)
+            return allowed
+        allowed = user.can_access_workspace(self.workspace)
+        return allowed
 
     @database_sync_to_async
     def _owns_conversation(self, conversation_id):
