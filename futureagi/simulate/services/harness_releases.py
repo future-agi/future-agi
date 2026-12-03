@@ -971,9 +971,10 @@ def create_composition(
     with transaction.atomic():
         # A reconnected environment keeps its scenario rows, which past runs point at, and
         # moves them to the new agent's run test.
+        # A soft-deleted row still holds its key; `index_scenarios` restores it.
         kept = {
             row.scenario_key: row
-            for row in HostedHarnessScenario.no_workspace_objects.filter(job=job)
+            for row in HostedHarnessScenario._base_manager.filter(job=job)
         }
         for persona, row in zip(personas, rows, strict=True):
             if scenario_row := kept.get(persona["scenario_key"]):

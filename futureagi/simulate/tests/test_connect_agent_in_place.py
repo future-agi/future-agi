@@ -244,6 +244,22 @@ class TestConnectInPlace:
         built.save(update_fields=["payload"])
         assert serialize_job(built)["versioning"]["enabled"] is False
 
+    def test_a_reconnect_brings_back_a_deleted_scenario_its_suite_lists(
+        self, organization, workspace, suite, built
+    ):
+        _connect(organization, workspace, suite, built, _version(organization))
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=built, scenario_key="late"
+        ).update(deleted=True)
+        _connect(
+            organization, workspace, suite, built, _version(organization), "agent_other"
+        )
+        assert set(
+            HostedHarnessScenario.no_workspace_objects.filter(job=built).values_list(
+                "scenario_key", flat=True
+            )
+        ) == {"refund", "late"}
+
     def test_a_connected_design_drops_scenarios_its_suite_no_longer_has(
         self, settings, organization, workspace, suite, built
     ):
