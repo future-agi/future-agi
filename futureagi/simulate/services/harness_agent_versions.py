@@ -3952,7 +3952,8 @@ def _bind_connected_agent(
     credential names and writes nothing to the agent; it stays pinned unless the
     creation asks to follow production. An agent ``reused`` because the creation's
     source or assistant is its own is bound whatever its check: the build checks
-    it."""
+    it. Either way, a version whose legacy row lists credential names but holds no
+    values of its own is refused."""
     payload = job.payload
     agent = dict(payload.get("agent") or {})
     version = _named_version(definition, metadata) or (
@@ -3972,6 +3973,18 @@ def _bind_connected_agent(
     if not reused:
         require_found_check(definition)
         _require_ready(runtime)
+    if runtime is not None and not own_credential_set(runtime):
+        # A legacy row's values are another environment's stored secrets, never
+        # copied here: a job bound to its names would have none of them at launch.
+        names = version_credential_names(runtime)
+        if names:
+            raise HostedHarnessError(
+                "credential_missing",
+                "This agent version was saved before its credentials were kept"
+                " with it; enter them again to build from it",
+                status_code=422,
+                details={"names": names},
+            )
     source = dict(payload.get("source") or {})
     if runtime is not None and runtime.source_kind in (
         HarnessAgentVersionRuntime.SourceKind.GITHUB,
