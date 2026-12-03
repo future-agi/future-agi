@@ -993,6 +993,9 @@ def create_composition(
     return job
 
 
+_COMPOSED_METADATA = ("release_composition", "code_agent")
+
+
 def _compose_onto(
     target_id: str, suite: HarnessSuiteRelease, composed: dict[str, Any]
 ) -> HostedHarnessJob:
@@ -1013,9 +1016,19 @@ def _compose_onto(
     payload = dict(job.payload)
     for field in ("agent", "source", "runtime", "artifacts", "scenario_count"):
         payload[field] = composed[field]
+    # What a composition writes beside its name; an earlier agent's is replaced, never kept.
+    metadata = {
+        key: value
+        for key, value in (payload.get("metadata") or {}).items()
+        if key not in _COMPOSED_METADATA
+    }
     payload["metadata"] = {
-        **(payload.get("metadata") or {}),
-        "release_composition": composed["metadata"]["release_composition"],
+        **metadata,
+        **{
+            key: composed["metadata"][key]
+            for key in _COMPOSED_METADATA
+            if key in composed["metadata"]
+        },
     }
     job.payload = payload
     job.save(update_fields=["payload", "updated_at"])

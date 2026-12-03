@@ -180,6 +180,17 @@ class TestConnectInPlace:
         run.refresh_from_db()
         assert run.run_test_id == old_test
 
+    def test_an_earlier_code_agents_settings_do_not_outlive_it(
+        self, organization, workspace, suite, built
+    ):
+        built.payload["metadata"]["code_agent"] = {"start": "python agent.py"}
+        built.save(update_fields=["payload"])
+        connected = _connect(
+            organization, workspace, suite, built, _version(organization)
+        )
+        connected.refresh_from_db()
+        assert "code_agent" not in connected.payload["metadata"]
+
     def test_an_environment_that_is_no_longer_a_finished_design_is_left_alone(
         self, organization, workspace, suite, built
     ):
