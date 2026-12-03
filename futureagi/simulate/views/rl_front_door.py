@@ -288,7 +288,8 @@ class RlAccessView(APIView):
     swagger_schema = None
 
     def get(self, request, environment_id):
-        body = rl_sessions.rl_access(request, environment_id)
+        # "Train my model" episodes on this environment sit in the same attempts list.
+        body = rl_sessions.rl_access(request, environment_id, extra_attempts=rl_runs.attempt_rows)
         if body is None:
             return Response({"error": "environment_not_found"}, status=404)
         return Response(body)

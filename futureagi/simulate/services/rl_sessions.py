@@ -27,7 +27,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -1238,13 +1238,19 @@ def session_view(session: RlSession) -> dict[str, Any]:
     }
 
 
-def rl_access(request, environment_id) -> dict[str, Any] | None:
+def rl_access(
+    request,
+    environment_id,
+    *,
+    extra_attempts: Callable[[HostedHarnessJob], list[dict[str, Any]]] | None = None,
+) -> dict[str, Any] | None:
     """What the RL access tab shows for one of the caller's environments, or None if it
     cannot see it: whether RL is on for the organization, the active lock with its train and
-    test task counts, the address and names a trainer uses, and its attempts.
+    test task counts, the address and names a trainer uses, and its attempts, newest first.
 
     An organization without RL access is told so (``rl_enabled`` false) and offered no
-    address or names, since every trainer call it made would be refused."""
+    address or names, since every trainer call it made would be refused. ``extra_attempts``
+    adds rows of another kind ("train my model" episodes) for the same environment."""
     from simulate.services.harness_environment import environment_name
 
     organization = request_organization(request)
@@ -1303,8 +1309,11 @@ def rl_access(request, environment_id) -> dict[str, Any] | None:
     for session in sessions:
         row = session_view(session)
         row.pop("moves")
-        rows.append(row)
-    body["sessions"] = rows
+        rows.append({"kind": "whole_agent", "run_id": None, "episode_id": None, **row})
+    if extra_attempts is not None:
+        rows.extend(extra_attempts(environment))
+        rows.sort(key=lambda row: row.get("opened_at") or "", reverse=True)
+    body["sessions"] = rows[:50]
     return body
 
 
