@@ -4,7 +4,7 @@ import { Box, Skeleton, Stack, Typography } from "@mui/material";
 import PageHeader from "src/components/page-header";
 import { useAgentVersion } from "src/api/agents/agentDetail";
 import SectionCard from "../components/SectionCard";
-import { PlanLine, PlanRow } from "./planParts";
+import { PlanRow } from "./planParts";
 
 const CHANNELS = { chat: "Chat", voice: "Voice" };
 // An agent's own type, as its version stores it.
@@ -97,17 +97,19 @@ export default function SourceReviewDesign({
 
       <Stack spacing={3} sx={{ mt: 3 }}>
         <PlanRow label="Sources" count="">
-          <Box sx={{ px: 1.5, py: 1.5 }}>
+          <Box sx={{ py: 1.5 }}>
             {actionsEl && cloneElement(review, { actionsEl })}
           </Box>
         </PlanRow>
         {designBuild && (
           <PlanRow label="Design" count="">
-            <PlanLine empty>
+            <Typography
+              sx={{ typography: "s1", color: "text.tertiary", py: 1.25 }}
+            >
               After you approve the sources, the builder drafts the records,
               tools, rules and people. Nothing is built until you approve the
               design.
-            </PlanLine>
+            </Typography>
           </PlanRow>
         )}
       </Stack>
