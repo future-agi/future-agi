@@ -41,7 +41,7 @@ def _check(name):
 class Migration(migrations.Migration):
     dependencies = [
         ("simulate", "0140_simulate_ask_and_eval_result"),
-        ("tracer", "0149_alert_when_db_default"),
+        ("tracer", "0150_feed_issue_status_reopened"),
     ]
 
     operations = [
