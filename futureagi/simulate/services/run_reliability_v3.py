@@ -98,7 +98,7 @@ class TrialPass(TypedDict):
 def trial_pass_from(
     outcomes: Mapping[str, int], excluded_not_comparable: int
 ) -> TrialPass:
-    """The run's trial pass from its comparable trials' outcomes, by the one rule every surface reads."""
+    """The run's trial reliability from its comparable trials' outcomes; the run's pass rate is counted apart."""
     passed, failed = outcomes.get("passed", 0), outcomes.get("failed", 0)
     evaluated = passed + failed
     return {

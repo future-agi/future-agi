@@ -681,7 +681,9 @@ def build_run_dashboard(
         summary["measured"],
         # pass^1's range belongs to the run header: this rate pools trials, so
         # the range need not bracket it.
-        f"Passed every eval, out of evaluated {noun}s. Errored {noun}s are excluded."
+        f"Passed every eval, out of {noun}s that passed or failed. An errored"
+        f" {noun} counts as failed, except an environment error on its linked"
+        " hosted run, which is excluded."
         + (
             f" {outcomes['no_score']} with no score are excluded too."
             if outcomes["no_score"]
@@ -691,19 +693,21 @@ def build_run_dashboard(
         no_score=summary["pass_rate"] is None and bool(outcomes["no_score"]),
     )
     if trials is not None:
-        # The run's one trial pass, as its header and the runs list read it; distinct from the calls rate above.
+        # The run's trial reliability, as its header reads it; distinct from the calls rate above, which the runs
+        # list shows as the run's pass rate. Labelled as reliability so it never reads as a second pass rate.
         left_out = (
             trials["trials_inconclusive"] + trials["trials_excluded_not_comparable"]
         )
         metric(
             "trial_pass",
-            "Trials passed",
+            "Reliability (errors excluded)",
             trials["trial_pass_rate"],
             "percent",
             trials["trials_evaluated"],
             "Passed, out of trials that passed or failed."
             + (
-                f" {trials['trials_inconclusive']} errored or inconclusive and"
+                f" {trials['trials_inconclusive']} inconclusive or errored by"
+                " something other than the agent, and"
                 f" {trials['trials_excluded_not_comparable']} not started from the seeded records are left out."
                 if left_out
                 else ""
@@ -717,7 +721,7 @@ def build_run_dashboard(
         round((total - outcomes["error"]) * 100 / total, 2) if total else None,
         "percent",
         total,
-        f"{noun.capitalize()}s that did not error; errors are infrastructure, not the agent",
+        f"{noun.capitalize()}s that did not error",
     )
     metric(
         "connected_rate",

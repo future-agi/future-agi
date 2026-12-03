@@ -1,4 +1,5 @@
-"""A run's pass is one server value: the runs list, the run's header and its analytics read the same trial counts."""
+"""A run's trial reliability is one server value: the runs list payload, the run's header and its analytics carry the
+same trial counts. The lists show the run page's pass rate as the run's pass rate (test_graded_pass_rate.py)."""
 
 from __future__ import annotations
 
@@ -81,8 +82,9 @@ def test_a_run_with_an_inconclusive_trial_reads_the_same_on_the_list_the_header_
         served["trials_inconclusive"],
     ) == (3, 4, 1)
     tiles = {metric["key"]: metric for metric in analytics["dashboard"]["metrics"]}
+    # The trial pass is the run's reliability, labelled as such beside the pass rate.
     assert (tiles["trial_pass"]["label"], tiles["trial_pass"]["value"]) == (
-        "Trials passed",
+        "Reliability (errors excluded)",
         served["trial_pass_rate"],
     )
     assert tiles["pass_rate"]["label"] == "Calls passed"
