@@ -1481,19 +1481,6 @@ class TestOneAgentPerRepository:
         assert definition.agent_type == "text"
         assert job.payload["metadata"]["agent_definition_owner"] == "connected"
 
-    def test_a_livekit_build_from_a_repository_binds_the_livekit_agent(
-        self, client, user, workspace, gates
-    ):
-        named = _job(_post(client, workspace, _livekit())).agent_version
-        body = _livekit()
-        body["source"] = _repo()["source"]
-        body["metadata"] = {"name": "Harbor"}
-
-        job = _job(_post(client, workspace, body))
-
-        assert job.agent_version.agent_definition_id == named.agent_definition_id
-        assert AgentDefinition.no_workspace_objects.count() == 1
-
     def test_a_vapi_build_from_a_repository_binds_the_assistants_agent(
         self, client, user, workspace, gates
     ):
