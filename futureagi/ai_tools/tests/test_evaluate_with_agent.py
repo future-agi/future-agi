@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from ai_tools.tests.conftest import run_tool
 from ai_tools.tests.fixtures import make_trace
@@ -512,6 +513,50 @@ class TestOptionalParams:
         assert result.error_code == "NOT_FOUND"
         assert result.data is None
         assert "Other Policies" not in result.content
+        MockScout.assert_not_called()
+        MockOrchestrator.assert_not_called()
+
+    @pytest.mark.parametrize("in_default_workspace", [False, True])
+    def test_kb_of_another_organization_is_not_found(
+        self, tool_context, mock_orchestrator, in_default_workspace
+    ):
+        MockScout, MockOrchestrator = mock_orchestrator
+        assert tool_context.workspace.is_default
+        other_organization = Organization.objects.create(name="Other Eval Org")
+        other_workspace = None
+        if in_default_workspace:
+            other_workspace = Workspace.objects.create(
+                name="Other Eval Default",
+                organization=other_organization,
+                is_default=True,
+                is_active=True,
+                created_by=tool_context.user,
+            )
+        kb = KnowledgeBaseFile.objects.create(
+            name="Other Org Policies",
+            organization=other_organization,
+            workspace=other_workspace,
+            created_by="Other User",
+        )
+        kb.refresh_from_db()
+        assert kb.organization_id == other_organization.id
+        assert kb.workspace == other_workspace
+
+        result = run_tool(
+            "evaluate_with_agent",
+            {
+                "source_id": _FAKE_TRACE_ID,
+                "input_scope": "trace",
+                "criteria": "Check accuracy",
+                "kb_id": str(kb.id),
+            },
+            tool_context,
+        )
+
+        assert result.is_error
+        assert result.error_code == "NOT_FOUND"
+        assert result.data is None
+        assert "Other Org Policies" not in result.content
         MockScout.assert_not_called()
         MockOrchestrator.assert_not_called()
 
