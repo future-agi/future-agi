@@ -127,16 +127,20 @@ def _bound_environment_id(request):
     return None
 
 
-def require_rl_enabled(request) -> None:
-    """RL access is on only for organizations allowed to use it (``RL_ALLOWED_ORGANIZATIONS``:
+def rl_enabled(organization) -> bool:
+    """Whether RL access is on for an organization (``RL_ALLOWED_ORGANIZATIONS``:
     comma-separated organization ids, or ``*`` for all), so sandboxes cannot run up cost for
-    an organization that has not been let in, until sessions are charged in credits."""
+    an organization that has not been let in."""
     allowed = str(getattr(settings, "RL_ALLOWED_ORGANIZATIONS", "") or "").strip()
     if allowed == "*":
-        return
-    organization = request_organization(request)
+        return True
     ids = {part.strip() for part in allowed.split(",") if part.strip()}
-    if organization is None or str(organization.id) not in ids:
+    return organization is not None and str(organization.id) in ids
+
+
+def require_rl_enabled(request) -> None:
+    """Refuse a caller whose organization does not have RL access turned on."""
+    if not rl_enabled(request_organization(request)):
         raise _refuse(
             "rl_not_enabled",
             "RL access is not turned on for this organization.",
@@ -1123,6 +1127,72 @@ def session_view(session: RlSession) -> dict[str, Any]:
         "finished_at": session.finished_at.isoformat() if session.finished_at else None,
         "ended_at": session.ended_at.isoformat() if session.ended_at else None,
     }
+
+
+def rl_access(request, environment_id) -> dict[str, Any] | None:
+    """What the RL access tab shows for one of the caller's environments, or None if it
+    cannot see it: whether RL is on for the organization, the active lock with its train and
+    test task counts, the address and names a trainer uses, and its attempts.
+
+    An organization without RL access is told so (``rl_enabled`` false) and offered no
+    address or names, since every trainer call it made would be refused."""
+    from simulate.services.harness_environment import environment_name
+
+    organization = request_organization(request)
+    environment = scope_jobs(
+        HostedHarnessJob.no_workspace_objects.filter(
+            id=environment_id, organization=organization, environment__isnull=True
+        ),
+        request,
+    ).first()
+    if environment is None:
+        return None
+    enabled = rl_enabled(organization)
+    lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment, unlocked_at__isnull=True)
+        .select_related("environment_version", "suite_version")
+        .order_by("-locked_at")
+        .first()
+    )
+    body: dict[str, Any] = {
+        "environment_id": str(environment.id),
+        "rl_enabled": enabled,
+        "locked": lock is not None,
+        "lock": None,
+        "sessions": [],
+    }
+    if lock is None:
+        return body
+    playable = Playable.of(lock)
+    splits = list(playable.roster.values())
+    served = playable.environment_release is not None
+    body["lock"] = {
+        "label": lock.label,
+        "train_tasks": splits.count("train"),
+        "test_tasks": splits.count("test"),
+        # A sealed release is what "train my whole agent" serves; without one only
+        # "train my model" can run this environment.
+        "served_to_trainers": enabled and served,
+        "env_name": playable.environment_release.name if enabled and served else None,
+        # "Train my model" names the environment itself, released or not.
+        "model_env_name": environment_name(environment) if enabled else None,
+        "base_url": request.build_absolute_uri("/simulate/api/rl/v1") if enabled else None,
+        "reward_version": REWARD_VERSION,
+    }
+    # A session that ended without ever starting an episode (opened to list tasks, say) is no
+    # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.
+    sessions = (
+        RlSession.no_workspace_objects.filter(locked_version__environment=environment)
+        .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
+        .order_by("-created_at")[:50]
+    )
+    rows = []
+    for session in sessions:
+        row = session_view(session)
+        row.pop("moves")
+        rows.append(row)
+    body["sessions"] = rows
+    return body
 
 
 def sessions_of(request, env_name: str | None, *, limit: int = 100) -> list[dict[str, Any]]:

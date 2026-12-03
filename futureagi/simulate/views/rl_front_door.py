@@ -25,7 +25,6 @@ from simulate.serializers.rl_runs import (
     RlRunSerializer,
 )
 from simulate.services import rl_runs, rl_sessions
-from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
@@ -279,52 +278,7 @@ class RlAccessView(APIView):
     swagger_schema = None
 
     def get(self, request, environment_id):
-        from simulate.models import HarnessLockedVersion, HostedHarnessJob
-        from simulate.services.harness_provider import request_organization, scope_jobs
-
-        environment = scope_jobs(
-            HostedHarnessJob.no_workspace_objects.filter(
-                id=environment_id, organization=request_organization(request), environment__isnull=True
-            ),
-            request,
-        ).first()
-        if environment is None:
+        body = rl_sessions.rl_access(request, environment_id)
+        if body is None:
             return Response({"error": "environment_not_found"}, status=404)
-        lock = (
-            HarnessLockedVersion.no_workspace_objects.filter(environment=environment, unlocked_at__isnull=True)
-            .select_related("environment_version", "suite_version")
-            .order_by("-locked_at")
-            .first()
-        )
-        body = {"environment_id": str(environment.id), "locked": lock is not None, "lock": None, "sessions": []}
-        if lock is None:
-            return Response(body)
-        playable = rl_sessions.Playable.of(lock)
-        splits = list(playable.roster.values())
-        body["lock"] = {
-            "label": lock.label,
-            "train_tasks": splits.count("train"),
-            "test_tasks": splits.count("test"),
-            # A sealed release is what "train my whole agent" serves; without one only
-            # "train my model" can run this environment.
-            "served_to_trainers": playable.environment_release is not None,
-            "env_name": playable.environment_release.name if playable.environment_release else None,
-            # "Train my model" names the environment itself, released or not.
-            "model_env_name": environment_name(environment),
-            "base_url": request.build_absolute_uri(f"/simulate/api/rl/v1"),
-            "reward_version": rl_sessions.REWARD_VERSION,
-        }
-        # A session that ended without ever starting an episode (opened to list tasks, say) is no
-        # attempt, so the screen leaves it out; the trainer's own sessions list keeps it.
-        sessions = (
-            RlSession.no_workspace_objects.filter(locked_version__environment=environment)
-            .exclude(task="", state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED))
-            .order_by("-created_at")[:50]
-        )
-        rows = []
-        for session in sessions:
-            row = rl_sessions.session_view(session)
-            row.pop("moves")
-            rows.append(row)
-        body["sessions"] = rows
         return Response(body)
