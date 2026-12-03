@@ -335,6 +335,7 @@ import type {
   CompositeEvalExecuteResponseApi,
   CompositeEvalUpdateRequestApi,
   ConditionalColumnRequestApi,
+  ConnectedAgentResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -451,6 +452,12 @@ import type {
   DerivedVariableDetailResponseApi,
   DerivedVariableExtractRequestApi,
   DerivedVariablePreviewRequestApi,
+  DesignApproveRequestApi,
+  DesignEditRequestApi,
+  DesignImpactApi,
+  DesignReviewApi,
+  DesignSourceRemoveRequestApi,
+  DesignSourcesApi,
   DevelopAnnotationsUserApi,
   DevelopDatasetMessageResponseApi,
   DiscussionCommentRequestApi,
@@ -709,8 +716,10 @@ import type {
   HarnessDraftsApi,
   HarnessEnvironmentAddEvaluationApi,
   HarnessEnvironmentAvailableEvalsApi,
+  HarnessEnvironmentBuildRetryApi,
   HarnessEnvironmentDetailApi,
   HarnessEnvironmentEvalEditApi,
+  HarnessEnvironmentEvalRequirementApi,
   HarnessEnvironmentFileRoleApi,
   HarnessEnvironmentFileUploadedApi,
   HarnessEnvironmentListResponseApi,
@@ -718,6 +727,7 @@ import type {
   HarnessEnvironmentRunEvaluationQueuedApi,
   HarnessEnvironmentRunEvaluationsApi,
   HarnessEnvironmentRunEvaluationsQueuedApi,
+  HarnessEnvironmentTagsApi,
   HarnessEnvironmentToolCallEvaluationApi,
   HarnessEventBatchApi,
   HarnessEventBatchResponseApi,
@@ -762,6 +772,10 @@ import type {
   HarnessScenarioRestoreApi,
   HarnessScenarioRevisionsApi,
   HarnessScenarioRunningValidationApi,
+  HarnessScenarioTagsApi,
+  HarnessScenarioTagsChangeApi,
+  HarnessScenarioTagsChangeResultApi,
+  HarnessScenarioTagsResultApi,
   HarnessScenarioValidateApi,
   HarnessScenarioValidateResponseApi,
   HarnessScenarioValidationStatusApi,
@@ -1032,8 +1046,6 @@ import type {
   ModelHubPromptBaseTemplatesListParams,
   ModelHubPromptExecutionsList200,
   ModelHubPromptExecutionsListParams,
-  ModelHubPromptFoldersList200,
-  ModelHubPromptFoldersListParams,
   ModelHubPromptHistoryExecutionsGetExecutionDetails200,
   ModelHubPromptHistoryExecutionsGetExecutionDetailsParams,
   ModelHubPromptHistoryExecutionsList200,
@@ -1216,6 +1228,7 @@ import type {
   PromptDerivedVariablesResponseApi,
   PromptExecutionApi,
   PromptFolderApi,
+  PromptFolderListResponseApi,
   PromptHistoryExecutionApi,
   PromptLabelApi,
   PromptMetricsEmptyScreenResponseApi,
@@ -1385,6 +1398,10 @@ import type {
   ScoreDeleteResponseApi,
   ScoreForSourceResponseApi,
   ScoreResponseApi,
+  ScratchDesignApproveRequestApi,
+  ScratchDesignEditRequestApi,
+  ScratchDesignEditsApi,
+  ScratchDesignImpactApi,
   SdkApiV1EvaluatePipelineListParams,
   SdkApiV1NewEvalListParams,
   SdkApiV1SimulationAnalyticsListParams,
@@ -1415,6 +1432,7 @@ import type {
   SimulateAgentDefinitionsVersionsCodeComparePatchesListParams,
   SimulateAgentDefinitionsVersionsCodeFileListParams,
   SimulateAgentDefinitionsVersionsCompatibilityListParams,
+  SimulateAgentsConnectedListParams,
   SimulateApiAgentDefinitionOperationsList200,
   SimulateApiAgentDefinitionOperationsListParams,
   SimulateApiAgentFixEngineCandidatesBodyOne,
@@ -1439,9 +1457,12 @@ import type {
   SimulateApiHarnessEnvironmentsCapabilityHistoryParams,
   SimulateApiHarnessEnvironmentsCompareRunsParams,
   SimulateApiHarnessEnvironmentsDeleteActorParams,
+  SimulateApiHarnessEnvironmentsDesignEditsImpactParams,
+  SimulateApiHarnessEnvironmentsDesignReviewImpactParams,
   SimulateApiHarnessEnvironmentsListParams,
   SimulateApiHarnessEnvironmentsNudgesParams,
   SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams,
+  SimulateApiHarnessEnvironmentsReadParams,
   SimulateApiHarnessEnvironmentsRunPlanParams,
   SimulateApiHarnessEnvironmentsRunsRunReportParams,
   SimulateApiHarnessEnvironmentsScenarioRecordsParams,
@@ -49622,7 +49643,7 @@ export const modelHubPromptExecutionsRead = async (
 };
 
 export type modelHubPromptFoldersListResponse200 = {
-  data: ModelHubPromptFoldersList200;
+  data: PromptFolderListResponseApi;
   status: 200;
 };
 
@@ -49644,37 +49665,18 @@ export type modelHubPromptFoldersListResponse =
   | modelHubPromptFoldersListResponseSuccess
   | modelHubPromptFoldersListResponseError;
 
-export const getModelHubPromptFoldersListUrl = (
-  params?: ModelHubPromptFoldersListParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/model-hub/prompt-folders/?${stringifiedParams}`
-    : `/model-hub/prompt-folders/`;
+export const getModelHubPromptFoldersListUrl = () => {
+  return `/model-hub/prompt-folders/`;
 };
 
 /**
- * List all prompt folders for the user's organization
+ * List root prompt folders visible in the active workspace, including global samples. The result is not paginated.
  */
 export const modelHubPromptFoldersList = async (
-  params?: ModelHubPromptFoldersListParams,
   options?: RequestInit,
 ): Promise<modelHubPromptFoldersListResponse> => {
   return apiMutator<modelHubPromptFoldersListResponse>(
-    getModelHubPromptFoldersListUrl(params),
+    getModelHubPromptFoldersListUrl(),
     {
       ...options,
       method: "GET",
@@ -77587,6 +77589,11 @@ export const simulateAgentDefinitionsDelete = async (
   );
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse200 = {
+  data: AgentDefinitionCreateResponseApi;
+  status: 200;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse201 = {
   data: AgentDefinitionCreateResponseApi;
   status: 201;
@@ -77607,25 +77614,42 @@ export type simulateAgentDefinitionsCreateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateAgentDefinitionsCreateCreateResponse422 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 422;
+};
+
 export type simulateAgentDefinitionsCreateCreateResponse500 = {
   data: ApiErrorWithDetailsResponseApi;
   status: 500;
 };
 
-export type simulateAgentDefinitionsCreateCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 500>;
+export type simulateAgentDefinitionsCreateCreateResponse503 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 503;
 };
 
-export type simulateAgentDefinitionsCreateCreateResponseSuccess =
-  simulateAgentDefinitionsCreateCreateResponse201 & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateAgentDefinitionsCreateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 403 | 404 | 422 | 500 | 503
+  >;
+};
+
+export type simulateAgentDefinitionsCreateCreateResponseSuccess = (
+  | simulateAgentDefinitionsCreateCreateResponse200
+  | simulateAgentDefinitionsCreateCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
 export type simulateAgentDefinitionsCreateCreateResponseError = (
   | simulateAgentDefinitionsCreateCreateResponse400
   | simulateAgentDefinitionsCreateCreateResponse403
   | simulateAgentDefinitionsCreateCreateResponse404
+  | simulateAgentDefinitionsCreateCreateResponse422
   | simulateAgentDefinitionsCreateCreateResponse500
+  | simulateAgentDefinitionsCreateCreateResponse503
   | simulateAgentDefinitionsCreateCreateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -77640,7 +77664,9 @@ export const getSimulateAgentDefinitionsCreateCreateUrl = () => {
 };
 
 /**
- * Create a new agent definition with its first version.
+ * Create a new agent definition with its first version. A Vapi or Retell
+assistant, or a LiveKit agent name and URL, already connected in the
+workspace answers its agent instead.
  */
 export const simulateAgentDefinitionsCreateCreate = async (
   agentDefinitionCreateRequestApi: AgentDefinitionCreateRequestApi,
@@ -79621,6 +79647,75 @@ export const simulateAgentsConnectAvailabilityList = async (
 ): Promise<simulateAgentsConnectAvailabilityListResponse> => {
   return apiMutator<simulateAgentsConnectAvailabilityListResponse>(
     getSimulateAgentsConnectAvailabilityListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateAgentsConnectedListResponse200 = {
+  data: ConnectedAgentResponseApi;
+  status: 200;
+};
+
+export type simulateAgentsConnectedListResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentsConnectedListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type simulateAgentsConnectedListResponseSuccess =
+  simulateAgentsConnectedListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentsConnectedListResponseError = (
+  | simulateAgentsConnectedListResponse400
+  | simulateAgentsConnectedListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentsConnectedListResponse =
+  | simulateAgentsConnectedListResponseSuccess
+  | simulateAgentsConnectedListResponseError;
+
+export const getSimulateAgentsConnectedListUrl = (
+  params: SimulateAgentsConnectedListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/agents/connected/?${stringifiedParams}`
+    : `/simulate/agents/connected/`;
+};
+
+/**
+ * GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+would run on, so the build form stops asking for its keys.
+ */
+export const simulateAgentsConnectedList = async (
+  params: SimulateAgentsConnectedListParams,
+  options?: RequestInit,
+): Promise<simulateAgentsConnectedListResponse> => {
+  return apiMutator<simulateAgentsConnectedListResponse>(
+    getSimulateAgentsConnectedListUrl(params),
     {
       ...options,
       method: "GET",
@@ -83262,6 +83357,166 @@ export const simulateApiHarnessEnvironmentsList = async (
   );
 };
 
+export type simulateApiHarnessEnvironmentsScenarioTagsListResponse200 = {
+  data: HarnessEnvironmentTagsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsListResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioTagsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioTagsListResponseError =
+  simulateApiHarnessEnvironmentsScenarioTagsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioTagsListResponse =
+  | simulateApiHarnessEnvironmentsScenarioTagsListResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioTagsListResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioTagsListUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/scenario-tags/`;
+};
+
+/**
+ * Every tag the environment's scenarios carry.
+ */
+export const simulateApiHarnessEnvironmentsScenarioTagsList = async (
+  environmentId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioTagsListResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioTagsListResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioTagsListUrl(environmentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponse200 = {
+  data: HarnessScenarioTagsChangeResultApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioTagsChangeResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponseError = (
+  | simulateApiHarnessEnvironmentsScenarioTagsChangeResponse403
+  | simulateApiHarnessEnvironmentsScenarioTagsChangeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsChangeResponse =
+  | simulateApiHarnessEnvironmentsScenarioTagsChangeResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioTagsChangeResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioTagsChangeUrl = (
+  environmentId: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/scenario-tags/change/`;
+};
+
+/**
+ * Add and remove tags on many scenarios at once.
+ */
+export const simulateApiHarnessEnvironmentsScenarioTagsChange = async (
+  environmentId: string,
+  harnessScenarioTagsChangeApi: HarnessScenarioTagsChangeApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioTagsChangeResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioTagsChangeResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioTagsChangeUrl(environmentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessScenarioTagsChangeApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponse200 = {
+  data: HarnessScenarioTagsResultApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioTagsSetResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponseError = (
+  | simulateApiHarnessEnvironmentsScenarioTagsSetResponse403
+  | simulateApiHarnessEnvironmentsScenarioTagsSetResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioTagsSetResponse =
+  | simulateApiHarnessEnvironmentsScenarioTagsSetResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioTagsSetResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioTagsSetUrl = (
+  environmentId: string,
+  scenarioKey: string,
+) => {
+  return `/simulate/api/harness-environments/${environmentId}/scenario-tags/scenarios/${scenarioKey}/`;
+};
+
+/**
+ * Replace one scenario's tags; an empty list clears them.
+ */
+export const simulateApiHarnessEnvironmentsScenarioTagsSet = async (
+  environmentId: string,
+  scenarioKey: string,
+  harnessScenarioTagsApi: HarnessScenarioTagsApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioTagsSetResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioTagsSetResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioTagsSetUrl(
+      environmentId,
+      scenarioKey,
+    ),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessScenarioTagsApi),
+    },
+  );
+};
+
 export type simulateApiHarnessEnvironmentsReadResponse200 = {
   data: HarnessEnvironmentDetailApi;
   status: 200;
@@ -83285,8 +83540,27 @@ export type simulateApiHarnessEnvironmentsReadResponse =
   | simulateApiHarnessEnvironmentsReadResponseSuccess
   | simulateApiHarnessEnvironmentsReadResponseError;
 
-export const getSimulateApiHarnessEnvironmentsReadUrl = (id: string) => {
-  return `/simulate/api/harness-environments/${id}/`;
+export const getSimulateApiHarnessEnvironmentsReadUrl = (
+  id: string,
+  params?: SimulateApiHarnessEnvironmentsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/`;
 };
 
 /**
@@ -83298,10 +83572,11 @@ Designs and adaptations are also read here.
  */
 export const simulateApiHarnessEnvironmentsRead = async (
   id: string,
+  params?: SimulateApiHarnessEnvironmentsReadParams,
   options?: RequestInit,
 ): Promise<simulateApiHarnessEnvironmentsReadResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsReadResponse>(
-    getSimulateApiHarnessEnvironmentsReadUrl(id),
+    getSimulateApiHarnessEnvironmentsReadUrl(id, params),
     {
       ...options,
       method: "GET",
@@ -83433,19 +83708,26 @@ export type simulateApiHarnessEnvironmentsActorLimitsResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsActorLimitsResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsActorLimitsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsActorLimitsResponseSuccess =
   simulateApiHarnessEnvironmentsActorLimitsResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsActorLimitsResponseError =
-  simulateApiHarnessEnvironmentsActorLimitsResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsActorLimitsResponseError = (
+  | simulateApiHarnessEnvironmentsActorLimitsResponse403
+  | simulateApiHarnessEnvironmentsActorLimitsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsActorLimitsResponse =
   | simulateApiHarnessEnvironmentsActorLimitsResponseSuccess
@@ -83479,19 +83761,26 @@ export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponseSuccess =
   simulateApiHarnessEnvironmentsAcceptUnresolvedResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponseError =
-  simulateApiHarnessEnvironmentsAcceptUnresolvedResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponseError = (
+  | simulateApiHarnessEnvironmentsAcceptUnresolvedResponse403
+  | simulateApiHarnessEnvironmentsAcceptUnresolvedResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsAcceptUnresolvedResponse =
   | simulateApiHarnessEnvironmentsAcceptUnresolvedResponseSuccess
@@ -83527,19 +83816,26 @@ export type simulateApiHarnessEnvironmentsValidateActorResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsValidateActorResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsValidateActorResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsValidateActorResponseSuccess =
   simulateApiHarnessEnvironmentsValidateActorResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsValidateActorResponseError =
-  simulateApiHarnessEnvironmentsValidateActorResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsValidateActorResponseError = (
+  | simulateApiHarnessEnvironmentsValidateActorResponse403
+  | simulateApiHarnessEnvironmentsValidateActorResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsValidateActorResponse =
   | simulateApiHarnessEnvironmentsValidateActorResponseSuccess
@@ -83619,19 +83915,26 @@ export type simulateApiHarnessEnvironmentsCreateActorResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsCreateActorResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsCreateActorResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsCreateActorResponseSuccess =
   simulateApiHarnessEnvironmentsCreateActorResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsCreateActorResponseError =
-  simulateApiHarnessEnvironmentsCreateActorResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsCreateActorResponseError = (
+  | simulateApiHarnessEnvironmentsCreateActorResponse403
+  | simulateApiHarnessEnvironmentsCreateActorResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsCreateActorResponse =
   | simulateApiHarnessEnvironmentsCreateActorResponseSuccess
@@ -83730,19 +84033,26 @@ export type simulateApiHarnessEnvironmentsReplaceActorResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsReplaceActorResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsReplaceActorResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsReplaceActorResponseSuccess =
   simulateApiHarnessEnvironmentsReplaceActorResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsReplaceActorResponseError =
-  simulateApiHarnessEnvironmentsReplaceActorResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsReplaceActorResponseError = (
+  | simulateApiHarnessEnvironmentsReplaceActorResponse403
+  | simulateApiHarnessEnvironmentsReplaceActorResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsReplaceActorResponse =
   | simulateApiHarnessEnvironmentsReplaceActorResponseSuccess
@@ -83780,19 +84090,26 @@ export type simulateApiHarnessEnvironmentsDeleteActorResponse200 = {
   status: 200;
 };
 
+export type simulateApiHarnessEnvironmentsDeleteActorResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
 export type simulateApiHarnessEnvironmentsDeleteActorResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
 };
 
 export type simulateApiHarnessEnvironmentsDeleteActorResponseSuccess =
   simulateApiHarnessEnvironmentsDeleteActorResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessEnvironmentsDeleteActorResponseError =
-  simulateApiHarnessEnvironmentsDeleteActorResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessEnvironmentsDeleteActorResponseError = (
+  | simulateApiHarnessEnvironmentsDeleteActorResponse403
+  | simulateApiHarnessEnvironmentsDeleteActorResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessEnvironmentsDeleteActorResponse =
   | simulateApiHarnessEnvironmentsDeleteActorResponseSuccess
@@ -83919,6 +84236,59 @@ export const simulateApiHarnessEnvironmentsAgentPolicy = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessAgentPolicyApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsBuildRetryResponse202 = {
+  data: HarnessEnvironmentBuildRetryApi;
+  status: 202;
+};
+
+export type simulateApiHarnessEnvironmentsBuildRetryResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsBuildRetryResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsBuildRetryResponseSuccess =
+  simulateApiHarnessEnvironmentsBuildRetryResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsBuildRetryResponseError = (
+  | simulateApiHarnessEnvironmentsBuildRetryResponse403
+  | simulateApiHarnessEnvironmentsBuildRetryResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsBuildRetryResponse =
+  | simulateApiHarnessEnvironmentsBuildRetryResponseSuccess
+  | simulateApiHarnessEnvironmentsBuildRetryResponseError;
+
+export const getSimulateApiHarnessEnvironmentsBuildRetryUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/build/retry/`;
+};
+
+/**
+ * Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.
+ */
+export const simulateApiHarnessEnvironmentsBuildRetry = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsBuildRetryResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsBuildRetryResponse>(
+    getSimulateApiHarnessEnvironmentsBuildRetryUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -84372,6 +84742,838 @@ export const simulateApiHarnessEnvironmentsCompareRuns = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsResponse200 = {
+  data: ScratchDesignEditsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignEditsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignEditsResponseError =
+  simulateApiHarnessEnvironmentsDesignEditsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignEditsResponse =
+  | simulateApiHarnessEnvironmentsDesignEditsResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignEditsResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignEditsUrl = (id: string) => {
+  return `/simulate/api/harness-environments/${id}/design-edits/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignEdits = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignEditsResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignEditsResponse>(
+    getSimulateApiHarnessEnvironmentsDesignEditsUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponse200 = {
+  data: ScratchDesignEditsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignEditsApproveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponseError = (
+  | simulateApiHarnessEnvironmentsDesignEditsApproveResponse403
+  | simulateApiHarnessEnvironmentsDesignEditsApproveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsApproveResponse =
+  | simulateApiHarnessEnvironmentsDesignEditsApproveResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignEditsApproveResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignEditsApproveUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-edits/approve/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignEditsApprove = async (
+  id: string,
+  scratchDesignApproveRequestApi: ScratchDesignApproveRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignEditsApproveResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignEditsApproveResponse>(
+    getSimulateApiHarnessEnvironmentsDesignEditsApproveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(scratchDesignApproveRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponse200 = {
+  data: ScratchDesignEditsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignEditsAddResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponseError = (
+  | simulateApiHarnessEnvironmentsDesignEditsAddResponse403
+  | simulateApiHarnessEnvironmentsDesignEditsAddResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsAddResponse =
+  | simulateApiHarnessEnvironmentsDesignEditsAddResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignEditsAddResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignEditsAddUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-edits/edits/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignEditsAdd = async (
+  id: string,
+  scratchDesignEditRequestApi: ScratchDesignEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignEditsAddResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignEditsAddResponse>(
+    getSimulateApiHarnessEnvironmentsDesignEditsAddUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(scratchDesignEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponse200 = {
+  data: ScratchDesignEditsApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignEditsUndoResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponseError = (
+  | simulateApiHarnessEnvironmentsDesignEditsUndoResponse403
+  | simulateApiHarnessEnvironmentsDesignEditsUndoResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsUndoResponse =
+  | simulateApiHarnessEnvironmentsDesignEditsUndoResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignEditsUndoResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignEditsUndoUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-edits/edits/${editId}/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignEditsUndo = async (
+  id: string,
+  editId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignEditsUndoResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignEditsUndoResponse>(
+    getSimulateApiHarnessEnvironmentsDesignEditsUndoUrl(id, editId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsImpactResponse200 = {
+  data: ScratchDesignImpactApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsImpactResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignEditsImpactResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignEditsImpactResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignEditsImpactResponseError =
+  simulateApiHarnessEnvironmentsDesignEditsImpactResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignEditsImpactResponse =
+  | simulateApiHarnessEnvironmentsDesignEditsImpactResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignEditsImpactResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignEditsImpactUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsDesignEditsImpactParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/design-edits/impact/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/design-edits/impact/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignEditsImpact = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsDesignEditsImpactParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignEditsImpactResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignEditsImpactResponse>(
+    getSimulateApiHarnessEnvironmentsDesignEditsImpactUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewResponse200 = {
+  data: DesignReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewResponseError =
+  simulateApiHarnessEnvironmentsDesignReviewResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReview = async (
+  id: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponse200 = {
+  data: DesignReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewApproveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponseError = (
+  | simulateApiHarnessEnvironmentsDesignReviewApproveResponse403
+  | simulateApiHarnessEnvironmentsDesignReviewApproveResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewApproveResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewApproveResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewApproveResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewApproveUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/approve/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewApprove = async (
+  id: string,
+  designApproveRequestApi: DesignApproveRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewApproveResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewApproveResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewApproveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(designApproveRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponse200 = {
+  data: DesignReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewDiscardResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponseError = (
+  | simulateApiHarnessEnvironmentsDesignReviewDiscardResponse403
+  | simulateApiHarnessEnvironmentsDesignReviewDiscardResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewDiscardResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewDiscardResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewDiscardUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/discard/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewDiscard = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewDiscardResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewDiscardResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewDiscardUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponse200 = {
+  data: DesignReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewEditResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponseError = (
+  | simulateApiHarnessEnvironmentsDesignReviewEditResponse403
+  | simulateApiHarnessEnvironmentsDesignReviewEditResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewEditResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewEditResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewEditResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewEditUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/edits/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewEdit = async (
+  id: string,
+  designEditRequestApi: DesignEditRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewEditResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewEditResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewEditUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(designEditRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponse200 = {
+  data: DesignReviewApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponse403 = {
+  data: ViewerReadOnlyErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewUndoResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponseError = (
+  | simulateApiHarnessEnvironmentsDesignReviewUndoResponse403
+  | simulateApiHarnessEnvironmentsDesignReviewUndoResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewUndoResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewUndoResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewUndoResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewUndoUrl = (
+  id: string,
+  editId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/edits/${editId}/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewUndo = async (
+  id: string,
+  editId: string,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewUndoResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewUndoResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewUndoUrl(id, editId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewImpactResponse200 = {
+  data: DesignImpactApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewImpactResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewImpactResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewImpactResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewImpactResponseError =
+  simulateApiHarnessEnvironmentsDesignReviewImpactResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewImpactResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewImpactResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewImpactResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewImpactUrl = (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsDesignReviewImpactParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/design-review/impact/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/design-review/impact/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewImpact = async (
+  id: string,
+  params: SimulateApiHarnessEnvironmentsDesignReviewImpactParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewImpactResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewImpactResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewImpactUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse200 =
+  {
+    data: DesignSourcesApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseError =
+  (
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse403
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/sources/remove/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRemove = async (
+  id: string,
+  designSourceRemoveRequestApi: DesignSourceRemoveRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(designSourceRemoveRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse200 =
+  {
+    data: DesignSourcesApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseSuccess =
+  simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseError =
+  (
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse403
+    | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse =
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseSuccess
+  | simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponseError;
+
+export const getSimulateApiHarnessEnvironmentsDesignReviewSourcesRetryUrl = (
+  id: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/design-review/sources/retry/`;
+};
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRetry = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse>(
+    getSimulateApiHarnessEnvironmentsDesignReviewSourcesRetryUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
     },
   );
 };
@@ -84966,6 +86168,70 @@ export const simulateApiHarnessEnvironmentsRemoveEvaluation = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse200 =
+  {
+    data: HarnessEnvironmentDetailApi;
+    status: 200;
+  };
+
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse403 =
+  {
+    data: ViewerReadOnlyErrorApi;
+    status: 403;
+  };
+
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseDefault =
+  {
+    data: ManagementAPIErrorResponseApi;
+    status: Exclude<HTTPStatusCodes, 200 | 403>;
+  };
+
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseSuccess =
+  simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseError =
+  (
+    | simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse403
+    | simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseDefault
+  ) & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
+  | simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseSuccess
+  | simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseError;
+
+export const getSimulateApiHarnessEnvironmentsEvaluationsEvalRequirementUrl = (
+  id: string,
+  evalConfigId: string,
+) => {
+  return `/simulate/api/harness-environments/${id}/evaluations/${evalConfigId}/requirement/`;
+};
+
+/**
+ * Set whether one added eval is required, and the score from 0 to 1 it must reach. Either may be sent alone.
+ */
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirement = async (
+  id: string,
+  evalConfigId: string,
+  harnessEnvironmentEvalRequirementApi: HarnessEnvironmentEvalRequirementApi,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse>(
+    getSimulateApiHarnessEnvironmentsEvaluationsEvalRequirementUrl(
+      id,
+      evalConfigId,
+    ),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessEnvironmentEvalRequirementApi),
     },
   );
 };

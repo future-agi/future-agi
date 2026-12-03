@@ -187,9 +187,17 @@ def _with_e2(environment):
     return e1, environment.environment_version
 
 
+def _combined(environment, key):
+    """The combined archive key a legacy environment was built with."""
+    return (
+        f"harness-authoring/{environment.organization_id}/{environment.id}/{key}.tar.gz"
+    )
+
+
 def _forget_legacy(storage, key):
     """Drop a backfilled environment's combined archive, so its pair can't be reused."""
-    del storage.objects[f"harness/environments/{key}.tar.gz"]
+    [combined] = [name for name in storage.objects if name.endswith(f"/{key}.tar.gz")]
+    del storage.objects[combined]
 
 
 def _run(environment, picks=None, key="r"):
@@ -437,16 +445,14 @@ class TestApi:
 
         assert response.status_code == 200, response.content
         metadata = _metadata(environment)
-        assert metadata["authoring_object_key"] == (
-            "harness/environments/rb-legacy.tar.gz"
-        )
+        assert metadata["authoring_object_key"] == _combined(environment, "rb-legacy")
         assert metadata["default_pair_sealed"] is True
 
     def test_an_edit_remembers_the_backfilled_pair_it_replaces(
         self, auth_client, user, workspace, storage
     ):
-        combined = "harness/environments/rb-legacy-edit.tar.gz"
         environment = _legacy(user, workspace, "rb-legacy-edit", storage)
+        combined = _combined(environment, "rb-legacy-edit")
         backfill_environment(environment.id)
         environment.refresh_from_db()
         name = f"{environment.environment_version_id}:{environment.suite_version_id}"
@@ -1201,7 +1207,7 @@ class TestRememberedPairs:
         _with_metadata(
             environment,
             default_pairs=None,
-            authoring_object_key="harness/environments/raced.tar.gz",
+            authoring_object_key=_combined(environment, "raced"),
             authoring_revision="sha256:" + "7" * 64,
         )
 

@@ -704,15 +704,28 @@ def _extract_system_prompt_from_raw_log(raw_log: dict) -> str:
     return _find_message_by_role(model_messages, "system")
 
 
+def _is_redaction_token(value: str) -> bool:
+    """Whether *value* is a redaction token such as ``<PHONE_NUMBER>``, which a
+    redacting project stores in place of the caller's number."""
+    return value.startswith("<") and value.endswith(">")
+
+
 def _extract_phone_number_from_raw_log(raw_log: dict) -> str:
     """Extract phone number from Vapi raw_log.
     Tries phoneNumber.twilioPhoneNumber -> phoneNumber.number -> customer.number.
+    A redaction token is no number: it is skipped, and "" leaves the agent
+    definition's stored number as it is.
     """
     phone = raw_log.get("phoneNumber") or {}
-    number = phone.get("twilioPhoneNumber") or phone.get("number") or ""
-    if not number:
-        number = vapi_customer(raw_log).get("number", "")
-    return number
+    candidates = (
+        phone.get("twilioPhoneNumber"),
+        phone.get("number"),
+        vapi_customer(raw_log).get("number"),
+    )
+    for number in candidates:
+        if isinstance(number, str) and number and not _is_redaction_token(number):
+            return number
+    return ""
 
 
 def _extract_model_name_from_raw_log(raw_log: dict) -> str:

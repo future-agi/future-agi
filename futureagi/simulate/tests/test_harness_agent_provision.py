@@ -104,7 +104,9 @@ def _complete(job):
     payload = dict(job.payload)
     payload["metadata"] = {
         **payload["metadata"],
-        "authoring_object_key": f"harness/environments/{job.id}.tar.gz",
+        "authoring_object_key": (
+            f"harness-authoring/{job.organization_id}/{job.id}.tar.gz"
+        ),
     }
     HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
         payload=payload, state=HostedHarnessJob.State.COMPLETED
