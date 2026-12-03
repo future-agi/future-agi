@@ -86,3 +86,8 @@ product_settings.AUTH0_DOMAIN = AUTH0_DOMAIN = "mock-google:28443"
 product_settings.AUTH0_CLIENT_ID = AUTH0_CLIENT_ID = "e2e-google-client"
 product_settings.AUTH0_CLIENT_SECRET = AUTH0_CLIENT_SECRET = "e2e-google-secret"
 GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
+
+# Connecting a Vapi agent reads its assistant from Vapi first. mock-llm answers
+# 404 to every route it does not serve, as Vapi does for an unknown assistant,
+# so AGENT-E2E-007 sees the refusal without a real Vapi account.
+VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"

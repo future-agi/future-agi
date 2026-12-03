@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from '@playwright/test';
 import { E2E } from './lib/env';
 import { grepInvertPattern } from './lib/quarantine';
-import { SPEC_GLOBS, parseShard, shardTestMatch } from './lib/shard';
+import { SPEC_GLOBS, listEntitledErrorFeedSpecs, parseShard, shardTestMatch } from './lib/shard';
 
 // E2E_SHARD=k/N (CI sets it per matrix leg) runs one duration-balanced share of
 // the spec files; see lib/shard.ts. Each shard's blob report needs its own file
@@ -26,18 +26,7 @@ function ordinaryGrep(): RegExp | undefined {
 
 // These specs need the entitled Error Feed stack (E2E_STACK=error-feed bin/e2e);
 // other stacks leave them out of the listing instead of skipping them at run time.
-const ERROR_FEED_STACK_ONLY = [
-  'flows/error-feed/automatic-escalation-recovery.spec.ts',
-  'flows/error-feed/creation-defaults.spec.ts',
-  'flows/error-feed/escalation-presets.spec.ts',
-  'flows/error-feed/escalation-settings-scope.spec.ts',
-  'flows/error-feed/escalation-settings.spec.ts',
-  'flows/error-feed/manual-status-protection.spec.ts',
-  'flows/error-feed/membership-revisions.spec.ts',
-  'flows/error-feed/settings-conflicts.spec.ts',
-  'flows/error-feed/settings-reevaluation.spec.ts',
-  'harness/error-feed-source.spec.ts',
-];
+const ERROR_FEED_STACK_ONLY = listEntitledErrorFeedSpecs();
 
 // The cohort fixture takes its own masked screenshot; don't also record an unmasked one.
 const skillsCapture = Boolean(process.env.SKILLS_FAILURE_SCREENSHOT_DIR);
@@ -45,7 +34,8 @@ const skillsCapture = Boolean(process.env.SKILLS_FAILURE_SCREENSHOT_DIR);
 export default defineConfig({
   testDir: '.',
   globalSetup: process.env.SKILLS_CAMPAIGN_PREFLIGHT === '1' ? './stack/check-skills-capabilities.ts' : undefined,
-  testMatch: shardTestMatch() ?? SPEC_GLOBS,
+  testMatch: process.env.E2E_ERROR_FEED_ONLY === '1'
+    ? ERROR_FEED_STACK_ONLY : shardTestMatch() ?? SPEC_GLOBS,
   testIgnore: [
     // Native flows require their separate, fail-closed cloud qualification setup.
     '**/*.native.spec.ts',
