@@ -38,8 +38,11 @@ export class StateProbe {
     url.searchParams.set('database', database);
     url.searchParams.set('default_format', 'JSONEachRow');
     for (const [k, v] of Object.entries(params)) url.searchParams.set(`param_${k}`, String(v));
+    // A fresh connection per query: ClickHouse closes an idle keep-alive connection, and a
+    // query sent on it just as it closes fails with "other side closed".
     const res = await fetch(url, { method: 'POST', body: query,
-      headers: { 'X-ClickHouse-User': 'default', 'X-ClickHouse-Key': this.cfg.chPassword } });
+      headers: { 'X-ClickHouse-User': 'default', 'X-ClickHouse-Key': this.cfg.chPassword,
+        Connection: 'close' } });
     if (!res.ok) throw new Error(`CH ${res.status}: ${await res.text()}`);
     const text = (await res.text()).trim();
     return text ? text.split('\n').map(line => JSON.parse(line) as T) : [];
