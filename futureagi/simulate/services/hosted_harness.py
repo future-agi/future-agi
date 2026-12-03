@@ -911,20 +911,22 @@ def create_selected_harness_run(
         child.stage_outputs = list(environment.stage_outputs or [])
         child.bundle_digest = environment.bundle_digest
         child.test_execution = test_execution
-        pin_fields: list[str] = []
+        # A split run records its lock, pinned or not: a run of an environment started
+        # from a prebuilt one has no pins, as its environment has no default pointers.
+        child.split = split
+        child.locked_version = locked_version
+        pin_fields: list[str] = ["split", "locked_version"]
         if pins is not None:
             child.stage_outputs = pins.stage_outputs(child.stage_outputs)
             child.agent_version = pins.agent_version
             child.environment_version = pins.environment_version
             child.suite_version = pins.suite_version
             child.assembled_bundle = pins.assembled_bundle
-            child.split = split
-            child.locked_version = locked_version
             if planned is not None and planned.plan is not None:
                 # The report the selection was decided from, not one read after this
                 # run changed its inputs.
                 child.capability_snapshot = planned.plan.report
-                pin_fields = ["capability_snapshot"]
+                pin_fields.append("capability_snapshot")
             else:
                 from simulate.services.harness_readiness import store_run_snapshot
 
@@ -947,8 +949,6 @@ def create_selected_harness_run(
                 "environment_version",
                 "suite_version",
                 "assembled_bundle",
-                "split",
-                "locked_version",
             ]
         child.save(
             update_fields=[
@@ -2216,6 +2216,12 @@ def rerun_calls_in_run(
         raise HostedHarnessError(
             "public_base_url_missing",
             "HARNESS_PUBLIC_BASE_URL is required to rerun a hosted harness job",
+            status_code=503,
+        )
+    if not base_url.startswith("https://"):
+        raise HostedHarnessError(
+            "public_base_url_invalid",
+            "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
             status_code=503,
         )
     if not call_execution_ids:

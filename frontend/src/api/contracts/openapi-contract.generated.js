@@ -120986,6 +120986,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessRunSummary: {
       required: [
+        "graded_passed",
+        "graded_measured",
+        "graded_pass_rate",
         "trials_passed",
         "trials_evaluated",
         "trials_inconclusive",
@@ -121015,6 +121018,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        graded_passed: {
+          title: "Graded passed",
+          description: "Calls that passed.",
+          type: "integer",
+        },
+        graded_measured: {
+          title: "Graded measured",
+          description:
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          type: "integer",
+        },
+        graded_pass_rate: {
+          title: "Graded pass rate",
+          description:
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          type: "number",
+          "x-nullable": true,
+        },
         trials_passed: {
           title: "Trials passed",
           description: "Comparable trials that passed.",
@@ -148034,6 +148055,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     TestExecutionItemResponse: {
       required: [
+        "graded_passed",
+        "graded_measured",
+        "graded_pass_rate",
         "trials_passed",
         "trials_evaluated",
         "trials_inconclusive",
@@ -148042,6 +148066,24 @@ export const OPENAPI_CONTRACT = Object.freeze({
       ],
       type: "object",
       properties: {
+        graded_passed: {
+          title: "Graded passed",
+          description: "Calls that passed.",
+          type: "integer",
+        },
+        graded_measured: {
+          title: "Graded measured",
+          description:
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          type: "integer",
+        },
+        graded_pass_rate: {
+          title: "Graded pass rate",
+          description:
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          type: "number",
+          "x-nullable": true,
+        },
         trials_passed: {
           title: "Trials passed",
           description: "Comparable trials that passed.",

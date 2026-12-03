@@ -14,7 +14,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 from django.core.cache import cache
 from django.db.models import Count, F, Func, JSONField, QuerySet
@@ -141,7 +141,7 @@ def _cache_key(
     *,
     configs: list[tuple[Any, ...]] | None = None,
     calls: int | None = None,
-    shape: str = "calls:v6",
+    shape: str = "calls:v7",
 ) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
@@ -173,7 +173,9 @@ def _cache_key(
         ).encode()
     ).hexdigest()
     # The shape names what is cached and the outcome rules it was counted under
-    # (a worker's own check no longer fails the call); any other entry must miss.
+    # (a worker's own check no longer fails the call; an errored call counts as
+    # failed unless it is an environment error on its linked hosted run); any
+    # other entry must miss.
     return f"simulate:v3:{shape}:{execution.id}:{version.timestamp()}:{fingerprint}"
 
 
@@ -304,7 +306,7 @@ def cached_execution_rows(
             )
             for execution in missed
         },
-        shape="calls:v6",
+        shape="calls:v7",
         columns_by_run=columns_by_run,
         key_inputs=key_inputs,
         stamps={} if stamps is None else stamps,
@@ -421,7 +423,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v3",
+                shape="run-summary:v4",
             )
             for execution in completed
         }
@@ -468,6 +470,34 @@ def run_outcome_summaries(
             )
     return {
         execution.id: summaries.get(execution.id, empty) for execution in executions
+    }
+
+
+class GradedPass(TypedDict):
+    """A run's pass rate as its run page and compare read it, for the lists that show the run."""
+
+    # Calls that passed.
+    graded_passed: int
+    # Calls that passed or failed: the rate's base. An errored call counts as failed unless it is an environment
+    # error on its linked hosted run; inconclusive and unscored calls are counted apart.
+    graded_measured: int
+    # Percent, two places; None when no call passed or failed.
+    graded_pass_rate: float | None
+
+
+def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
+    """Each run's pass rate from ``run_outcome_summaries``, the summary the run page and compare show.
+
+    The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
+    page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
+    """
+    return {
+        run_id: {
+            "graded_passed": summary["outcomes"]["passed"],
+            "graded_measured": summary["measured"],
+            "graded_pass_rate": summary["pass_rate"],
+        }
+        for run_id, summary in run_outcome_summaries(executions).items()
     }
 
 

@@ -14,7 +14,8 @@ import {
 configure({ asyncUtilTimeout: 5000 });
 afterAll(() => configure({ asyncUtilTimeout: 1000 }));
 
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
   useSnackbar: () => ({ enqueueSnackbar: vi.fn(), closeSnackbar: vi.fn() }),
 }));

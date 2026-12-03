@@ -28,7 +28,8 @@ import {
 const { mockSnack } = vi.hoisted(() => ({
   mockSnack: { calls: [], close: () => {} },
 }));
-vi.mock("notistack", () => ({
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
   useSnackbar: () => ({
     enqueueSnackbar: (message, options) => {
       mockSnack.calls.push({ message, options });
