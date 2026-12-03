@@ -87,6 +87,10 @@ class _AskPages(ExtendedPageNumberPagination):
 _BAD_REQUEST = {
     "questions",
     "question_invalid",
+    "mapping_kinds_sent",
+    "mapping_unknown_key",
+    "mapping_missing_key",
+    "mapping_kind_invalid",
     "audio_unsupported",
     "empty",
     "bad_filter",
@@ -141,6 +145,17 @@ def _freeze(request, execution: TestExecution, selection: dict):
     )
 
 
+def _definitions(request, execution: TestExecution, questions):
+    """The request's questions as definitions: a configured eval is resolved among
+    the evals this run's workspace is offered."""
+    return question_definitions(
+        questions,
+        execution=execution,
+        organization=_organization(request),
+        workspace_id=_workspace_id(request, execution),
+    )
+
+
 def _asks_of(request, execution: TestExecution):
     return asks_of_run(
         execution,
@@ -168,7 +183,7 @@ class RunAskCheckView(APIView):
         try:
             checked = check_run_ask(
                 _freeze(request, execution, data["selection"]),
-                question_definitions(data["questions"]),
+                _definitions(request, execution, data["questions"]),
                 organization=_organization(request),
             )
         except SelectionRefused as refusal:
@@ -188,6 +203,7 @@ class RunAsksView(APIView):
             404: ApiErrorWithDetailsResponseSerializer,
         },
         operation_id="simulate_v3_test_execution_asks",
+        field_inspectors=[NullableAskRefInspector],
     )
     def get(self, request, test_execution_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
@@ -217,7 +233,7 @@ class RunAsksView(APIView):
         data = request.validated_data
         launch_key = data["launch_key"]
         try:
-            definitions = question_definitions(data["questions"])
+            definitions = _definitions(request, execution, data["questions"])
             # A repeat of a launch that went through returns its ask, before
             # anything is read again or a gate could refuse what it already spent.
             earlier = earlier_launch(
@@ -279,6 +295,7 @@ class RunAskDetailView(APIView):
             404: ApiErrorWithDetailsResponseSerializer,
         },
         operation_id="simulate_v3_test_execution_ask_detail",
+        field_inspectors=[NullableAskRefInspector],
     )
     def get(self, request, test_execution_id, ask_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)
@@ -307,6 +324,7 @@ class RunAskStopView(APIView):
             409: ApiErrorWithDetailsResponseSerializer,
         },
         operation_id="simulate_v3_test_execution_ask_stop",
+        field_inspectors=[NullableAskRefInspector],
     )
     def post(self, request, test_execution_id, ask_id, *args, **kwargs):
         execution = _execution_for_request(request, test_execution_id)

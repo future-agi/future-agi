@@ -187,6 +187,8 @@ class Definition:
     # The run's modality a configured eval's keys were read for, so the launch can
     # offer it again on what the library holds then.
     modality: str | None = None
+    # The run's own eval config the person chose it through, when they sent one.
+    eval_config_id: str | None = None
 
     @property
     def kinds(self) -> tuple[Kind, ...]:
@@ -199,6 +201,12 @@ class Definition:
     @property
     def priced_by_use(self) -> bool:
         # A configured eval runs on a platform model, billed on what it uses.
+        return self.eval_template_id is not None
+
+    @property
+    def configured(self) -> bool:
+        """A configured eval, not a typed question (the launch saves a template for
+        a typed one, so a stored question's template id does not tell them apart)."""
         return self.eval_template_id is not None
 
     def as_question(self) -> Question:
@@ -221,6 +229,8 @@ class Definition:
                 self.criteria if self.own_criteria is None else self.own_criteria
             ),
             "modality": self.modality,
+            "eval_config_id": self.eval_config_id,
+            "configured": self.configured,
         }
 
 
@@ -304,11 +314,94 @@ CONFIGURED_BLOCK_HEAD = "The inputs to judge, each given in full:"
 _NOT_OFFERED = "This eval can't be asked over saved calls yet."
 
 
-def configured_eval(key: str, template, *, modality: str) -> Definition:
-    """A configured eval as a definition: its own keys, each read as one kind; its own
-    criteria, with one block after them naming any input they don't name; its model
-    and labels. Only an agent evaluator with a choice answer is offered here, whose
-    limits the step checks before sending. The template is not changed."""
+# What an input of a configured eval may read: every kind the step can send, which is
+# every kind but the recording (it sends text only). The same rule a typed question
+# has, kept here once for the mapping's one validator.
+SENDABLE_KINDS: tuple[Kind, ...] = tuple(kind for kind in Kind if kind != Kind.AUDIO)
+
+
+def _required_keys(template) -> list[str]:
+    """The eval's own inputs, sorted: a save in the library rebuilds required_keys
+    from a set, so the same keys can come back in another order, and that is the
+    same question."""
+    keys = (template.config or {}).get("required_keys")
+    return sorted(str(k) for k in keys) if isinstance(keys, list) else []
+
+
+def proposed_mapping(template, modality: str) -> dict[str, Kind]:
+    """The mapping the check proposes: each of the eval's own keys read as the kind
+    the one table gives it on a run of this modality. A key no kind fills, or that
+    only the recording fills, is left out: the person chooses what it reads."""
+    proposed: dict[str, Kind] = {}
+    for key in _required_keys(template):
+        kind = kind_for_key(key, modality)
+        if kind is not None and kind != Kind.AUDIO:
+            proposed[key] = kind
+    return proposed
+
+
+def validate_mapping(
+    keys: Sequence[str], mapping: Mapping[str, Any]
+) -> tuple[tuple[str, Kind], ...]:
+    """The inputs a mapping gives an eval whose own inputs are ``keys``: one kind for
+    each, in the eval's own order. The one validator, used by the check and by the
+    launch. The mapping's keys are exactly the eval's own: an unknown key and a
+    missing key are each refused with a code of their own, and each value must be a
+    kind the step can send. Only the eval's own keys are ever returned, so nothing a
+    request names reaches the criteria."""
+    own = set(keys)
+    if unknown := sum(1 for sent in mapping if sent not in own):
+        raise LaunchRefused(
+            "mapping_unknown_key",
+            "The mapping names an input this eval does not have.",
+            unknown=unknown,
+        )
+    if missing := [key for key in keys if key not in mapping]:
+        raise LaunchRefused(
+            "mapping_missing_key",
+            f"Choose what each input reads. Missing: {', '.join(missing)}.",
+            missing=len(missing),
+        )
+    read: list[tuple[str, Kind]] = []
+    for key in keys:
+        value = mapping[key]
+        kind = _sendable_kind(value)
+        if kind is None:
+            raise LaunchRefused(
+                "mapping_kind_invalid",
+                f"An input can read one of: {', '.join(k.value for k in SENDABLE_KINDS)}.",
+                input=key,
+            )
+        read.append((key, kind))
+    return tuple(read)
+
+
+def _sendable_kind(value: Any) -> Kind | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        kind = Kind(value)
+    except ValueError:
+        return None
+    return kind if kind in SENDABLE_KINDS else None
+
+
+def configured_eval(
+    key: str,
+    template,
+    *,
+    modality: str,
+    mapping: Mapping[str, Any] | None = None,
+    eval_config_id: str | None = None,
+) -> Definition:
+    """A configured eval as a definition: its own keys, each read as the one kind the
+    ``mapping`` gives it; its own criteria, with one block after them naming any input
+    they don't name; its model and labels. Only an agent evaluator with a choice answer
+    is offered here, whose limits the step checks before sending. The template is not
+    changed.
+
+    There is one path and it takes a mapping. With none, the mapping the check
+    proposes is used, and an eval it cannot map every key of is not offered."""
     config = template.config or {}
     labels = _labels_of(template)
     if (
@@ -322,20 +415,9 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         # A decision model is billed per answer and keyed per organisation, which
         # the gate checks only for a typed question.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    keys = config.get("required_keys")
-    # Sorted: a save in the library rebuilds required_keys from a set, so the same
-    # keys can come back in another order, and that is the same question.
-    keys = sorted(str(k) for k in keys) if isinstance(keys, list) else []
-    read: list[tuple[str, Kind]] = []
-    for k in keys:
-        kind = kind_for_key(k, modality)
-        if kind is None or kind == Kind.AUDIO:
-            # A key no kind fills, or the recording: the step sends text only.
-            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-        read.append((k, kind))
-    if not read:
+    keys = _required_keys(template)
+    if not keys:
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
-    inputs = tuple(read)
     own, held_by_version = _own_criteria(template)
     if not own or not own.strip():
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
@@ -343,6 +425,12 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         # The evaluator fills these from context its caller passes; an ask passes
         # none, so they would be graded with that context missing.
         raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    if mapping is None:
+        mapping = proposed_mapping(template, modality)
+        if set(mapping) != set(keys):
+            # A key no kind fills: with no mapping from a person, it is not offered.
+            raise LaunchRefused("eval_not_offered", _NOT_OFFERED)
+    inputs = validate_mapping(keys, mapping)
     unnamed = [(k, kind) for k, kind in inputs if not _names(own, k)]
     if unnamed and held_by_version:
         # The version's own text replaces what the step sends, so a block added
@@ -367,6 +455,7 @@ def configured_eval(key: str, template, *, modality: str) -> Definition:
         eval_template_id=str(template.id),
         own_criteria=own,
         modality=modality,
+        eval_config_id=eval_config_id,
     )
 
 
@@ -726,8 +815,14 @@ def _configured_template(definition: Definition, organization, workspace_id):
         "question_changed", "This eval was changed. Choose it again."
     )
     try:
+        # Rebuilt from the mapping the question holds, by the same function the check
+        # used, so a mapping that is not the table's proposal is not "changed".
         offered = configured_eval(
-            definition.key, template, modality=definition.modality or ""
+            definition.key,
+            template,
+            modality=definition.modality or "",
+            mapping=dict(definition.inputs),
+            eval_config_id=definition.eval_config_id,
         )
     except LaunchRefused:
         raise changed from None

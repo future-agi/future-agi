@@ -9,13 +9,16 @@ since the check is refused, and the ask engine refuses a changed cost.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from django.db import IntegrityError
 from django.db.models import QuerySet
 
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models.agent_definition import AgentDefinition
 from simulate.models.ask import SimulateAsk
+from simulate.models.eval_config import SimulateEvalConfig
 from simulate.models.test_execution import TestExecution
 from simulate.services import ask_engine
 from simulate.services.ask_selection import (
@@ -28,19 +31,108 @@ from simulate.services.ask_selection import (
 )
 
 
-def question_definitions(questions: Sequence[dict]) -> list[ask_engine.Definition]:
-    """The typed questions, keyed q1..q5 in the order they were asked."""
-    return [
-        ask_engine.typed_question(
-            f"q{index}",
-            one["question"],
-            kinds=one["kinds"],
-            answer_type=one["answer_type"],
-            labels=one.get("labels") or (),
-            descriptions=one.get("descriptions") or None,
+def run_modality(execution: TestExecution) -> str:
+    """``voice`` or ``text``: which sources of a call a configured eval's keys can read
+    on this run, as the run's own eval offer decides it."""
+    job = getattr(execution, "hosted_harness_job", None)
+    if job is not None:
+        from simulate.services.harness_environment import eval_modality
+
+        return eval_modality(job)
+    agent = execution.agent_definition
+    voice = (
+        agent is not None and agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    )
+    return "voice" if voice else "text"
+
+
+def _offered_template(
+    reference: Mapping[str, Any],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> EvalTemplate:
+    """The template a request's ``configured_eval`` names, among the templates the run
+    offer shows this workspace and no others. A run's own eval config id must belong to
+    this run's run test, and name the same eval as the name sent."""
+    not_found = LaunchRefused("not_found", "This eval can't be found.")
+    from simulate.services import harness_evals
+
+    offered = ask_engine._offered_templates(organization.id, workspace_id)
+    name = str(reference["name"])
+    config_id = reference.get("eval_config_id")
+    template: EvalTemplate | None
+    if config_id is not None:
+        template_id = (
+            SimulateEvalConfig.objects.filter(
+                id=config_id, run_test_id=execution.run_test_id, deleted=False
+            )
+            .values_list("eval_template_id", flat=True)
+            .first()
         )
-        for index, one in enumerate(questions, start=1)
-    ]
+        template = (
+            None if template_id is None else offered.filter(id=template_id).first()
+        )
+        if template is not None and template.name != name:
+            template = None
+    else:
+        # A name is not unique: the tenant's own eval wins over a system one.
+        template = harness_evals._pick_winner(list(offered.filter(name=name)))
+    if template is None:
+        raise not_found
+    return template
+
+
+def question_definitions(
+    questions: Sequence[Mapping[str, Any]],
+    *,
+    execution: TestExecution,
+    organization: Any,
+    workspace_id: Any,
+) -> list[ask_engine.Definition]:
+    """The questions, keyed q1..q5 in the order they were asked: a typed question as
+    typed, a configured eval as its template read through the person's mapping."""
+    definitions: list[ask_engine.Definition] = []
+    for index, one in enumerate(questions, start=1):
+        key = f"q{index}"
+        if one.get("configured_eval") is None:
+            definitions.append(
+                ask_engine.typed_question(
+                    key,
+                    one["question"],
+                    kinds=one["kinds"],
+                    answer_type=one["answer_type"],
+                    labels=one.get("labels") or (),
+                    descriptions=one.get("descriptions") or None,
+                )
+            )
+            continue
+        if one.get("kinds") is not None:
+            # The mapping's values are the eval's kinds: a second list would be a
+            # second source of them.
+            raise LaunchRefused(
+                "mapping_kinds_sent",
+                "An eval's kinds come from its mapping. Send the mapping alone.",
+            )
+        reference = one["configured_eval"]
+        template = _offered_template(
+            reference,
+            execution=execution,
+            organization=organization,
+            workspace_id=workspace_id,
+        )
+        config_id = reference.get("eval_config_id")
+        definitions.append(
+            ask_engine.configured_eval(
+                key,
+                template,
+                modality=run_modality(execution),
+                mapping=one["mapping"],
+                eval_config_id=None if config_id is None else str(config_id),
+            )
+        )
+    return definitions
 
 
 def freeze_run_selection(

@@ -1,0 +1,526 @@
+"""Asking with a configured eval from the run page: the request, the check, the launch
+and the summary.
+
+A question is a typed one or ``{configured_eval, mapping}``, never both. The mapping
+(each input of the eval to the one kind it reads) is the one source of the eval's
+kinds. The check and the launch validate it with the same function, and the launch
+is held to what the check showed.
+"""
+
+from __future__ import annotations
+
+import uuid
+from unittest.mock import patch
+
+import pytest
+from django.test import TestCase
+from rest_framework import status
+
+from model_hub.models.evals_metric import EvalTemplate
+from simulate.models.ask import SimulateAsk
+from simulate.models.eval_config import SimulateEvalConfig
+from simulate.models.test_execution import CallTranscript
+from simulate.tests import test_ask_configured_eval as configured
+from simulate.tests import test_run_asks_view as view
+
+pytest.importorskip("ee.evals.llm.agent_evaluator.evaluator")
+
+# Fixtures of the run page's tests, bound here by name so pytest finds them.
+agent_definition = view.agent_definition
+agent_version = view.agent_version
+simulator_agent = view.simulator_agent
+scenario = view.scenario
+run = view.run
+calls = view.calls
+gate_passes = view.gate_passes
+queued = view.queued
+_settle_not_queued = view._settle_not_queued
+
+_check = view._check
+_nothing_written = view._nothing_written
+_agent_template = configured._agent_template
+
+# Names every input, so the question's text is the same whatever the mapping reads.
+NAMES_BOTH = "Compare {{agent_prompt}} with {{tool_calls}}. Answer Yes or No."
+DEFAULT_MAPPING = {"agent_prompt": "agent_instructions", "tool_calls": "scenario"}
+
+
+@pytest.fixture
+def template(organization, workspace, user):
+    return _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria=NAMES_BOTH,
+        keys=("agent_prompt", "tool_calls"),
+    )
+
+
+@pytest.fixture
+def by_use():
+    """The grader's own rules pass for a configured eval: agent evals are allowed
+    and usage is left."""
+    allowed = type("Check", (), {"allowed": True})()
+    with (
+        patch(
+            "simulate.services.ask_selection._agent_evals_allowed", return_value=True
+        ),
+        patch("simulate.services.ask_selection._usage_check", return_value=allowed),
+    ):
+        yield
+
+
+def _launch(client, run, *, requested, answers=None, launch_key=None, **body):
+    """The run page's launch, with the number of answers accepted when it is given."""
+    accepted = {"requested": requested, "credits_estimate": None}
+    if answers is not None:
+        accepted["answers"] = answers
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return client.post(
+            view.ASKS.format(run.id),
+            view._body(
+                accepted=accepted, launch_key=str(launch_key or uuid.uuid4()), **body
+            ),
+            format="json",
+        )
+
+
+def _eval(template, mapping=None, **reference):
+    return {
+        "configured_eval": {"name": template.name, **reference},
+        "mapping": DEFAULT_MAPPING if mapping is None else mapping,
+    }
+
+
+@pytest.fixture
+def single(organization, workspace, user):
+    """An eval with one input."""
+    return _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria="Judge {{agent_prompt}}. Answer Yes or No.",
+        keys=("agent_prompt",),
+    )
+
+
+def _spoken(call):
+    for at, role, content in (
+        (0, CallTranscript.SpeakerRole.USER, "I want a refund."),
+        (1000, CallTranscript.SpeakerRole.ASSISTANT, "Refunded."),
+    ):
+        CallTranscript.objects.create(
+            call_execution=call,
+            speaker_role=role,
+            content=content,
+            start_time_ms=at,
+            end_time_ms=at + 500,
+        )
+
+
+# --- the request ------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_configured_eval_is_checked_with_its_mapping_and_no_typed_fields(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    response = _check(auth_client, run, questions=[_eval(template)])
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    (one,) = response.data["questions"]
+    assert one["name"] == template.name
+    assert one["kinds"] == ["agent_instructions", "scenario"]
+    assert response.data["priced_by_use"] == [template.name]
+    assert response.data["refusal"] is None
+
+
+@pytest.mark.django_db
+def test_a_list_of_kinds_sent_with_a_configured_eval_is_refused_with_its_own_code(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    body = {**_eval(template), "kinds": ["transcript"]}
+
+    checked = _check(auth_client, run, questions=[body])
+    launched = _launch(auth_client, run, requested=3, questions=[body])
+
+    for response in (checked, launched):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert response.data["code"] == "mapping_kinds_sent"
+    assert SimulateAsk.objects.count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"question": "Is it fine?"},
+        {"answer_type": "yes_no"},
+        {"labels": ["A", "B"]},
+        {"descriptions": {"A": "a"}},
+    ],
+)
+def test_a_configured_eval_carries_no_typed_question_field(
+    auth_client, run, calls, template, gate_passes, by_use, extra
+):
+    response = _check(auth_client, run, questions=[{**_eval(template), **extra}])
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert SimulateAsk.objects.count() == 0
+
+
+@pytest.mark.django_db
+def test_a_configured_eval_without_its_mapping_is_refused(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    body = {"configured_eval": {"name": template.name}}
+
+    response = _check(auth_client, run, questions=[body])
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+
+
+@pytest.mark.django_db
+def test_a_typed_question_still_needs_its_question_and_its_kinds_and_has_no_mapping(
+    auth_client, run, calls, gate_passes
+):
+    typed = view.QUESTION
+
+    for body in (
+        {"answer_type": "yes_no", "kinds": ["transcript"]},
+        {"question": "Is it fine?"},
+        {**typed, "mapping": {"a": "transcript"}},
+    ):
+        response = _check(auth_client, run, questions=[body])
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, (
+            body,
+            response.data,
+        )
+    assert _check(auth_client, run).status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_a_typed_question_and_a_configured_eval_can_be_asked_together(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    response = _check(auth_client, run, questions=[view.QUESTION, _eval(template)])
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert [q["name"] for q in response.data["questions"]] == [
+        view.QUESTION["question"],
+        template.name,
+    ]
+    assert response.data["priced_by_use"] == [template.name]
+
+
+# --- the validator at the check and at the launch -------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("mapping", "code"),
+    [
+        ({**DEFAULT_MAPPING, "extra": "transcript"}, "mapping_unknown_key"),
+        ({"{{agent_prompt}}": "transcript", **DEFAULT_MAPPING}, "mapping_unknown_key"),
+        ({"agent_prompt": "agent_instructions"}, "mapping_missing_key"),
+        ({**DEFAULT_MAPPING, "agent_prompt": "audio"}, "mapping_kind_invalid"),
+        (
+            {**DEFAULT_MAPPING, "agent_prompt": "conversation_tools"},
+            "mapping_kind_invalid",
+        ),
+    ],
+    ids=["unknown", "template marks", "missing", "recording", "combined name"],
+)
+def test_a_mapping_the_validator_refuses_is_refused_at_the_check_and_the_launch(
+    auth_client, run, calls, template, gate_passes, by_use, queued, mapping, code
+):
+    questions = [_eval(template, mapping)]
+    before = _nothing_written()
+
+    checked = _check(auth_client, run, questions=questions)
+    launched = _launch(auth_client, run, requested=3, questions=questions)
+
+    for response in (checked, launched):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert response.data["code"] == code
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_the_check_counts_what_the_mapping_reads(
+    auth_client, run, calls, single, gate_passes, by_use
+):
+    _spoken(calls[0])
+
+    def checked(kind):
+        return _check(
+            auth_client, run, questions=[_eval(single, {"agent_prompt": kind})]
+        )
+
+    instructions = checked("agent_instructions")
+    transcript = checked("transcript")
+
+    # The instructions are on every call; only one call has spoken turns.
+    assert instructions.data["answers"] == 3
+    assert transcript.data["answers"] == 1
+    assert transcript.data["questions"][0]["kinds"] == ["transcript"]
+    assert transcript.data["questions"][0]["by_kind"]["transcript"]["present"] == 1
+
+
+# --- what is offered ----------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_an_eval_the_run_does_not_offer_is_not_found_and_nothing_is_written(
+    auth_client, run, calls, template, organization, gate_passes, by_use, queued
+):
+    from accounts.models.organization import Organization
+
+    other = Organization.objects.create(name="Someone else")
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(organization=other)
+    before = _nothing_written()
+
+    checked = _check(auth_client, run, questions=[_eval(template)])
+    launched = _launch(auth_client, run, requested=3, questions=[_eval(template)])
+
+    for response in (checked, launched):
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        assert response.data["code"] == "not_found"
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_every_other_reason_an_eval_is_not_offered_refuses_at_the_check_and_the_launch(
+    auth_client, run, calls, organization, workspace, user, gate_passes, by_use, queued
+):
+    cases = {
+        "not an agent evaluator": {"eval_type_id": "CustomPromptEvaluator"},
+        "a pass/fail answer": {"output": "Pass/Fail"},
+        "a decision model": {"model": "jev-latest"},
+        "criteria that read context": {"criteria": "Judge {{call.id}}. Yes or No."},
+    }
+    for reason, options in cases.items():
+        broken = _agent_template(
+            organization, workspace, user, keys=("agent_prompt",), **options
+        )
+        questions = [_eval(broken, {"agent_prompt": "agent_instructions"})]
+        before = _nothing_written()
+
+        checked = _check(auth_client, run, questions=questions)
+        launched = _launch(auth_client, run, requested=3, questions=questions)
+
+        for response in (checked, launched):
+            assert response.status_code == status.HTTP_409_CONFLICT, (
+                reason,
+                response.data,
+            )
+            assert response.data["code"] == "eval_not_offered", reason
+        assert _nothing_written() == before
+        EvalTemplate.no_workspace_objects.filter(id=broken.id).update(deleted=True)
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_eval_config_of_another_run_test_is_not_found(
+    auth_client, run, calls, template, gate_passes, by_use
+):
+    from simulate.models.run_test import RunTest
+
+    other_test = RunTest.objects.create(
+        name="Other",
+        agent_definition=run.agent_definition,
+        simulator_agent=run.simulator_agent,
+        organization=run.run_test.organization,
+        workspace=run.run_test.workspace,
+    )
+    config = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=other_test, name=template.name
+    )
+
+    response = _check(
+        auth_client,
+        run,
+        questions=[_eval(template, eval_config_id=str(config.id))],
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+
+
+@pytest.mark.django_db
+def test_an_eval_config_of_this_run_is_resolved_and_must_name_the_same_eval(
+    auth_client,
+    run,
+    calls,
+    template,
+    organization,
+    workspace,
+    user,
+    gate_passes,
+    by_use,
+):
+    config = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=run.run_test, name=template.name
+    )
+
+    ok = _check(
+        auth_client, run, questions=[_eval(template, eval_config_id=str(config.id))]
+    )
+    wrong = _check(
+        auth_client,
+        run,
+        questions=[
+            {
+                **_eval(template, eval_config_id=str(config.id)),
+                "configured_eval": {
+                    "name": "some-other-eval",
+                    "eval_config_id": str(config.id),
+                },
+            }
+        ],
+    )
+
+    assert ok.status_code == status.HTTP_200_OK, ok.data
+    assert wrong.status_code == status.HTTP_404_NOT_FOUND, wrong.data
+
+
+@pytest.mark.django_db
+def test_a_name_two_evals_share_resolves_to_the_organisations_own(
+    auth_client,
+    run,
+    calls,
+    template,
+    organization,
+    workspace,
+    user,
+    gate_passes,
+    by_use,
+):
+    from model_hub.models.choices import OwnerChoices
+
+    # The library refuses two evals of one name at save, but nothing holds it after:
+    # the system's eval has two inputs and no organisation, the organisation's one.
+    own = _agent_template(
+        organization,
+        workspace,
+        user,
+        criteria="Judge {{agent_prompt}}. Answer Yes or No.",
+        keys=("agent_prompt",),
+        output="choice",
+    )
+    EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+        owner=OwnerChoices.SYSTEM.value, organization=None
+    )
+    EvalTemplate.no_workspace_objects.filter(id=own.id).update(name=template.name)
+
+    response = _check(
+        auth_client,
+        run,
+        questions=[_eval(template, {"agent_prompt": "agent_instructions"})],
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    # The organisation's own eval has one input; the system's has two.
+    assert response.data["questions"][0]["kinds"] == ["agent_instructions"]
+
+
+# --- the launch ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_kind(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    mapping = {"agent_prompt": "scenario", "tool_calls": "agent_instructions"}
+    config = SimulateEvalConfig.objects.create(
+        eval_template=template, run_test=run.run_test, name=template.name
+    )
+
+    response = _launch(
+        auth_client,
+        run,
+        requested=3,
+        questions=[
+            view.QUESTION,
+            _eval(template, mapping, eval_config_id=str(config.id)),
+        ],
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    ask = SimulateAsk.objects.get(id=response.data["id"])
+    typed_stored, stored = ask.questions
+    assert stored["inputs"] == [
+        ["agent_prompt", "scenario"],
+        ["tool_calls", "agent_instructions"],
+    ]
+    listed = auth_client.get(view.ASKS.format(run.id))
+    assert listed.status_code == status.HTTP_200_OK, listed.data
+    typed_summary, summary = listed.data["results"][0]["questions"]
+    assert summary["configured_eval"] == {
+        "name": template.name,
+        "eval_config_id": str(config.id),
+        "mapping": mapping,
+    }
+    assert summary["kinds"] == ["scenario", "agent_instructions"]
+    assert typed_summary["configured_eval"] is None
+    detail = auth_client.get(view.ASK.format(run.id, ask.id))
+    assert detail.data["questions"][1]["configured_eval"]["mapping"] == mapping
+    assert typed_stored["configured"] is False
+    queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_an_eval_chosen_by_name_alone_shows_no_config_id(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    response = _launch(
+        auth_client,
+        run,
+        requested=3,
+        questions=[_eval(template)],
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    listed = auth_client.get(view.ASKS.format(run.id))
+    (summary,) = listed.data["results"][0]["questions"]
+    assert summary["configured_eval"]["eval_config_id"] is None
+    assert summary["configured_eval"]["mapping"] == DEFAULT_MAPPING
+
+
+@pytest.mark.django_db
+def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_charge(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    key = uuid.uuid4()
+    other = {"agent_prompt": "scenario", "tool_calls": "tool_calls"}
+
+    first = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+    )
+    second = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template, other)],
+    )
+    again = _launch(
+        auth_client,
+        run,
+        requested=3,
+        launch_key=key,
+        questions=[_eval(template)],
+    )
+
+    assert first.status_code == status.HTTP_201_CREATED, first.data
+    assert second.status_code == status.HTTP_409_CONFLICT, second.data
+    assert second.data["code"] == "launch_key_reused"
+    assert again.status_code == status.HTTP_200_OK, again.data
+    assert again.data["id"] == first.data["id"]
+    assert SimulateAsk.objects.count() == 1
+    queued.assert_called_once()
