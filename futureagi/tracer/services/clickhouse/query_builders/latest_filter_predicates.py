@@ -1551,7 +1551,7 @@ def compile_span_attribute_row_predicate(
     return f"({source_exists}) AND ({core})", params
 
 
-def filters_compare_empty_text(filters: list[dict[str, Any]] | None) -> bool:
+def filters_compare_empty_text(filters: list[Any] | None) -> bool:
     """True when any filter compares against stored empty text.
 
     Empty-text operands are newly accepted, so they have no historical statement
