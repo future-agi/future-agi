@@ -99,7 +99,6 @@ describe("ConnectAgentDrawer", () => {
     expect(connectInPlace.mock.lastCall[0]).toEqual(
       expect.objectContaining({
         environment_id: "env-1",
-        suite_id: "suite-1",
         agent_version_id: "ver-1",
         pairing: { lookup_booking: "find_order" },
         mode: "review",

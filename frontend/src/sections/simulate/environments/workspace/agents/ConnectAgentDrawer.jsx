@@ -403,7 +403,7 @@ const refusalCopy = (error, word) =>
       "A run of this environment is still going. Connect your agent once it finishes.",
     agent_type_mismatch: `This environment tests ${word} agents. Pick a ${word} agent.`,
     environment_not_connectable:
-      "This environment can't take an agent until its build finishes.",
+      "Only a finished Build from scratch environment can take an agent this way.",
     environment_not_found: "This environment no longer exists.",
     adaptation_agent_unsupported:
       "This kind of agent can't be connected to an environment yet. Pick another agent.",
@@ -494,7 +494,6 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
     connect.mutate(
       {
         environment_id: env.id,
-        suite_id: suiteId,
         agent_version_id: versionId,
         name: `${env.name} · ${picked.name}`,
         idempotency_key: key,
@@ -651,16 +650,18 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
             }}
           >
             {footerNote && (
-              <Typography
-                role={footerNote.error ? "alert" : undefined}
-                sx={{
-                  ...T12,
-                  flex: 1,
-                  color: footerNote.error ? "error.main" : "text.secondary",
-                }}
-              >
-                {footerNote.text}
-              </Typography>
+              <Fade in key={footerNote.text} timeout={reduce ? 0 : undefined}>
+                <Typography
+                  role={footerNote.error ? "alert" : undefined}
+                  sx={{
+                    ...T12,
+                    flex: 1,
+                    color: footerNote.error ? "error.main" : "text.secondary",
+                  }}
+                >
+                  {footerNote.text}
+                </Typography>
+              </Fade>
             )}
             <Button
               size="small"
