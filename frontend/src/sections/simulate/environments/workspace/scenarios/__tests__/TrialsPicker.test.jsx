@@ -4,6 +4,12 @@ import userEvent from "@testing-library/user-event";
 
 import TrialsPicker from "../TrialsPicker";
 
+vi.mock("src/hooks/useCapabilities", () => ({
+  useCapabilities: () => ({
+    data: { run_limits: { max_executions_per_run: 300 } },
+  }),
+}));
+
 const openPicker = async (user, trials) => {
   render(<TrialsPicker trials={trials} onChange={vi.fn()} scenarioCount={2} />);
   await user.click(screen.getByText(`Repeats: ${trials}`));
@@ -93,13 +99,13 @@ describe("TrialsPicker with a custom value out of range", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("names the 200-run limit when the scenarios times the repeats pass it", async () => {
+  it("names the server's run limit when the scenarios times the repeats pass it", async () => {
     const user = userEvent.setup();
-    const input = await openCustom(user, { scenarioCount: 30 });
+    const input = await openCustom(user, { scenarioCount: 40 });
     await user.type(input, "8");
 
     expect(
-      screen.getByText("Up to 200 runs at once: 30 × 8 is 240"),
+      screen.getByText("Up to 300 runs at once: 40 × 8 is 320"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set" })).toBeDisabled();
   });
