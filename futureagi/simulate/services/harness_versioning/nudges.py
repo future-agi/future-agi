@@ -384,12 +384,15 @@ def _close_cards(locked: HostedHarnessJob, nudges: Any, state: str) -> None:
 
 
 def _effective(environment: HostedHarnessJob, version: AgentVersion | None) -> Any:
-    from simulate.services.harness_agent_versions import _side_row
+    from simulate.services.harness_agent_versions import _side_row, lent_side_row
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     if version is None:
         return None
-    return effective_runtime(environment, _side_row(version.id), version=version)
+    # A row a build recorded is none unless this is the build made from it.
+    return effective_runtime(
+        environment, lent_side_row(environment, _side_row(version.id)), version=version
+    )
 
 
 def _source(base: Any, new: Any) -> dict[str, Any]:

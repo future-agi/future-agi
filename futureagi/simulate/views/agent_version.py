@@ -30,7 +30,10 @@ from simulate.serializers.response.run_test_evals import (
 from simulate.serializers.test_execution import CallExecutionSerializer
 from simulate.services.agent_definition import CredentialsNeedReentry
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import (
+    connected_agent,
+    withhold_recorded_source_keys,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -176,6 +179,10 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
+                # A version a build recorded lends the copy no key, whether it is
+                # the one selected or the owner of the row the copy reads: only what
+                # this request types is kept, as on the Agents page.
+                withhold_recorded_source_keys(plan, source, data)
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data

@@ -43,6 +43,7 @@ from simulate.services.harness_agent_versions import (
     agent_definition_owner,
     create_agent_version,
     environment_owned,
+    lent_side_row,
     next_version_number,
     queue_check,
     requested_here,
@@ -130,12 +131,13 @@ class HeadResult:
 
 
 def _facts(environment: HostedHarnessJob) -> Any:
-    """The facts the environment's default agent version stands for in its runs."""
+    """The facts the environment's default agent version stands for in its runs; a
+    row a build recorded is none unless this is the build made from it."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
     return effective_runtime(
         environment,
-        _side_row(environment.agent_version_id),
+        lent_side_row(environment, _side_row(environment.agent_version_id)),
         version=environment.agent_version,
     )
 
@@ -563,7 +565,8 @@ def _seed(environment: HostedHarnessJob, watched: WatchedSource, head: str) -> b
     repository may have moved long before versioning watched it."""
     if _seen(environment):
         return False
-    default = _side_row(environment.agent_version_id)
+    # A row a build recorded is none unless this is the build made from it.
+    default = lent_side_row(environment, _side_row(environment.agent_version_id))
     if (
         default is not None
         and default.preflight_status != Status.LEGACY
@@ -572,11 +575,13 @@ def _seed(environment: HostedHarnessJob, watched: WatchedSource, head: str) -> b
         # A first version made with versioning on: nothing before it to skip.
         return False
     lineage = _default_lineage(environment)
-    statuses = list(
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    statuses = [
+        one.preflight_status
+        for one in HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id__in=lineage
-        ).values_list("preflight_status", flat=True)
-    )
+        ).only("id", "preflight_status", "agent_payload")
+        if lent_side_row(environment, one) is not None
+    ]
     if len(statuses) == len(lineage) and Status.LEGACY not in statuses:
         return False
     recorded = _record_metadata(
@@ -747,8 +752,11 @@ def _parent_github_source(
 
     if parent is None:
         return {}
-    # A shared legacy row records the first environment's facts: read this one's.
-    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
+    # A shared legacy row records the first environment's facts: read this one's. A
+    # row a build recorded is none unless this is the build made from it.
+    facts = effective_runtime(
+        environment, lent_side_row(environment, _side_row(parent.id)), version=parent
+    )
     if facts is None or facts.source_kind != SourceKind.GITHUB:
         return {}
     source = dict(facts.source or {})

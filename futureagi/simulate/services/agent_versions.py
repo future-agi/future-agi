@@ -1137,6 +1137,7 @@ def build_preflight(
     from simulate.models import CodeArchive
     from simulate.services.harness_agent_versions import (
         VERSION_UNOWNED,
+        connected_agent,
         recordable_at_build,
         values_to_warn_of,
         version_build_refusal,
@@ -1181,6 +1182,20 @@ def build_preflight(
             False,
             f"{label} can't be built from here: it was made before agent versions"
             f" were checked. {remedy} to make a version that can be built",
+        )
+    elif (
+        refusal == VERSION_UNOWNED
+        and recorded_at_build(runtime)
+        and (connected_agent(definition.id) or environment_owned(definition.id))
+    ):
+        # Refused as the build refuses it (``stamp_recorded_build``), whatever the
+        # switch: the agent was connected or made by environments after a build
+        # recorded this version.
+        check(
+            "version",
+            False,
+            f"{label} can't be built from here: a build checked it before the agent"
+            " got a version of its own. Build the agent's current version instead",
         )
     elif refusal == VERSION_UNOWNED:
         check(

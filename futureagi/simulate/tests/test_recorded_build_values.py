@@ -14,6 +14,7 @@ import pytest
 from rest_framework import status
 from temporalio.exceptions import ApplicationError
 
+from agentcc.services.credential_manager import mask_key
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -21,8 +22,12 @@ from simulate.models import (
     HostedHarnessJob,
 )
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.services import harness_agent_changes as agent_changes
+from simulate.services.agent_definition import is_masked
+from simulate.services.agent_versions import production_version
 from simulate.services.harness_agent_versions import (
     RECORDED_AT_BUILD,
+    change_credentials,
     connected_agent,
     create_agent_version,
     make_production,
@@ -34,19 +39,36 @@ from simulate.services.harness_agent_versions import (
     version_build_refusal,
     version_values_for,
 )
-from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
+from simulate.services.harness_versioning import nudges
+from simulate.services.harness_versioning.backfill import effective_runtime
+from simulate.services.harness_versioning.rebuild import wanted_agent_version
+from simulate.services.harness_versioning.validation import can_validate
+from simulate.services.harness_versioning.versions import record_authoring
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    create_hosted_job,
+    load_ids,
+    pin_ids,
+)
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     PlatformSecretResolver,
 )
+from simulate.services.provider_profile import _safe
+from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding_writer import plan_write, writer_source
 from simulate.temporal.activities import hosted_harness_gateway as activities
 from simulate.temporal.types.hosted_harness_gateway import HostedHarnessGatewayInput
+from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_build_from_agent import (
     KINDS,
+    NUDGE,
     RUN_CHECK,
+    SUPERSEDED_MESSAGE,
     _metadata,
     _model_version,
     _naming,
+    _older_version,
     _owned_by,
     _passed_row,
     _preflight_of,
@@ -63,6 +85,10 @@ from simulate.tests.test_harness_agent_creation import (
 from simulate.tests.test_harness_agent_creation import (
     gates as gates,  # noqa: F401 - fixture
 )
+from simulate.tests.test_harness_agent_provision import _complete, _provision, _run
+from simulate.tests.test_harness_agent_versions import _preflight
+from simulate.tests.test_harness_versioning_record import _authoring
+from simulate.tests.test_provider_sync import READ, VAPI
 
 pytestmark = pytest.mark.django_db
 
@@ -396,7 +422,9 @@ def test_the_provenance_cannot_be_set_through_the_metadata(
 
 
 @pytest.mark.parametrize("switch", ["on", "off"])
-@pytest.mark.parametrize("shape", ["github", "explicit_connector", "definition_only"])
+@pytest.mark.parametrize(
+    "shape", ["github", "archive", "explicit_connector", "definition_only"]
+)
 def test_a_build_of_another_shape_naming_a_recorded_version_gets_no_key(
     client, settings, user, workspace, gates, shape, switch
 ):
@@ -405,6 +433,10 @@ def test_a_build_of_another_shape_naming_a_recorded_version_gets_no_key(
     provider = {"kind": "provider", "visibility": "public"}
     if shape == "github":
         body = _body(source=dict(GITHUB), metadata=_metadata(version))
+    elif shape == "archive":
+        # An upload naming the version, as the create form sends one.
+        archive = {"kind": "archive", "archive_artifact_id": str(uuid.uuid4())}
+        body = _body(source=archive, metadata=_metadata(version))
     elif shape == "explicit_connector":
         # A body that passes validation: a connected Vapi assistant with its own key.
         body = _body(
@@ -435,11 +467,181 @@ def test_a_build_of_another_shape_naming_a_recorded_version_gets_no_key(
     assert response.json()["error"] == "version_not_buildable", response.content
     reason = "unchecked" if switch == "on" else "unowned"
     assert response.json()["reason"] == reason, response.content
-    for job in others:
-        refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
-        assert not set(refs) & NAMES
-        assert job.recorded_build_runtime_id is None
-        assert KEY not in _reaching(job).values()
+    # The creation is one transaction: refused at the bind, it leaves no job that
+    # could carry a key name of the version or read its key.
+    assert not others.exists()
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_an_agent_reused_on_its_assistant_binds_no_key_of_a_recorded_row(
+    client, settings, user, workspace, gates, switch
+):
+    from simulate.services.harness_agent_versions import _bind_connected_agent
+
+    version, built = _recorded_build(client, user, workspace)
+    _switched(settings, switch)
+    job = _copied(built)
+
+    # The bind a creation naming no agent reaches when its assistant is the agent's.
+    bound = _bind_connected_agent(
+        job, version.agent_definition, {"name": "reused"}, reused=True
+    )
+
+    job.refresh_from_db()
+    assert bound.id == version.id
+    assert job.agent_version_id == version.id
+    refs = (job.payload.get("agent") or {}).get("secret_refs") or {}
+    assert not set(refs) & NAMES
+    assert job.recorded_build_runtime_id is None
+    _no_value_of_the_version(job)
+
+
+# --- an environment pinned to the version before a build recorded it ---------------
+
+
+def _github_environment_of(client, workspace, version):
+    """An environment a GitHub build made naming ``version``, accepted before any
+    build recorded it, then built and versioned: pinned to the version with no row."""
+    environment = _job(
+        _post(
+            client, workspace, _body(source=dict(GITHUB), metadata=_metadata(version))
+        )
+    )
+    # A voice agent's build: provisioning leaves its type as it is.
+    _provision(environment, modality="voice")
+    _complete(environment)
+    record_authoring(environment, _authoring(), origin="authoring")
+    environment.refresh_from_db()
+    return environment
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_an_environment_pinned_before_the_record_keeps_running_its_own_agent(
+    client, settings, user, workspace, gates, storage, switch
+):
+    version = _model_version(user, workspace, "vapi")
+    environment = _github_environment_of(client, workspace, version)
+    # The state before any record: pinned to the version, which has no side row.
+    assert environment.agent_version_id == version.id
+    assert environment.environment_version_id is not None
+    assert environment.suite_version_id is not None
+    assert not HarnessAgentVersionRuntime._base_manager.filter(
+        agent_version_id=version.id
+    ).exists()
+    own = copy.deepcopy(environment.payload)
+
+    built = _job(_post(client, workspace, _naming(version)))
+    _switched(settings, switch)
+
+    assert built.recorded_build_runtime_id == _side_of(version).id
+    environment.refresh_from_db()
+    assert environment.recorded_build_runtime_id is None
+    # The recorded row is no row for this environment: no facts of it are loaded,
+    # its chat runs the environment's own agent and no check certifies it here.
+    assert load_ids(environment, pin_ids(environment))[3] is None
+    assert wanted_agent_version(environment, None) is None
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    assert not can_validate(environment, version.id)
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    # The watcher, the nudges and the agent's changes read its own GitHub source.
+    assert agent_changes._facts(environment).source_kind == "github"
+    assert nudges._effective(environment, version).source_kind == "github"
+    watched = agent_changes._parent_github_source(
+        environment, version, GITHUB["repository"]
+    )
+    assert watched["repository"] == GITHUB["repository"]
+
+    run = _run(environment)
+
+    # The Run keeps the environment's own source, agent settings and refs.
+    assert run.agent_version_id == version.id
+    assert run.payload["source"] == own["source"]
+    assert run.payload["agent"] == own["agent"]
+    refs = run.payload["agent"].get("secret_refs") or {}
+    assert not set(refs) & NAMES
+    assert KEY not in _reaching(run).values()
+
+
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_an_environment_pinned_before_the_record_changes_its_own_agent(
+    client, settings, user, workspace, gates, storage, switch
+):
+    version = _model_version(user, workspace, "vapi")
+    environment = _github_environment_of(client, workspace, version)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert built.recorded_build_runtime_id == _side_of(version).id
+    _switched(settings, switch)
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+    environment.refresh_from_db()
+    # What the environment ran before the record: its own agent, never saved.
+    own = effective_runtime(environment, None, version=version)
+
+    # A change of the environment's values, as its credentials form sends one.
+    child = change_credentials(
+        environment, secret_values={"BOOKING_TOKEN": "val-booking-1"}
+    )
+
+    # Made from the environment's own source, agent settings and refs, with the
+    # value typed for it: none of the recorded row, and no link to it.
+    runtime = _side_of(child)
+    assert runtime.source_kind == own.source_kind == "github"
+    assert runtime.source == own.source
+    connector = (own.agent_payload or {}).get("connector")
+    assert runtime.agent_payload.get("connector") == connector
+    assert runtime.parent_id is None
+    assert RECORDED_AT_BUILD not in runtime.agent_payload
+    assert set(runtime.credential_fingerprints) == {"BOOKING_TOKEN"}
+    assert version_values_for(runtime, child.id, job=None) == {
+        "BOOKING_TOKEN": "val-booking-1"
+    }
+    assert _held_keys(version) == []
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+
+    # Its check passes and, once its pair is validated, it becomes the environment's
+    # default, as before the record.
+    with patch(NUDGE):
+        result = _preflight(child)
+        settle_validations(environment)
+
+    assert result.status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    environment.refresh_from_db()
+    assert environment.agent_version_id == child.id
+
+
+@pytest.mark.parametrize("kind", ["vapi", "livekit_bridge"])
+def test_a_voice_change_where_the_record_is_not_lent_names_the_keys_to_type(
+    client, user, workspace, gates, kind
+):
+    version = _model_version(user, workspace, kind)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    # Another environment pinned to the version: not the build made from its row.
+    other = _copied(built)
+    HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+        agent_version_id=version.id
+    )
+    other.refresh_from_db()
+    assert other.recorded_build_runtime_id is None
+    before = _versions_of(version)
+
+    # A change of its values that types no provider key.
+    with pytest.raises(HostedHarnessError) as refused:
+        create_agent_version(
+            version.agent_definition,
+            parent=version,
+            env=other,
+            secret_values={"BOOKING_TOKEN": "val-booking-1"},
+            trigger=Trigger.CREDENTIALS,
+            activate=False,
+        )
+
+    # Never a voice version without its keys: refused, naming the keys to type.
+    assert refused.value.code == "credentials_need_reentry"
+    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert refused.value.details == {"names": sorted(KINDS[kind]["names"])}
+    assert _versions_of(version) == before
+    assert _held_keys(version) == []
 
 
 # --- (ii) the real path: submit, then the launch activity, then the resolver -------
@@ -489,16 +691,34 @@ def test_the_recorded_build_reads_its_values_at_launch_and_its_copy_does_not(
 # --- (iii) a version made from a recorded parent holds no provider value ----------
 
 
-@pytest.mark.parametrize("side", ["agent", "environment"])
-def test_a_version_made_from_a_recorded_parent_holds_no_provider_value(
-    client, user, workspace, gates, side
+def _versions_of(version):
+    return set(
+        AgentVersion._base_manager.filter(
+            agent_definition_id=version.agent_definition_id
+        ).values_list("id", flat=True)
+    )
+
+
+def _held_keys(version):
+    """Every provider key a provider row of ``version``'s agent holds, but its own."""
+    return [
+        (row.api_key, row.api_secret, row.server_url)
+        for row in ProviderCredentials.objects.filter(
+            agent_version__agent_definition_id=version.agent_definition_id
+        ).exclude(agent_version_id=version.id)
+        if row.api_key or row.api_secret or row.server_url
+    ]
+
+
+def test_an_environment_version_made_from_a_recorded_parent_holds_no_provider_value(
+    client, user, workspace, gates
 ):
     version, built = _recorded_build(client, user, workspace)
 
     child = create_agent_version(
         version.agent_definition,
         parent=version,
-        env=built if side == "environment" else None,
+        env=built,
         prompt="Book rooms politely.",
         trigger=Trigger.PROMPT,
         activate=False,
@@ -511,6 +731,93 @@ def test_a_version_made_from_a_recorded_parent_holds_no_provider_value(
     assert version_values_for(runtime, child.id, job=None) == {}
     row = ProviderCredentials.objects.filter(agent_version=child).first()
     assert row is None or not (row.api_key or row.api_secret or row.server_url)
+
+
+def test_a_change_of_the_agent_from_a_recorded_parent_without_its_key_is_refused(
+    client, user, workspace, gates
+):
+    version, _built = _recorded_build(client, user, workspace)
+    before = _versions_of(version)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        create_agent_version(
+            version.agent_definition,
+            parent=version,
+            env=None,
+            prompt="Book rooms politely.",
+            trigger=Trigger.PROMPT,
+            activate=False,
+        )
+
+    # Never a version without the key, and never one holding the recorded key.
+    assert refused.value.code == "credentials_need_reentry"
+    assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert refused.value.details == {"names": ["VAPI_API_KEY"]}
+    assert _versions_of(version) == before
+    assert _held_keys(version) == []
+    assert not connected_agent(version.agent_definition_id)
+
+
+# The masks an Agents-page form sends back for a stored key: the generic one, the
+# per-key one it shows (``mask_key``), and one padded with blanks, which the voice
+# writer strips before it reads a mask.
+MASKS = {
+    "generic": lambda value: "********",
+    "per_key": mask_key,
+    "padded": lambda value: f"  {mask_key(value)} ",
+}
+MASKED_VALUES = {
+    "vapi": lambda mask: {"VAPI_API_KEY": mask(KINDS["vapi"]["row"]["api_key"])},
+    "livekit_bridge": lambda mask: {
+        "LIVEKIT_URL": KINDS["livekit_bridge"]["row"]["server_url"],
+        "LIVEKIT_API_KEY": mask(KINDS["livekit_bridge"]["row"]["api_key"]),
+        "LIVEKIT_API_SECRET": mask(KINDS["livekit_bridge"]["row"]["api_secret"]),
+    },
+}
+
+
+@pytest.mark.parametrize("side", ["agent", "environment"])
+@pytest.mark.parametrize("mask", list(MASKS))
+@pytest.mark.parametrize("kind", list(MASKED_VALUES))
+def test_a_masked_key_never_carries_a_recorded_parents_key(
+    auth_client, client, user, workspace, gates, kind, mask, side
+):
+    version = _model_version(user, workspace, kind)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    secret_values = MASKED_VALUES[kind](MASKS[mask])
+    keys = {name: value for name, value in secret_values.items() if "URL" not in name}
+    assert keys and all(is_masked(value.strip()) for value in keys.values())
+    before = _versions_of(version)
+
+    if side == "agent":
+        # The Agents page's credentials change, sent back with the key masked.
+        response = auth_client.post(
+            f"/simulate/agent-definitions/{version.agent_definition_id}"
+            "/versions/change/",
+            {"kind": "credentials", "secret_values": secret_values},
+            format="json",
+        )
+        refused_with = response.status_code
+        assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
+        assert response.json()["code"] == "credentials_need_reentry"
+    else:
+        with pytest.raises(HostedHarnessError) as refused:
+            create_agent_version(
+                version.agent_definition,
+                parent=version,
+                env=built,
+                secret_values=secret_values,
+                trigger=Trigger.CREDENTIALS,
+                activate=False,
+            )
+        assert refused.value.code == "credentials_need_reentry"
+        assert refused.value.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    # No version holds the recorded key: none is made, and no row copies it.
+    assert _versions_of(version) == before
+    assert _held_keys(version) == []
+    assert not connected_agent(version.agent_definition_id)
 
 
 def test_a_version_made_from_a_recorded_parent_keeps_what_is_typed_for_it(
@@ -531,6 +838,240 @@ def test_a_version_made_from_a_recorded_parent_keeps_what_is_typed_for_it(
     assert version_values_for(_side_of(child), child.id, job=None) == {
         "VAPI_API_KEY": "val-vapi-2"
     }
+
+
+@pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "spaces"])
+@pytest.mark.parametrize("kind", list(MASKED_VALUES))
+def test_a_blank_key_from_the_built_environment_never_carries_the_recorded_key(
+    client, user, workspace, gates, kind, blank
+):
+    version = _model_version(user, workspace, kind)
+    built = _job(_post(client, workspace, _naming(version)))
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    keys = sorted(name for name in KINDS[kind]["names"] if "URL" not in name)
+
+    # Not a mask, so not refused up front: the voice copy must still leave the
+    # parent's key out, as a blank value types nothing.
+    child = create_agent_version(
+        version.agent_definition,
+        parent=version,
+        env=built,
+        secret_values=dict.fromkeys(keys, blank),
+        trigger=Trigger.CREDENTIALS,
+        activate=False,
+    )
+
+    assert _held_keys(version) == []
+    assert version_values_for(_side_of(child), child.id, job=None) == {}
+
+
+def test_a_deleted_recorded_row_lends_a_version_made_from_it_no_key(
+    client, user, workspace, gates
+):
+    version, _built = _recorded_build(client, user, workspace)
+    HarnessAgentVersionRuntime._base_manager.filter(id=_side_of(version).id).update(
+        deleted=True
+    )
+    before = _versions_of(version)
+
+    for secret_values in ({}, {"VAPI_API_KEY": "********"}):
+        with pytest.raises(HostedHarnessError) as refused:
+            create_agent_version(
+                version.agent_definition,
+                parent=version,
+                env=None,
+                secret_values=secret_values,
+                trigger=Trigger.CREDENTIALS,
+                activate=False,
+            )
+        # As with the row live: never a version without the key, or with the
+        # recorded one.
+        assert refused.value.code == "credentials_need_reentry"
+        assert refused.value.details == {"names": ["VAPI_API_KEY"]}
+
+    assert _versions_of(version) == before
+    assert _held_keys(version) == []
+
+
+def test_an_upload_after_a_recorded_build_makes_a_code_version_without_its_key(
+    client, user, workspace, gates
+):
+    version, _built = _recorded_build(client, user, workspace)
+    upload = {"kind": "archive", "archive_artifact_id": str(uuid.uuid4())}
+
+    # An upload carries no provider key: not refused for one it does not type.
+    child = create_agent_version(
+        version.agent_definition,
+        parent=version,
+        env=None,
+        source=upload,
+        trigger=Trigger.UPLOAD,
+        activate=False,
+    )
+
+    runtime = _side_of(child)
+    assert runtime.source_kind == "archive"
+    assert runtime.credential_fingerprints == {}
+    assert version_values_for(runtime, child.id, job=None) == {}
+    assert _held_keys(version) == []
+
+
+# The older new-version form, sent after a build recorded the version it copies:
+# with no key, or with the key masked as the form shows it.
+OLDER_FORM_KEYS = {
+    "vapi": lambda mask: {"api_key": mask(KINDS["vapi"]["row"]["api_key"])},
+    "livekit_bridge": lambda mask: {
+        "livekit_api_key": mask(KINDS["livekit_bridge"]["row"]["api_key"]),
+        "livekit_api_secret": mask(KINDS["livekit_bridge"]["row"]["api_secret"]),
+    },
+}
+CHANGES = {
+    "vapi": {"kind": "sync"},
+    "livekit_bridge": {"kind": "manual", "prompt": "Greet callers warmly."},
+}
+
+
+@pytest.mark.parametrize("sent", ["none", "generic", "per_key"])
+@pytest.mark.parametrize("kind", list(OLDER_FORM_KEYS))
+def test_the_older_form_copies_no_key_of_a_recorded_version(
+    auth_client, client, user, workspace, gates, kind, sent
+):
+    # Made on the new-version form, so its row is a proven binding: a copy with no
+    # key would inherit it.
+    version = _older_version(auth_client, user, workspace, kind, "older")
+    _job(_post(client, workspace, _naming(version)))
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    agent_id = version.agent_definition_id
+    keys = {} if sent == "none" else OLDER_FORM_KEYS[kind](MASKS[sent])
+
+    created = auth_client.post(
+        f"/simulate/agent-definitions/{agent_id}/versions/create/",
+        {"commit_message": "after the build", **keys},
+        format="json",
+    )
+
+    assert created.status_code == status.HTTP_201_CREATED, created.content
+    copied = AgentVersion.no_workspace_objects.get(id=created.json()["version"]["id"])
+    assert copied.id != version.id
+    # The copy holds no key of the recorded version: none was typed for it.
+    assert _held_keys(version) == []
+    assert version_values_for(None, copied.id, job=None) == {}
+    assert not connected_agent(agent_id)
+
+    # A change of the agent from the copy finds no key to carry either.
+    with patch(READ, return_value=_safe(copy.deepcopy(VAPI))):
+        auth_client.post(
+            f"/simulate/agent-definitions/{agent_id}/versions/change/",
+            CHANGES[kind],
+            format="json",
+        )
+
+    assert _held_keys(version) == []
+    # Nor does any version of the agent answer for a provider key name a build
+    # naming it would bind: only the recorded version holds one.
+    others = _rows(agent_id).exclude(agent_version_id=version.id)
+    for one in others:
+        assert not set(one.credential_fingerprints or {}) & KINDS[kind]["names"]
+
+
+def _recorded_with_a_sibling(client, user, workspace, kind):
+    """A recorded version whose provider row names its agent as well (the shape
+    migration 0076 left), and a later version of the agent with no provider row of
+    its own, now its production: a copy of it finds the recorded version's row."""
+    version = _model_version(user, workspace, kind)
+    _job(_post(client, workspace, _naming(version)))
+    assert _side_of(version).agent_payload[RECORDED_AT_BUILD] is True
+    definition = version.agent_definition
+    ProviderCredentials._base_manager.filter(agent_version_id=version.id).update(
+        agent_definition_id=definition.id
+    )
+    sibling = definition.create_version(
+        description="Greet callers.", commit_message="v2", status="active"
+    )
+    AgentVersion._base_manager.filter(id=version.id).update(status=Statuses.ARCHIVED)
+    # The state the copy starts from: no row of the sibling's own, a voice label on
+    # it, and the agent's legacy row owned by the recorded version.
+    assert not ProviderCredentials._base_manager.filter(
+        agent_version_id=sibling.id
+    ).exists()
+    label = KINDS[kind]["agent"]["provider"]
+    assert sibling.configuration_snapshot["provider"] == label
+    legacy = ProviderCredentials._base_manager.get(agent_definition_id=definition.id)
+    assert legacy.agent_version_id == version.id
+    assert production_version(definition) == sibling
+    return version, sibling
+
+
+@pytest.mark.parametrize("route", ["create", "change"])
+@pytest.mark.parametrize("mask", ["generic", "per_key"])
+@pytest.mark.parametrize("kind", list(OLDER_FORM_KEYS))
+def test_a_mask_on_a_sibling_never_copies_the_recorded_versions_row(
+    auth_client, client, user, workspace, gates, kind, mask, route
+):
+    version, sibling = _recorded_with_a_sibling(client, user, workspace, kind)
+    agent_id = version.agent_definition_id
+    before = _versions_of(version)
+
+    if route == "create":
+        # The older new-version form, copying the sibling with the key masked.
+        response = auth_client.post(
+            f"/simulate/agent-definitions/{agent_id}/versions/create/",
+            {
+                "commit_message": "from the sibling",
+                "source_version_id": str(sibling.id),
+                **OLDER_FORM_KEYS[kind](MASKS[mask]),
+            },
+            format="json",
+        )
+        # Made, as that form makes it, but with no key: the mask stood for the
+        # recorded version's.
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        made = _versions_of(version) - before
+        assert len(made) == 1
+    else:
+        # The Agents page's credentials change from the sibling, the key masked.
+        response = auth_client.post(
+            f"/simulate/agent-definitions/{agent_id}/versions/change/",
+            {"kind": "credentials", "secret_values": MASKED_VALUES[kind](MASKS[mask])},
+            format="json",
+        )
+        refused_with = response.status_code
+        assert refused_with == status.HTTP_422_UNPROCESSABLE_ENTITY, response.content
+        assert response.json()["code"] == "credentials_need_reentry"
+        made = _versions_of(version) - before
+        assert made == set()
+
+    # No other version's row holds a key of the recorded row, and a new version
+    # yields no value to any reader.
+    assert _held_keys(version) == []
+    for child_id in made:
+        assert version_values_for(None, child_id, job=None) == {}
+    assert not connected_agent(agent_id)
+
+
+@pytest.mark.parametrize("kind", list(OLDER_FORM_KEYS))
+def test_a_masked_copy_never_takes_a_recorded_versions_row_as_its_base(
+    client, user, workspace, gates, kind
+):
+    version, sibling = _recorded_with_a_sibling(client, user, workspace, kind)
+    definition = AgentDefinition.no_workspace_objects.get(
+        id=version.agent_definition_id
+    )
+    keys = OLDER_FORM_KEYS[kind](MASKS["generic"])
+
+    # The writer's own plan, with no later guard: the sibling's copy finds the
+    # recorded version's row through the agent and must not take it as its base.
+    source = writer_source(definition, sibling.pk, workspace=workspace)
+    assert source.row is not None
+    assert source.row.agent_version_id == version.id
+    label = sibling.configuration_snapshot["provider"]
+    plan = plan_write(
+        source, ProviderCredentialsInput.from_request(keys, keys, label), copying=True
+    )
+
+    assert plan.legacy_base is None
+    assert not (plan.row_values or {}).get("api_key")
+    assert not (plan.row_values or {}).get("api_secret")
 
 
 # --- (v) kept from round 1: production, the switch and the refusal order ----------
@@ -641,25 +1182,69 @@ def test_a_job_not_built_from_a_recorded_row_reads_no_provider_profile_with_it(
     seed.assert_called_once()
 
 
-def test_with_recording_off_a_recorded_version_is_refused_once_the_agent_connects(
-    settings, user, workspace
+def test_a_version_read_through_a_recorded_versions_row_gets_no_profile_with_it(
+    client, user, workspace, gates
+):
+    from simulate.services import hosted_harness_gateway as gateway
+
+    version, built = _recorded_build(client, user, workspace)
+    definition = version.agent_definition
+    sibling = definition.create_version(
+        description="Greet callers.", commit_message="v2"
+    )
+    other = _copied(built)
+    HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+        agent_version_id=sibling.id
+    )
+    other.refresh_from_db()
+    # No row of its own and no legacy row of the agent: nothing to withhold.
+    assert not gateway._profile_withheld(other, sibling)
+
+    # The shape 0076 left: the recorded version's row names the agent too, so the
+    # sibling's profile would be read with that row's key.
+    ProviderCredentials._base_manager.filter(agent_version_id=version.id).update(
+        agent_definition_id=definition.id
+    )
+
+    assert gateway._profile_withheld(other, sibling)
+    # The build made from the recorded row still reads its own version's profile.
+    assert not gateway._profile_withheld(built, version)
+
+
+@pytest.mark.parametrize("owner", ["connected", "environment"])
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_a_recorded_version_is_refused_once_its_agent_has_an_owner(
+    settings, user, workspace, owner, switch
 ):
     recorded = _model_version(user, workspace, "vapi")
     row = _passed_row(recorded)
-    create_agent_version(
-        recorded.agent_definition,
-        parent=recorded,
-        env=None,
-        secret_values={"VAPI_API_KEY": "val-vapi-2"},
-        trigger=Trigger.CREDENTIALS,
-        activate=False,
-    )
-    assert connected_agent(recorded.agent_definition_id)
-
-    settings.HARNESS_RECORD_VERSION_AT_BUILD = False
-    assert version_build_refusal(recorded.agent_definition_id, row) == "unowned"
-    settings.HARNESS_RECORD_VERSION_AT_BUILD = True
     assert version_build_refusal(recorded.agent_definition_id, row) is None
+    _owner_given(recorded, owner)
+    _switched(settings, switch)
+
+    # As the stamp refuses the build (``stamp_recorded_build``), whatever the switch.
+    assert version_build_refusal(recorded.agent_definition_id, row) == "unowned"
+
+
+@pytest.mark.parametrize("owner", ["connected", "environment"])
+@pytest.mark.parametrize("switch", ["on", "off"])
+def test_the_preflight_names_why_a_recorded_version_of_an_owned_agent_is_refused(
+    auth_client, settings, user, workspace, owner, switch
+):
+    recorded = _model_version(user, workspace, "vapi")
+    _passed_row(recorded)
+    _owner_given(recorded, owner)
+    _switched(settings, switch)
+
+    preflight = _preflight_of(auth_client, recorded)
+
+    # The agent has an owner now: never told to connect it, whatever the switch.
+    assert preflight["ok"] is False
+    assert preflight["checks"][0] == {
+        "name": "version",
+        "status": "blocked",
+        "message": SUPERSEDED_MESSAGE,
+    }
 
 
 def _owner_given(version, owner):
@@ -829,7 +1414,14 @@ VALUE_READERS = {
     "simulate/services/voice_binding.py": (1, "Agents-page voice binding"),
     "simulate/services/voice_binding_writer.py": (
         1,
-        "writes the version's row, reads none",
+        "writes the version's row; plan_write decrypts a parent's stored key to check"
+        " a mask against it, and a copy carries that key into the child's row"
+        " (through voice_binding.read_secret, which this scan does not see). So"
+        " create_agent_version refuses a mask from a recorded parent before planning"
+        " and blanks every key not typed afresh, and the older new-version form blanks"
+        " them in its plan (withhold_recorded_source_keys). Both also judge by the"
+        " owner of the row the copy reads, and a masked copy never takes as its base"
+        " a row another, recorded version owns (_recorded_owner)",
     ),
     "simulate/temporal/activities/hosted_runner.py": (
         2,

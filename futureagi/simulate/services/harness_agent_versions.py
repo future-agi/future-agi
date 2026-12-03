@@ -56,7 +56,7 @@ from simulate.services.voice_binding import (
     scope_matches,
     scope_workspace,
 )
-from simulate.services.voice_binding_writer import plan_write, writer_source
+from simulate.services.voice_binding_writer import _fresh, plan_write, writer_source
 from tfc.routers import primary_required
 
 logger = logging.getLogger(__name__)
@@ -556,13 +556,17 @@ def changed_set_runnable(
     if certify_enabled():
         return True
     # The environment's facts: the version is made from them (``create_agent_version``).
+    # A row a build recorded is none unless this is the build made from it.
     runtime = effective_runtime(
         environment,
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .defer("credential_blob")
-        .first(),
+        lent_side_row(
+            environment,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=parent.id
+            )
+            .defer("credential_blob")
+            .first(),
+        ),
         # A default pinned without a side row runs the environment's own agent.
         version=parent if environment.agent_version_id == parent.id else None,
     )
@@ -782,6 +786,20 @@ def built_from(job: HostedHarnessJob | None, runtime: Any) -> bool:
     return stamped is not None and str(stamped) == str(runtime.id)
 
 
+def lent_side_row(
+    environment: HostedHarnessJob | None,
+    runtime: HarnessAgentVersionRuntime | None,
+) -> HarnessAgentVersionRuntime | None:
+    """``runtime`` as ``environment``'s runs, checks and chat read it. A row recorded
+    at build time stands only for the build the server made from it; in any other
+    environment it counts as no side row, so an environment pinned to its version
+    before the record keeps running its own source, agent settings and refs, as it
+    did then. The switch does not change this."""
+    if recorded_at_build(runtime) and not built_from(environment, runtime):
+        return None
+    return runtime
+
+
 def _recorded_reader(
     runtime: HarnessAgentVersionRuntime, job: HostedHarnessJob | None
 ) -> bool:
@@ -820,17 +838,27 @@ def _withheld_logged(
     )
 
 
+def _hidden_recorded_row(version_id: Any) -> HarnessAgentVersionRuntime | None:
+    """A side row of the version recorded at build time, deleted or not, without its
+    set: its names only (``credential_fingerprints``)."""
+    if version_id is None:
+        return None
+    return next(
+        (
+            one
+            for one in HarnessAgentVersionRuntime._base_manager.filter(
+                agent_version_id=version_id
+            ).only("id", "agent_payload", "credential_fingerprints")
+            if recorded_at_build(one)
+        ),
+        None,
+    )
+
+
 def _recorded_row_hidden(version_id: Any) -> bool:
     """Whether a version with no live side row had one recorded at build time: a
     deleted row still withholds, so the rule does not rest on the row staying live."""
-    if version_id is None:
-        return False
-    return any(
-        recorded_at_build(one)
-        for one in HarnessAgentVersionRuntime._base_manager.filter(
-            agent_version_id=version_id
-        ).only("id", "agent_payload")
-    )
+    return _hidden_recorded_row(version_id) is not None
 
 
 def _version_secret_parts(
@@ -1212,7 +1240,9 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
 
 def _without_parent_keys(plan: Any, supplied: Mapping[str, str]) -> None:
     """Leave out of a voice copy every key its parent's row lent it: a field whose
-    alias was not typed afresh is left blank, and the row is then no binding."""
+    alias was not typed afresh is left blank, and the row is then no binding. A value
+    sent masked or as a stored (``enc::``) value stands for the parent's key, so it
+    counts as not typed (``_fresh``)."""
     if not plan.row_values:
         return
     provider_type = plan.row_values.get("provider_type")
@@ -1227,11 +1257,122 @@ def _without_parent_keys(plan: Any, supplied: Mapping[str, str]) -> None:
         fields = (("api_key", alias), ("api_secret", None))
     left_out = False
     for name, alias in fields:
-        if plan.row_values.get(name) and (alias is None or alias not in supplied):
+        # Stripped first, as the voice writer reads it: a padded mask is a mask.
+        sent = str(supplied.get(alias) or "").strip() if alias is not None else ""
+        if plan.row_values.get(name) and not _fresh(sent):
             plan.row_values[name] = ""
             left_out = True
     if left_out:
         plan.stamp = False
+
+
+_PROVIDER_NAMES = frozenset(
+    name for names in _PROVIDER_ALIASES.values() for name in names
+)
+
+
+def _refuse_values_of_a_recorded_parent(
+    runtime: HarnessAgentVersionRuntime,
+    secret_values: Mapping[str, str] | None,
+    *,
+    every_key: bool,
+    removed: Iterable[str] = (),
+) -> None:
+    """Refuse a version made from ``runtime``, a row recorded at build time, with a
+    provider value that is not typed afresh: a mask (generic or per key) or a stored
+    ``enc::`` value stands for the key it hides, which here is the recorded row's,
+    and no version made from that row may hold it (``_fresh`` decides, as the voice
+    writer does). A change of the agent itself into a provider or voice version
+    (``every_key``) must also type every provider key the recorded row holds but
+    the names it removes (``removed``), so it never makes a version without them.
+
+    422 ``credentials_need_reentry`` with names only, as any other refused copy of a
+    stored key; the parent's row is never read for it. A value is stripped first, as
+    the voice writer strips it before deciding, so a padded mask is still a mask."""
+    supplied = {
+        str(name): str(value or "").strip()
+        for name, value in (secret_values or {}).items()
+    }
+    stale = {
+        name
+        for name, value in supplied.items()
+        if name in _PROVIDER_NAMES and value and not _fresh(value)
+    }
+    held = set(runtime.credential_fingerprints or {}) & _PROVIDER_NAMES
+    untyped = (
+        {
+            name
+            for name in held - {str(one) for one in removed}
+            if not _fresh(supplied.get(name, ""))
+        }
+        if every_key
+        else set()
+    )
+    if not stale and not untyped:
+        return
+    logger.info(
+        "harness_recorded_parent_values_refused runtime=%s stale=%s untyped=%s",
+        runtime.id,
+        ",".join(sorted(stale)),
+        ",".join(sorted(untyped)),
+    )
+    raise HostedHarnessError(
+        "credentials_need_reentry",
+        "Re-enter the provider credentials",
+        status_code=422,
+        details={"names": sorted(stale | untyped)},
+    )
+
+
+def _recorded_version(version_id: Any) -> bool:
+    """Whether a version's side row was recorded at build time, live or deleted."""
+    if version_id is None:
+        return False
+    return recorded_at_build(_side_row(version_id)) or _recorded_row_hidden(version_id)
+
+
+def _recorded_row_owner(row: ProviderCredentials | None) -> Any:
+    """The side row recorded at build time (live or deleted) of the version that owns
+    provider row ``row``; None when it has none. Names only: its set is not loaded."""
+    if row is None or not row.agent_version_id:
+        return None
+    return _hidden_recorded_row(row.agent_version_id)
+
+
+def withhold_recorded_source_keys(
+    plan: Any, source: Any, data: ProviderCredentialsInput
+) -> None:
+    """Hold a copy made on the older new-version form to ``create_agent_version``'s
+    rule: a version whose side row was recorded at build time (live or deleted) lends
+    the copy no key. ``plan`` is ``plan_write``'s copy of ``source``. The owner of
+    the row it copies counts, not only the selected version: a row 0076 left linked
+    to the agent may belong to another, recorded version. Every key field of the
+    copy's row not typed afresh in ``data`` is then left blank
+    (``_without_parent_keys``), so the copy holds only what is typed for it, and a
+    version made from the copy finds no key of the recorded row to carry. Nothing is
+    decrypted here: the key the plan copied is dropped from it before it is saved."""
+    if not plan.row_values:
+        return
+    version_id = getattr(source.version, "pk", None)
+    if not (
+        _recorded_version(version_id)
+        or _recorded_row_owner(source.row) is not None
+        or _recorded_row_owner(plan.legacy_base) is not None
+    ):
+        return
+    key = str(data.api_key or "")
+    supplied = {
+        "LIVEKIT_URL": str(data.livekit_url or ""),
+        "LIVEKIT_API_KEY": str(data.livekit_api_key or ""),
+        "LIVEKIT_API_SECRET": str(data.livekit_api_secret or ""),
+        **{
+            aliases[0]: key
+            for family, aliases in _PROVIDER_ALIASES.items()
+            if family != ProviderType.LIVEKIT
+        },
+    }
+    _without_parent_keys(plan, supplied)
+    logger.info("harness_recorded_source_keys_withheld version=%s", version_id)
 
 
 def _store_provider_credentials(
@@ -1490,6 +1631,13 @@ def create_agent_version(
     moves the default as a background activation does, never by hand.
     ``source_fingerprint`` is ``uploaded_fingerprint`` of ``source``, read by the caller
     before its transaction; a version that keeps its parent's source keeps its value.
+    A parent recorded at build time lends the version no value: a masked or stored
+    provider value is refused, and so is a change of the agent itself into a provider
+    or voice version that does not type every provider key the parent's row holds and
+    does not remove (422 ``credentials_need_reentry``). An environment the row is not
+    lent to (``lent_side_row``) makes its version from its own agent and refs; a voice
+    version made for it must type the provider keys the row holds. The same holds for
+    a provider row the copy reads that another, recorded version owns.
     """
     from simulate.services.harness_versioning.assembly import legacy_runtime
     from simulate.services.harness_versioning.backfill import (
@@ -1499,6 +1647,7 @@ def create_agent_version(
     )
 
     secret_files = list(secret_files or ())
+    remove_names = list(remove_names)
     replaced = {str(name) for name in secret_values or {}} | {
         one.alias for one in secret_files
     }
@@ -1516,22 +1665,48 @@ def create_agent_version(
                 status_code=422,
             )
         parent_runtime = _side_row(parent.id, blob=True) if parent else None
+        # The parent's row recorded at build time; a deleted one still counts, as it
+        # does for ``version_values_for``, so the rule does not rest on the row.
+        recorded = parent_runtime if recorded_at_build(parent_runtime) else None
+        if recorded is None and parent is not None and parent_runtime is None:
+            recorded = _hidden_recorded_row(parent.id)
         # A row recorded at build time lends no value to a version made from it,
         # whoever asks for it: the child holds only what is typed for it.
-        values_withheld = _values_withheld(parent_runtime, None)
-        if (
-            parent_runtime is not None
-            and env is None
-            and recorded_at_build(parent_runtime)
-        ):
+        values_withheld = _values_withheld(recorded, None)
+        # It stands for the build made from it alone (``lent_side_row``): another
+        # environment pinned to the version before the record makes its version from
+        # its own agent and refs, as it did then.
+        lent_away = (
+            env is not None and values_withheld and not built_from(env, recorded)
+        )
+        if values_withheld:
+            # Before any plan reads the parent's row: a mask must not stand for its
+            # key, and a change of the agent into a provider or voice version never
+            # makes one without its keys. Without ``env`` the recorded row is no
+            # parent, so a code version is told by its own source alone.
+            code_source = (source or {}).get("kind") in {"github", "archive", "remote"}
+            _refuse_values_of_a_recorded_parent(
+                recorded,
+                secret_values,
+                every_key=env is None and not code_source,
+                removed=remove_names,
+            )
+        if recorded is not None and (env is None or lent_away):
             # Recorded by a build only: a change of the agent starts from it as from a
             # version with no record, as it did before the build.
             parent_runtime = None
+        # The environment's own facts stand for a recorded parent: never saved, as
+        # the version keeps its one row (``effective_runtime`` of no row).
+        own_facts = env is not None and recorded is not None and parent_runtime is None
         if parent is not None and parent_runtime is None and env is not None:
             # Not an empty agent: the environment it is pinned to runs its own.
             if env.agent_version_id != parent.id:
                 raise _agent_versions_unavailable()
-            parent_runtime = legacy_side_row(env, parent)
+            parent_runtime = (
+                effective_runtime(env, None, version=parent)
+                if own_facts
+                else legacy_side_row(env, parent)
+            )
         parent_facts = effective_runtime(env, parent_runtime)
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
@@ -1564,6 +1739,22 @@ def create_agent_version(
             source_tuple, provider_label = voice
             voice_family = STORAGE[logical(provider_label)]
             supplied = dict(secret_values or {})
+            if lent_away:
+                # An environment the recorded row is not lent to has none of its
+                # keys, so a voice version made for it would hold none: refused,
+                # naming the keys to type, rather than made without them.
+                _refuse_values_of_a_recorded_parent(
+                    recorded, secret_values, every_key=True, removed=remove_names
+                )
+            # The row the plan reads may be owned by a version other than the parent
+            # (0076 left it linked to the agent too). Recorded at build time, live or
+            # deleted, it lends this version nothing either: a mask is refused before
+            # the plan reads that row, and no key of it is kept or read.
+            copied_recorded = _recorded_row_owner(source_tuple.row)
+            if copied_recorded is not None and not values_withheld:
+                _refuse_values_of_a_recorded_parent(
+                    copied_recorded, secret_values, every_key=False
+                )
             if legacy_parent and env is not None:
                 if parent is None or env.agent_version_id != parent.id:
                     raise _agent_versions_unavailable()
@@ -1585,12 +1776,18 @@ def create_agent_version(
                 supplied,
                 explicit_provider=bool(connector),
             )
-            if values_withheld:
+            if copied_recorded is None:
+                copied_recorded = _recorded_row_owner(voice_plan.legacy_base)
+            if values_withheld or copied_recorded is not None:
                 _without_parent_keys(voice_plan, supplied)
             proven_parent = isinstance(source_tuple.provenance(), tuple)
             # With re-entry off, the parent's own unstamped key is carried as
             # before, so its fingerprint is the parent's too.
             parent_row = source_tuple.row if proven_parent else voice_plan.legacy_base
+            if copied_recorded is not None and not values_withheld:
+                # Neither its keys nor their fingerprints: the row is never read. (A
+                # recorded parent's own row is already read for nothing below.)
+                parent_row = None
             if parent_row:
                 parent_aliases = _PROVIDER_ALIASES.get(parent_row.provider_type, ())
                 if set(parent_aliases).issubset(replaced):
@@ -1599,7 +1796,7 @@ def create_agent_version(
         else:
             parent_row = _own_provider_row(getattr(parent, "id", None))
         replaced_names: set[str] = set()
-        if values_withheld:
+        if values_withheld and not lent_away:
             # Nothing of the recorded row is read: neither its set nor its keys.
             secret_set, provider_secrets = CredentialSet(), {}
         elif parent_runtime is None:
@@ -1608,8 +1805,10 @@ def create_agent_version(
             skipped = replaced
             if voice_family is not None:
                 skipped = replaced | set(_PROVIDER_ALIASES[voice_family])
+            # Lent away, the environment's own refs alone: the recorded version's
+            # keys are never read for it.
             secret_set, provider_secrets = _legacy_values(env, organization, skipped)
-            if voice_plan is not None:
+            if voice_plan is not None and not values_withheld:
                 provider_secrets.update(_row_values(parent_row))
             replaced_names = replaced & set(
                 ((env.payload or {}).get("agent") or {}).get("secret_refs") or {}
@@ -1737,7 +1936,8 @@ def create_agent_version(
             ),
             preflight_status=Status.PENDING,
             check_started_at=requested_at if activate else None,
-            parent=parent_runtime,
+            # Facts that stand for a recorded parent are no row to link to.
+            parent=None if own_facts else parent_runtime,
             trigger=trigger,
             created_by=user,
         )
@@ -3306,7 +3506,9 @@ def version_build_refusal(
     The build preflight and the creation's ``version_not_buildable`` refusal both ask
     this. A version needs a checked runtime. A GitHub or upload version carries its
     own source; any other builds only for an agent connected on the Agents page or
-    made by environments, or when a build recorded it (while recording is on).
+    made by environments, or when a build recorded it while recording is on and the
+    agent is still neither (``stamp_recorded_build``'s rule, so the preflight, the
+    creation and the stamp agree).
     """
     if runtime is None:
         return VERSION_UNCHECKED
@@ -3315,11 +3517,12 @@ def version_build_refusal(
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
     ):
         return None
+    owned = connected_agent(definition_id) or environment_owned(definition_id)
     if recorded_at_build(runtime):
-        # Decided here, whatever the agent became since: with recording off a row a
-        # build recorded is refused, as its version was before.
-        return None if recording_at_build_enabled() else VERSION_UNOWNED
-    if connected_agent(definition_id) or environment_owned(definition_id):
+        # As ``stamp_recorded_build`` decides: with recording off, or once the agent
+        # is connected or made by environments, a row a build recorded is refused.
+        return None if recording_at_build_enabled() and not owned else VERSION_UNOWNED
+    if owned:
         return None
     return VERSION_UNOWNED
 
@@ -3346,7 +3549,10 @@ def named_version_refusal(
 
 # --- versions recorded at build ----------------------------------------------------
 
-# The provider row a Vapi or Retell version's key must be in to be recorded.
+# The provider row a Vapi or Retell version's key must be in to be recorded. A
+# ``retell_chat`` version is recorded only from a Retell-typed row; the older forms
+# store its key on a Vapi-typed row, so a version they made stays unrecordable and
+# is refused as unchecked.
 _RECORDED_KEY_FAMILIES = {
     "vapi": ProviderType.VAPI,
     "retell": ProviderType.RETELL,
