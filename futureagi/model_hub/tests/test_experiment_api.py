@@ -2574,6 +2574,36 @@ class TestExperimentReferencedObjectsOrganizationScope:
                 format="json",
             )
 
+    @staticmethod
+    def _send_v2(send, path, payload):
+        with (
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+        ):
+            return send(path, payload, format="json")
+
+    @staticmethod
+    def _own_prompt_entry(prompt_version):
+        return {
+            "prompt_id": str(prompt_version.original_template_id),
+            "prompt_version": str(prompt_version.id),
+            "model": "gpt-4o",
+        }
+
+    @staticmethod
+    def _refused_eval_entry(refused, eval_template, other_template, other_kb):
+        """An eval entry whose template or knowledge base is another org's."""
+        entry = {
+            "template_id": str(eval_template.id),
+            "name": "refused-eval",
+            "config": {"mapping": {"output": "output_column"}},
+        }
+        if refused == "template":
+            entry["template_id"] = str(other_template.id)
+        else:
+            entry["kb_id"] = str(other_kb.id)
+        return entry
+
     # ---- eval templates ----
 
     def test_add_eval_copy_only_from_own_or_built_in_template(
@@ -2746,6 +2776,213 @@ class TestExperimentReferencedObjectsOrganizationScope:
             template=other_org_eval_template
         ).exists()
 
+    def test_inline_eval_create_checks_every_template_before_any_write(
+        self,
+        experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        other_org_eval_template,
+    ):
+        from model_hub.views.experiments import _create_eval_metrics_inline
+
+        with pytest.raises(ValueError, match="Eval template not found"):
+            _create_eval_metrics_inline(
+                eval_entries=[
+                    self._eval_entry(eval_template, name="first-own-eval"),
+                    self._eval_entry(other_org_eval_template, name="second-eval"),
+                ],
+                experiment=experiment,
+                snapshot_dataset=dataset,
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            source_id=str(experiment.id)
+        ).exists()
+
+    def test_eval_update_checks_every_template_before_any_write(
+        self,
+        snapshot_experiment,
+        dataset,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        other_org_eval_template,
+    ):
+        from model_hub.views.experiments import _diff_and_update_evals
+
+        renamed, switched = [
+            UserEvalMetric.objects.create(
+                name=name,
+                organization=organization,
+                workspace=workspace,
+                dataset=dataset,
+                template=eval_template,
+                config={"mapping": {"output": "output_column"}},
+                status=StatusType.EXPERIMENT_EVALUATION.value,
+                source_id=str(snapshot_experiment.id),
+                user=user,
+            )
+            for name in ["renamed", "switched"]
+        ]
+        snapshot_experiment.user_eval_template_ids.add(renamed, switched)
+        renamed_entry = self._eval_entry(eval_template, name="renamed-new")
+        renamed_entry["id"] = renamed.id
+        switched_entry = self._eval_entry(other_org_eval_template, name="switched")
+        switched_entry["id"] = switched.id
+
+        with pytest.raises(ValueError, match="Eval template not found"):
+            _diff_and_update_evals(
+                experiment=snapshot_experiment,
+                new_eval_entries=[renamed_entry, switched_entry],
+                organization=organization,
+                user=user,
+                workspace=workspace,
+            )
+
+        renamed.refresh_from_db()
+        switched.refresh_from_db()
+        assert renamed.name == "renamed"
+        assert switched.template_id == eval_template.id
+
+    @pytest.mark.parametrize("refused", ["template", "knowledge_base"])
+    def test_v2_create_refused_eval_entry_writes_nothing(
+        self,
+        refused,
+        auth_client,
+        dataset,
+        eval_template,
+        own_prompt_version,
+        other_org_eval_template,
+        other_org_knowledge_base,
+    ):
+        """The second eval entry names another org's template or knowledge
+        base: no experiment, snapshot, prompt config or metric is written."""
+        payload = {
+            "name": "refused-eval-experiment",
+            "dataset_id": str(dataset.id),
+            "experiment_type": "llm",
+            "prompt_config": [self._own_prompt_entry(own_prompt_version)],
+            "user_eval_metrics": [
+                self._eval_entry(eval_template, name="first-eval"),
+                self._refused_eval_entry(
+                    refused,
+                    eval_template,
+                    other_org_eval_template,
+                    other_org_knowledge_base,
+                ),
+            ],
+        }
+        datasets_before = Dataset.no_workspace_objects.count()
+        edts_before = ExperimentDatasetTable.objects.count()
+
+        response = self._send_v2(
+            auth_client.post, "/model-hub/experiments/v2/", payload
+        )
+
+        if refused == "template":
+            assert response.status_code == status.HTTP_404_NOT_FOUND
+            assert "Eval template not found" in str(response.data)
+        else:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "Knowledge base not found" in str(response.data)
+        assert not ExperimentsTable.objects.filter(
+            name="refused-eval-experiment"
+        ).exists()
+        assert Dataset.no_workspace_objects.count() == datasets_before
+        assert ExperimentDatasetTable.objects.count() == edts_before
+        assert not ExperimentPromptConfig.objects.filter(
+            prompt_version=own_prompt_version
+        ).exists()
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            name__in=["first-eval", "refused-eval"]
+        ).exists()
+
+    @pytest.mark.parametrize("refused", ["template", "knowledge_base"])
+    def test_v2_update_refused_eval_entry_writes_nothing(
+        self,
+        refused,
+        auth_client,
+        snapshot_experiment,
+        dataset,
+        input_column,
+        output_column,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        own_prompt_version,
+        other_org_eval_template,
+        other_org_knowledge_base,
+    ):
+        """A column switch, a new prompt config and a renamed eval sent with a
+        refused eval entry are not written either."""
+        metric = UserEvalMetric.objects.create(
+            name="kept-eval",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(snapshot_experiment.id),
+            user=user,
+        )
+        snapshot_experiment.user_eval_template_ids.add(metric)
+        kept_entry = self._eval_entry(eval_template, name="kept-eval-renamed")
+        kept_entry["id"] = str(metric.id)
+        payload = {
+            "column_id": str(input_column.id),
+            "prompt_config": [self._own_prompt_entry(own_prompt_version)],
+            "user_eval_metrics": [
+                kept_entry,
+                self._refused_eval_entry(
+                    refused,
+                    eval_template,
+                    other_org_eval_template,
+                    other_org_knowledge_base,
+                ),
+            ],
+        }
+
+        response = self._send_v2(
+            auth_client.put,
+            f"/model-hub/experiments/v2/{snapshot_experiment.id}/",
+            payload,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        message = (
+            "Eval template not found"
+            if refused == "template"
+            else "Knowledge base not found"
+        )
+        assert message in str(response.data)
+        snapshot_experiment.refresh_from_db()
+        assert snapshot_experiment.column_id == output_column.id
+        assert not ExperimentDatasetTable.objects.filter(
+            experiment=snapshot_experiment
+        ).exists()
+        assert not ExperimentPromptConfig.objects.filter(
+            prompt_version=own_prompt_version
+        ).exists()
+        metric.refresh_from_db()
+        assert metric.name == "kept-eval"
+        assert metric.kb_id is None
+        kept_ids = set(
+            snapshot_experiment.user_eval_template_ids.values_list("id", flat=True)
+        )
+        assert kept_ids == {metric.id}
+        assert not UserEvalMetric.no_workspace_objects.filter(
+            name="refused-eval"
+        ).exists()
+
     # ---- agent and prompt versions ----
 
     def test_v2_create_with_other_org_prompt_version_is_refused(
@@ -2833,6 +3070,73 @@ class TestExperimentReferencedObjectsOrganizationScope:
         )
         assert epc.prompt_version_id == own_prompt_version.id
         assert epc.prompt_template_id == own_prompt_version.original_template_id
+
+    def test_v2_update_refused_prompt_version_writes_nothing(
+        self,
+        auth_client,
+        snapshot_experiment,
+        dataset,
+        input_column,
+        output_column,
+        organization,
+        user,
+        workspace,
+        eval_template,
+        own_prompt_version,
+        other_org_prompt_version,
+    ):
+        """A column switch and a new prompt config sent with another org's
+        prompt version are not written, and the base eval columns stay."""
+        metric = UserEvalMetric.objects.create(
+            name="base-eval",
+            organization=organization,
+            workspace=workspace,
+            dataset=dataset,
+            template=eval_template,
+            config={"mapping": {"output": "output_column"}},
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(snapshot_experiment.id),
+            user=user,
+        )
+        snapshot_experiment.user_eval_template_ids.add(metric)
+        base_eval_column = Column.objects.create(
+            name="Base Eval",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        refused_entry = {
+            **self._own_prompt_entry(own_prompt_version),
+            "prompt_version": str(other_org_prompt_version.id),
+        }
+        payload = {
+            "column_id": str(input_column.id),
+            "prompt_config": [
+                self._own_prompt_entry(own_prompt_version),
+                refused_entry,
+            ],
+        }
+
+        response = self._send_v2(
+            auth_client.put,
+            f"/model-hub/experiments/v2/{snapshot_experiment.id}/",
+            payload,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        message = f"PromptVersion {other_org_prompt_version.id} not found."
+        assert message in str(response.data)
+        snapshot_experiment.refresh_from_db()
+        assert snapshot_experiment.column_id == output_column.id
+        base_eval_column.refresh_from_db()
+        assert not base_eval_column.deleted
+        assert not ExperimentDatasetTable.objects.filter(
+            experiment=snapshot_experiment
+        ).exists()
+        assert not ExperimentPromptConfig.objects.filter(
+            prompt_template=own_prompt_version.original_template
+        ).exists()
 
     def test_v2_config_update_keeps_unchanged_prompt_after_template_delete(
         self,

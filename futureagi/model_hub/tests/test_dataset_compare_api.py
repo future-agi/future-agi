@@ -2290,3 +2290,84 @@ def test_compare_preview_eval_on_own_datasets_evaluates_their_rows(
         compare_datasets["base_row"].id,
         compare_datasets["other_row"].id,
     }
+
+
+@pytest.fixture
+def compare_stats_reads(monkeypatch):
+    """The datasets the compare stats view reads eval or prompt stats for. No
+    stats query runs."""
+    reads = []
+
+    def eval_stats(template, dataset_id, *args):
+        reads.append(str(dataset_id))
+        return {"template": str(template.id)}
+
+    def prompt_stats(run_prompters, dataset_id, row_ids):
+        reads.append(str(dataset_id))
+        return []
+
+    monkeypatch.setattr("model_hub.views.develop_dataset.get_eval_stats", eval_stats)
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.get_prompt_stats", prompt_stats
+    )
+    return reads
+
+
+def _compare_stats(client, base, datasets, stat_type):
+    return client.post(
+        f"/model-hub/datasets/{base.id}/compare-stats/",
+        {
+            "base_column_name": "input",
+            "dataset_ids": [str(dataset.id) for dataset in datasets],
+            "stat_type": stat_type,
+        },
+        format="json",
+    )
+
+
+_COMPARE_STATS_TABLES = (
+    '"model_hub_column"',
+    '"model_hub_cell"',
+    '"model_hub_userevalmetric"',
+    '"model_hub_runprompter"',
+)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stat_type", ["evaluation", "run_prompt"])
+def test_compare_stats_with_dataset_of_another_organization_returns_not_found(
+    auth_client, compare_eval_metrics, compare_stats_reads, stat_type
+):
+    """No column, cell, eval or prompt of any requested dataset is read."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    other_organization, _, other_workspace = _another_organization()
+    foreign = _compare_dataset(
+        other_organization, other_workspace, "Stats foreign", [("alpha", "b")]
+    )
+    base = compare_eval_metrics[0].dataset
+
+    with CaptureQueriesContext(connection) as captured:
+        response = _compare_stats(auth_client, base, [foreign], stat_type)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert compare_stats_reads == []
+    for query in captured.captured_queries:
+        assert not any(table in query["sql"] for table in _COMPARE_STATS_TABLES)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("stat_type", ["evaluation", "run_prompt"])
+def test_compare_stats_on_own_datasets_returns_stats(
+    auth_client, compare_datasets, compare_eval_metrics, compare_stats_reads, stat_type
+):
+    base = compare_datasets["base_dataset"]
+    other = compare_datasets["other_dataset"]
+
+    response = _compare_stats(auth_client, base, [other], stat_type)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    expected = {str(base.id), str(other.id)}
+    assert set(response.data["result"]) == expected
+    assert set(compare_stats_reads) == expected

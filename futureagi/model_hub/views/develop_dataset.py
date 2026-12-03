@@ -8858,6 +8858,21 @@ class EditAndRunUserEvalView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                # The knowledge base is checked before the template copy and
+                # swap below, so a refusal writes nothing.
+                new_kb_id = request_data.get("kb_id")
+                kb_organization = (
+                    getattr(request, "organization", None) or request.user.organization
+                )
+                if (
+                    new_kb_id
+                    and str(new_kb_id) != str(eval_metric.kb_id or "")
+                    and not KnowledgeBaseFile.no_workspace_objects.filter(
+                        id=new_kb_id, organization=kb_organization
+                    ).exists()
+                ):
+                    raise ValueError("Knowledge base not found")
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -8953,7 +8968,8 @@ class EditAndRunUserEvalView(APIView):
                         required_mapping_keys,
                     )
                     if missing_keys:
-                        return self._gm.bad_request(
+                        # Raise so the template copy above rolls back.
+                        raise ValueError(
                             f"Missing required mapping keys: {', '.join(missing_keys)}"
                         )
 
@@ -8966,19 +8982,6 @@ class EditAndRunUserEvalView(APIView):
                 #     new version created with the edited config
                 # Both paths keep eval_metric.config and pinned_version.config_snapshot
                 # in lockstep (the invariant).
-                new_kb_id = request_data.get("kb_id")
-                kb_organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    new_kb_id
-                    and str(new_kb_id) != str(eval_metric.kb_id or "")
-                    and not KnowledgeBaseFile.no_workspace_objects.filter(
-                        id=new_kb_id, organization=kb_organization
-                    ).exists()
-                ):
-                    return self._gm.bad_request("Knowledge base not found")
-
                 explicit_version_id = request_data.get("pinned_version_id")
                 version_switched = explicit_version_id and str(
                     explicit_version_id
@@ -8991,7 +8994,8 @@ class EditAndRunUserEvalView(APIView):
                         eval_template=eval_metric.template,
                     ).first()
                     if not selected_ver:
-                        return self._gm.bad_request("Selected version not found")
+                        # Raise so the template copy above rolls back.
+                        raise ValueError("Selected version not found")
                     # Use the selected version as the dedup baseline.
                     eval_metric.pinned_version = selected_ver
 
@@ -9230,6 +9234,27 @@ class AddUserEvalView(CreateAPIView):
             id1 = dataset_id
 
             template_id = validated_data.get("template_id")
+            # The knowledge base is checked before the template copy below, so
+            # a refusal leaves no copied template behind.
+            kb_id = validated_data.get("kb_id", None)
+            if (
+                kb_id
+                and not KnowledgeBaseFile.no_workspace_objects.filter(
+                    id=kb_id, organization=organization
+                ).exists()
+            ):
+                return self._gm.bad_request("Knowledge base not found")
+
+            # Checked before the template copy below, so a same-name retry
+            # does not leave a copied template behind.
+            if UserEvalMetric.objects.filter(
+                name=validated_data.get("name"),
+                organization=organization,
+                dataset_id=id1,
+                deleted=False,
+            ).exists():
+                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
             if save_as_template:
                 try:
                     if (
@@ -9300,15 +9325,6 @@ class AddUserEvalView(CreateAPIView):
                         get_error_message("FAILED_TO_CREATE_TEMPLATE")
                     )
 
-            kb_id = validated_data.get("kb_id", None)
-            if UserEvalMetric.objects.filter(
-                name=validated_data.get("name"),
-                organization=organization,
-                dataset_id=id1,
-                deleted=False,
-            ).exists():
-                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
-
             template = (
                 _request_eval_template_queryset(request).filter(id=template_id).first()
             )
@@ -9372,14 +9388,6 @@ class AddUserEvalView(CreateAPIView):
             # the composite / eval-group flow which hardcodes True).
             if "reason_column" not in validated_data["config"]:
                 validated_data["config"]["reason_column"] = True
-
-            if (
-                kb_id
-                and not KnowledgeBaseFile.no_workspace_objects.filter(
-                    id=kb_id, organization=organization
-                ).exists()
-            ):
-                return self._gm.bad_request("Knowledge base not found")
 
             user_eval_metric = UserEvalMetric.objects.create(
                 name=validated_data.get("name"),
@@ -15268,6 +15276,8 @@ class CompareDatasetsStatsView(APIView):
         },
     )
     def post(self, request, dataset_id, *args, **kwargs):
+        if _request_lacks_compare_scope(request):
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         try:
             # Extract parameters from the request
             request_data = request.validated_data
@@ -15278,9 +15288,16 @@ class CompareDatasetsStatsView(APIView):
             if str(dataset_id) not in dataset_ids:
                 dataset_ids.insert(0, str(dataset_id))
 
-            base_columns = Column.objects.filter(
-                dataset__in=dataset_ids, name=base_column_name, deleted=False
-            ).values_list("id", flat=True)
+            # Every dataset must be in the request scope before any column,
+            # cell, eval or prompt of it is read.
+            if not _datasets_in_request_scope(request, dataset_ids):
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
+
+            base_columns = (
+                _request_column_queryset(request)
+                .filter(dataset__in=dataset_ids, name=base_column_name)
+                .values_list("id", flat=True)
+            )
 
             if not base_columns or len(base_columns) == 0:
                 return self._gm.bad_request(
