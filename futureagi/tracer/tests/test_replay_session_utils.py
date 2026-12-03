@@ -864,6 +864,20 @@ class TestVoiceRawLogFromClickHouse:
         assert config["contact_number"] == "+15550100001"
         assert config["model"] == "gpt-4o"
 
+    def test_a_redacted_caller_number_is_no_contact_number(self):
+        # A redacting project stores the caller's number as a token; with no
+        # phoneNumber object there is no number to replay.
+        raw_log = {
+            key: value for key, value in _VAPI_RAW_LOG.items() if key != "phoneNumber"
+        }
+        raw_log["customer"] = {"number": "<PHONE_NUMBER>"}
+        span = _ch_conversation_span(json.dumps(raw_log))
+
+        config = self._read_first_span_config(span)
+
+        assert config is not None
+        assert config["contact_number"] == ""
+
     def test_unparseable_raw_log_has_no_config(self):
         span = _ch_conversation_span("{not json")
 
