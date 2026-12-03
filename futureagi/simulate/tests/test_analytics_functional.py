@@ -2826,7 +2826,8 @@ class TestRunResultsV3Views:
         assert reliability["scenarios"] == 3
         assert reliability["consistent_pass"] == 1
         assert reliability["passed_at_least_once"] == 2
-        assert reliability["repeated"] == 2
+        # Every scenario ran twice; the errored trial still counts as a run.
+        assert reliability["repeated"] == 3
         assert reliability["flaky"] == 1
         by_key = {row["scenario"]: row for row in reliability["rows"]}
         assert by_key["flips"]["verdict"] == "flaky"
@@ -4736,7 +4737,7 @@ def test_cold_analytics_get_runs_a_fixed_number_of_queries(
 ):
     """Pins the cold analytics read's query budget; a new query must update it."""
     cache.clear()
-    with django_assert_num_queries(21):
+    with django_assert_num_queries(20):
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/analytics/"
         )

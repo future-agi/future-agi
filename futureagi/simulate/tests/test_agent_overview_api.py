@@ -653,6 +653,17 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # No scenario ran, and no completed run of its run test came before it.
+        "scenarios_passed": 0,
+        "scenarios_flaky": 0,
+        "scenarios_failed": 0,
+        "scenarios_running": 0,
+        "scenarios_not_scored": 0,
+        "scenario_pass_rate": None,
+        "previous_run_id": None,
+        "delta_scenario_pass_rate": None,
+        "delta_trial_pass_rate": None,
+        "delta_flaky": None,
         "started_at": None,
         "completed_at": None,
     }

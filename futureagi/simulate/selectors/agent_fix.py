@@ -790,13 +790,17 @@ def _calls_json(calls: Any) -> str:
 
 def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     """Each scenario of a finished run with the sub-goals that did not hold in any of its
-    trials, in the suite's order. ``passed`` is None when nothing of it was judged."""
+    trials, in the suite's order. ``passed`` is the scenario's result over its trials
+    (``scenario_result``): None when nothing of it was judged."""
+    from simulate.services.run_reliability_v3 import scenario_result
+
     executions = (
         HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
     )
     results: dict[str, LaunchScenario] = {}
+    outcomes: dict[str, list[str | None]] = defaultdict(list)
     for execution in executions:
         scenario = execution.source_scenario
         result = results.setdefault(
@@ -809,13 +813,17 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
             ),
         )
         receipt = graded_call_receipt(execution.call_execution.call_metadata)
-        if not isinstance(receipt, Mapping):
-            continue
-        for name, held in judged_sub_goals(receipt).items():
+        judged = judged_sub_goals(receipt) if isinstance(receipt, Mapping) else {}
+        for name, held in judged.items():
             if held is False and name not in result.failing_sub_goals:
                 result.failing_sub_goals.append(name)
-            if held is not None:
-                result.passed = not result.failing_sub_goals
+        held_all = [held for held in judged.values() if held is not None]
+        outcomes[scenario.scenario_key].append(
+            ("passed" if all(held_all) else "failed") if held_all else None
+        )
+    for key, result in results.items():
+        verdict = scenario_result(outcomes[key])
+        result.passed = None if verdict == "not_scored" else verdict == "passed"
     return list(results.values())
 
 

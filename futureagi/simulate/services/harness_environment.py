@@ -52,6 +52,7 @@ from simulate.constants.harness_environment import (
     ActorsTab,
 )
 from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
+from simulate.constants.run_outcome import SCENARIO_RESULTS
 from simulate.models import (
     AgentVersion,
     HarnessEnvironmentVersion,
@@ -78,7 +79,13 @@ from simulate.services.harness_scenarios import (
     call_actor_entries,
 )
 from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import (
+    scenario_rollup,
+    scenario_summaries,
+    scenario_trials,
+    trial_passes,
+)
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.types import ContractCallActor, ContractWorker, worker_enforcement
 
 if TYPE_CHECKING:
@@ -492,7 +499,9 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
     history = _scenario_history(
         {job.environment_id for job in jobs.values() if job.environment_id}
     )
-    trials = trial_passes(executions)
+    specs = live_eval_specs_by_run_test({one.run_test_id for one in executions})
+    trials = trial_passes(executions, specs)
+    scenario_rollups = scenario_summaries(executions, trials, specs)
     run_numbers = dict(
         TestExecution.no_workspace_objects.filter(id__in=ids)
         .annotate(
@@ -542,10 +551,98 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
                 calls=None,
             ),
             **trials[execution.id],
+            **scenario_rollups[execution.id],
             "started_at": _isoformat(execution.started_at),
             "completed_at": _isoformat(execution.completed_at),
         }
     return summaries
+
+
+def scenario_history(
+    environment: HostedHarnessJob, scenario_key: str, limit: int
+) -> dict[str, Any]:
+    """The scenario's result in each of the environment's latest ``limit`` runs that
+    ran it, newest first, with every trial, and how those runs add up."""
+    from simulate.models import HostedHarnessExecution
+    from simulate.services.run_results_v3_queries import trial_calls_queryset
+
+    runs = list(
+        user_executions()
+        .filter(
+            # The runs with a trial of this scenario.
+            Exists(
+                HostedHarnessExecution.no_workspace_objects.filter(
+                    job_id=OuterRef("hosted_harness_job__id"),
+                    source_scenario__scenario_key=scenario_key,
+                )
+            ),
+            run_test_id=environment.run_test_id,
+            hosted_harness_job__environment=environment,
+            hosted_harness_job__deleted=False,
+        )
+        .select_related("agent_version", "hosted_harness_job")
+        .annotate(
+            run_number=Subquery(
+                user_executions()
+                .filter(
+                    run_test=OuterRef("run_test"),
+                    created_at__lte=OuterRef("created_at"),
+                )
+                .values("run_test")
+                .annotate(total=Count("id"))
+                .values("total")
+            )
+        )
+        .order_by("-created_at", "-id")[:limit]
+        if environment.run_test_id
+        else []
+    )
+    calls: dict[Any, list[tuple[Any, Any, str]]] = {run.id: [] for run in runs}
+    if runs:
+        trial_ids = HostedHarnessExecution.no_workspace_objects.filter(
+            job__test_execution_id__in=list(calls),
+            source_scenario__scenario_key=scenario_key,
+        ).values("call_execution_id")
+        rows = (
+            trial_calls_queryset({environment.run_test_id: list(calls)})
+            .filter(id__in=trial_ids)
+            .order_by("started_at", "id")
+            .values_list(
+                "test_execution_id",
+                "id",
+                "hosted_harness_execution__trial_index",
+                "result_outcome",
+            )
+        )
+        for run_id, call_id, trial_index, outcome in rows:
+            calls[run_id].append((call_id, trial_index, outcome))
+    entries = []
+    for run in runs:
+        rollup = scenario_rollup(scenario_trials(calls[run.id]))
+        job = run.hosted_harness_job
+        entries.append(
+            {
+                "run_id": str(run.id),
+                "name": (job.name or "").strip() or f"Run {run.run_number}",  # type: ignore[attr-defined]
+                "agent_version": version_ref(run.agent_version),
+                "completed_at": _isoformat(run.completed_at),
+                "result": rollup["result"],
+                "trials_passed": rollup["trials_passed"],
+                "trials_scored": rollup["trials_scored"],
+                "trials": rollup["trials"],
+            }
+        )
+    return {
+        "scenario_key": scenario_key,
+        "runs": entries,
+        "recent": {
+            "runs": len(entries),
+            **{
+                result: sum(entry["result"] == result for entry in entries)
+                for result in SCENARIO_RESULTS
+            },
+        },
+    }
 
 
 def environment_name(job: HostedHarnessJob) -> str:

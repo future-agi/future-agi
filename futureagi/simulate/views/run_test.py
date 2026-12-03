@@ -183,7 +183,8 @@ from simulate.services.run_regrade import (
 )
 
 # Import Temporal activities (using @temporal_activity drop-in decorator)
-from simulate.services.run_reliability_v3 import trial_passes
+from simulate.services.run_reliability_v3 import scenario_summaries, trial_passes
+from simulate.services.run_results_v3_scoring import live_eval_specs_by_run_test
 from simulate.services.test_executor import (
     TestExecutor,
     _run_simulate_evaluations_task,
@@ -5834,7 +5835,11 @@ class RunTestExecutionsView(APIView):
             receipt_outcomes = hosted_receipt_outcomes(
                 execution_ids, organization_id=user_organization.id
             )
-            trials = trial_passes(result_page or [])
+            specs = live_eval_specs_by_run_test(
+                {one.run_test_id for one in result_page or []}
+            )
+            trials = trial_passes(result_page or [], specs)
+            scenario_rollups = scenario_summaries(result_page or [], trials, specs)
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
@@ -6063,6 +6068,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **scenario_rollups[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
                     }

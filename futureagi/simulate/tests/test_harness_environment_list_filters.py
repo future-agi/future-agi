@@ -1,4 +1,5 @@
 import pytest
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
@@ -75,10 +76,13 @@ def test_list_query_count_does_not_grow_with_page_size(
         _run_of(job, minute + 40, ["s2"])
         expected[str(job.id)] = "awaiting_approval" if minute % 2 else "building"
 
-    # Warm authentication and middleware caches before comparing like requests.
+    # Warm authentication and middleware caches before comparing like requests;
+    # both reads then start from an empty cache, so each misses its runs' counts.
     _get(auth_client, workspace, limit=1)
+    cache.clear()
     with CaptureQueriesContext(connection) as one:
         small = _get(auth_client, workspace, limit=1)
+    cache.clear()
     with django_assert_num_queries(len(one)):
         page = _get(auth_client, workspace, limit=len(expected))
     assert len(small["results"]) == 1

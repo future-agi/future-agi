@@ -1279,6 +1279,9 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 1000,
         }
 
     def test_a_pick_writes_nothing(
@@ -1346,6 +1349,9 @@ class TestRunPlan:
             "runnable": True,
             "blocked_code": None,
             "held_back": 0,
+            "trials": 1,
+            "calls": 1,
+            "max_executions": 1000,
         }
         assert picked.status_code == 404
         assert picked.json()["error"] == "versioning_disabled"

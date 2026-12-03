@@ -10,6 +10,7 @@ from uuid import UUID
 
 from rest_framework import serializers
 
+from simulate.constants.run_outcome import SCENARIO_RESULTS
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_results_v3 import OUTCOME_LABELS
 from simulate.services.run_results_v3_queries import GROUP_FIELDS
@@ -60,12 +61,22 @@ class HarnessCompareRunsQuerySerializer(RunCallFiltersSerializer):
         return runs
 
     def validate_filters(self, value):
-        value = super().validate_filters(value)
+        result = value.get("scenario_result")
+        value = super().validate_filters(
+            {key: one for key, one in value.items() if key != "scenario_result"}
+        )
         unsupported = set(value) - set(MATCH_FILTERS)
         if unsupported:
             raise serializers.ValidationError(
                 f"Unsupported filters: {', '.join(sorted(unsupported))}."
             )
+        if result is not None:
+            if not isinstance(result, list) or not set(result) <= set(SCENARIO_RESULTS):
+                raise serializers.ValidationError(
+                    "Filter 'scenario_result' must be a list of"
+                    f" {', '.join(SCENARIO_RESULTS)}."
+                )
+            value["scenario_result"] = result
         return value
 
 
@@ -81,6 +92,24 @@ class HarnessCompareRunComparabilitySerializer(serializers.Serializer):
     )
 
 
+class HarnessCompareScenarioCountsSerializer(serializers.Serializer):
+    passed = serializers.IntegerField()
+    flaky = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    running = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+    scored = serializers.IntegerField(help_text="Passed, flaky and failed.")
+
+
+class HarnessCompareStatusCountsSerializer(serializers.Serializer):
+    all = serializers.IntegerField(help_text="Every matching scenario.")
+    passed = serializers.IntegerField()
+    flaky = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    running = serializers.IntegerField()
+    not_scored = serializers.IntegerField()
+
+
 class HarnessCompareRunSerializer(serializers.Serializer):
     execution = RunExecutionSerializer()
     is_baseline = serializers.BooleanField()
@@ -93,6 +122,14 @@ class HarnessCompareRunSerializer(serializers.Serializer):
     histograms = serializers.DictField(
         child=serializers.ListField(child=serializers.IntegerField()),
         help_text="Per evaluation, matching calls' scores in ten 10% bands.",
+    )
+    scenario_pass_rate = serializers.FloatField(
+        allow_null=True,
+        help_text="The whole run's passed scenarios over its scored ones, in"
+        " percent; null when none was scored.",
+    )
+    scenario_result_counts = HarnessCompareScenarioCountsSerializer(
+        help_text="The whole run's scenarios by result over all their trials."
     )
 
 
@@ -152,9 +189,35 @@ class HarnessCompareCallSerializer(RunCallSerializer):
     )
 
 
+class HarnessCompareScenarioResultSerializer(serializers.Serializer):
+    result = serializers.ChoiceField(
+        choices=[*SCENARIO_RESULTS, "not_run"],
+        help_text="Over all the scenario's trials in the run; not_run without one.",
+    )
+    trials_passed = serializers.IntegerField()
+    trials_scored = serializers.IntegerField()
+    trials_run = serializers.IntegerField()
+    cause = serializers.CharField(
+        allow_null=True,
+        help_text="The first failed trial's failure code or reason, else the first"
+        " trial's that did not pass; null when every trial passed.",
+    )
+
+
+class HarnessCompareTrialSerializer(serializers.Serializer):
+    trial_index = serializers.IntegerField(
+        allow_null=True, help_text="Null for a call from before trials were numbered."
+    )
+    calls = serializers.DictField(
+        child=HarnessCompareCallSerializer(many=True),
+        help_text="By run id: that run's calls of this trial; empty when it has none.",
+    )
+
+
 class HarnessCompareRowSerializer(serializers.Serializer):
+    """One scenario, with every run's calls of all its trials."""
+
     row_id = serializers.CharField()
-    trial_index = serializers.IntegerField(allow_null=True)
     scenario_key = serializers.CharField()
     scenario = serializers.CharField()
     use_case = serializers.CharField()
@@ -162,12 +225,13 @@ class HarnessCompareRowSerializer(serializers.Serializer):
     persona_details = PersonaDetailsSerializer(allow_null=True)
     situation = serializers.CharField(allow_null=True)
     ideal_outcome = serializers.CharField(allow_null=True)
-    calls = serializers.DictField(
-        child=HarnessCompareCallSerializer(many=True),
-        help_text="By run id, in trial order; empty when the run did not run it.",
-    )
+    trials = HarnessCompareTrialSerializer(many=True, help_text="In trial order.")
     movement = serializers.ChoiceField(
         choices=["regressed", "mixed", "improved", "inconclusive", "same"]
+    )
+    results = serializers.DictField(
+        child=HarnessCompareScenarioResultSerializer(),
+        help_text="By run id: the scenario over all of its trials in that run.",
     )
     edited_run_ids = serializers.ListField(
         child=serializers.CharField(),
@@ -191,7 +255,11 @@ class HarnessCompareRunsSerializer(serializers.Serializer):
     facets = RunFacetsSerializer()
     level_labels = LevelLabelsField()
     changed_count = serializers.IntegerField()
-    count = serializers.IntegerField()
+    scenario_status_counts = HarnessCompareStatusCountsSerializer(
+        help_text="The matching scenarios by result, under every filter but"
+        " scenario_result; a scenario counts under each result one of its runs has."
+    )
+    count = serializers.IntegerField(help_text="Matching scenarios.")
     page = serializers.IntegerField()
     page_size = serializers.IntegerField(
         help_text="Rows a page holds at most: fewer when its rows hold many calls."
