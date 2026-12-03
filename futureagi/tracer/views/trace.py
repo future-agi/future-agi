@@ -3159,6 +3159,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace["project"] = project
                 trace["project_version"] = project_version
                 trace["session"] = session
+                # A ``<relation>_id`` key may name the caller's own row; it is
+                # looked up in the request organization and the trace's project.
+                versions = _project_version_queryset_for_request(request)
+                sessions = _trace_session_queryset_for_request(request)
                 relation_error = _relation_id_key_error(
                     Trace,
                     trace,
@@ -3166,6 +3170,10 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                         "project": project,
                         "project_version": project_version,
                         "session": session,
+                    },
+                    {
+                        "project_version": versions.filter(project=project),
+                        "session": sessions.filter(project=project),
                     },
                 )
                 if relation_error:

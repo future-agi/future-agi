@@ -18,20 +18,31 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.annotation_queues import QueueItemNote
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
+from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.models.score import Score
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
-from tracer.models.observation_span import ObservationSpan
+from tracer.models.observation_span import EndUser, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
+from tracer.models.trace_session import TraceSession
 
 pytestmark = pytest.mark.django_db
 
 TEXT_LABEL_SETTINGS = {"placeholder": "", "min_length": 0, "max_length": 1000}
+
+# ``<relation>_id`` keys a bulk span row may use to name the caller's own rows.
+SPAN_RELATION_ID_KEYS = [
+    "prompt_version_id",
+    "end_user_id",
+    "prompt_label_id",
+    "custom_eval_config_id",
+    "project_version_id",
+]
 
 
 @dataclass
@@ -112,6 +123,40 @@ def make_prompt_version(organization, workspace, name):
     return PromptVersion.no_workspace_objects.create(
         original_template=template,
         template_version="v1",
+    )
+
+
+def make_span_relation(key, organization, workspace, project, eval_template):
+    """Build the row a bulk span row names through ``key``."""
+    suffix = uuid.uuid4().hex[:8]
+    if key == "prompt_version_id":
+        return make_prompt_version(organization, workspace, f"Bulk prompt {suffix}")
+    if key == "prompt_label_id":
+        return PromptLabel.no_workspace_objects.create(
+            name=f"Bulk label {suffix}",
+            organization=organization,
+            workspace=workspace,
+            type=LabelTypeChoices.CUSTOM.value,
+        )
+    if key == "end_user_id":
+        return EndUser.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            user_id=f"user-{suffix}@example.com",
+            user_id_type="email",
+        )
+    if key == "custom_eval_config_id":
+        return CustomEvalConfig.no_workspace_objects.create(
+            name=f"Bulk eval {suffix}",
+            project=project,
+            eval_template=eval_template,
+            config={},
+            mapping={},
+            filters={},
+        )
+    return ProjectVersion.no_workspace_objects.create(
+        project=project, name=f"Bulk run {suffix}", version=f"v{suffix}", metadata={}
     )
 
 
@@ -313,6 +358,58 @@ class TestTraceBulkCreate:
         assert response.status_code == status.HTTP_200_OK
         assert Trace._base_manager.get(name=name).project_id == project.id
 
+    def _post(self, auth_client, project, key, value):
+        name = f"bulk trace {uuid.uuid4().hex[:8]}"
+        response = auth_client.post(
+            self.URL,
+            {
+                "traces": [
+                    {
+                        "project": str(project.id),
+                        key: str(value.id),
+                        "name": name,
+                    }
+                ]
+            },
+            format="json",
+        )
+        return name, response
+
+    def test_accepts_own_project_version_id(
+        self, auth_client, project, project_version
+    ):
+        name, response = self._post(
+            auth_client, project, "project_version_id", project_version
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        trace = Trace._base_manager.get(name=name)
+        assert trace.project_version_id == project_version.id
+
+    def test_accepts_own_session_id(self, auth_client, observe_project, trace_session):
+        name, response = self._post(
+            auth_client, observe_project, "session_id", trace_session
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        trace = Trace._base_manager.get(name=name)
+        assert trace.session_id == trace_session.id
+
+    @pytest.mark.parametrize("key", ["project_version_id", "session_id"])
+    def test_refuses_relation_id_key_of_other_organization(
+        self, auth_client, project, user, key
+    ):
+        other = make_other_organization(user)
+        if key == "session_id":
+            foreign = TraceSession.no_workspace_objects.create(project=other.project)
+        else:
+            foreign = other.project_version
+
+        name, response = self._post(auth_client, project, key, foreign)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not Trace._base_manager.filter(name=name).exists()
+
 
 class TestObservationSpanBulkCreate:
     URL = "/tracer/observation-span/bulk_create/"
@@ -407,6 +504,70 @@ class TestObservationSpanBulkCreate:
         span = ObservationSpan._base_manager.get(id=span_id)
         assert span.project_id == project.id
         assert span.trace_id == trace.id
+
+    def _post(self, auth_client, project, trace, extra):
+        span_id = f"bulk_span_{uuid.uuid4().hex[:8]}"
+        response = auth_client.post(
+            self.URL,
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Span",
+                        "observation_type": "llm",
+                        **extra,
+                    }
+                ]
+            },
+            format="json",
+        )
+        return span_id, response
+
+    @pytest.mark.parametrize("key", SPAN_RELATION_ID_KEYS)
+    def test_accepts_own_relation_id(
+        self, auth_client, organization, workspace, project, trace, eval_template, key
+    ):
+        own = make_span_relation(key, organization, workspace, project, eval_template)
+
+        span_id, response = self._post(auth_client, project, trace, {key: str(own.id)})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        span = ObservationSpan._base_manager.get(id=span_id)
+        assert getattr(span, key) == own.id
+
+    @pytest.mark.parametrize("key", SPAN_RELATION_ID_KEYS)
+    def test_refuses_relation_id_key_of_other_organization(
+        self, auth_client, project, trace, eval_template, user, key
+    ):
+        other = make_other_organization(user)
+        foreign = make_span_relation(
+            key, other.organization, other.workspace, other.project, eval_template
+        )
+
+        span_id, response = self._post(
+            auth_client, project, trace, {key: str(foreign.id)}
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ObservationSpan._base_manager.filter(id=span_id).exists()
+
+    def test_accepts_global_system_prompt_label_id(self, auth_client, project, trace):
+        label = PromptLabel.no_workspace_objects.create(
+            name=f"System label {uuid.uuid4().hex[:8]}",
+            organization=None,
+            workspace=None,
+            type=LabelTypeChoices.SYSTEM.value,
+        )
+
+        span_id, response = self._post(
+            auth_client, project, trace, {"prompt_label_id": str(label.id)}
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        span = ObservationSpan._base_manager.get(id=span_id)
+        assert span.prompt_label_id == label.id
 
 
 class TestObservationSpanAddAnnotations:
@@ -531,6 +692,205 @@ class TestObservationSpanPromptVersion:
         assert response.status_code == status.HTTP_201_CREATED
         span = ObservationSpan._base_manager.get(id=span_id)
         assert span.prompt_version_id == own_version.id
+
+
+class TestObservationSpanEvalConfig:
+    URL = "/tracer/observation-span/"
+
+    def _config(self, project, eval_template, name):
+        return CustomEvalConfig.no_workspace_objects.create(
+            name=name,
+            project=project,
+            eval_template=eval_template,
+            config={},
+            mapping={},
+            filters={},
+        )
+
+    def _create(self, auth_client, project, trace, config):
+        span_id = f"eval_span_{uuid.uuid4().hex[:8]}"
+        response = auth_client.post(
+            self.URL,
+            {
+                "id": span_id,
+                "project": str(project.id),
+                "trace": str(trace.id),
+                "name": "Eval Span",
+                "observation_type": "llm",
+                "custom_eval_config": str(config.id),
+            },
+            format="json",
+        )
+        return span_id, response
+
+    def test_create_refuses_eval_config_of_other_organization(
+        self, auth_client, project, trace, eval_template, user
+    ):
+        other = make_other_organization(user)
+        config = self._config(other.project, eval_template, "Second org eval")
+
+        span_id, response = self._create(auth_client, project, trace, config)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ObservationSpan._base_manager.filter(id=span_id).exists()
+
+    def test_update_refuses_eval_config_of_other_organization(
+        self, auth_client, observation_span, eval_template, user
+    ):
+        other = make_other_organization(user)
+        config = self._config(other.project, eval_template, "Second org eval")
+
+        response = auth_client.patch(
+            f"{self.URL}{observation_span.id}/",
+            {"custom_eval_config": str(config.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        span = ObservationSpan._base_manager.get(id=observation_span.id)
+        assert span.custom_eval_config_id is None
+
+    def test_create_refuses_eval_config_of_another_project(
+        self, auth_client, project, trace, observe_project, eval_template
+    ):
+        config = self._config(observe_project, eval_template, "Observe eval")
+
+        span_id, response = self._create(auth_client, project, trace, config)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ObservationSpan._base_manager.filter(id=span_id).exists()
+
+    def test_create_accepts_own_eval_config(
+        self, auth_client, project, trace, custom_eval_config
+    ):
+        span_id, response = self._create(
+            auth_client, project, trace, custom_eval_config
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        span = ObservationSpan._base_manager.get(id=span_id)
+        assert span.custom_eval_config_id == custom_eval_config.id
+
+
+class TestObservationSpanRunAnnotation:
+    def test_leaves_run_annotation_of_other_organization(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        observation_span,
+        project_version,
+        user,
+    ):
+        other = make_other_organization(user)
+        other_annotation = Annotations.no_workspace_objects.create(
+            name="Second annotations",
+            organization=other.organization,
+            workspace=other.workspace,
+        )
+        ProjectVersion.no_workspace_objects.filter(id=project_version.id).update(
+            annotations=other_annotation
+        )
+        ObservationSpan.no_workspace_objects.filter(id=observation_span.id).update(
+            project_version=project_version
+        )
+        label = make_label(organization, workspace, "Own span label")
+
+        response = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": observation_span.id,
+                "annotation_values": {str(label.id): "accepted"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"]["success_labels"] == [str(label.id)]
+        assert label_ids_of(other_annotation) == []
+        version = ProjectVersion._base_manager.get(id=project_version.id)
+        assert version.annotations_id == other_annotation.id
+
+
+class TestProjectVersionCreateAnnotations:
+    URL = "/tracer/project-version/"
+
+    def _create(self, client, project, annotation):
+        name = f"Run {uuid.uuid4().hex[:8]}"
+        response = client.post(
+            self.URL,
+            {
+                "project": str(project.id),
+                "name": name,
+                "annotations": str(annotation.id),
+            },
+            format="json",
+        )
+        return name, response
+
+    def test_refuses_other_organization_annotation(self, api_client, user, project):
+        # No workspace header: the default manager then has no workspace to
+        # narrow by, so only the serializer's organization scope refuses this.
+        other = make_other_organization(user)
+        annotation = Annotations.no_workspace_objects.create(
+            name="Second annotations",
+            organization=other.organization,
+            workspace=other.workspace,
+        )
+
+        api_client.force_authenticate(user=user)
+        name, response = self._create(api_client, project, annotation)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ProjectVersion._base_manager.filter(name=name).exists()
+
+    def test_accepts_own_annotation_without_workspace(
+        self, api_client, user, organization, workspace, project
+    ):
+        annotation = Annotations.no_workspace_objects.create(
+            name="Run annotations", organization=organization, workspace=workspace
+        )
+
+        api_client.force_authenticate(user=user)
+        name, response = self._create(api_client, project, annotation)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        version = ProjectVersion._base_manager.get(name=name)
+        assert version.annotations_id == annotation.id
+
+    def test_refuses_annotation_of_other_workspace(
+        self, auth_client, user, organization, project
+    ):
+        other_workspace = Workspace.no_workspace_objects.create(
+            name=f"Second Workspace {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        annotation = Annotations.no_workspace_objects.create(
+            name="Other workspace annotations",
+            organization=organization,
+            workspace=other_workspace,
+        )
+
+        name, response = self._create(auth_client, project, annotation)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ProjectVersion._base_manager.filter(name=name).exists()
+
+    def test_accepts_own_annotation(
+        self, auth_client, organization, workspace, project
+    ):
+        annotation = Annotations.no_workspace_objects.create(
+            name="Run annotations", organization=organization, workspace=workspace
+        )
+
+        name, response = self._create(auth_client, project, annotation)
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        version = ProjectVersion._base_manager.get(name=name)
+        assert version.annotations_id == annotation.id
 
 
 class TestSavedViewReorderWithoutWorkspace:
