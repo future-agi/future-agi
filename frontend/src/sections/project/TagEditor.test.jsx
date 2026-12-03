@@ -44,16 +44,22 @@ const renderWithClient = (ui, queryClient = makeClient()) => ({
 
 // A grid row as ObserveListView renders it: tags come from the cached list
 // page, and the list query itself never fetches in these tests.
-const ListFedRow = ({ projectId }) => {
+// With `listFn` the list query is live (an active observer that does not read
+// on mount, staleTime Infinity), so tests can count list reads.
+const ListFedRow = ({ projectId, listFn }) => {
   const { data } = useQuery({
     queryKey: LIST_KEY,
-    queryFn: () => new Promise(() => {}),
-    enabled: false,
+    queryFn: listFn ?? (() => new Promise(() => {})),
+    enabled: Boolean(listFn),
+    staleTime: Infinity,
   });
   const row = data?.rows.find((r) => r.id === projectId);
   return <TagEditor projectId={projectId} tags={row?.tags ?? []} />;
 };
-ListFedRow.propTypes = { projectId: PropTypes.string.isRequired };
+ListFedRow.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  listFn: PropTypes.func,
+};
 
 const seedList = (queryClient) =>
   queryClient.setQueryData(LIST_KEY, {
@@ -231,6 +237,113 @@ describe("TagEditor", () => {
     await waitFor(() => expect(headerTags()).toEqual(["x", "a", "b"]));
   });
 
+  it("sends a queued header save to the project it was made for after a switch", async () => {
+    axiosGetMock.mockImplementation((url) =>
+      Promise.resolve({
+        data: {
+          status: true,
+          result: { id: url.includes("/p2/") ? "p2" : "p1", tags: ["x"] },
+        },
+      }),
+    );
+    fetchAllObserveProjectsMock.mockResolvedValue([
+      { id: "p9", tags: ["a", "b"] },
+    ]);
+    const first = deferred();
+    axiosPatchMock
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ data: { result: { tags: ["x", "a", "b"] } } });
+
+    const queryClient = makeClient();
+    const { container, rerender } = renderWithClient(
+      <TagEditor projectId="p1" />,
+      queryClient,
+    );
+    await waitFor(() => expect(chipLabels(container)).toEqual(["x"]));
+    await addTagFromPopover(container, "a");
+    fireEvent.click(await screen.findByText("b"));
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(1));
+
+    // The header switches project while the second save is still queued.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TagEditor projectId="p2" />
+      </QueryClientProvider>,
+    );
+    first.resolve({ data: { result: { tags: ["x", "a"] } } });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(2));
+    expect(axiosPatchMock.mock.calls[1]).toEqual([
+      "/tracer/project/p1/tags/",
+      { tags: ["x", "a", "b"] },
+    ]);
+  });
+
+  it("does not save from a picker left open after the header switched to an unloaded project", async () => {
+    const secondProject = deferred();
+    axiosGetMock.mockImplementation((url) =>
+      url.includes("/p2/")
+        ? secondProject.promise
+        : Promise.resolve({
+            data: { status: true, result: { id: "p1", tags: ["x"] } },
+          }),
+    );
+    fetchAllObserveProjectsMock.mockResolvedValue([{ id: "p9", tags: ["a"] }]);
+    const queryClient = makeClient();
+    const { container, rerender } = renderWithClient(
+      <TagEditor projectId="p1" />,
+      queryClient,
+    );
+    await waitFor(() => expect(chipLabels(container)).toEqual(["x"]));
+    fireEvent.click(container.querySelector(".MuiChip-label"));
+    await screen.findByText("a");
+
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TagEditor projectId="p2" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByText("a"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+  });
+
+  it("rolls a header back to the server's tags when a save and the one queued behind it both fail", async () => {
+    // The first read answers; the follow-up read after the failures stays
+    // pending, so only the rollback can set what the header shows.
+    axiosGetMock
+      .mockResolvedValueOnce({
+        data: { status: true, result: { id: "p1", tags: ["x"] } },
+      })
+      .mockReturnValue(new Promise(() => {}));
+    fetchAllObserveProjectsMock.mockResolvedValue([
+      { id: "p9", tags: ["a", "b"] },
+    ]);
+    const first = deferred();
+    const second = deferred();
+    axiosPatchMock
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+
+    const { container, queryClient } = renderWithClient(
+      <TagEditor projectId="p1" />,
+    );
+    const headerTags = () =>
+      queryClient.getQueryData(["project-detail", "p1"])?.data?.result?.tags;
+    await waitFor(() => expect(chipLabels(container)).toEqual(["x"]));
+    await addTagFromPopover(container, "a");
+    fireEvent.click(await screen.findByText("b"));
+    await waitFor(() => expect(headerTags()).toEqual(["x", "a", "b"]));
+
+    first.reject(new Error("Request failed with status 500"));
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(2));
+    second.reject(new Error("Request failed with status 500"));
+
+    // Not the first save's unsaved ["x", "a"]: what the server confirmed.
+    await waitFor(() => expect(detailCalls()).toHaveLength(2));
+    expect(headerTags()).toEqual(["x"]);
+  });
+
   it("keeps the header disabled until its tags have loaded, so a save cannot drop them", async () => {
     const firstRead = deferred();
     axiosGetMock.mockReturnValueOnce(firstRead.promise);
@@ -284,9 +397,12 @@ describe("TagEditor", () => {
     axiosPatchMock.mockReturnValue(patch.promise);
     const queryClient = makeClient();
     seedList(queryClient);
+    // An active list observer: invalidating with the default refetch type
+    // would call this.
+    const listFn = vi.fn(() => new Promise(() => {}));
 
     const { container } = renderWithClient(
-      <ListFedRow projectId="p1" />,
+      <ListFedRow projectId="p1" listFn={listFn} />,
       queryClient,
     );
     expect(chipLabels(container)).toEqual(["prod"]);
@@ -319,7 +435,58 @@ describe("TagEditor", () => {
       expect(queryClient.getQueryState(LIST_KEY).isInvalidated).toBe(true),
     );
     expect(queryClient.isFetching({ queryKey: ["observe-projects"] })).toBe(0);
+    expect(listFn).not.toHaveBeenCalled();
     expect(detailCalls()).toHaveLength(0);
+  });
+
+  it("re-runs a list read the save interrupted, after the save lands", async () => {
+    const patch = deferred();
+    axiosPatchMock.mockReturnValue(patch.promise);
+    const queryClient = makeClient();
+    seedList(queryClient);
+    const staleRead = deferred();
+    const freshRows = {
+      rows: [
+        { id: "p1", tags: ["prod", "staging"] },
+        { id: "p2", tags: ["other"] },
+      ],
+      totalRows: 2,
+    };
+    const listFn = vi
+      .fn()
+      .mockReturnValueOnce(staleRead.promise)
+      .mockResolvedValue(freshRows);
+
+    const { container } = renderWithClient(
+      <ListFedRow projectId="p1" listFn={listFn} />,
+      queryClient,
+    );
+    await addTagFromPopover(container, "staging");
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledTimes(1));
+
+    // A list read (e.g. a reload) starts while the save is in flight.
+    queryClient.refetchQueries({ queryKey: LIST_KEY });
+    await waitFor(() => expect(listFn).toHaveBeenCalledTimes(1));
+
+    patch.resolve({
+      data: { status: true, result: { id: "p1", tags: ["prod", "staging"] } },
+    });
+    // The interrupted read is sent again after the save, not dropped.
+    await waitFor(() => expect(listFn).toHaveBeenCalledTimes(2));
+    staleRead.resolve({
+      rows: [
+        { id: "p1", tags: ["prod"] },
+        { id: "p2", tags: ["other"] },
+      ],
+      totalRows: 2,
+    });
+    await waitFor(() =>
+      expect(
+        queryClient.isFetching({ queryKey: ["observe-projects"] }),
+      ).toBe(0),
+    );
+    expect(queryClient.getQueryData(LIST_KEY)).toEqual(freshRows);
+    expect(chipLabels(container)).toEqual(["prod", "staging"]);
   });
 
   it("drops a list refetch started before the save so it cannot restore the old tags", async () => {

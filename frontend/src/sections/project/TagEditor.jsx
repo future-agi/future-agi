@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
@@ -100,55 +100,63 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // page's rows on screen as placeholder data, which no cache patch reaches),
   // the saved tags are the newer truth.
   const [saved, setSaved] = useState(null);
+  // Header only: the detail the server last confirmed for this project, so a
+  // failed save rolls back to it even when an earlier queued save failed too.
+  const confirmedDetail = useRef(undefined);
 
-  const saveScopeId = `project-tags-${projectId}`;
-  // Saves for this project still pending, including the one settling now
-  // (it counts as pending until its callbacks finish).
-  const countProjectSaves = () =>
+  // Every save carries the project it was made for. Options of a pending
+  // mutation follow the latest render, so reading the project from the render
+  // could send a queued save to another project after a switch.
+  const scopeFor = (id) => `project-tags-${id}`;
+  // Saves for a project still pending, including the one settling now (it
+  // counts as pending until its callbacks finish).
+  const countSaves = (id) =>
     queryClient.isMutating({
-      predicate: (m) => m.options.scope?.id === saveScopeId,
+      predicate: (m) => m.options.scope?.id === scopeFor(id),
     });
 
   const mutation = useMutation({
     // Saves for one project run one after another, so they reach the server
     // and settle in the order the user made them.
-    scope: { id: saveScopeId },
-    mutationFn: (newTags) => updateProjectTags(projectId, newTags),
-    onMutate: async (newTags) => {
+    scope: { id: scopeFor(projectId) },
+    mutationFn: ({ projectId: id, tags: newTags }) =>
+      updateProjectTags(id, newTags),
+    onMutate: async ({ projectId: id, tags: newTags, fromList }) => {
       // A list-fed row shows the pending tags from the mutation itself (below)
       // and keeps no project detail entry to snapshot.
-      if (hasListTags) return {};
-      // The header can only save once its detail has loaded (see `disabled`
+      if (fromList) return {};
+      const key = projectDetailQueryKey(id);
+      // The header only saves once its detail has loaded (see `disabled`
       // below), so there is a cached response to protect from a refetch.
-      if (queryClient.getQueryData(projectQueryKey) !== undefined) {
-        await queryClient.cancelQueries({
-          queryKey: projectQueryKey,
-          exact: true,
-        });
+      if (queryClient.getQueryData(key) !== undefined) {
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
       }
-      const prev = queryClient.getQueryData(projectQueryKey);
+      const prev = queryClient.getQueryData(key);
+      if (countSaves(id) <= 1) confirmedDetail.current = prev;
       // Optimistically set new tags on the cached project detail
-      queryClient.setQueryData(projectQueryKey, (current) =>
+      queryClient.setQueryData(key, (current) =>
         withProjectTags(current, newTags),
       );
       return { prev };
     },
-    onSuccess: async (savedTags) => {
-      if (!hasListTags) {
+    onSuccess: async (savedTags, { projectId: id, fromList, base }) => {
+      if (!fromList) {
+        confirmedDetail.current = withProjectTags(
+          confirmedDetail.current,
+          savedTags,
+        );
         // The header already shows these tags (onMutate). Only the cached
         // list pages need them.
-        patchListPages(queryClient, projectId, savedTags);
+        patchListPages(queryClient, id, savedTags);
         return;
       }
-      // A list refetch that started before the save would land after the
-      // patch with the old tags. Stop it, patch, then run it again: started
-      // now, it reads the saved tags. Pages still on their first read are
-      // left alone, since cancelling those would leave them without data.
+      // A list read in flight now may have started before the save and would
+      // land with the old tags (a refetch, or a new page's first read while
+      // this row is placeholder data). Stop it, patch, then run it again:
+      // started now, it reads the saved tags.
       const interrupted = queryClient.getQueryCache().findAll({
         queryKey: ["observe-projects"],
-        predicate: (query) =>
-          query.state.data !== undefined &&
-          query.state.fetchStatus === "fetching",
+        predicate: (query) => query.state.fetchStatus === "fetching",
       });
       if (interrupted.length > 0) {
         await queryClient.cancelQueries({
@@ -156,12 +164,12 @@ const TagEditor = ({ projectId, tags: listTags }) => {
           predicate: (query) => interrupted.includes(query),
         });
       }
-      patchListPages(queryClient, projectId, savedTags);
+      patchListPages(queryClient, id, savedTags);
       // Keep the project header's cached detail in step with a grid save.
-      queryClient.setQueryData(projectQueryKey, (current) =>
+      queryClient.setQueryData(projectDetailQueryKey(id), (current) =>
         withProjectTags(current, savedTags),
       );
-      setSaved({ base: listTags, tags: savedTags });
+      setSaved({ base, tags: savedTags });
       if (interrupted.length > 0) {
         queryClient.refetchQueries({
           queryKey: ["observe-projects"],
@@ -169,22 +177,25 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         });
       }
     },
-    onError: (_err, _newTags, context) => {
+    onError: (_err, { projectId: id, fromList }, context) => {
       // Revert on error, unless a later save for this project is queued: its
       // tags are on screen and the last save to settle refreshes from the
-      // server.
-      if (!hasListTags && countProjectSaves() <= 1) {
-        queryClient.setQueryData(projectQueryKey, context?.prev);
+      // server. Roll back to what the server last confirmed.
+      if (!fromList && countSaves(id) <= 1) {
+        queryClient.setQueryData(
+          projectDetailQueryKey(id),
+          confirmedDetail.current ?? context?.prev,
+        );
       }
       enqueueSnackbar("Failed to update tags", { variant: "error" });
     },
-    onSettled: (_data, error) => {
+    onSettled: (_data, error, { projectId: id, fromList }) => {
       // While another save for this project is still queued, its pending tags
       // are on screen; a refetch now would show this save's older result and
       // a further click would build on it. The last save refreshes.
-      if (countProjectSaves() > 1) return;
+      if (countSaves(id) > 1) return;
       queryClient.invalidateQueries({
-        queryKey: projectQueryKey,
+        queryKey: projectDetailQueryKey(id),
         exact: true,
       });
       queryClient.invalidateQueries({
@@ -194,7 +205,7 @@ const TagEditor = ({ projectId, tags: listTags }) => {
         // replica, one sent right now could return the old tags. (Reads this
         // save interrupted are re-run in onSuccess, since something else
         // asked for them; that narrow case accepts the replica risk.)
-        ...(hasListTags && !error ? { refetchType: "none" } : {}),
+        ...(fromList && !error ? { refetchType: "none" } : {}),
       });
       queryClient.invalidateQueries({ queryKey: ["all-known-tags"] });
     },
@@ -203,10 +214,14 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // List-fed rows show the tags being saved while the request is pending,
   // then what this row saved while the list still shows the value it
   // replaced, then the list's own value.
+  const pending =
+    mutation.isPending && mutation.variables?.projectId === projectId
+      ? mutation.variables.tags
+      : undefined;
   let tags = detailTags ?? [];
   if (hasListTags) {
-    if (mutation.isPending && Array.isArray(mutation.variables)) {
-      tags = mutation.variables;
+    if (pending) {
+      tags = pending;
     } else if (saved && saved.base === listTags) {
       tags = saved.tags;
     } else {
@@ -218,11 +233,23 @@ const TagEditor = ({ projectId, tags: listTags }) => {
   // empty, and a save would replace the project's tags with only the new one.
   const headerNotLoaded = !hasListTags && detailTags === undefined;
 
+  const save = (next) => {
+    // A picker left open while the header switched to a project whose tags
+    // have not loaded must not save either.
+    if (headerNotLoaded) return;
+    mutation.mutate({
+      projectId,
+      tags: next,
+      fromList: hasListTags,
+      base: listTags,
+    });
+  };
+
   return (
     <TagPicker
       tags={tags}
       knownTags={allKnownTags}
-      onChange={(next) => mutation.mutate(next)}
+      onChange={save}
       onOpen={() => setOpened(true)}
       knownError={isKnownTagsError}
       knownFetching={isKnownTagsFetching}
