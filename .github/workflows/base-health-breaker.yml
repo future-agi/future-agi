@@ -8,11 +8,15 @@ name: Base-health breaker
 # No schedule, no Slack and no secret but GITHUB_TOKEN
 # (futureagi/.ci/test_base_health_breaker.py pins this).
 #
-# pr-digest.yml's tick job also runs the breaker on every push to dev. Before
-# pr-digest.yml is enabled again, remove its "Base-health breaker" step, or
-# each push runs the breaker twice and the two can file the same issue. Two
-# tests in .github/scripts/test_devflow_tick.py pin that step; change their
-# counts from 2 to 1 too:
+# pr-digest.yml's tick job also runs the breaker twice: its "Base-health
+# breaker" step on every push to dev, and its hourly full tick, because
+# devflow_tick.py without --breaker-only runs the breaker before the digest.
+# Both run in pr-digest's own concurrency group, so with pr-digest enabled two
+# breakers could act on one push and file the same issue. Before pr-digest.yml
+# is enabled again, remove that step AND stop the full tick from running the
+# breaker (no flag does that today; one must be added). Two tests in
+# .github/scripts/test_devflow_tick.py pin that step; change their counts from
+# 2 to 1 too:
 # - Heartbeat.test_every_tick_step_passes_the_heartbeat: the DEVFLOW_HEARTBEAT
 #   and devflow_tick.py counts.
 # - test_the_breaker_reads_rollups_and_the_train_login_everywhere: the
