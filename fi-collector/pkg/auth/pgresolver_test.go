@@ -48,7 +48,27 @@ CREATE TABLE simulate_agent_definition (
 	workspace_id uuid NULL,
 	deleted boolean NOT NULL,
 	created_at timestamptz NOT NULL,
-	updated_at timestamptz NOT NULL
+	updated_at timestamptz NOT NULL,
+	-- The links to an agent's source projects come last, so inserts that list
+	-- no columns keep working.
+	observability_provider_id uuid NULL UNIQUE,
+	production_project_id uuid NULL
+);
+
+CREATE TABLE tracer_observability_provider (
+	id uuid PRIMARY KEY,
+	project_id uuid NOT NULL,
+	provider varchar(255) NOT NULL,
+	enabled boolean NOT NULL,
+	organization_id uuid NOT NULL,
+	workspace_id uuid NULL,
+	last_fetched_at timestamptz NULL,
+	metadata jsonb NULL,
+	poll_state jsonb NOT NULL,
+	created_at timestamptz NOT NULL,
+	updated_at timestamptz NOT NULL,
+	deleted boolean NOT NULL,
+	deleted_at timestamptz NULL
 );
 
 CREATE TABLE accounts_orgapikey (
