@@ -303,7 +303,6 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                             client_log_url,
                             source=CallLogEntry.LogSource.CUSTOMER,
                             call_id=client_call_id,
-                            api_key=input.client_api_key,
                         )
                 except Exception as log_err:  # noqa: BLE001
                     activity.logger.warning(
