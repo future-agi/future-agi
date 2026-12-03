@@ -101,7 +101,7 @@
     },
     "attr-structural-arguments-01": {
       "scrubbed": {
-        "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"email\": \"user@example.com\"}"
+        "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"email\": \"<EMAIL_ADDRESS>\"}"
       }
     },
     "attr-structural-name-01": {

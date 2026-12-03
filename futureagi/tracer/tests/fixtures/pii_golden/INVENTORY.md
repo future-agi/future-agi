@@ -952,7 +952,9 @@ SSN (0.4) against an unboosted phone (0.4) on the same span.
 
 ## 6. Wrapper behaviours
 
-Lines are in `futureagi/tracer/utils/pii_scrubber.py`.
+Lines are in `futureagi/tracer/utils/pii_scrubber.py` as of commit `4860b3e2`,
+before #5367 changed the content-key rules. The `_is_content_key` section below
+describes the rules after #5367, with that file's current lines.
 
 Per the test module docstring, the Go port consumes only the `strings` layer. The
 rules below apply to the Python `values` and `attributes` layers. A Go collector
@@ -1018,18 +1020,26 @@ PII is not scrubbed.
   whatever their names.
 - Values under other keys pass through as the same object.
 
-### `_is_content_key` (`:184-190`)
+### `_is_content_key` (after #5367: `:211-220`)
 
-1. `key.lower()`: Python's full Unicode lowercasing.
-2. **Structural suffix check first** (`:169-181`, `:188-189`). A key that
+1. **Exact names first** (`_CONTENT_KEYS_EXACT`, `:170-182`), matched as given
+   (not lower-cased): `fi.llm.input`, `fi.llm.output`, `raw.input`, `raw.output`,
+   `query`, `response`, `gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`,
+   `gen_ai.system_instructions`. These are content whatever the rules below say.
+2. `key.lower()`: Python's full Unicode lowercasing.
+3. **Structural suffix check** (`_STRUCTURAL_KEY_SUFFIXES`, `:197-`). A key that
    `endswith` any of the following is not content:
    - `.role`, `.kind`, `.model`, `.name`, `.type`, `.status`;
    - `.finish_reason`, `.tool_call_id`;
-   - `.function.name`, `.function.arguments`, `.embedding.model`.
-3. **Then a substring check** (`:157-167`, `:190`) for any of:
+   - `.function.name`, `.embedding.model`.
+
+   Before #5367 `.function.arguments` was also here.
+4. **Then a substring check** (`_CONTENT_KEY_SUBSTRINGS`, `:184-195`) for any of:
    - `input.value`, `output.value`;
    - `.content`, `.text`, `.body`;
-   - `message`, `user.query`, `completion`, `prompt`.
+   - `message`, `user.query`, `completion`, `prompt`;
+   - `function.arguments` (added by #5367, so tool-call arguments are content
+     under any prefix).
 
    So `llm.token_count.prompt` and `http.request.body.size` count as content.
 
@@ -1143,6 +1153,10 @@ Generated, never hand-written.
    unexpected top-level keys, and the differing ids, at most 50 per layer, with
    "(+N more)" for the rest. A change to `expected.json` is a behaviour change of
    the scrubber and is reviewed as one.
+   - After #5367 made tool-call arguments content, the one affected entry,
+     `attr-structural-arguments-01`, was updated by hand to the scrubber's new
+     output (`{"email": "<EMAIL_ADDRESS>"}`, re-serialised by `json.dumps` with
+     default separators); the next CI run of the golden test confirms it.
 6. **Engine requirements:** the test never skips. It asserts that the engines
    initialise and that the installed presidio-analyzer and presidio-anonymizer are
    2.2.362.

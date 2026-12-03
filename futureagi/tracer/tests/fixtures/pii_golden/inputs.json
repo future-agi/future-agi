@@ -1184,7 +1184,7 @@
     {
       "id": "attr-structural-arguments-01",
       "attributes": {"llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"email\": \"user@example.com\"}"},
-      "note": "structural suffix .function.arguments; skipped even though it holds PII"
+      "note": "tool-call arguments are content under any prefix (function.arguments substring); scrubbed"
     },
     {
       "id": "attr-structural-toolcall-01",
