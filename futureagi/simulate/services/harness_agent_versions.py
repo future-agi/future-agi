@@ -1327,7 +1327,16 @@ def create_agent_version(
         if legacy_parent and env is None:
             raise _agent_versions_unavailable()
         voice_plan = None
-        is_code = (source or {}).get("kind") in {"github", "archive", "remote"} or (
+        # A build whose agent is reached through a voice connector (LiveKit, Vapi,
+        # Retell) keeps that provider's keys and names through the voice plan, even
+        # when its code comes from a repository or an upload.
+        voice_connector = bool(connector) and logical(
+            connector_provider(connector)
+        ) in STORAGE
+        is_code = (
+            (source or {}).get("kind") in {"github", "archive", "remote"}
+            and not voice_connector
+        ) or (
             not source
             and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
         )

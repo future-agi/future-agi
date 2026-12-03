@@ -1430,15 +1430,18 @@ class TestOneAgentPerRepository:
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
 
+    @pytest.mark.parametrize("mode", ["connect_only", None])
     def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(
-        self, client, user, workspace, gates
+        self, client, user, workspace, gates, mode
     ):
         # The repository's connected agent is a text agent: a LiveKit build bound to
         # it failed scenario provisioning ("modality does not match") on every attempt.
-        # The suite's connected LiveKit agent, built from the repository's code.
+        # The suite's LiveKit agent, with its code in a repository.
         body = _livekit()
         body["source"] = _repo()["source"]
         body["metadata"] = {"name": "Harbor"}
+        if mode is None:
+            body["agent"].pop("mode")
 
         job = _job(_post(client, workspace, body))
 
@@ -1448,6 +1451,9 @@ class TestOneAgentPerRepository:
         assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
             "environment"
         )
+        # Its LiveKit agent is named on its own provider row, as without a repository.
+        row = ProviderCredentials.objects.get(agent_version=job.agent_version)
+        assert row.agent_name == "lk-agent"
 
     def test_a_connector_build_of_a_connected_repository_keeps_its_own_agent(
         self, client, user, workspace, gates
