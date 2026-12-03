@@ -55237,6 +55237,7 @@ export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsEditUpdateBody = zod.object({
+  source_version_id: zod.string().uuid().optional(),
   observability_enabled: zod.boolean().optional(),
   production_project_id: zod.string().uuid().optional(),
   agent_name: zod
@@ -55463,6 +55464,18 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -55930,6 +55943,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
       simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax,
     )
     .optional(),
+  source_version_id: zod.string().uuid().optional(),
   commit_message: zod
     .string()
     .default(
@@ -57659,6 +57673,10 @@ export const simulateApiAgentDefinitionOperationsCreateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax = 255;
 
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 25;
+
 export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
   agent_name: zod
     .string()
@@ -57802,6 +57820,16 @@ export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
     .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax)
+    .optional(),
 });
 
 /**
@@ -58000,6 +58028,10 @@ export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax = 255;
 
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 25;
+
 export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
   agent_name: zod
     .string()
@@ -58143,6 +58175,16 @@ export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
     .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax)
+    .optional(),
 });
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseAgentNameMax = 255;
@@ -58162,6 +58204,10 @@ export const simulateApiAgentDefinitionOperationsUpdateResponseModelMax = 255;
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -58316,6 +58362,18 @@ export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
     .max(simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(
+      simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax,
+    )
+    .optional(),
 });
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateParams =
@@ -58340,6 +58398,10 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateBodyModelMax = 255
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
   {
@@ -58489,6 +58551,20 @@ export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
       )
       .optional(),
     livekit_api_secret: zod.string().optional(),
+    livekit_agent_name: zod
+      .string()
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax,
+      )
+      .optional(),
+    livekit_config_json: zod.object({}).passthrough().optional(),
+    livekit_max_concurrency: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax,
+      )
+      .optional(),
   },
 );
 
@@ -58509,6 +58585,10 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateResponseModelMax =
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
   zod.object({
@@ -58676,6 +58756,20 @@ export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
       )
       .optional(),
     livekit_api_secret: zod.string().optional(),
+    livekit_agent_name: zod
+      .string()
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax,
+      )
+      .optional(),
+    livekit_config_json: zod.object({}).passthrough().optional(),
+    livekit_max_concurrency: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax,
+      )
+      .optional(),
   });
 
 export const SimulateApiAgentDefinitionOperationsDeleteParams = zod.object({
@@ -63810,6 +63904,18 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         name: zod.string().min(1),
       }),
       last_run: zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -97724,6 +97830,18 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()

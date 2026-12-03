@@ -32,9 +32,13 @@ export const toRun = (raw) => ({
   errored: raw.outcome_errored ?? null,
   noScore: raw.outcome_no_score ?? null,
   skipped: raw.outcome_skipped ?? null,
-  // The run's trial pass, as its header and the environment's runs list read it; null when no trial passed or failed.
-  passRate: raw.trial_pass_rate,
-  // The trials behind that rate, and those left out of it.
+  // The run's pass rate, as its run page, compare and the environment's runs list read it (`graded_pass_rate`: calls
+  // passed over calls that passed or failed); null when none did, or when an older server sends no such field.
+  passRate: raw.graded_pass_rate ?? null,
+  // The calls behind that rate: passed, over its base.
+  passPassed: raw.graded_passed,
+  passMeasured: raw.graded_measured,
+  // The run's trial reliability (errors and trials not started from the seed left out), never shown as its pass rate.
   trialsPassed: raw.trials_passed,
   trialsEvaluated: raw.trials_evaluated,
   trialsInconclusive: raw.trials_inconclusive,
@@ -333,10 +337,19 @@ export function useDeleteAgent(agentId) {
   });
 }
 
+export function useEditVoiceCredentials(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
 export function useSetObservability(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ enabled }) =>
+    mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
@@ -350,7 +363,7 @@ export function useSetObservability(agentId) {
 export function useLinkObserveProject(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ projectId }) =>
+    mutationFn: (/** @type {{ projectId: string | null }} */ { projectId }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         production_project_id: projectId,
       }),
