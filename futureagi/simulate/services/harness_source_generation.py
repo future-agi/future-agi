@@ -33,11 +33,35 @@ def _conflict():
     )
 
 
+_UNSEALED = "source_generation_unsealed"
+_UNSEALED_MESSAGE = (
+    "The generated scenarios could not be sealed against this Environment."
+)
+UNSAVED_SCENARIO_EDITS = "source_import_unsaved_scenario_edits"
+# Recorded on a generation refused for unsaved scenario edits, before any paid call.
+BEFORE_GENERATION = "failed_before_generation"
+
+
 def _unsealed():
-    return HostedHarnessError(
-        "source_generation_unsealed",
-        "The generated scenarios could not be sealed against this Environment.",
-        status_code=422,
+    return HostedHarnessError(_UNSEALED, _UNSEALED_MESSAGE, status_code=422)
+
+
+class _UnsealedSuiteEdits(HostedHarnessError):
+    """``source_generation_unsealed`` for a suite draft no reseal sealed, raised
+    before the paid generation runs."""
+
+    def __init__(self):
+        super().__init__(_UNSEALED, _UNSEALED_MESSAGE, status_code=422)
+
+
+def refused_before_generation(row) -> bool:
+    """A generation (its ``state``, ``error`` and ``result``) that failed on unsaved
+    scenario edits before any paid call. The same code recorded after the paid call, or
+    a later failure of the same job, is not one."""
+    return (
+        row["state"] == Generation.State.FAILED
+        and row["error"] == _UNSEALED
+        and (row["result"] or {}).get(BEFORE_GENERATION) is True
     )
 
 
@@ -50,6 +74,10 @@ def summary(job) -> dict:
         "generated_scenarios": job.result.get("generated_scenarios", []),
         "suite_draft": job.result.get("suite_draft"),
         "error": job.error or None,
+        # Save of the scenario edits is not held for it (``require_source_scenario_pair``).
+        BEFORE_GENERATION: refused_before_generation(
+            {"state": job.state, "error": job.error, "result": job.result}
+        ),
     }
 
 
@@ -139,7 +167,8 @@ def state_for_request(request, review_id, *, retry=False):
                     raise _conflict()
                 item.state = Generation.State.QUEUED
                 item.error = ""
-                item.save(update_fields=["state", "error"])
+                item.result = {}
+                item.save(update_fields=["state", "error", "result"])
                 transaction.on_commit(lambda: dispatch(item.id, attempt=uuid4().hex))
         item.refresh_from_db()
     return summary(item)
@@ -204,29 +233,65 @@ def _generate(generation, owner):
     return result, {item["source_id"] for item in receipt["bindings"]}, snapshot
 
 
-def _suite_bundle(owner):
-    """The sealed bundle of the suite generation writes into: ``None`` for the default
-    pair's own bundle when there is no suite draft, else the bundle a reseal recorded
-    for exactly the suite draft's files.
+def _suite_seals(owner, *, after_import=False):
+    """The suite draft and the bundles a reseal recorded for exactly its files.
 
-    A suite draft no reseal sealed (a Scenarios-tab edit) has no bundle to extend, so it
-    is refused here, before the paid generation and writer run.
+    No suite draft is ``(None, None, [])``. A suite draft no reseal sealed (a
+    Scenarios-tab edit) has an empty list: there is no bundle to extend.
+
+    ``after_import`` counts only the suite draft's own bundle: accepting an Environment
+    import rewrites the Environment draft from an archive with no sealed bundle, so a
+    bundle held there is gone by the time the generation reads these seals.
     """
     suite = drafts.fresh_draft(owner, "suite")
     if suite is None:
-        return None
+        return None, None, []
     environment = drafts.fresh_draft(owner, "environment") or owner.environment_version
     kept = [
         sealed
-        for draft in (suite, environment)
+        for draft in ((suite,) if after_import else (suite, environment))
         if draft is not None
         and (sealed := (draft.documents or {}).get("workspace_sealed") or {}).get(
             "resealed"
         )
         and sealed.get("suite_hash") == suite.hash
     ]
+    return suite, environment, kept
+
+
+def has_unsaved_scenario_edits(owner) -> bool:
+    """A suite draft no reseal sealed, so the generation of an import accepted now
+    would have no bundle to write into."""
+    suite, _environment, kept = _suite_seals(owner, after_import=True)
+    return suite is not None and not kept
+
+
+def require_no_unsaved_scenario_edits(owner) -> None:
+    """Refuse a source import up front, before any job or paid call, while the suite
+    has edits ``_suite_bundle`` would refuse to generate into."""
+    if has_unsaved_scenario_edits(owner):
+        raise HostedHarnessError(
+            UNSAVED_SCENARIO_EDITS,
+            "Save or discard your scenario edits before importing a source.",
+            status_code=409,
+        )
+
+
+def _suite_bundle(owner):
+    """The sealed bundle of the suite generation writes into: ``None`` for the default
+    pair's own bundle when there is no suite draft, else the bundle a reseal recorded
+    for exactly the suite draft's files.
+
+    A suite draft no reseal sealed (a Scenarios-tab edit) has no bundle to extend, so it
+    is refused here, before the paid generation and writer run. An import is refused for
+    this up front (``require_no_unsaved_scenario_edits``); this check stays as the
+    backstop for drafts that changed between that check and the generation.
+    """
+    suite, environment, kept = _suite_seals(owner)
+    if suite is None:
+        return None
     if not kept:
-        raise _unsealed()
+        raise _UnsealedSuiteEdits()
     # Sealed for this very pair first, as the chat workspace picks its bundle.
     environment_hash = getattr(environment, "hash", None)
     kept.sort(key=lambda one: one.get("environment_hash") != environment_hash)
@@ -502,9 +567,10 @@ def process(generation_id, *, retry_available=False) -> dict:
     job = Generation.objects.select_related("review__owner").get(pk=generation_id)
     if job.state not in {Generation.State.QUEUED, Generation.State.RUNNING}:
         return summary(job)
+    # A retry starts clean: an earlier attempt's BEFORE_GENERATION mark is not this one's.
     claimed = Generation.objects.filter(
         pk=job.pk, state=Generation.State.QUEUED
-    ).update(state=Generation.State.RUNNING, error="")
+    ).update(state=Generation.State.RUNNING, error="", result={})
     if not claimed:
         job.refresh_from_db()
         if job.state != Generation.State.RUNNING:
@@ -536,7 +602,13 @@ def process(generation_id, *, retry_available=False) -> dict:
             if code in {"source_generation_stale", "draft_changed"}
             else Generation.State.FAILED
         )
-        running.update(state=state, error=code)
+        # Refused before any paid call: Save of the scenario edits is not held for it.
+        before = {"result": {BEFORE_GENERATION: True}}
+        running.update(
+            state=state,
+            error=code,
+            **(before if isinstance(exc, _UnsealedSuiteEdits) else {}),
+        )
         if retryable:
             raise
     job.refresh_from_db()

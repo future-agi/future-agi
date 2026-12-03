@@ -3,6 +3,7 @@ import hashlib
 import json
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -24,7 +25,11 @@ from simulate.tests.test_harness_versioning_backfill import (
 from simulate.tests.test_harness_versioning_backfill import (
     storage as _storage_fixture,  # noqa: F401
 )
-from simulate.tests.test_harness_versioning_record import _authoring, _environment
+from simulate.tests.test_harness_versioning_record import (
+    _authoring,
+    _environment,
+    _save_drafts,
+)
 from simulate.tests.test_harness_versioning_rollback import _built, _rows
 
 pytestmark = pytest.mark.django_db
@@ -767,8 +772,8 @@ def _sourced_environment(user, workspace, key):
     return environment
 
 
-def _import_reference(storage, processor, environment, user, workspace, filename):
-    """Import one Knowledge Base file and accept it; its generation is left queued."""
+def _prepare_reference(storage, processor, environment, user, workspace, filename):
+    """Prepare one Knowledge Base file; returns what accepting it needs."""
     kb = KnowledgeBaseFile.no_workspace_objects.create(
         name=filename,
         organization=user.organization,
@@ -796,14 +801,12 @@ def _import_reference(storage, processor, environment, user, workspace, filename
         expected_environment_version_id=version,
         expected_draft=expected,
     )
-    harness_sources.accept_source_import(
-        http,
-        environment,
-        import_ref=prepared["import_ref"],
-        expected_environment_version_id=version,
-        expected_draft=expected,
-        expected_draft_digest=prepared["draft_digest"],
-        review={
+    accept_args = {
+        "import_ref": prepared["import_ref"],
+        "expected_environment_version_id": version,
+        "expected_draft": expected,
+        "expected_draft_digest": prepared["draft_digest"],
+        "review": {
             "expected_draft_digest": prepared["draft_digest"],
             "record_reviews": [],
             "policy_reviews": [],
@@ -814,12 +817,38 @@ def _import_reference(storage, processor, environment, user, workspace, filename
                 }
             ],
         },
+    }
+    return http, prepared, accept_args
+
+
+def _import_reference(storage, processor, environment, user, workspace, filename):
+    """Import one Knowledge Base file and accept it; its generation is left queued."""
+    http, prepared, accept_args = _prepare_reference(
+        storage, processor, environment, user, workspace, filename
     )
+    harness_sources.accept_source_import(http, environment, **accept_args)
     generation = reviews.HarnessSourceScenarioGeneration.objects.get(
         review_id=prepared["import_ref"]
     )
     assert generation.state == "queued"
     return generation
+
+
+def _save_scenario_edits(environment, user, key):
+    """Save every open draft, as a Scenarios-tab edit is saved: never resealed, so the
+    new pair is left for its first run to certify."""
+    from django.test import override_settings
+
+    versions_path = "simulate.services.harness_versioning.versions"
+    with (
+        override_settings(
+            HARNESS_BUNDLE_CERTIFY_ENABLED=True,
+            HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE=False,
+        ),
+        mock.patch(f"{versions_path}._default_runtime", return_value=object()),
+        mock.patch(f"{versions_path}._cached_sealed", return_value=(None, "")),
+    ):
+        return _save_drafts(environment, user=user, key=key)
 
 
 def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
@@ -879,23 +908,176 @@ def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
     } >= {"grounded-1", "grounded-2"}
 
 
-def test_scenario_edit_without_a_bundle_fails_before_the_paid_generation(
-    user, workspace, request, source_processor
-):
-    storage = request.getfixturevalue("_storage_fixture")
-    environment = _sourced_environment(user, workspace, "source-after-edit")
+def _edit_scenarios(environment, user, processor):
+    """A Scenarios-tab edit: never resealed, so no bundle carries the edited suite."""
     first, *rest = versions.suite_documents(drafts.edit_sides(environment)["suite"])
-    source_processor.template = first
-    # A Scenarios-tab edit is never resealed, so no bundle carries the edited suite.
+    processor.template = first
     drafts.write_suite_edit(
         environment, [{**first, "instruction": "Ask again."}, *rest], user=user
     )
     edited = drafts.fresh_draft(environment, "suite")
     assert not (edited.documents or {}).get("workspace_sealed")
+    return edited
+
+
+_PAID = {"generate_scenarios", "writer", "reseal_scenarios"}
+
+
+def test_scenario_edits_refuse_a_source_import_up_front(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-import-after-edit")
+    edited = _edit_scenarios(environment, user, source_processor)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _prepare_reference(
+            storage, source_processor, environment, user, workspace, "guide.txt"
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    assert refused.value.message == (
+        "Save or discard your scenario edits before importing a source."
+    )
+    # Nothing was prepared, accepted, queued or spent.
+    assert source_processor.calls == []
+    assert not reviews.HarnessSourceReview.objects.filter(owner=environment).exists()
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=environment
+    ).exists()
+    assert drafts.fresh_draft(environment, "suite").revision == edited.revision
+    assert drafts.fresh_draft(environment, "environment") is None
+
+
+def test_scenario_edit_after_prepare_refuses_the_accept(
+    user, workspace, request, auth_client, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-accept-after-edit")
+    http, prepared, accept_args = _prepare_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    _edit_scenarios(environment, user, source_processor)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        harness_sources.accept_source_import(http, environment, **accept_args)
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    # The accept request answers the same refusal.
+    response = auth_client.post(
+        f"/simulate/api/harness-environments/{environment.id}/sources/imports/accept/",
+        accept_args,
+        format="json",
+    )
+    assert response.status_code == 409, response.json()
+    assert response.json()["error"] == harness_source_generation.UNSAVED_SCENARIO_EDITS
+    assert response.json()["message"] == (
+        "Save or discard your scenario edits before importing a source."
+    )
+    review = reviews.HarnessSourceReview.objects.get(pk=prepared["import_ref"])
+    assert review.state == "ready"
+    assert not review.acceptance_key
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review=review
+    ).exists()
+    assert source_processor.calls == ["prepare"]
+    assert drafts.fresh_draft(environment, "environment") is None
+
+
+def test_scenario_edit_after_prepare_refuses_a_reprepare(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-reprepare-after-edit")
+    http, prepared, accept_args = _prepare_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    _edit_scenarios(environment, user, source_processor)
+
+    with pytest.raises(HostedHarnessError) as refused:
+        harness_sources.reprepare_environment_import(
+            http,
+            environment,
+            {
+                "import_ref": prepared["import_ref"],
+                "expected_environment_version_id": accept_args[
+                    "expected_environment_version_id"
+                ],
+                "expected_revision": prepared["revision"],
+                "target_table": "orders",
+                "idempotency_key": "repair-after-edit",
+            },
+            accept_args["expected_draft"],
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+    # The sources were not read again.
+    assert source_processor.calls == ["prepare"]
+    review = reviews.HarnessSourceReview.objects.get(pk=prepared["import_ref"])
+    assert (review.state, review.revision) == ("ready", prepared["revision"])
+
+
+def test_a_bundle_only_on_the_environment_draft_does_not_admit_an_import(
+    monkeypatch,
+):
+    sealed = {"resealed": True, "suite_hash": "edited-suite", "key": "sealed"}
+    pieces = {
+        "suite": SimpleNamespace(hash="edited-suite", documents={}),
+        "environment": SimpleNamespace(
+            hash="environment", documents={"workspace_sealed": sealed}
+        ),
+    }
+    monkeypatch.setattr(
+        harness_source_generation.drafts,
+        "fresh_draft",
+        lambda owner, piece: pieces[piece],
+    )
+    owner = SimpleNamespace(environment_version=None)
+    # Generation would find this bundle now, but accepting the import rewrites the
+    # Environment draft without it, so the generation would be refused.
+    assert harness_source_generation._suite_seals(owner)[2] == [sealed]
+
+    with pytest.raises(HostedHarnessError) as refused:
+        harness_source_generation.require_no_unsaved_scenario_edits(owner)
+    assert (refused.value.code, refused.value.status_code) == (
+        harness_source_generation.UNSAVED_SCENARIO_EDITS,
+        409,
+    )
+
+    # The suite draft's own bundle survives the accept, so it admits the import.
+    pieces["suite"].documents = {"workspace_sealed": sealed}
+    harness_source_generation.require_no_unsaved_scenario_edits(owner)
+
+
+def test_scenario_edit_without_a_bundle_fails_before_the_paid_generation(
+    user, workspace, request, source_processor, monkeypatch
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-after-edit")
+    original_suite_id = environment.suite_version_id
+    edited = _edit_scenarios(environment, user, source_processor)
+    # The import is refused up front; past that check, generation refuses it itself.
+    monkeypatch.setattr(
+        harness_source_generation,
+        "require_no_unsaved_scenario_edits",
+        lambda owner: None,
+    )
 
     generation = _import_reference(
         storage, source_processor, environment, user, workspace, "guide.txt"
     )
+    # The accept wrote an Environment draft with no bundle of its own.
+    accepted = drafts.fresh_draft(environment, "environment")
+    assert not (accepted.documents or {}).get("workspace_sealed")
     failed = harness_source_generation.process(generation.id)
 
     assert (failed["state"], failed["error"]) == (
@@ -904,10 +1086,67 @@ def test_scenario_edit_without_a_bundle_fails_before_the_paid_generation(
     )
     # Refused before the scenario model, the writer sandbox or the reseal ran.
     assert "accept" in source_processor.calls
-    assert not {"generate_scenarios", "writer", "reseal_scenarios"} & set(
-        source_processor.calls
-    )
+    assert not _PAID & set(source_processor.calls)
     assert drafts.fresh_draft(environment, "suite").revision == edited.revision
+    generation.refresh_from_db()
+    assert generation.result == {harness_source_generation.BEFORE_GENERATION: True}
+    # The UI reads the same mark to leave Save of the edits enabled.
+    assert failed[harness_source_generation.BEFORE_GENERATION] is True
+
+    # A retry claims the job afresh: the same code, raised after the paid generation
+    # (a reseal that failed), is not marked.
+    rows = reviews.HarnessSourceScenarioGeneration.objects.filter(pk=generation.pk)
+    rows.update(state="queued", error="")
+    monkeypatch.setattr(harness_source_generation, "_suite_bundle", lambda owner: None)
+
+    def generated_then_unsealed(job, owner):
+        source_processor.calls.append("generate_scenarios")
+        raise harness_source_generation._unsealed()
+
+    monkeypatch.setattr(harness_source_generation, "_generate", generated_then_unsealed)
+    retried = harness_source_generation.process(generation.id)
+    assert (retried["state"], retried["error"]) == (
+        "failed",
+        "source_generation_unsealed",
+    )
+    generation.refresh_from_db()
+    assert generation.result == {}
+    assert retried[harness_source_generation.BEFORE_GENERATION] is False
+
+    # That failure, any other failure and a stale generation still hold Save, as before.
+    with pytest.raises(HostedHarnessError) as held:
+        _save_scenario_edits(environment, user, key="held-unsealed")
+    assert held.value.code == "source_generation_not_ready"
+    rows.update(error="source_generation_failed")
+    with pytest.raises(HostedHarnessError) as held:
+        _save_scenario_edits(environment, user, key="held-failed")
+    assert held.value.code == "source_generation_not_ready"
+    rows.update(state="stale", error="source_generation_stale")
+    with pytest.raises(HostedHarnessError) as held:
+        _save_scenario_edits(environment, user, key="held-stale")
+    assert held.value.code == "source_generation_not_ready"
+    # The mark alone does not release Save: a later failure of the job still holds it.
+    marked = {harness_source_generation.BEFORE_GENERATION: True}
+    rows.update(
+        state="failed", error="source_generation_dispatch_failed", result=marked
+    )
+    with pytest.raises(HostedHarnessError) as held:
+        _save_scenario_edits(environment, user, key="held-dispatch")
+    assert held.value.code == "source_generation_not_ready"
+
+    # Refused before any paid call, it no longer holds Save of the scenario edits.
+    rows.update(error="source_generation_unsealed")
+    saved = _save_scenario_edits(environment, user, key="save-scenario-edits")
+    assert set(saved["saved"]) == {"environment", "suite"}
+    assert environment.suite_version_id != original_suite_id
+    assert drafts.fresh_draft(environment, "suite") is None
+    assert drafts.fresh_draft(environment, "environment") is None
+    assert any(
+        one.get("instruction") == "Ask again."
+        for one in versions.suite_documents(
+            drafts.piece_files(environment, "suite", environment.suite_version)
+        )
+    )
 
 
 def test_upload_prepare_keeps_csv_and_json_in_one_review(
