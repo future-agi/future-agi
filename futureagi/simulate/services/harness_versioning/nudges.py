@@ -296,6 +296,7 @@ def _offer_quietly(environment_id: Any, version_id: Any, outcome: str | None) ->
         _LEFT_BEHIND,
         _OFFERED,
         _side_row,
+        production_of,
         values_only,
     )
     from simulate.services.hosted_harness import DELETE_CANCEL_REASON
@@ -309,6 +310,12 @@ def _offer_quietly(environment_id: Any, version_id: Any, outcome: str | None) ->
         if (
             locked is None
             or version is None
+            # Left behind is offered only while the version is still production.
+            or (
+                outcome in _LEFT_BEHIND
+                and getattr(production_of(version.agent_definition_id), "id", None)
+                != version.id
+            )
             or not nudges_enabled()
             or locked.cancel_reason == DELETE_CANCEL_REASON
             or locked.environment_version_id is None
@@ -1474,10 +1481,12 @@ def _standing(
     same = _without_older_no(named.filter(trigger_agent_version_id=version_id), asked)
     if runtime is not None:
         settled = named.exclude(state__in=(State.PENDING, State.FAILED, State.REPLACED))
+        # values_only is False for a row against itself, so the version's own cards
+        # are never in this set: only ``same`` answers for them.
         earlier = [
             one
             for one in set(settled.values_list("trigger_agent_version_id", flat=True))
-            if str(one) != str(version_id) and values_only(runtime, _side_row(one))
+            if values_only(runtime, _side_row(one))
         ]
         same = same | settled.filter(trigger_agent_version_id__in=earlier)
     return _blocking(same.order_by("-created_at"), default_moved)

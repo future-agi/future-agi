@@ -2047,6 +2047,30 @@ def test_an_older_no_stands_where_the_environment_never_asked_for_the_version(
     assert _cards_of(world, newer) == [State.ANSWERED_NO]
 
 
+def test_after_a_quiet_move_an_older_no_on_the_version_itself_stops_no_card(world):
+    # The quiet raise reads earlier versions' answers too; a No on the moved version
+    # itself, given before its latest request, still does not stand.
+    code = world.code()
+    moved = world.values(**CHANGES["change"])
+    assert world.default == moved
+    assert versions.moved_quietly(world.env, moved)
+    HarnessNudge.no_workspace_objects.filter(job=world.env).delete()
+    asked = datetime.fromisoformat(versions._requested_at(moved)[str(world.env.id)])
+    _card(
+        world,
+        moved,
+        State.ANSWERED_NO,
+        base=code,
+        facts={"agent_default_moved": True},
+        answered_at=asked - timedelta(days=1),
+    )
+
+    with world.committed(execute=True):
+        nudges.raise_environment_nudge(world.env.id, moved, default_moved=True)
+
+    assert sorted(_cards_of(world, moved)) == sorted([State.ANSWERED_NO, State.PENDING])
+
+
 @pytest.mark.parametrize(
     "state", [HostedHarnessJob.State.FAILED, HostedHarnessJob.State.CANCELED]
 )
@@ -2247,6 +2271,14 @@ def _refused(world, kept, newer, why):
             base=kept,
             facts={"agent_default_moved": False},
         )
+    elif why.startswith("left_behind"):
+        # Production's move left the environment behind; offered only while the
+        # version is still production.
+        versions._record_activation(newer, {str(world.env.id): "pair_failed"})
+        if why == "left_behind_not_production":
+            AgentVersion._base_manager.filter(id=newer).update(
+                status=AgentVersion.StatusChoices.ARCHIVED
+            )
     elif why.startswith("card_"):
         _card(world, newer, why[5:], base=kept, answered_at=timezone.now())
     world.env.refresh_from_db()
@@ -2274,6 +2306,8 @@ _STANDING = [
         "being_deleted",
         "already_on_it",
         "superseded",
+        "left_behind_production",
+        "left_behind_not_production",
         *(f"card_{state}" for state in _STANDING),
     ],
 )
@@ -2288,12 +2322,15 @@ def test_the_writer_refuses_every_card_the_reconcile_refuses(world, who, why):
         world.committed(execute=True),
     ):
         if who == "writer":
-            outcome = "pinned" if why == "pinned" else "not_requested"
+            outcome = {"pinned": "pinned"}.get(why, "not_requested")
+            if why.startswith("left_behind"):
+                outcome = "pair_failed"
             nudges.offer_quietly(world.env.id, newer, outcome=outcome)
         else:
             nudges.reconcile_environment_nudges(world.env.id)
 
-    assert _cards_of(world, newer).count(State.PENDING) == before + (why == "none")
+    offered = why in ("none", "left_behind_production")
+    assert _cards_of(world, newer).count(State.PENDING) == before + offered
 
 
 def _snapshot(world):

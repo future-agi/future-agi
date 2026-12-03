@@ -1409,7 +1409,9 @@ def complete_move(
         if (locked.environment_version_id, locked.suite_version_id) != tuple(pair):
             result = _revalidate(locked, version, move)
             if result == "superseded" and move.get("quiet"):
-                # Nobody chose this: production's version is offered.
+                # Nobody chose this: production's version is offered. The word given
+                # is the one returned here, which _after_move_validated records as
+                # the environment's activation on the move's first try.
                 offer_quietly(locked.id, version.id, outcome="not_requested")
                 schedule_reconcile(locked.id)
                 return "not_requested"
