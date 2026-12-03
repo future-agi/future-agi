@@ -36,6 +36,17 @@ class AgentDefinitionCreateRequestSerializer(serializers.Serializer):
 
     # Optional fields
     description = serializers.CharField(required=False, allow_blank=True, default="")
+    system_prompt = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=65536,
+        help_text=(
+            "The agent's system prompt, for a LiveKit or phone agent whose "
+            "platform does not expose it. Scenarios are written from it; the "
+            "live agent is never changed."
+        ),
+    )
     provider = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=None
     )

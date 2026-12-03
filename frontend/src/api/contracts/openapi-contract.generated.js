@@ -63405,6 +63405,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           default: "",
         },
+        system_prompt: {
+          title: "System prompt",
+          description:
+            "The agent's system prompt, for a LiveKit or phone agent whose platform does not expose it. Scenarios are written from it; the live agent is never changed.",
+          type: "string",
+          default: "",
+          maxLength: 65536,
+        },
         provider: {
           title: "Provider",
           type: "string",

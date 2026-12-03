@@ -216,7 +216,7 @@ def _connect_target(connector: str, validated) -> str:
 
 
 def _connect_version(request, agent, validated, connector, creds_input, document):
-    description = validated.get("description") or ""
+    description = validated.get("system_prompt") or validated.get("description") or ""
     source: dict = {}
     if connector in CONNECTOR_PROVIDERS:
         source = {"kind": "provider"}
@@ -591,7 +591,7 @@ class CreateAgentDefinitionView(APIView):
         turn_on_observability,
         document=None,
     ):
-        description = validated.get("description", "")
+        description = validated.get("system_prompt") or validated.get("description", "")
         provider = validated.get("provider")
         api_key = validated.get("api_key")
         assistant_id = validated.get("assistant_id")

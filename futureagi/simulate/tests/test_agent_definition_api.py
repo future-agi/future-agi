@@ -606,7 +606,7 @@ def _connect_vapi(auth_client, name, **overrides):
     )
 
 
-def _connect_livekit(auth_client, name):
+def _connect_livekit(auth_client, name, **overrides):
     return auth_client.post(
         CREATE_URL,
         {
@@ -624,6 +624,7 @@ def _connect_livekit(auth_client, name):
             "livekit_api_secret": "lk-secret-123456",
             "livekit_config_json": {},
             "livekit_max_concurrency": 5,
+            **overrides,
         },
         format="json",
     )
@@ -808,6 +809,25 @@ class TestConnectMakesACheckedVersion:
         assert detail["found_check"]["required"] is False
 
         assert _check_of(auth_client, version) == (False, "v1 is pending")
+
+    def test_a_livekit_agent_takes_its_prompt_as_system_prompt(self, auth_client):
+        version = _created_version(
+            _connect_livekit(
+                auth_client,
+                "Returns line",
+                description="",
+                system_prompt="You handle returns for the store.",
+            )
+        )
+
+        runtime = _runtime_of(version)
+        assert (
+            runtime.agent_payload["config"]["target_system_prompt"]
+            == "You handle returns for the store."
+        )
+        assert version.agent_definition.description == (
+            "You handle returns for the store."
+        )
         _pass_check(version)
         assert version.status == AgentVersion.StatusChoices.ACTIVE
         assert _check_of(auth_client, version) == (True, "v1 is ready")

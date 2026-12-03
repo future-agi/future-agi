@@ -105,6 +105,7 @@ export default function PlatformConnectFlow({ platform }) {
     contactNumber: "",
     inboundCalls: true,
     agentSpeaksFirst: false,
+    systemPrompt: "",
   });
   const [refusal, setRefusal] = useState(null);
   const submitting = useRef(false);
@@ -135,6 +136,7 @@ export default function PlatformConnectFlow({ platform }) {
       `Add the ${spec.keyLabel || "API key"}`,
     spec.livekit && !form.livekitUrl.trim() && "Add the LiveKit URL",
     spec.livekit && !form.apiSecret.trim() && "Add the LiveKit API secret",
+    spec.livekit && !form.systemPrompt.trim() && "Add the system prompt",
     !phoneOk &&
       (form.contactNumber.trim() && !savable
         ? `Use ${SAVED_DIGITS.min}–${SAVED_DIGITS.max} digits with the country code`
@@ -153,6 +155,7 @@ export default function PlatformConnectFlow({ platform }) {
         inbound,
         target_speaks_first: form.agentSpeaksFirst,
         contact_number: byPhone ? fullNumber(dial, form.contactNumber) : "",
+        system_prompt: spec.livekit ? form.systemPrompt.trim() : "",
         ...(spec.livekit
           ? {
               livekit_agent_name: form.agentId.trim(),
@@ -232,6 +235,7 @@ export default function PlatformConnectFlow({ platform }) {
             onChange={set("agentId")}
             autoComplete="new-password"
             mono
+            helper={spec.idHelper}
             error={fieldError("agentId")}
             inputProps={{ "aria-label": spec.idLabel || "Agent ID" }}
           />
@@ -251,7 +255,7 @@ export default function PlatformConnectFlow({ platform }) {
           <Field
             label={spec.keyLabel || "API key"}
             required
-            placeholder="sk-…"
+            placeholder={spec.keyPlaceholder || "sk-…"}
             value={form.apiKey}
             onChange={set("apiKey")}
             type="password"
@@ -273,6 +277,18 @@ export default function PlatformConnectFlow({ platform }) {
             autoComplete="new-password"
             mono
             inputProps={{ "aria-label": "LiveKit API secret" }}
+          />
+        )}
+        {spec.livekit && (
+          <Field
+            label="System prompt"
+            required
+            placeholder="You are a friendly returns agent for Acme…"
+            value={form.systemPrompt}
+            onChange={set("systemPrompt")}
+            multiline
+            helper="LiveKit doesn't expose your agent's prompt, so paste it here. It seeds scenarios only; it never changes the live agent."
+            inputProps={{ "aria-label": "System prompt" }}
           />
         )}
         <ContactInformation

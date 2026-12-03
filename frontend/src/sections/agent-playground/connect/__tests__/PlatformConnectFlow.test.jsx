@@ -249,16 +249,37 @@ describe("PlatformConnectFlow", () => {
     );
   });
 
-  it("asks a LiveKit project for its URL and secret too", () => {
+  it("asks a LiveKit project for its URL, secret and system prompt", async () => {
+    mockPost.mockResolvedValue({ data: { agent: { id: "agent-9" } } });
     renderFlow("livekit");
 
+    expect(
+      screen.getByText(
+        "Enter it exactly as it appears in your LiveKit dashboard, including case.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("LiveKit API key")).toHaveAttribute(
+      "placeholder",
+      "APIxxxxxxxxxxxx",
+    );
     type("Agent name", "Returns line");
     type("LiveKit agent name", "returns-agent");
     typeSecret("LiveKit API key", "key");
     expect(connect()).toBeDisabled();
     type("LiveKit URL", "wss://acme.livekit.cloud");
     typeSecret("LiveKit API secret", "secret");
+    expect(connect()).toBeDisabled();
+    type("System prompt", "You handle returns.");
     expect(connect()).toBeEnabled();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const body = mockPost.mock.calls[0][1];
+    expect(body).toMatchObject({
+      livekit_agent_name: "returns-agent",
+      system_prompt: "You handle returns.",
+    });
+    expect(body).not.toHaveProperty("description");
   });
 
   it("needs only a name and a number for a phone agent", async () => {
