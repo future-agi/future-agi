@@ -86,6 +86,16 @@ def _local_host_request(request):
     return "localhost" in request.get_host()
 
 
+# User-Agent prefix of Google Cloud uptime checks.
+_UPTIME_MONITOR_USER_AGENT_PREFIX = "GoogleStackdriverMonitoring-UptimeChecks"
+
+
+def _uptime_monitor_request(request):
+    """A request whose User-Agent identifies a Google Cloud uptime check."""
+    user_agent = request.META.get("HTTP_USER_AGENT") or ""
+    return str(user_agent).startswith(_UPTIME_MONITOR_USER_AGENT_PREFIX)
+
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     _gm = GeneralMethods()
 
@@ -131,7 +141,17 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             recaptcha_token = validated_data.get("recaptcha_response", "")
             if not _local_host_request(request):
                 if not verify_recaptcha(recaptcha_token, action="login"):
-                    logger.error("recaptcha verification failed")
+                    if not recaptcha_token and _uptime_monitor_request(request):
+                        # Uptime checks post without a token; the request is
+                        # still refused, only the log level differs.
+                        logger.info(
+                            "recaptcha_probe_without_token", reason="missing_token"
+                        )
+                    else:
+                        logger.error(
+                            "recaptcha verification failed",
+                            reason="rejected" if recaptcha_token else "missing_token",
+                        )
                     return self._gm.bad_request(
                         {
                             "error": "reCAPTCHA verification failed",
