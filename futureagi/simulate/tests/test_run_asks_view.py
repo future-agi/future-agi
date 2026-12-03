@@ -14,6 +14,9 @@ licence (the graders' own rules decide).
 
 from __future__ import annotations
 
+import contextlib
+import importlib
+import sys
 import uuid
 from unittest.mock import patch
 
@@ -1084,6 +1087,83 @@ def test_a_typed_question_the_grader_would_refuse_is_refused_at_the_check_and_wr
     assert launched.status_code == status.HTTP_409_CONFLICT, launched.data
     assert launched.data["code"] == code
     assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@contextlib.contextmanager
+def _ee_taken_away():
+    """The ``ee`` folder is not in the build: every ``ee`` import raises, as on a
+    build without it (``sys.modules`` entries set to None, the way
+    test_ee_boundary.py does), and the ask's modules are imported again under it.
+    What the import rebinds on the parent packages is put back afterwards."""
+    names = (
+        "simulate.ee_boundary",
+        "simulate.services.ask_selection",
+        "simulate.services.ask_engine",
+        "simulate.services.run_asks",
+        "simulate.views.run_asks",
+    )
+    parents = {name: importlib.import_module(name.rsplit(".", 1)[0]) for name in names}
+    for name in names:
+        importlib.import_module(name)
+    attributes = {
+        name: getattr(parent, name.rsplit(".", 1)[1], None)
+        for name, parent in parents.items()
+    }
+    with patch.dict(sys.modules):
+        for name in [n for n in sys.modules if n == "ee" or n.startswith("ee.")]:
+            sys.modules[name] = None
+        sys.modules["ee"] = None
+        for name in names:
+            sys.modules.pop(name, None)
+        try:
+            yield
+        finally:
+            for name, parent in parents.items():
+                setattr(parent, name.rsplit(".", 1)[1], attributes[name])
+
+
+def test_the_ask_code_imports_with_the_ee_folder_absent():
+    with _ee_taken_away():
+        for name in (
+            "simulate.ee_boundary",
+            "simulate.services.ask_selection",
+            "simulate.services.ask_engine",
+            "simulate.services.run_asks",
+            "simulate.views.run_asks",
+        ):
+            assert importlib.import_module(name) is sys.modules[name]
+        from tfc.ee_loader import has_ee
+
+        assert not has_ee("ee.jev")
+
+
+@pytest.mark.django_db
+def test_without_the_ee_folder_the_check_and_the_launch_refuse_a_typed_question(
+    auth_client, run, calls, queued
+):
+    from django.urls import get_resolver
+
+    # The URLconf is loaded with the app, not under the missing folder: its
+    # other apps' routes are not what is tested.
+    list(get_resolver().url_patterns)
+    with (
+        patch("simulate.services.ask_selection._credits", return_value=None),
+        patch("simulate.services.ask_selection._check_key") as key,
+    ):
+        before = _nothing_written()
+        with _ee_taken_away():
+            checked = _check(auth_client, run)
+            launched = _launch(auth_client, run, requested=3)
+
+    assert checked.status_code == status.HTTP_200_OK, checked.data
+    assert checked.data["requested"] == 3
+    assert checked.data["refusal"]["code"] == "JEV_UNAVAILABLE"
+    assert checked.data["refusal"]["message"] == "Jev isn't available in this build."
+    assert launched.status_code == status.HTTP_409_CONFLICT, launched.data
+    assert launched.data["code"] == "JEV_UNAVAILABLE"
+    assert _nothing_written() == before
+    key.assert_not_called()
     queued.assert_not_called()
 
 
