@@ -1293,9 +1293,9 @@ def test_a_check_raced_by_a_change_of_the_agent_saves_no_row(user, workspace, ra
         if race == "connected":
             _owner_given(version, "connected")
         elif race == "agent_deleted":
-            AgentDefinition._base_manager.filter(
-                id=version.agent_definition_id
-            ).update(deleted=True)
+            AgentDefinition._base_manager.filter(id=version.agent_definition_id).update(
+                deleted=True
+            )
         else:
             AgentVersion._base_manager.filter(id=version.id).update(deleted=True)
         return True, {"checks": [], "missing": [], "invalid": [], "error": None}

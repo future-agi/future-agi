@@ -1383,9 +1383,7 @@ def test_the_end_state_of_a_change_after_a_recorded_build(
         assert made["names"] == sorted(KINDS[kind]["names"])
         return
     assert response.status_code == status.HTTP_202_ACCEPTED, response.content
-    changed = AgentVersion.no_workspace_objects.get(
-        id=response.json()["version"]["id"]
-    )
+    changed = AgentVersion.no_workspace_objects.get(id=response.json()["version"]["id"])
     assert versions.count() == 2
 
     # The new version's check, as the scheduled task runs it.
