@@ -55114,7 +55114,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "/tracer/project/{id}/": {
       get: {
         operationId: "tracer_project_read",
-        runtimeRequestValidation: false,
+        runtimeRequestValidation: true,
         runtimeResponseValidation: true,
         requestBody: null,
         queryParameters: {
