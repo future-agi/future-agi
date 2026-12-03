@@ -7,6 +7,7 @@ from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_aware
 from rest_framework import serializers
 
+from model_hub.models.run_prompt import PromptVersion
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.constants.provider_logos import PROVIDER_LOGOS
 from tracer.models.observation_span import ObservationSpan
@@ -307,6 +308,12 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         self.fields["project_version"].queryset = version_manager.filter(
             related_project_scope, deleted=False
         )
+        # Prompt versions carry no organization of their own; match the
+        # ingestion lookup, which resolves them through their template.
+        prompt_versions = PromptVersion.no_workspace_objects.filter(
+            original_template__organization=organization
+        )
+        self.fields["prompt_version"].queryset = prompt_versions
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

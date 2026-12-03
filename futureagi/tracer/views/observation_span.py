@@ -629,6 +629,45 @@ def _matches_resolved_project(span, project_id):
         return False
 
 
+def _same_pk(value, pk):
+    if value is None:
+        return False
+    try:
+        return uuid.UUID(str(value)) == uuid.UUID(str(pk))
+    except ValueError:
+        return str(value) == str(pk)
+
+
+def _relation_id_key_error(model, row, resolved):
+    """Check ``<relation>_id`` keys in a row passed to ``model(**row)``.
+
+    ``Model.__init__`` applies a leftover ``<relation>_id`` key after the
+    related object, so the raw id would replace the object the view looked
+    up. ``resolved`` maps relation names to those looked-up objects. A key
+    that names the same row, or an empty key, is dropped from ``row``. Any
+    other key gives an error message for the caller to return.
+    """
+    for field in model._meta.concrete_fields:
+        if not field.is_relation or field.attname not in row:
+            continue
+        value = row[field.attname]
+        related = resolved.get(field.name)
+        if field.name in resolved:
+            if related is None:
+                matches = value is None
+            else:
+                matches = _same_pk(value, related.pk)
+            if matches:
+                row.pop(field.attname)
+                continue
+            return f"{field.attname} must match {field.name}"
+        if value is None:
+            row.pop(field.attname)
+            continue
+        return f"{field.attname} is not accepted"
+    return None
+
+
 def _get_request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
 
@@ -1521,7 +1560,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 eval_tag["custom_eval_config_id"] for eval_tag in eval_tags
             }
             custom_eval_configs = CustomEvalConfig.objects.filter(
-                id__in=custom_eval_config_ids, deleted=False
+                _project_workspace_scope_q(request),
+                id__in=custom_eval_config_ids,
+                deleted=False,
             ).select_related("eval_template")
             name_suffix = ""
 
@@ -1644,12 +1685,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     id=observation_span["project"],
                     organization=_get_request_organization(self.request),
                 )
-                if observation_span["project"].trace_type == "observe":
-                    if not _matches_resolved_project(
-                        observation_span, observation_span["project"].pk
-                    ):
-                        return self._gm.bad_request("project_id must match project")
-                    observation_span.pop("project_id", None)
+                if not _matches_resolved_project(
+                    observation_span, observation_span["project"].pk
+                ):
+                    return self._gm.bad_request("project_id must match project")
+                observation_span.pop("project_id", None)
                 if observation_span.get("project_version"):
                     observation_span["project_version"] = ProjectVersion.objects.get(
                         _project_workspace_scope_q(self.request),
@@ -1663,6 +1703,18 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     project=observation_span["project"],
                     project__organization=_get_request_organization(self.request),
                 )
+                span_version = observation_span.get("project_version") or None
+                relation_error = _relation_id_key_error(
+                    ObservationSpan,
+                    observation_span,
+                    {
+                        "project": observation_span["project"],
+                        "project_version": span_version,
+                        "trace": observation_span["trace"],
+                    },
+                )
+                if relation_error:
+                    return self._gm.bad_request(relation_error)
 
                 # A sender's Observe cost, including zero, takes precedence over an estimate.
                 if (
@@ -4607,7 +4659,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     default_item = resolve_default_queue_item_for_source(
                         "observation_span",
                         observation_span,
-                        request.user.organization,
+                        _get_request_organization(request),
                         request.user,
                     )
                     if default_item is None:
@@ -4638,7 +4690,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                             "value": score_value,
                             "score_source": "human",
                             "notes": notes or "",
-                            "organization": request.user.organization,
+                            "organization": _get_request_organization(request),
                             **(
                                 {"tracer_project_id": tracer_project_id}
                                 if tracer_project_id
@@ -4656,7 +4708,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                                 deleted=False,
                                 defaults={
                                     "notes": notes,
-                                    "organization": request.user.organization,
+                                    "organization": _get_request_organization(request),
                                     "workspace": getattr(request, "workspace", None)
                                     or default_item.workspace,
                                 },
@@ -5774,7 +5826,10 @@ def _build_span_response(span):
 
     if data["prompt_version"]:
         try:
-            prompt_version = PromptVersion.objects.get(id=data["prompt_version"])
+            prompt_version = PromptVersion.objects.get(
+                id=data["prompt_version"],
+                original_template__organization_id=span.project.organization_id,
+            )
             data["prompt_template_id"] = str(prompt_version.original_template.id)
             data["prompt_name"] = (
                 str(prompt_version.original_template.name)

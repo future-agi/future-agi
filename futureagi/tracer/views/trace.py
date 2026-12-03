@@ -203,7 +203,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
-from tracer.views.observation_span import get_observation_spans
+from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -3159,6 +3159,17 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace["project"] = project
                 trace["project_version"] = project_version
                 trace["session"] = session
+                relation_error = _relation_id_key_error(
+                    Trace,
+                    trace,
+                    {
+                        "project": project,
+                        "project_version": project_version,
+                        "session": session,
+                    },
+                )
+                if relation_error:
+                    raise ValueError(relation_error)
             traces = [Trace(**trace) for trace in traces_data]
             added_traces = Trace.objects.bulk_create(traces)
             traceIds = [trace.id for trace in added_traces]
@@ -7834,7 +7845,9 @@ class GetUserCodeExampleView(APIView):
         project_name = "New Project"
         project_id = request.GET.get("project_id")
         if project_id:
-            project = get_object_or_404(Project, id=project_id)
+            project = get_object_or_404(
+                _project_queryset_for_request(request), id=project_id
+            )
             project_name = project.name
             project_type = project.trace_type
             if project_type != "observe":

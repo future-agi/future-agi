@@ -5,7 +5,6 @@ import statistics
 
 import pandas as pd
 import structlog
-from django.db import models
 from django.db.models import (
     Avg,
     Case,
@@ -1168,43 +1167,52 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_version_id = self.request.data.get("project_version_id")
             annotation_values = self.request.data.get("annotation_values")
+            organization = _get_request_organization(self.request)
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
-                project__organization=_get_request_organization(self.request),
+                project__organization=organization,
             )
 
             if not project_version:
                 raise Exception("Project version id is required")
 
+            # Labels may only come from the caller's organization and workspace.
+            label_ids = None
+            if isinstance(annotation_values, dict) and "labels" in annotation_values:
+                label_ids = {str(label_id) for label_id in annotation_values["labels"]}
+                found_labels = AnnotationsLabels.no_workspace_objects.filter(
+                    _project_workspace_scope_q(self.request, project_prefix=""),
+                    id__in=label_ids,
+                    organization=organization,
+                ).count()
+                if found_labels != len(label_ids):
+                    return self._gm.bad_request("Annotation label not found")
+
             curr_annotation = project_version.annotations
 
             if curr_annotation is None:
                 if annotation_values is not None:
-                    annotation_values["organization"] = _get_request_organization(
-                        self.request
-                    )
+                    annotation_values["organization"] = organization
                     serializer = AnnotationProjectVersionMapperSerializer(
                         data=annotation_values
                     )
                     if serializer.is_valid():
-                        annotation = serializer.save(
-                            organization=_get_request_organization(self.request)
-                        )
+                        annotation = serializer.save(organization=organization)
                     else:
                         return self._gm.bad_request(serializer.errors)
                 else:
                     raise Exception("Annotation details are required")
             else:
-                for key, value in annotation_values.items():
-                    if hasattr(curr_annotation, key):
-                        field = getattr(curr_annotation, key)
-                        if isinstance(
-                            field, models.Manager
-                        ):  # Check if it's a many-to-many field
-                            field.set(value)  # Use set() for many-to-many fields
-                        else:
-                            setattr(curr_annotation, key, value)
+                if not isinstance(annotation_values, dict):
+                    raise Exception("Annotation details are required")
+                if curr_annotation.organization_id != organization.id:
+                    return self._gm.bad_request("Annotation not found")
+                # Only the name and the label set can change here.
+                if "name" in annotation_values:
+                    curr_annotation.name = annotation_values["name"]
+                if label_ids is not None:
+                    curr_annotation.labels.set(label_ids)
                 curr_annotation.save()
                 annotation = curr_annotation
 
