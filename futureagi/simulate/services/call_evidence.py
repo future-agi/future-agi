@@ -1134,14 +1134,23 @@ _NUMBER_SECRET_WORDS = frozenset(
 _NUMBER_SECRET_PAIRS = (frozenset({"api", "key"}), frozenset({"private", "key"}))
 _NUMBER_COUNT_WORDS = frozenset({"count", "max", "min", "limit", "length", "size"})
 _KEY_WORD_BREAK = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+")
+# Short names that mark a key as a secret only as a whole word of it (``login_pin``,
+# ``dbPwd``), never inside another word (``author``, ``pinned``).
+_SECRET_KEY_WORDS = frozenset({"passwd", "pwd", "auth", "pin", "passcode", "otp"})
 # In text, a secret's name, then ``:`` or ``=``, with padding and at most two line
 # breaks (one blank line) on each side. The name may be quoted, and its quotes escaped as in JSON text
-# inside JSON text. Every part is bounded, so each start is read in constant time.
+# inside JSON text. It may run on after the secret word (``DB_PASSWORD_STAGING``) but
+# not into a count (``token_limit``), and may have an ``is`` before the separator
+# (``the password is: ...``). Every part is bounded, so each start is read in constant
+# time.
 _SECRET_NAME = re.compile(
     r"""(?ix)
     (?P<open>\\{0,15}["'])?
-    (?P<word>authorization|api[_-]?key|secret|token|password|passphrase)
+    (?P<word>authorization|api[ _-]?key|secret|token|passwd|password|passphrase
+        |(?<![a-z])pass(?![a-z0-9_-]))
+    (?:[_-](?!(?:count|max|min|limit|length|size|total|used)\b)[a-z0-9]{1,24}){0,4}
     (?P<close>\\{0,15}["'])?
+    (?:[ \t]{1,16}(?:is|are)\b)?
     (?:[ \t]{0,64}\r?\n){0,2}[ \t]{0,64}
     (?P<sep>[:=])
     (?:[ \t]{0,64}\r?\n){0,2}[ \t]{0,64}
@@ -1291,8 +1300,17 @@ def _mask_under(key: Any, value: Any, under_secret: bool) -> Any:
     if isinstance(value, list) and _numbers_a_secret(key, 0):
         # A list held directly by the key: each number in it is that secret.
         value = [_MASK if _numbers_a_secret(key, item) else item for item in value]
-    return _mask(
-        value, under_secret or any(marker in name for marker in _SECRET_KEY_MARKERS)
+    return _mask(value, under_secret or _names_a_secret(key))
+
+
+def _names_a_secret(key: Any) -> bool:
+    """Whether a key's name marks what is under it as a secret: one of the markers
+    anywhere in it, or one of the short secret words as a word of its own."""
+    name = str(key)
+    if any(marker in name.lower() for marker in _SECRET_KEY_MARKERS):
+        return True
+    return any(
+        word.lower() in _SECRET_KEY_WORDS for word in _KEY_WORD_BREAK.split(name)
     )
 
 

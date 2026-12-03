@@ -2537,3 +2537,73 @@ def test_a_secret_after_a_rule_word_lead_is_masked_by_the_reader(voice_call, sai
     assert FAKE_SHORT_KEY not in json.dumps(evidence.content)
     assert "blue door" not in json.dumps(evidence.content)
     assert evidence.marks == (reader.SECRETS_MASKED,)
+
+
+# --- a secret's name written another way -------------------------------------------
+
+FAKE_NAMED = "zq7" + "k2" * 5
+
+_NAME_FORMS = [
+    f"my_secret_access_key = {FAKE_NAMED}",
+    f"APP_SECRET_KEY={FAKE_NAMED}",
+    f"SERVICE_SECRET_ACCESS_KEY={FAKE_NAMED}",
+    f"TOKEN_VALUE={FAKE_NAMED}",
+    f"DB_PASSWORD_STAGING={FAKE_NAMED}",
+    f"pass: {FAKE_NAMED}",
+    f"api key: {FAKE_NAMED}",
+    f"The password is: {FAKE_NAMED}",
+    f'"service_secret_key": "{FAKE_NAMED}"',
+]
+
+
+@pytest.mark.parametrize(
+    "said", _NAME_FORMS, ids=[f"form_{n}" for n in range(len(_NAME_FORMS))]
+)
+def test_a_secrets_name_written_another_way_is_masked(said):
+    masked, marks = _text_masked(f"{said}\nThe order is 7.")
+
+    assert FAKE_NAMED not in masked
+    assert "The order is 7." in masked
+    assert marks == (reader.SECRETS_MASKED,)
+
+
+_KEY_FORMS = ["passwd", "pwd", "auth", "pin", "dbPwd", "login_pin"]
+
+
+@pytest.mark.parametrize(
+    "key", _KEY_FORMS, ids=[f"key_{n}" for n in range(len(_KEY_FORMS))]
+)
+def test_a_short_secret_key_name_masks_the_text_under_it(key):
+    masked, marks = reader._masked({"user": "ada", key: FAKE_NAMED, "n": [FAKE_NAMED]})
+
+    assert FAKE_NAMED not in json.dumps(masked)
+    assert masked["user"] == "ada"
+    assert marks == (reader.SECRETS_MASKED,)
+
+
+_PLAIN_TEXT = [
+    "max_tokens=100",
+    "total_tokens: 512",
+    "token_count: 12",
+    "token_limit = 5",
+    "The author: Ada Lovelace",
+    "bypass: the side door",
+    "compass: north",
+    "passed: yes",
+    "pass-through: the lobby",
+    "The password is the thing we never ask for.",
+    "Use your api key in the settings page.",
+]
+
+
+@pytest.mark.parametrize(
+    "said", _PLAIN_TEXT, ids=[f"plain_{n}" for n in range(len(_PLAIN_TEXT))]
+)
+def test_text_that_only_resembles_a_secrets_name_is_kept(said):
+    assert _text_masked(said) == (said, ())
+
+
+def test_a_key_that_only_contains_a_short_secret_word_is_kept():
+    kept = {"author": "Ada", "shipping": "fast", "passed": "yes", "pinned": "top"}
+
+    assert reader._masked(kept) == (kept, ())
