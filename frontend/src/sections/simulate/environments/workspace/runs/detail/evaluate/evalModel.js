@@ -63,61 +63,34 @@ const readLabelOf = (read) =>
   EVAL_READS.find((one) => one.value === read)?.label ??
   String(read).replace(/_/g, " ");
 
-// What an input's own `source` (the eval table's piece of a call) reads by
-// default. A source with no entry (the recording) has no default: the person
-// must choose, so Evaluate never starts on a guess.
-const DEFAULT_READ_BY_SOURCE = {
-  transcript: "transcript",
-  agent_prompt: "agent_instructions",
-  "scenario_columns.situation.value": "scenario",
-  tool_calls: "tool_calls",
-  world_changes: "world_changes",
-  world_state_end: "world_state_end",
-};
-
-/** The evaluation's inputs: its `inputs` as sent, or one per required key. */
-export function inputsOf(evaluation) {
-  if (Array.isArray(evaluation?.inputs) && evaluation.inputs.length)
-    return evaluation.inputs;
-  return (evaluation?.required_keys || []).map((key) => ({
-    key,
-    source: key,
-    label: key.replace(/_/g, " "),
-  }));
-}
-
-/** The read an input starts on, or "" when nothing fills it by default. */
-export const defaultReadOf = (input) =>
-  DEFAULT_READ_BY_SOURCE[input?.source] ||
-  DEFAULT_READ_BY_SOURCE[input?.key] ||
-  "";
-
-/** The key the picker holds an evaluation by (the applied ones have an id). */
-export const evalKeyOf = (evaluation, group) =>
-  `${group}:${evaluation.id || evaluation.name}`;
+/** The evaluation's inputs, as the ask's listing gives them. */
+export const inputsOf = (evaluation) => evaluation?.inputs ?? [];
 
 /**
- * The picker's two lists: those applied to the environment and the platform
- * ones not already applied, each with its picker key. Applied ones the
- * environment can't run (`runnable: false`) are left out.
+ * The read an input starts on: the kind the server proposes for it, or ""
+ * when it proposes none (the person must choose, so Evaluate never starts on
+ * a guess).
  */
-export function offeredEvaluationsOf(applied = [], available = []) {
-  const mine = applied
-    .filter((one) => one.runnable !== false)
-    .map((one) => ({
-      ...one,
-      group: "applied",
-      key: evalKeyOf(one, "applied"),
-    }));
-  const names = new Set(mine.map((one) => one.name));
-  const platform = available
-    .filter((one) => !names.has(one.name))
-    .map((one) => ({
-      ...one,
-      group: "platform",
-      key: evalKeyOf(one, "platform"),
-    }));
-  return { applied: mine, platform };
+export const defaultReadOf = (input) =>
+  EVAL_READS.some((one) => one.value === input?.kind) ? input.kind : "";
+
+/**
+ * The picker's two groups from the ask's listing, in its order (the applied
+ * ones come first): those applied to the run's environment, which carry its
+ * config id, and the others. Each gets the key the picker holds it by.
+ */
+export function evaluationGroupsOf(evaluations = []) {
+  const keyed = (evaluations || []).map((one) => ({
+    ...one,
+    group: one.eval_config_id ? "applied" : "platform",
+    key: one.eval_config_id
+      ? `applied:${one.eval_config_id}`
+      : `platform:${one.name}`,
+  }));
+  return {
+    applied: keyed.filter((one) => one.group === "applied"),
+    platform: keyed.filter((one) => one.group === "platform"),
+  };
 }
 
 /**
@@ -185,7 +158,9 @@ export function evaluationAskBody(selection, evaluation, mapping) {
       {
         configured_eval: {
           name: evaluation.name,
-          ...(evaluation.id ? { eval_config_id: evaluation.id } : {}),
+          ...(evaluation.eval_config_id
+            ? { eval_config_id: evaluation.eval_config_id }
+            : {}),
         },
         mapping,
       },

@@ -1989,6 +1989,13 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
         test_execution_id: id,
       }),
+    // The evaluations an ask about this run can use, each input with the kind
+    // the server proposes.
+    askEvaluations: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/evaluations/",
+        { test_execution_id: id },
+      ),
     askDetail: (id, askId) =>
       apiPath(
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",

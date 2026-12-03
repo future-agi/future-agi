@@ -25,17 +25,16 @@ import {
   checkAsk,
   launchAsk,
 } from "src/api/simulate-environments/runAsks";
-import { useOfferedEvaluations } from "src/api/simulate-environments/runEvaluations";
-import { costLabel } from "src/sections/simulate/environments/workspace/evals/evalEntry";
+import { useAskEvaluations } from "src/api/simulate-environments/runEvaluations";
 
 import { SCOPES, creditsLabel } from "./askModel";
 import {
   EVAL_READS,
   evaluationAskBody,
+  evaluationGroupsOf,
   inputsOf,
   isMapped,
   mappingOf,
-  offeredEvaluationsOf,
 } from "./evalModel";
 import { DOCS_HREF } from "./resultStatus";
 import ScopePicker, { FieldLabel, ScopeReview } from "./ScopePicker";
@@ -90,7 +89,6 @@ const seedOf = (initial) => {
 
 export default function UseEvaluationComposer({
   executionId,
-  environmentId,
   runLabel,
   calls,
   initial = null,
@@ -99,10 +97,10 @@ export default function UseEvaluationComposer({
   onLaunched,
 }) {
   const [start] = useState(() => seedOf(initial));
-  const offered = useOfferedEvaluations(environmentId);
+  const offered = useAskEvaluations(executionId);
   const { applied, platform } = useMemo(
-    () => offeredEvaluationsOf(offered.applied, offered.available),
-    [offered.applied, offered.available],
+    () => evaluationGroupsOf(offered.evaluations),
+    [offered.evaluations],
   );
   const all = useMemo(() => [...applied, ...platform], [applied, platform]);
 
@@ -127,12 +125,14 @@ export default function UseEvaluationComposer({
   const evaluation =
     all.find((one) => one.key === evalKey) ||
     all.find(
-      (one) => start.evalKey && [one.id, one.name].includes(start.evalKey),
+      (one) =>
+        start.evalKey && [one.eval_config_id, one.name].includes(start.evalKey),
     ) ||
     all[0] ||
     null;
   const picked = {
-    ...(evaluation && [evaluation.id, evaluation.name].includes(start.evalKey)
+    ...(evaluation &&
+    [evaluation.eval_config_id, evaluation.name].includes(start.evalKey)
       ? start.picked
       : {}),
     ...(pickedBy[evaluation?.key] || {}),
@@ -251,9 +251,9 @@ export default function UseEvaluationComposer({
         <Typography sx={{ typography: "s1", color: "text.primary" }}>
           {one.name}
         </Typography>
-        {costLabel(one, true) && (
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            {costLabel(one, true)}
+        {one.description && (
+          <Typography noWrap sx={{ typography: "s3", color: "text.tertiary" }}>
+            {one.description}
           </Typography>
         )}
       </Box>
@@ -292,14 +292,18 @@ export default function UseEvaluationComposer({
       ) : offered.error ? (
         <Alert severity="error" sx={{ mt: 3 }} data-testid="eval-offer-error">
           {offered.error?.message ||
-            "Couldn't read this environment's evaluations"}
+            "Couldn't read the evaluations this run can use"}
+        </Alert>
+      ) : !all.length && offered.unavailable ? (
+        <Alert severity="info" sx={{ mt: 3 }} data-testid="eval-unavailable">
+          {offered.unavailable.message}
         </Alert>
       ) : !all.length ? (
         <Typography
           sx={{ typography: "s1", color: "text.secondary", mt: 3 }}
           data-testid="eval-none"
         >
-          No evaluations apply to this environment yet.
+          No evaluations can score this run&apos;s trials yet.
         </Typography>
       ) : (
         <Stack spacing={2.5} sx={{ mt: 3 }}>
@@ -492,8 +496,6 @@ export default function UseEvaluationComposer({
 }
 UseEvaluationComposer.propTypes = {
   executionId: PropTypes.string,
-  // The environment whose evaluations are offered.
-  environmentId: PropTypes.string,
   runLabel: PropTypes.string.isRequired,
   // useRunCallIndex: the run's calls, for the scope counts and call ids.
   calls: PropTypes.shape({

@@ -14,7 +14,7 @@ vi.mock("src/api/simulate-environments/runAsks", async (orig) => ({
 
 const offered = vi.fn();
 vi.mock("src/api/simulate-environments/runEvaluations", () => ({
-  useOfferedEvaluations: (...args) => offered(...args),
+  useAskEvaluations: (...args) => offered(...args),
 }));
 
 const { default: UseEvaluationComposer } = await import(
@@ -27,24 +27,30 @@ const CALLS = {
   failedIds: ["c1"],
   passedIds: ["c2", "c3"],
 };
+// The ask's own listing: applied first (with the environment's config id),
+// each input with the kind the server proposes, or null.
 const TASK = {
-  id: "cfg-1",
   name: "Task success v2",
   description: "Did the agent complete the task?",
-  runnable: true,
+  eval_config_id: "cfg-1",
   inputs: [
-    { key: "output", source: "transcript", label: "Output" },
-    {
-      key: "expected",
-      source: "scenario_columns.situation.value",
-      label: "Expected",
-    },
+    { key: "output", label: "Output", kind: "transcript" },
+    { key: "expected", label: "Expected", kind: "scenario" },
   ],
 };
 const AUDIO = {
   name: "Audio quality",
-  inputs: [{ key: "audio", source: "voice_recording", label: "Audio" }],
+  description: "",
+  eval_config_id: null,
+  inputs: [{ key: "audio", label: "Audio", kind: null }],
 };
+const LISTED = (over = {}) => ({
+  evaluations: [TASK, AUDIO],
+  unavailable: null,
+  isLoading: false,
+  error: null,
+  ...over,
+});
 const CHECK = {
   requested: 3,
   answers: 2,
@@ -75,7 +81,6 @@ const renderComposer = (props = {}) => {
   const utils = render(
     <UseEvaluationComposer
       executionId="ex1"
-      environmentId="env1"
       runLabel="Run 2"
       calls={CALLS}
       onLaunched={onLaunched}
@@ -96,12 +101,7 @@ beforeEach(() => {
   offered.mockReset();
   checkAsk.mockResolvedValue(CHECK);
   launchAsk.mockResolvedValue({ id: "ask-new", status: "running" });
-  offered.mockReturnValue({
-    applied: [TASK],
-    available: [AUDIO],
-    isLoading: false,
-    error: null,
-  });
+  offered.mockReturnValue(LISTED());
 });
 
 describe("UseEvaluationComposer", () => {
@@ -179,7 +179,7 @@ describe("UseEvaluationComposer", () => {
   it("keeps Evaluate disabled, and checks nothing, until every field is mapped", async () => {
     const user = userEvent.setup();
     renderComposer({
-      // Audio has no default part to read: the person has to choose one.
+      // The server proposes nothing for Audio's input: the person has to choose.
       initial: { questions: [{ configured_eval: { name: "Audio quality" } }] },
     });
 
@@ -277,28 +277,43 @@ describe("UseEvaluationComposer", () => {
     expect(onLaunched).not.toHaveBeenCalled();
   });
 
-  it("says so when the environment has no evaluations, and when they can't be read", () => {
-    offered.mockReturnValue({
-      applied: [],
-      available: [],
-      isLoading: false,
-      error: null,
-    });
+  it("reads the listing for this run, and says so when it is empty or can't be read", () => {
     const { unmount } = renderComposer();
-    expect(screen.getByTestId("eval-none")).toBeInTheDocument();
-    expect(evaluateButton()).toBeDisabled();
+    expect(offered).toHaveBeenCalledWith("ex1");
     unmount();
 
-    offered.mockReturnValue({
-      applied: undefined,
-      available: undefined,
-      isLoading: false,
-      error: new Error("Couldn't read it"),
-    });
+    offered.mockReturnValue(LISTED({ evaluations: [] }));
+    const second = renderComposer();
+    expect(screen.getByTestId("eval-none")).toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+    second.unmount();
+
+    offered.mockReturnValue(
+      LISTED({ evaluations: undefined, error: new Error("Couldn't read it") }),
+    );
     renderComposer();
     expect(screen.getByTestId("eval-offer-error")).toHaveTextContent(
       "Couldn't read it",
     );
+  });
+
+  it("says why the list is empty when the install can't run evaluations here", () => {
+    offered.mockReturnValue(
+      LISTED({
+        evaluations: [],
+        unavailable: {
+          code: "AGENT_EVALUATOR_UNAVAILABLE",
+          message: "This install can't run configured evaluations.",
+        },
+      }),
+    );
+    renderComposer();
+    expect(screen.getByTestId("eval-unavailable")).toHaveTextContent(
+      "can't run configured evaluations",
+    );
+    expect(screen.queryByTestId("eval-none")).not.toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+    expect(checkAsk).not.toHaveBeenCalled();
   });
 
   it("explains why it can't run when the person may not", () => {

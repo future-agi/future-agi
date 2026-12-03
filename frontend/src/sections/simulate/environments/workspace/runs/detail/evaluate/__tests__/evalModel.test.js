@@ -5,49 +5,51 @@ import {
   defaultReadOf,
   evaluationAskBody,
   evaluationOfAsk,
+  evaluationGroupsOf,
   inputsOf,
   isMapped,
   kindsOfMapping,
   mappingLabelOf,
   mappingOf,
   mappingSummaryOf,
-  offeredEvaluationsOf,
 } from "../evalModel";
 import { READS } from "../askModel";
 
+// Entries of the ask's own listing ("what this run's ask can use"): each
+// input carries the kind the server proposes, or null when it proposes none.
 const TASK = {
-  id: "cfg-1",
   name: "Task success v2",
-  runnable: true,
+  description: "Did the agent complete the task?",
+  eval_config_id: "cfg-1",
   inputs: [
-    { key: "output", source: "transcript", label: "Output" },
-    {
-      key: "expected",
-      source: "scenario_columns.situation.value",
-      label: "Expected",
-    },
+    { key: "output", label: "Output", kind: "transcript" },
+    { key: "expected", label: "Expected", kind: "scenario" },
   ],
 };
-const RECORDING = {
-  name: "Audio quality",
-  inputs: [{ key: "audio", source: "voice_recording", label: "Audio" }],
+const TOOLS = {
+  name: "Tool use",
+  description: "",
+  eval_config_id: null,
+  inputs: [{ key: "calls", label: "Calls", kind: "tool_calls" }],
+};
+const UNPROPOSED = {
+  name: "Free form",
+  description: "",
+  eval_config_id: null,
+  inputs: [{ key: "text", label: "Text", kind: null }],
 };
 
-describe("offeredEvaluationsOf", () => {
-  it("lists the applied evaluations first and the platform's others after", () => {
-    const { applied, platform } = offeredEvaluationsOf(
-      [TASK, { ...TASK, id: "cfg-2", name: "Off", runnable: false }],
-      [{ ...TASK, id: undefined }, RECORDING],
-    );
+describe("evaluationGroupsOf", () => {
+  it("splits the listing into the environment's applied evaluations and the others, in its order", () => {
+    const { applied, platform } = evaluationGroupsOf([TASK, TOOLS, UNPROPOSED]);
     expect(applied.map((one) => one.name)).toEqual(["Task success v2"]);
-    // The platform copy of an applied evaluation is not offered twice.
-    expect(platform.map((one) => one.name)).toEqual(["Audio quality"]);
+    expect(platform.map((one) => one.name)).toEqual(["Tool use", "Free form"]);
     expect(applied[0].key).toBe("applied:cfg-1");
-    expect(platform[0].key).toBe("platform:Audio quality");
+    expect(platform[0].key).toBe("platform:Tool use");
   });
 
-  it("tolerates lists that have not loaded", () => {
-    expect(offeredEvaluationsOf(undefined, undefined)).toEqual({
+  it("tolerates a listing that has not loaded", () => {
+    expect(evaluationGroupsOf(undefined)).toEqual({
       applied: [],
       platform: [],
     });
@@ -55,29 +57,29 @@ describe("offeredEvaluationsOf", () => {
 });
 
 describe("mapping", () => {
-  it("starts each input on the part its source names", () => {
+  it("starts each input on the kind the server proposes", () => {
     expect(mappingOf(TASK)).toEqual({
       output: "transcript",
       expected: "scenario",
     });
+    expect(mappingOf(TOOLS)).toEqual({ calls: "tool_calls" });
     expect(isMapped(mappingOf(TASK))).toBe(true);
   });
 
-  it("leaves an input nothing fills by default empty, so it is not mapped", () => {
-    expect(defaultReadOf(RECORDING.inputs[0])).toBe("");
-    expect(mappingOf(RECORDING)).toEqual({ audio: "" });
-    expect(isMapped(mappingOf(RECORDING))).toBe(false);
-    expect(isMapped(mappingOf(RECORDING, { audio: "transcript" }))).toBe(true);
+  it("leaves an input the server proposes nothing for empty, so it is not mapped", () => {
+    expect(defaultReadOf(UNPROPOSED.inputs[0])).toBe("");
+    expect(mappingOf(UNPROPOSED)).toEqual({ text: "" });
+    expect(isMapped(mappingOf(UNPROPOSED))).toBe(false);
+    expect(isMapped(mappingOf(UNPROPOSED, { text: "transcript" }))).toBe(true);
   });
 
-  it("takes the person's pick over the default", () => {
+  it("takes the person's pick over the proposal", () => {
     expect(mappingOf(TASK, { output: "tool_calls" }).output).toBe("tool_calls");
   });
 
-  it("reads inputs from required_keys when an evaluation lists none", () => {
-    expect(inputsOf({ required_keys: ["tool_calls"] })).toEqual([
-      { key: "tool_calls", source: "tool_calls", label: "tool calls" },
-    ]);
+  it("starts an input on no kind when the proposal is not one it can read", () => {
+    expect(defaultReadOf({ key: "a", kind: "audio" })).toBe("");
+    expect(inputsOf(undefined)).toEqual([]);
     expect(isMapped({})).toBe(false);
   });
 
@@ -178,7 +180,7 @@ describe("evaluationAskBody", () => {
   it("sends only the name for a platform evaluation, and the ticked trials", () => {
     const body = evaluationAskBody(
       { kind: "calls", callIds: ["c1"], note: "Failed trials" },
-      { name: "Audio quality" },
+      { name: "Audio quality", eval_config_id: null },
       { audio: "transcript" },
     );
     expect(body.selection).toEqual({

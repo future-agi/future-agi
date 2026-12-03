@@ -1,52 +1,38 @@
 import { useQuery } from "@tanstack/react-query";
 
-import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
-import { harnessEnvironmentQuery } from "./environment";
+import axios, { endpoints } from "src/utils/axios";
 
-// The evaluations the run page's "Use an evaluation" can score a run with:
-// the ones already applied to the environment (its detail's
-// `evaluations.selected`, each with the config id) and the platform's others
-// the environment may add (`evaluations/available/`, each with a name). Both
-// carry `required_keys` and `inputs` ({ key, source, label }). Nothing is
-// written by reading them.
-const availablePath = (id) =>
-  apiPath("/simulate/api/harness-environments/{id}/evaluations/available/", {
-    id,
-  });
-
-export const availableEvaluationsKey = (environmentId) => [
-  "harness-environment-available-evals",
-  environmentId,
+// The evaluations "Use an evaluation" can score a run's trials with: the ask's
+// own listing, decided by the same rule as the check, so nothing it lists is
+// refused for its type. Each entry is `{ name, description, eval_config_id,
+// inputs: [{ key, label, kind }] }`, the environment's applied ones first
+// (they carry its config id), `kind` the one the server proposes or null.
+// With the evaluator's code absent the list is empty and `unavailable` says
+// why (`{ code, message }`). Nothing is written by reading it.
+export const askEvaluationsKey = (executionId) => [
+  "simulation-run-ask-evaluations",
+  executionId,
 ];
-
-/** The platform evaluations this environment could use, or [] */
-export const getAvailableEvaluations = async (environmentId) =>
-  (await axios.get(availablePath(environmentId))).data?.evaluations ?? [];
 
 // The page shows a failure where it happened, so the app-wide toast stays quiet.
 const QUIET = { errorHandled: true };
 
-/**
- * The environment's applied evaluations and the platform's others, as two
- * lists. The detail is the workspace's own cached read; the available list is
- * read once for the open composer.
- */
-export function useOfferedEvaluations(environmentId, { enabled = true } = {}) {
-  const detail = useQuery({
-    ...harnessEnvironmentQuery(environmentId, { enabled }),
-    meta: QUIET,
-  });
-  const available = useQuery({
-    queryKey: availableEvaluationsKey(environmentId),
-    queryFn: () => getAvailableEvaluations(environmentId),
-    enabled: !!environmentId && enabled,
+/** The ask's listing for this run: `{ evaluations, unavailable }`. */
+export const getAskEvaluations = async (executionId) =>
+  (await axios.get(endpoints.runResultsV3.askEvaluations(executionId))).data;
+
+/** The evaluations an ask about this run can use, read once for the composer. */
+export function useAskEvaluations(executionId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: askEvaluationsKey(executionId),
+    queryFn: () => getAskEvaluations(executionId),
+    enabled: !!executionId && enabled,
     meta: QUIET,
   });
   return {
-    applied: detail.data?.evaluations?.selected,
-    available: available.data,
-    isLoading: detail.isLoading || available.isLoading,
-    error: detail.error || available.error,
+    evaluations: query.data?.evaluations,
+    unavailable: query.data?.unavailable ?? null,
+    isLoading: query.isLoading,
+    error: query.error,
   };
 }

@@ -769,7 +769,6 @@ export default function RunDetail({
           {tab === "evaluate" && backed && (
             <EvaluateTab
               executionId={executionId}
-              environmentId={env?.id}
               runLabel={
                 fixRun
                   ? `Check run ${fixRun.label}`

@@ -41,7 +41,6 @@ const MODES = { ASK: "ask", EVALUATION: "evaluation" };
 
 export default function EvaluateTab({
   executionId,
-  environmentId,
   runLabel,
   disabledReason = null,
   canStop = !disabledReason,
@@ -233,7 +232,6 @@ export default function EvaluateTab({
             <UseEvaluationComposer
               key={`evaluation-${seed?.id || "new"}`}
               executionId={executionId}
-              environmentId={environmentId}
               runLabel={runLabel}
               calls={calls}
               initial={seed}
@@ -283,8 +281,6 @@ export default function EvaluateTab({
 }
 EvaluateTab.propTypes = {
   executionId: PropTypes.string,
-  // The environment whose evaluations Use an evaluation offers.
-  environmentId: PropTypes.string,
   runLabel: PropTypes.string.isRequired,
   // Why the person can't ask here (a viewer, a run still going).
   disabledReason: PropTypes.string,
