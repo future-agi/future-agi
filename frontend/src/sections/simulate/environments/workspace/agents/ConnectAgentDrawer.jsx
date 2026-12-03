@@ -36,7 +36,8 @@ import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import UiOnlyFlag from "../../components/UiOnlyFlag";
-import { useConnectedAgents } from "src/api/agents/connectedAgents";
+import { useConnectedAgentsInfinite } from "src/api/agents/connectedAgents";
+import { useInView } from "src/hooks/use-in-view";
 import { useDebounce } from "src/hooks/use-debounce";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import ConnectSection from "../../buildDrawer/ConnectSection";
@@ -57,7 +58,11 @@ import {
   useFit,
 } from "../../buildDrawer/starts/useAgentFit";
 import WorldFitReport from "../../buildDrawer/starts/WorldFitReport";
-import { pairedRows, pairingOf } from "../../buildDrawer/starts/worldFit";
+import {
+  fitVerdict,
+  pairedRows,
+  pairingOf,
+} from "../../buildDrawer/starts/worldFit";
 import ConnectReview from "./ConnectReview";
 import PlatformConnectFlow from "src/sections/agent-playground/connect/PlatformConnectFlow";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
@@ -222,6 +227,8 @@ VersionField.propTypes = { agent: PropTypes.object.isRequired };
 
 // How many agents of the type the list shows; search finds the rest.
 const PAGE_SIZE = 25;
+// About seven agents; more scroll inside the list, keeping the version and fit close below.
+const LIST_MAX_HEIGHT = 440;
 
 /* First a way to connect a new agent of the environment's type, then the ones
    already connected to pick from, with the version to test. Mounted only
@@ -232,12 +239,17 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
   const reduce = usePrefersReducedMotion();
   const [query, setQuery] = useState("");
   const search = useDebounce(query.trim(), 300);
-  const { data, isLoading } = useConnectedAgents({
-    page: 0,
-    pageSize: PAGE_SIZE,
-    search,
-    filters: { agent_type: [modality] },
-  });
+  const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } =
+    useConnectedAgentsInfinite({
+      pageSize: PAGE_SIZE,
+      search,
+      filters: { agent_type: [modality] },
+    });
+  // The list's end coming into view loads the next page.
+  const [endRef, atEnd] = useInView();
+  useEffect(() => {
+    if (atEnd && hasNextPage && !isFetchingNextPage) fetchNextPage();
+  }, [atEnd, hasNextPage, isFetchingNextPage, fetchNextPage]);
   const listed = data?.items ?? [];
   const total = data?.total ?? 0;
   // Agents connected here are in this browser only, so they're matched here.
@@ -341,82 +353,86 @@ function PickAgent({ modality, samples, picked, onPick, onConnectNew }) {
             ))}
           </Stack>
         ) : agents.length ? (
-          <RadioGroup
-            aria-label={`Connected ${word} agents`}
-            value={picked?.id || ""}
-            onChange={(event) =>
-              onPick(agents.find((a) => a.id === event.target.value))
-            }
-            sx={{ gap: 0.75 }}
-          >
-            {agents.map((a) => {
-              const on = a.id === picked?.id;
-              const noTools = NO_TOOLS.has(a.source);
-              return (
-                <FormControlLabel
-                  key={a.id}
-                  value={a.id}
-                  disabled={noTools}
-                  control={
-                    <Radio size="small" inputProps={{ "aria-label": a.name }} />
-                  }
-                  disableTypography
-                  label={
-                    <Box minWidth={0} sx={{ py: 0.75 }}>
-                      <Typography
-                        noWrap
-                        sx={{
-                          typography: "s2_1",
-                          fontWeight: "fontWeightMedium",
-                        }}
-                      >
-                        {a.name}
-                      </Typography>
-                      <Typography
-                        noWrap
-                        sx={{ typography: "s3", color: "text.secondary" }}
-                      >
-                        {metaOf(a)}
-                      </Typography>
-                      {noTools && (
+          <Box sx={{ maxHeight: LIST_MAX_HEIGHT, overflowY: "auto" }}>
+            <RadioGroup
+              aria-label={`Connected ${word} agents`}
+              value={picked?.id || ""}
+              onChange={(event) =>
+                onPick(agents.find((a) => a.id === event.target.value))
+              }
+              sx={{ gap: 0.75 }}
+            >
+              {agents.map((a) => {
+                const on = a.id === picked?.id;
+                const noTools = NO_TOOLS.has(a.source);
+                return (
+                  <FormControlLabel
+                    key={a.id}
+                    value={a.id}
+                    disabled={noTools}
+                    control={
+                      <Radio
+                        size="small"
+                        inputProps={{ "aria-label": a.name }}
+                      />
+                    }
+                    disableTypography
+                    label={
+                      <Box minWidth={0} sx={{ py: 0.75 }}>
                         <Typography
+                          noWrap
+                          sx={{
+                            typography: "s2_1",
+                            fontWeight: "fontWeightMedium",
+                          }}
+                        >
+                          {a.name}
+                        </Typography>
+                        <Typography
+                          noWrap
                           sx={{ typography: "s3", color: "text.secondary" }}
                         >
-                          No tools of its own to pair with this world&apos;s, so
-                          it can&apos;t be tested here.
+                          {metaOf(a)}
                         </Typography>
-                      )}
-                    </Box>
-                  }
-                  sx={{
-                    m: 0,
-                    pl: 0.5,
-                    pr: 1.5,
-                    width: 1,
-                    borderRadius: 1,
-                    border: "1px solid",
-                    borderColor: on ? "text.primary" : "divider",
-                    bgcolor: on ? "action.hover" : "transparent",
-                    "& .MuiFormControlLabel-label": {
-                      overflow: "hidden",
-                      minWidth: 0,
-                      flex: 1,
-                    },
-                  }}
-                />
-              );
-            })}
-          </RadioGroup>
+                        {noTools && (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.secondary" }}
+                          >
+                            No tools of its own to pair with this world&apos;s,
+                            so it can&apos;t be tested here.
+                          </Typography>
+                        )}
+                      </Box>
+                    }
+                    sx={{
+                      m: 0,
+                      pl: 0.5,
+                      pr: 1.5,
+                      width: 1,
+                      borderRadius: 1,
+                      border: "1px solid",
+                      borderColor: on ? "text.primary" : "divider",
+                      bgcolor: on ? "action.hover" : "transparent",
+                      "& .MuiFormControlLabel-label": {
+                        overflow: "hidden",
+                        minWidth: 0,
+                        flex: 1,
+                      },
+                    }}
+                  />
+                );
+              })}
+            </RadioGroup>
+            <Box ref={endRef} sx={{ height: 1 }} />
+            {isFetchingNextPage && (
+              <ContentSkeleton rows={2} label="Loading more agents" />
+            )}
+          </Box>
         ) : (
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
             {query
               ? `No ${word} agent matches "${query.trim()}".`
               : `No ${word} agents are connected yet.`}
-          </Typography>
-        )}
-        {total > listed.length && (
-          <Typography sx={{ ...T12, color: "text.secondary", mt: 1 }}>
-            {`Showing ${listed.length} of ${total}. Search to find the rest.`}
           </Typography>
         )}
         <Collapse in={!!picked} timeout={reduce ? 0 : "auto"} unmountOnExit>
@@ -583,6 +599,28 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
         },
       },
     );
+  // An agent just connected here goes straight to its review when its fit leaves nothing to
+  // decide; otherwise the fit is brought to the top so the person sees what needs them.
+  const [fresh, setFresh] = useState(null);
+  const freshPicked = Boolean(fresh && fresh === picked?.id);
+  const settled = Boolean(
+    fitQuery.error ||
+      version.isError ||
+      (fit && fitQuery.counted && (noAgentTools || version.data)),
+  );
+  const goStraight = ready && fitVerdict(fit).verdict === "ready";
+  useEffect(() => {
+    if (!freshPicked || !settled) return;
+    setFresh(null);
+    if (goStraight) submit();
+    else
+      fitRef.current?.scrollIntoView?.({
+        behavior: reduce ? "auto" : "smooth",
+        block: "start",
+      });
+    // submit is rebuilt each render; this runs once, when the fresh agent's fit settles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freshPicked, settled]);
   const footerNote = connect.error
     ? { text: refusalCopy(connect.error, word), error: true }
     : noAgentTools
@@ -645,6 +683,7 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
     connecting?.item && !liveFlow && CONNECT_FORMS[connecting.item.setup.panel];
   // A real agent comes back picked in the list, as a sample one does.
   const onLiveConnected = (saved) => {
+    setFresh(saved.id);
     // The saved agent doesn't say where it came from; the card shows it.
     const agent = {
       source: LIVE_SOURCE[liveFlow.kind] || liveFlow.platform,
