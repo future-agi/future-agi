@@ -40,7 +40,10 @@ class ErrorFeedAlertFilters(PydanticBaseModel):
         default=None, description="Only issues at these severity levels."
     )
     statuses: (
-        list[Literal["escalating", "for_review", "acknowledged", "resolved"]] | None
+        list[
+            Literal["escalating", "for_review", "reopened", "acknowledged", "resolved"]
+        ]
+        | None
     ) = Field(
         default=None,
         description="Only issues in these current statuses.",

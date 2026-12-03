@@ -1195,12 +1195,19 @@ def build_preflight(
             }
         )
     from simulate.services.agent_connect import found_check_required
+    from simulate.services.agent_overview import observe_project
 
     if found_check_required(definition):
         check(
             "found_check",
             False,
             "check what we found about this agent first",
+        )
+    if observe_project(definition) is None:
+        check(
+            "tracing_project",
+            False,
+            "Link a tracing project first. It does not need traces yet.",
         )
     return {
         "ok": not any(one["status"] == "blocked" for one in checks),
