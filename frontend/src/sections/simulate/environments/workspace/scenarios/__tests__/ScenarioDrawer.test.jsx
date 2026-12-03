@@ -4,6 +4,12 @@ import { render } from "src/utils/test-utils";
 import { scenarioFromApi } from "src/api/simulate-environments/scenarios";
 import ScenarioDrawer from "../ScenarioDrawer";
 
+let scenarioRuns = null;
+vi.mock("src/api/simulate-environments/scenariosHooks", async (orig) => ({
+  ...(await orig()),
+  useScenarioRuns: () => ({ data: scenarioRuns }),
+}));
+
 // A row exactly as the scenarios list API sends it.
 const API_ROW = {
   id: "s1",
@@ -66,13 +72,9 @@ describe("ScenarioDrawer", () => {
     open();
     expect(screen.getByText("pricing_objection_handled")).toBeInTheDocument();
     expect(screen.getByText("Scenario")).toBeInTheDocument();
-    const labels = [
-      "#",
-      "Persona",
-      "Brief",
-      "Sub-goals",
-      "Passes when",
-    ].map((l) => screen.getByText(l));
+    const labels = ["#", "Persona", "Brief", "Sub-goals", "Passes when"].map(
+      (l) => screen.getByText(l),
+    );
     labels
       .slice(1)
       .forEach((el, i) =>
@@ -467,5 +469,42 @@ describe("ScenarioDrawer sources", () => {
     expect(
       screen.getByText("Based on evidence case E-12, not an exact replay"),
     ).toBeInTheDocument();
+  });
+
+  it("lists the scenario's trials run by run, each dot opening its call", () => {
+    const trial = (index, outcome) => ({
+      trial_index: index,
+      outcome,
+      call_execution_id: `call-${index}`,
+    });
+    scenarioRuns = {
+      runs: [
+        {
+          run_id: "ex-2",
+          name: "Run 2",
+          result: "flaky",
+          trials_passed: 1,
+          trials: [trial(1, "passed"), trial(2, "failed")],
+        },
+        {
+          run_id: "ex-1",
+          name: "Run 1",
+          result: "passed",
+          trials_passed: 1,
+          trials: [trial(1, "passed")],
+        },
+      ],
+    };
+    open(API_ROW, { envId: "env-1", runTestId: "rt-1", locked: true });
+
+    expect(screen.getByText("Trials by run")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 passed · Flaky")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Run 2, trial 2, Failed" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/env-1/runs/rt-1/ex-2?rowId=call-2",
+    );
+    scenarioRuns = null;
   });
 });

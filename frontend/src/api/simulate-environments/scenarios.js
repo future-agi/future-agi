@@ -126,6 +126,11 @@ const restorePath = (envId, key) =>
     id: envId,
     key,
   });
+const scenarioRunsPath = (envId, key) =>
+  apiPath("/simulate/api/harness-environments/{id}/scenarios/{key}/runs/", {
+    id: envId,
+    key,
+  });
 const sourceChangesPath = (envId, versionId) =>
   apiPath(
     "/simulate/api/harness-environments/{id}/versions/environment/{version_id}/source-changes/",
@@ -165,6 +170,10 @@ export const archiveScenario = async (envId, key, reason = "") => {
     )
   ).data;
 };
+
+// The scenario's results in its latest runs, newest first, each with its trials.
+export const getScenarioRuns = async (envId, key) =>
+  (await axios.get(scenarioRunsPath(envId, key))).data;
 
 export const restoreScenario = async (envId, key) =>
   (await axios.post(restorePath(envId, key), {})).data;
