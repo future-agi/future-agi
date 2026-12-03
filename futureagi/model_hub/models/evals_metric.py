@@ -676,6 +676,22 @@ class EvalTemplateVersionManager(models.Manager):
             )
         return version
 
+    def get_defaults(self, eval_templates):
+        """``get_default`` for each of many templates, in one query: the version
+        flagged default, else the highest version number, among the live ones.
+        Returns ``{template id: version}``; a template with no live version is
+        absent."""
+        ids = [template.id for template in eval_templates]
+        if not ids:
+            return {}
+        # The flagged version sorts first, then the newest; one row a template.
+        rows = (
+            self.filter(eval_template_id__in=ids, deleted=False)
+            .order_by("eval_template_id", "-is_default", "-version_number")
+            .distinct("eval_template_id")
+        )
+        return {row.eval_template_id: row for row in rows}
+
     def resolve_for_metric(self, user_eval_metric):
         """Version that will actually run for a UserEvalMetric.
 
