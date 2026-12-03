@@ -318,6 +318,15 @@ func main() {
 		}
 
 		// Dynamic factory creates guardrails from org config for managed mode.
+		// Org config is not the operator's: checks that call out are built
+		// with the ForOrg constructors, which read nothing from the gateway's
+		// environment and connect only to addresses netguard allows. Private
+		// addresses follow the org provider setting
+		// (AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS); loopback never passes.
+		orgAllowPrivate := cfg.OrgProviders.AllowPrivateURLs
+		// The platform's own evaluation API, which the control plane names in
+		// an organization's Future AGI check (see OrgProvidersConfig).
+		platformEvalOrigins := append([]string{cfg.ControlPlane.URL}, cfg.OrgProviders.PlatformEvalOrigins...)
 		dynamicFactory := func(name string, cfg map[string]interface{}) guardrails.Guardrail {
 			switch name {
 			case "pii-detection":
@@ -344,10 +353,10 @@ func main() {
 				return leakage.New(cfg)
 			}
 			if futureagi.IsFutureAGIConfig(cfg) {
-				return futureagi.New(name, cfg)
+				return futureagi.NewForOrg(name, cfg, orgAllowPrivate, platformEvalOrigins...)
 			}
 			if webhook.IsWebhookConfig(cfg) {
-				return webhook.New(name, cfg)
+				return webhook.NewForOrg(name, cfg, orgAllowPrivate)
 			}
 			if expression.IsExpressionConfig(cfg) {
 				return expression.New(name, cfg)
@@ -359,7 +368,7 @@ func main() {
 				return mcpsec.New(name, cfg)
 			}
 			if external.IsExternalProviderConfig(cfg) {
-				return external.New(name, cfg)
+				return external.NewForOrg(name, cfg, orgAllowPrivate)
 			}
 			return nil
 		}
@@ -537,6 +546,7 @@ func main() {
 	if cfg.Alerting.Enabled {
 		alertManager := alertpkg.NewManager(cfg.Alerting)
 		alertingPlugin = alertplugin.New(alertManager, true, tenantStore)
+		alertingPlugin.AllowPrivateURLs(cfg.OrgProviders.AllowPrivateURLs)
 		plugins = append(plugins, alertingPlugin)
 		slog.Info("alerting enabled", "rules", alertManager.RuleCount())
 	}
