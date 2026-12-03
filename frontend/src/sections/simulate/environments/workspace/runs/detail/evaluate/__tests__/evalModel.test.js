@@ -6,6 +6,7 @@ import {
   evaluationAskBody,
   evaluationOfAsk,
   evaluationGroupsOf,
+  failureTextOf,
   inputsOf,
   isMapped,
   kindsOfMapping,
@@ -201,5 +202,64 @@ describe("evaluationOfAsk", () => {
     ).toEqual({ name: "X" });
     expect(evaluationOfAsk({ questions: [{ name: "Did it?" }] })).toBeNull();
     expect(evaluationOfAsk(null)).toBeNull();
+  });
+});
+
+// A field error comes back as a 400 whose text is "questions: <index>: <field>:
+// <sentence>", the same at the check and the launch.
+const fieldError = (x, code = "invalid") => ({
+  status: false,
+  type: "validation_error",
+  code,
+  message: `questions: ${x}`,
+  detail: `questions: ${x}`,
+  attr: "questions",
+  details: { questions: [x] },
+});
+
+describe("failureTextOf", () => {
+  it("reads a field error as the server's sentence, without the field path", () => {
+    expect(
+      failureTextOf(
+        fieldError("0: mapping: Say what each input of the eval reads."),
+      ),
+    ).toBe("Say what each input of the eval reads.");
+    expect(failureTextOf(fieldError("0: mapping: At most 50 inputs."))).toBe(
+      "At most 50 inputs.",
+    );
+    expect(
+      failureTextOf(
+        fieldError(
+          '0: kinds: 0: "transcrip" is not a valid choice.',
+          "invalid_choice",
+        ),
+      ),
+    ).toBe('"transcrip" is not a valid choice.');
+  });
+
+  it("says a sentence repeated for several fields once", () => {
+    expect(
+      failureTextOf(
+        fieldError(
+          "0: question: A configured eval has no typed question fields.; answer_type: A configured eval has no typed question fields.; labels: A configured eval has no typed question fields.",
+        ),
+      ),
+    ).toBe("A configured eval has no typed question fields.");
+  });
+
+  it("keeps a coded refusal's message, and falls back when there is none", () => {
+    expect(
+      failureTextOf({
+        code: "mapping_kind_invalid",
+        question: "q1",
+        input: "output",
+        message: "Output can't read the recording.",
+      }),
+    ).toBe("Output can't read the recording.");
+    expect(failureTextOf({ message: "Network Error" })).toBe("Network Error");
+    expect(failureTextOf({}, "Couldn't check these trials")).toBe(
+      "Couldn't check these trials",
+    );
+    expect(failureTextOf(undefined, "Couldn't check")).toBe("Couldn't check");
   });
 });

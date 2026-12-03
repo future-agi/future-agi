@@ -32,6 +32,7 @@ import {
   EVAL_READS,
   evaluationAskBody,
   evaluationGroupsOf,
+  failureTextOf,
   inputsOf,
   isMapped,
   mappingOf,
@@ -192,7 +193,7 @@ export default function UseEvaluationComposer({
           setCheck({ ...result, launchKey: uuidv4() });
       } catch (failure) {
         if (request === requestRef.current) {
-          setError(failure?.message || "Couldn't check these trials");
+          setError(failureTextOf(failure, "Couldn't check these trials"));
           setErrorCoded(!!failure?.code);
         }
       } finally {
@@ -219,7 +220,7 @@ export default function UseEvaluationComposer({
       const launched = await launchAsk(executionId, body, check);
       onLaunched(launched.id);
     } catch (failure) {
-      setNotice(failure?.message || "Couldn't start the evaluation");
+      setNotice(failureTextOf(failure, "Couldn't start the evaluation"));
       if (STALE.has(failure?.code)) setRecheck((n) => n + 1);
     } finally {
       launchingRef.current = false;

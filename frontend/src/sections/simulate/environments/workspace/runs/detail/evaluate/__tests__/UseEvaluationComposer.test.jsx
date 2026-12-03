@@ -268,6 +268,27 @@ describe("UseEvaluationComposer", () => {
     expect(evaluateButton()).toBeDisabled();
   });
 
+  // A field error (400) is the server's sentence for the field, said without
+  // its path; sent again unchanged it would fail the same way.
+  it("shows a field error from the check as its sentence, with no Check again", async () => {
+    checkAsk.mockRejectedValueOnce({
+      status: false,
+      type: "validation_error",
+      code: "invalid",
+      message: "questions: 0: mapping: At most 50 inputs.",
+      attr: "questions",
+      details: { questions: ["0: mapping: At most 50 inputs."] },
+    });
+    renderComposer();
+
+    const alert = await screen.findByTestId("eval-error", {}, SLOW);
+    expect(alert).toHaveTextContent(/^At most 50 inputs\.$/);
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+  });
+
   it("calls Cancel without checking or launching anything more", async () => {
     const user = userEvent.setup();
     const { onCancel, onLaunched } = renderComposer();

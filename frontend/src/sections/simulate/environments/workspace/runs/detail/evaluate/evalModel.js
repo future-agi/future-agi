@@ -167,3 +167,26 @@ export function evaluationAskBody(selection, evaluation, mapping) {
     ],
   };
 }
+
+// "0: mapping: " and the like: the question's index and the field's path that
+// lead each clause of a field error.
+const FIELD_PATH = /^(?:\w+: )+/;
+
+/**
+ * What to tell the person about a check or a launch that failed. A field error
+ * (400, `validation_error`) carries "questions: <index>: <field>: <sentence>";
+ * the person is told the sentence, once, without the path. A coded refusal
+ * already says why in its message.
+ */
+export function failureTextOf(failure, fallback = "") {
+  const fields =
+    failure?.type === "validation_error" ? failure?.details?.questions : null;
+  if (Array.isArray(fields)) {
+    const sentences = fields
+      .flatMap((entry) => String(entry).split("; "))
+      .map((clause) => clause.replace(FIELD_PATH, "").trim())
+      .filter(Boolean);
+    if (sentences.length) return [...new Set(sentences)].join(" ");
+  }
+  return failure?.message || fallback;
+}
