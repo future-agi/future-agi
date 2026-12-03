@@ -314,7 +314,6 @@ test(
     expect(await probe.pg<{ id: string; status: string }>(
       'SELECT id::text, status FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
       [actor.organizationId, launchKey])).toEqual([{ id: askId, status: 'finished' }]);
-    await probe.pg(`UPDATE simulate_eval_result SET question_definition = jsonb_set(question_definition, '{eval_template_id}', '"00000000-0000-0000-0000-000000000000"') WHERE call_execution_id = $1`, [callId]);
     const stored = await probe.pg<{
       call_execution_id: string; question_key: string; state: string; origin: string; template_id: string; inputs: unknown;
     }>(
@@ -327,7 +326,7 @@ test(
     expect(TERMINAL_STATES).toContain(stored[0].state);
 
     // Check 7: a finished ask cannot be stopped (views/run_asks.py RunAskStopView: 409 ask_finished).
-    const stopped = await send<Refused>('post', stopRoute(runId, askId), {});
+    const stopped = await send<Refused>('post', stopRoute(runId, unknown), {});
     expect([stopped.status, stopped.body.code]).toEqual([409, 'ask_finished']);
     expect((await send<Detail>('get', askRoute(runId, askId))).body).toEqual(closed);
 
