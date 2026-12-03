@@ -150,7 +150,6 @@ export const selfHostedPostHogOptions = ({
   disable_web_experiments: true,
   disable_product_tours: true,
   disable_conversations: true,
-  logs: { captureConsoleLogs: false },
   advanced_disable_feature_flags: false,
   // The first address and campaign parameters are stored raw and sent with
   // the feature-flag request, which before_send does not see.
@@ -164,55 +163,50 @@ export const selfHostedPostHogOptions = ({
       : cleanSelfHostedEvent(event),
   loaded: (ph) => {
     ph.register({ deploy: "oss" });
+    // posthog-js 1.360 has no client switch that keeps console-log export
+    // off when the project's remote settings turn it on; it would send
+    // page addresses outside before_send. Ignore those settings.
+    if (ph.logs) {
+      ph.logs.onRemoteConfig = () => {};
+      ph.logs.loadIfEnabled = () => {};
+    }
   },
 });
 
 // --- Pages session replay never records --------------------------------------
-
-const afterPaint = (callback) => {
-  if (typeof window !== "undefined" && window.requestAnimationFrame) {
-    window.requestAnimationFrame(() => setTimeout(callback, 0));
-  } else {
-    setTimeout(callback, 0);
-  }
-};
 
 /**
  * Pause session replay on blocked pages (sessionReplayPolicy.js) and resume
  * it elsewhere. posthog-js takes its URL blocklist only from the project's
  * remote settings, so the app enforces its own list.
  *
- * Returns a function to call on every navigation and captured event. On a
- * blocked page it stops replay at once, which also cancels a start that is
- * still loading. Leaving one, it resumes only after the new page has
- * painted, and only if the page then showing is not blocked, so the first
- * full snapshot is never of the blocked page.
+ * Returns { check, committed }:
+ * - check() runs on every captured event. On a blocked page it stops replay
+ *   at once, which also cancels a start that is still loading. On the first
+ *   call (the page PostHog starts on) it starts replay unless that page is
+ *   blocked.
+ * - committed() runs from an effect once a new page has rendered
+ *   (ReplayResumeOnCommit). It is the only way replay resumes after a
+ *   blocked page: dashboard pages load lazily, and until the next page
+ *   commits the blocked page can still be in the DOM, hidden.
  */
-export const replayPathGuard = (
-  ph,
-  isBlockedPath,
-  currentPath,
-  defer = afterPaint,
-) => {
-  let wanted = null;
-  return () => {
+export const replayPathGuard = (ph, isBlockedPath, currentPath) => {
+  let state = null;
+  const check = () => {
     if (isBlockedPath(currentPath())) {
-      if (wanted !== "stopped" || ph.sessionRecordingStarted?.()) {
-        ph.stopSessionRecording();
-      }
-      wanted = "stopped";
+      ph.stopSessionRecording();
+      state = "stopped";
       return;
     }
-    if (wanted === "started" || wanted === "starting") return;
-    wanted = "starting";
-    defer(() => {
-      if (isBlockedPath(currentPath())) {
-        ph.stopSessionRecording();
-        wanted = "stopped";
-        return;
-      }
+    if (state === null) {
       ph.startSessionRecording();
-      wanted = "started";
-    });
+      state = "started";
+    }
   };
+  const committed = () => {
+    if (state === "started" || isBlockedPath(currentPath())) return;
+    ph.startSessionRecording();
+    state = "started";
+  };
+  return { check, committed };
 };

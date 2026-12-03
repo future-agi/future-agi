@@ -19,6 +19,16 @@ let initialized = false;
 let selfHostedStart = null;
 // A user identified while the self-hosted settings are still being read.
 let pendingIdentify = null;
+// Self-hosted only: pauses replay on blocked pages (./selfHosted.js).
+let replayGuard = null;
+
+/**
+ * A page has rendered (ReplayResumeOnCommit). On a self-hosted install this
+ * is when replay may resume after a blocked page; otherwise it does nothing.
+ */
+export const notifyRouteCommitted = () => {
+  replayGuard?.committed();
+};
 
 const currentPath = () =>
   typeof window === "undefined" ? "/" : window.location.pathname;
@@ -75,15 +85,15 @@ const initSelfHostedPostHog = async () => {
     logger.error("Failed to initialize PostHog:", error);
     return false;
   }
-  const guardReplay = replayPathGuard(
+  replayGuard = replayPathGuard(
     posthog,
     isSessionReplayBlockedPath,
     currentPath,
   );
-  guardReplay();
+  replayGuard.check();
   // Every captured event (page views, clicks, replay batches) re-applies the
-  // rule for the page now showing.
-  posthog.on("eventCaptured", () => guardReplay());
+  // rule for the page now showing; resuming waits for notifyRouteCommitted.
+  posthog.on("eventCaptured", () => replayGuard.check());
   if (pendingIdentify) {
     const userData = pendingIdentify;
     pendingIdentify = null;

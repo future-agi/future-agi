@@ -126,16 +126,34 @@ describe("selfHostedPostHogOptions", () => {
     });
     expect(guarded.before_send({ event: "$snapshot", properties: {} })).toBeNull();
     expect(guarded.before_send({ event: "$pageview", properties: {} })).not.toBeNull();
+    const open = selfHostedPostHogOptions({
+      host: HOST,
+      isBlockedPath: (path) => path.startsWith("/blocked"),
+      currentPath: () => "/open/page",
+    });
+    expect(open.before_send({ event: "$snapshot", properties: {} })).not.toBeNull();
   });
 
-  it("stores no raw first address and pins off tours, conversations and logs", () => {
+  it("stores no raw first address and pins off tours and conversations", () => {
     expect(options).toMatchObject({
       save_referrer: false,
       save_campaign_params: false,
       disable_product_tours: true,
       disable_conversations: true,
-      logs: { captureConsoleLogs: false },
     });
+  });
+
+  it("ignores remote settings that would turn console-log export on", () => {
+    const onRemoteConfig = vi.fn();
+    const loadIfEnabled = vi.fn();
+    const ph = { register: vi.fn(), logs: { onRemoteConfig, loadIfEnabled } };
+
+    options.loaded(ph);
+    ph.logs.onRemoteConfig({ logs: { captureConsoleLogs: true } });
+    ph.logs.loadIfEnabled();
+
+    expect(onRemoteConfig).not.toHaveBeenCalled();
+    expect(loadIfEnabled).not.toHaveBeenCalled();
   });
 
   it("sets no futureagi.com cookie domain, honours Do Not Track, no debug", () => {
@@ -248,52 +266,63 @@ describe("replayPathGuard", () => {
     return {
       sessionRecordingStarted: () => recording,
       stopSessionRecording: vi.fn(() => (recording = false)),
-      startSessionRecording: vi.fn(() => (recording = true)),
+      // A start that is still loading: not yet reported as started.
+      startSessionRecording: vi.fn(),
     };
   };
   const blocked = (path) => path.startsWith("/blocked");
 
-  it("stops at once on a blocked page, even while a start is pending", () => {
+  it("starts on an open first page, and stops at once on a blocked one", () => {
     const ph = recorder();
     let path = "/open";
-    const later = [];
-    const guard = replayPathGuard(ph, blocked, () => path, (fn) => later.push(fn));
+    const guard = replayPathGuard(ph, blocked, () => path);
 
-    guard();
+    guard.check();
+    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
+
     path = "/blocked/page";
-    guard();
-    later.forEach((fn) => fn());
-
-    expect(ph.stopSessionRecording).toHaveBeenCalled();
-    expect(ph.startSessionRecording).not.toHaveBeenCalled();
+    guard.check();
+    expect(ph.stopSessionRecording).toHaveBeenCalledTimes(1);
   });
 
-  it("resumes only after the next page has painted, never inside navigation", () => {
+  it("cancels a start that is still loading when a blocked page shows", () => {
     const ph = recorder();
-    let path = "/blocked/page";
-    const later = [];
-    const guard = replayPathGuard(ph, blocked, () => path, (fn) => later.push(fn));
+    let path = "/open";
+    const guard = replayPathGuard(ph, blocked, () => path);
 
-    guard();
-    path = "/open";
-    guard();
-    expect(ph.startSessionRecording).not.toHaveBeenCalled();
-
-    later.forEach((fn) => fn());
-    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
-    guard();
-    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops a recorder that started anyway on a blocked page", () => {
-    const ph = recorder();
-    const guard = replayPathGuard(ph, blocked, () => "/blocked/page", () => {});
-
-    guard();
-    ph.startSessionRecording();
-    guard();
+    guard.check();
+    expect(ph.sessionRecordingStarted()).toBe(false);
+    path = "/blocked/page";
+    guard.check();
+    guard.check();
 
     expect(ph.stopSessionRecording).toHaveBeenCalledTimes(2);
+  });
+
+  it("resumes only when the next page has committed, never from events", () => {
+    const ph = recorder();
+    let path = "/blocked/page";
+    const guard = replayPathGuard(ph, blocked, () => path);
+
+    guard.check();
+    path = "/open";
+    guard.check();
+    guard.check();
+    expect(ph.startSessionRecording).not.toHaveBeenCalled();
+
+    guard.committed();
+    guard.committed();
+    expect(ph.startSessionRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not resume on a commit while a blocked page is showing", () => {
+    const ph = recorder();
+    const guard = replayPathGuard(ph, blocked, () => "/blocked/page");
+
+    guard.check();
+    guard.committed();
+
+    expect(ph.startSessionRecording).not.toHaveBeenCalled();
   });
 });
 
@@ -308,9 +337,10 @@ describe("initPostHog on a self-hosted install", () => {
   afterEach(() => {
     window.history.replaceState({}, "", "/");
     delete navigator.doNotTrack;
+    delete navigator.msDoNotTrack;
+    delete window.doNotTrack;
   });
 
-  const painted = () => new Promise((resolve) => setTimeout(resolve, 30));
 
   const start = async () => {
     const module = await import("../posthog");
@@ -329,7 +359,6 @@ describe("initPostHog on a self-hosted install", () => {
     expect(key).toBe(KEY);
     expect(options.api_host).toBe(HOST);
     expect(options.session_recording.maskTextSelector).toBe("*");
-    await painted();
     expect(mocks.posthog.startSessionRecording).toHaveBeenCalled();
     expect(mocks.posthog.identify).toHaveBeenCalledWith(
       "user-1",
@@ -355,25 +384,51 @@ describe("initPostHog on a self-hosted install", () => {
     );
   });
 
-  it("pauses replay on each navigation to a blocked page and resumes after it", async () => {
+  it("wires the blocked-page rules into the options PostHog starts with", async () => {
     mocks.get.mockResolvedValue(answer(ON));
     await start();
-    await painted();
-    const [eventName, onEvent] = mocks.posthog.on.mock.calls[0];
-    expect(eventName).toBe("eventCaptured");
-    mocks.posthog.sessionRecordingStarted.mockReturnValue(true);
-    mocks.posthog.startSessionRecording.mockClear();
+    const { before_send } = mocks.posthog.init.mock.calls[0][1];
 
     window.history.replaceState({}, "", "/dashboard/observe/project");
-    onEvent({ event: "$pageview" });
-    expect(mocks.posthog.stopSessionRecording).toHaveBeenCalled();
+    expect(before_send({ event: "$snapshot", properties: {} })).toBeNull();
+    window.history.replaceState({}, "", "/dashboard/home");
+    expect(before_send({ event: "$snapshot", properties: {} })).not.toBeNull();
+  });
 
-    mocks.posthog.sessionRecordingStarted.mockReturnValue(false);
+  it("stops replay on any captured event on a blocked page, resumes on commit", async () => {
+    mocks.get.mockResolvedValue(answer(ON));
+    const { module } = await start();
+    const [eventName, onEvent] = mocks.posthog.on.mock.calls[0];
+    expect(eventName).toBe("eventCaptured");
+    expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(1);
+
+    window.history.replaceState({}, "", "/dashboard/observe/project");
+    onEvent({ event: "$autocapture" });
+    expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledTimes(1);
+    onEvent({ event: "$snapshot" });
+    expect(mocks.posthog.stopSessionRecording).toHaveBeenCalledTimes(2);
+
     window.history.replaceState({}, "", "/dashboard/home");
     onEvent({ event: "$pageview" });
-    expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
-    await painted();
     expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(1);
+    module.notifyRouteCommitted();
+    expect(mocks.posthog.startSessionRecording).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["navigator.doNotTrack is 1", () => Object.defineProperty(navigator, "doNotTrack", { value: "1", configurable: true })],
+    ["navigator.doNotTrack is yes", () => Object.defineProperty(navigator, "doNotTrack", { value: "yes", configurable: true })],
+    ["navigator.msDoNotTrack is 1", () => Object.defineProperty(navigator, "msDoNotTrack", { value: "1", configurable: true })],
+    ["window.doNotTrack is 1", () => Object.defineProperty(window, "doNotTrack", { value: "1", configurable: true })],
+  ])("starts nothing when %s", async (_, arrange) => {
+    arrange();
+    mocks.get.mockResolvedValue(answer(ON));
+
+    const { started } = await start();
+
+    expect(started).toBe(false);
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(mocks.posthog.init).not.toHaveBeenCalled();
   });
 
   it("starts nothing when the browser asks not to be tracked", async () => {
@@ -412,7 +467,6 @@ describe("initPostHog on a self-hosted install", () => {
     expect(mocks.posthog.init.mock.calls[0][1].disable_session_recording).toBe(
       true,
     );
-    await painted();
     expect(mocks.posthog.startSessionRecording).not.toHaveBeenCalled();
   });
 
