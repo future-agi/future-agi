@@ -808,7 +808,7 @@ def _record_dropped(locked: HostedHarnessJob, move: Any, agent_version_id: Any) 
     outcome = "not_requested" if offered else "superseded"
     _record_activation(move["agent_version_id"], {str(locked.id): outcome})
     if offered:
-        offer_quietly(locked.id, move["agent_version_id"])
+        offer_quietly(locked.id, move["agent_version_id"], outcome=outcome)
         schedule_reconcile(locked.id)
 
 
@@ -1225,8 +1225,6 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     """A check ended without its move, and nobody picked that version: production's,
     whose own move it was or was dropped for it, is offered."""
     from simulate.services.harness_agent_versions import (
-        _LEFT_BEHIND,
-        _OFFERED,
         _record_activation,
         _side_row,
         production_of,
@@ -1245,9 +1243,7 @@ def _offer_production(environment: HostedHarnessJob, version: Any) -> None:
     if outcome == "superseded" and production.id != version.id:
         _record_activation(production.id, {str(environment.id): "not_requested"})
         outcome = "not_requested"
-    # Only where production's own move waits or left it behind, as the reconcile asks.
-    if outcome == "not_requested" or outcome in _OFFERED or outcome in _LEFT_BEHIND:
-        offer_quietly(environment.id, production.id)
+    offer_quietly(environment.id, production.id, outcome=outcome)
     schedule_reconcile(environment.id)
 
 
@@ -1414,7 +1410,7 @@ def complete_move(
             result = _revalidate(locked, version, move)
             if result == "superseded" and move.get("quiet"):
                 # Nobody chose this: production's version is offered.
-                offer_quietly(locked.id, version.id)
+                offer_quietly(locked.id, version.id, outcome="not_requested")
                 schedule_reconcile(locked.id)
                 return "not_requested"
             return result

@@ -4,6 +4,7 @@ and production, once moved by hand, stays where it was put."""
 
 import copy
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -1976,32 +1977,74 @@ def test_kept_by_hand_on_a_busy_environment_it_is_offered_at_once(world, settled
     assert _cards_of(world, newer) == [State.PENDING]
 
 
-@pytest.mark.parametrize("before", [True, False])
-def test_kept_by_hand_a_no_stops_the_card_only_if_given_after_the_move_was_asked(
-    world, before
-):
-    kept, newer = _waits(world)
-    asked = datetime.fromisoformat(versions._requested_at(newer)[str(world.env.id)])
-    HarnessNudge.no_workspace_objects.create(
+def _card(world, trigger, state, *, base=None, facts=None, answered_at=None):
+    return HarnessNudge.no_workspace_objects.create(
         job=world.env,
         organization=world.env.organization,
         workspace=world.env.workspace,
         target=HarnessNudge.Target.ENVIRONMENT,
-        state=State.ANSWERED_NO,
-        facts={},
-        trigger_agent_version_id=newer,
-        base_agent_version_id=kept,
+        state=state,
+        facts=facts or {},
+        trigger_agent_version_id=trigger,
+        base_agent_version_id=base,
         base_environment_version_id=world.env.environment_version_id,
+        answered_at=answered_at,
+    )
+
+
+def _not_written_where_it_ends(path):
+    # On the reconcile's path, the card is left to the reconcile scheduled at the end.
+    return (
+        patch.object(nudges, "offer_quietly") if path == "reconcile" else nullcontext()
+    )
+
+
+@pytest.mark.parametrize("path", ["writer", "reconcile"])
+@pytest.mark.parametrize("before", [True, False])
+def test_kept_by_hand_a_no_stops_the_card_only_if_given_after_the_move_was_asked(
+    world, before, path
+):
+    kept, newer = _waits(world)
+    asked = datetime.fromisoformat(versions._requested_at(newer)[str(world.env.id)])
+    _card(
+        world,
+        newer,
+        State.ANSWERED_NO,
+        base=kept,
         answered_at=asked + timedelta(minutes=-1 if before else 1),
     )
 
-    with world.committed(execute=True):
+    with _not_written_where_it_ends(path), world.committed(execute=True):
         _by_hand(world, kept)
     world.reconcile()
 
     assert world.default == kept
     expected = [State.ANSWERED_NO, State.PENDING] if before else [State.ANSWERED_NO]
     assert sorted(_cards_of(world, newer)) == sorted(expected)
+
+
+@pytest.mark.parametrize("path", ["writer", "reconcile"])
+def test_an_older_no_stands_where_the_environment_never_asked_for_the_version(
+    world, path
+):
+    # Pinned, or a follower the move only offered: no request of its own is recorded.
+    kept, newer = _waits(world)
+    _card(
+        world,
+        newer,
+        State.ANSWERED_NO,
+        base=kept,
+        answered_at=timezone.now() - timedelta(days=1),
+    )
+    runtime = HarnessAgentVersionRuntime.objects.get(agent_version_id=newer)
+    runtime.agent_payload = {**runtime.agent_payload, "requested_at": {}}
+    runtime.save(update_fields=["agent_payload"])
+
+    with _not_written_where_it_ends(path), world.committed(execute=True):
+        _by_hand(world, kept)
+    world.reconcile()
+
+    assert _cards_of(world, newer) == [State.ANSWERED_NO]
 
 
 @pytest.mark.parametrize(
@@ -2162,6 +2205,170 @@ def test_a_card_that_cannot_be_written_leaves_the_move_made(world, caplog):
     assert world.default == kept
     assert _cards_of(world, newer) == []
     assert "harness_quiet_offer_failed" in caplog.text
+
+
+def _dropped_with_no_card(world):
+    """Kept by hand while a quiet move waited: the move is dropped, no card written."""
+    kept, newer = _waits(world)
+    with patch.object(nudges, "offer_quietly"), world.committed():
+        _by_hand(world, kept)
+    world.env.refresh_from_db()
+    return kept, newer
+
+
+def _refused(world, kept, newer, why):
+    head = HostedHarnessJob.no_workspace_objects.filter(id=world.env.id)
+    if why == "pinned":
+        # As the move's end records it where the environment was pinned meanwhile.
+        _pinned(world.env)
+        versions._record_activation(newer, {str(world.env.id): "pinned"})
+    elif why == "no_environment_version":
+        head.update(environment_version=None)
+    elif why == "being_deleted":
+        head.update(
+            state=HostedHarnessJob.State.RUNNING,
+            cancel_reason="environment_deleted",
+            cancel_requested_at=timezone.now(),
+        )
+    elif why == "already_on_it":
+        head.update(agent_version_id=newer)
+        world.built_with(newer)
+    elif why == "superseded":
+        # A newer version of the agent is offered already.
+        later = world.agent.create_version(
+            description="later",
+            commit_message="later",
+            version_number=world.version(newer).version_number + 1,
+        )
+        _card(
+            world,
+            later.id,
+            State.PENDING,
+            base=kept,
+            facts={"agent_default_moved": False},
+        )
+    elif why.startswith("card_"):
+        _card(world, newer, why[5:], base=kept, answered_at=timezone.now())
+    world.env.refresh_from_db()
+
+
+_STANDING = [
+    State.PENDING,
+    State.ANSWERED_NO,
+    State.QUEUED,
+    State.RUNNING,
+    State.APPLIED,
+    State.NO_CHANGE,
+    State.FAILED,
+]
+
+
+@pytest.mark.parametrize("who", ["writer", "reconcile"])
+@pytest.mark.parametrize(
+    "why",
+    [
+        "none",
+        "cards_off",
+        "no_environment_version",
+        "pinned",
+        "being_deleted",
+        "already_on_it",
+        "superseded",
+        *(f"card_{state}" for state in _STANDING),
+    ],
+)
+def test_the_writer_refuses_every_card_the_reconcile_refuses(world, who, why):
+    # A table, so the two cannot drift: each row is refused by both, or by neither.
+    kept, newer = _dropped_with_no_card(world)
+    _refused(world, kept, newer, why)
+    before = _cards_of(world, newer).count(State.PENDING)
+
+    with (
+        patch.object(nudges, "nudges_enabled", return_value=why != "cards_off"),
+        world.committed(execute=True),
+    ):
+        if who == "writer":
+            outcome = "pinned" if why == "pinned" else "not_requested"
+            nudges.offer_quietly(world.env.id, newer, outcome=outcome)
+        else:
+            nudges.reconcile_environment_nudges(world.env.id)
+
+    assert _cards_of(world, newer).count(State.PENDING) == before + (why == "none")
+
+
+def _snapshot(world):
+    return list(
+        HarnessNudge.no_workspace_objects.filter(job=world.env)
+        .order_by("id")
+        .values_list(
+            "id",
+            "state",
+            "facts",
+            "trigger_agent_version_id",
+            "base_agent_version_id",
+            "base_environment_version_id",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "kept_by_hand",
+        "kept_by_hand_busy",
+        "kept_by_hand_failed",
+        "saved_twice",
+        "check_failed",
+        "turned_down",
+    ],
+)
+def test_after_the_card_is_written_one_reconcile_changes_nothing(
+    world, storage, inline, ending
+):  # noqa: F811
+    head = HostedHarnessJob.no_workspace_objects.filter(id=world.env.id)
+    if ending == "saved_twice":
+        _, newer = _saved_twice(world, storage, "add")
+        with world.committed():
+            settle_validations(world.env)
+    elif ending == "turned_down":
+        kept = world.code()
+        world.built_with(kept)
+        HarnessNudge.no_workspace_objects.filter(job=world.env).delete()
+        head.update(state=HostedHarnessJob.State.RUNNING)
+        with world.committed(execute=True):
+            saved = _set(world.client, world.agent, **CHANGES["add"])
+        newer = saved["version"]["id"]
+        _store_reading(world.version(newer))
+        with world.committed(execute=True):
+            _preflight(world.version(newer))
+        head.update(state=HostedHarnessJob.State.COMPLETED)
+        with world.committed(execute=True):
+            _by_hand(world, kept, "make")
+        with world.committed():
+            versions._activate(
+                world.version(newer),
+                [world.env.id],
+                by_production=[world.env.id],
+                quiet=[world.env.id],
+            )
+    else:
+        kept, newer = _waits(world)
+        if ending == "check_failed":
+            job = _check_fails(world)
+            with world.committed():
+                validation.finish_validation(job.id)
+        else:
+            state = {"kept_by_hand_busy": "running", "kept_by_hand_failed": "failed"}
+            if ending in state:
+                head.update(state=state[ending])
+            with world.committed():
+                _by_hand(world, kept, "make")
+    assert _cards_of(world, newer) == [State.PENDING]
+    written = _snapshot(world)
+
+    world.reconcile()
+
+    assert _snapshot(world) == written
 
 
 @pytest.mark.parametrize("settled", [False, True])

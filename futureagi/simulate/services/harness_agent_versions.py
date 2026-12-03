@@ -2401,8 +2401,7 @@ def _activate(
         stayed = outcome in _OFFERED or outcome == "pinned"
         if stayed and str(environment_id) in quietly:
             replace_offer(environment_id, version)
-            if outcome in _OFFERED:
-                offer_quietly(environment_id, version.id)
+            offer_quietly(environment_id, version.id, outcome=outcome)
         # Pinned meanwhile, it chose to stay: a values-only change offers it nothing
         # new.
         if stayed and not (outcome == "pinned" and str(environment_id) in quietly):
