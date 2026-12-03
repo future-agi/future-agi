@@ -306,14 +306,23 @@ describe("Insights hub nav item", () => {
     expect(hubItem(result).info.type).toBe(EnterpriseMark);
   });
 
-  it("has no mark while one hub feature still works", () => {
-    setInsightsHubOverride(true);
-    const { result } = renderNavigation({
-      ...HUB_DENIED,
-      features: { ...HUB_DENIED.features, instant_eval: { allowed: true } },
-    });
-    expect(hubItem(result).info).toBeUndefined();
-  });
+  it.each([
+    ["Insights", "instant_eval"],
+    ["Instant eval", "insights"],
+  ])(
+    "has no mark while one hub feature still works (only %s denied)",
+    (_denied, allowedFeature) => {
+      setInsightsHubOverride(true);
+      const { result } = renderNavigation({
+        ...HUB_DENIED,
+        features: {
+          ...HUB_DENIED.features,
+          [allowedFeature]: { allowed: true },
+        },
+      });
+      expect(hubItem(result).info).toBeUndefined();
+    },
+  );
 
   it("has no mark while capabilities load", () => {
     setInsightsHubOverride(true);
