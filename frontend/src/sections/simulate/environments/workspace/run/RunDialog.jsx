@@ -41,6 +41,7 @@ import PlanRow, { PlanRowSkeleton } from "./PlanRow";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
+import { runsProblem } from "../scenarios/trialsLimits";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ReadyToRunSection from "./readiness/ReadyToRunSection";
@@ -394,6 +395,7 @@ export default function RunDialog({
   } else if (!runAll && runIds.length === 0) {
     blocked = COPY.noneInSuite(named(suite));
   }
+  if (!blocked && runIds) blocked = runsProblem(runIds.length, trials);
   // Tools that reach production are blocked in this controlled test.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)

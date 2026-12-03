@@ -21,6 +21,7 @@ from simulate.views.chat_simulation import (
     TestExecutionChatBatchView,
 )
 from simulate.views.debug_analysis import TestExecutionDebugAnalysisView
+from simulate.views.harness_scenario_tags import HarnessScenarioTagViewSet
 from simulate.views.preview_pagination import (
     RunTestPreviewExecutionsView,
     TestExecutionPreviewCallsView,
@@ -42,6 +43,7 @@ from simulate.views.run_test import (
     CallExecutionRerunView,
     CSVExportView,
     DeleteEvalConfigView,
+    ExecutionStatusOnlyView,
     GetEvalConfigStructureView,
     PerformanceSummaryView,
     RunNewEvalsOnTestExecutionView,
@@ -110,6 +112,7 @@ from .views.agent_connect import (
     AgentFoundCheckView,
     AgentScanDetailView,
     AgentScanView,
+    ConnectedAgentView,
 )
 from .views.agent_setup import StoredAgentView
 from .views.agent_version import (
@@ -128,6 +131,7 @@ from .views.agent_versions import (
     AgentVersionDiscardView,
     AgentVersionProductionView,
     AgentVersionRetryView,
+    AgentVersionValuesView,
     RemovedAgentVersionDeleteView,
 )
 from .views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
@@ -189,6 +193,11 @@ router.register(
     r"alk-simulate", ALKSimulateIngestionViewSet, basename="alk-simulate-ingestion"
 )
 router.register(r"harness-jobs", HarnessJobViewSet, basename="harness-job")
+router.register(
+    r"harness-environments/(?P<environment_id>[^/.]+)/scenario-tags",
+    HarnessScenarioTagViewSet,
+    basename="harness-scenario-tags",
+)
 router.register(
     r"harness-environments",
     HarnessEnvironmentViewSet,
@@ -415,6 +424,11 @@ urlpatterns = [
         name="agent-versions-compatibility",
     ),
     path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/values/",
+        AgentVersionValuesView.as_view(),
+        name="agent-versions-values",
+    ),
+    path(
         "agent-definitions/<uuid:agent_id>/build-preflight/",
         AgentBuildPreflightView.as_view(),
         name="agent-build-preflight",
@@ -431,6 +445,7 @@ urlpatterns = [
         name="agents-scan-detail",
     ),
     path("agents/connect/", AgentConnectView.as_view(), name="agents-connect"),
+    path("agents/connected/", ConnectedAgentView.as_view(), name="agents-connected"),
     path(
         "agents/connect/availability/",
         AgentConnectAvailabilityView.as_view(),
@@ -669,6 +684,11 @@ urlpatterns = [
         "api/call-executions/",
         CallExecutionAPIView.as_view(),
         name="api-call-executions",
+    ),
+    path(
+        "test-executions/<uuid:test_execution_id>/status/",
+        ExecutionStatusOnlyView.as_view(),
+        name="test-execution-status-only",
     ),
     # New endpoints for individual details
     path(

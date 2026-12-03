@@ -201,7 +201,10 @@ def _path(route, run, environment):
         return reverse(view_name)
     if target.run_lookup is None:
         ids = {"pk": environment.id}
-        if view_name == "simulate:harness-environment-suite-members":
+        if view_name in (
+            "simulate:harness-environment-suite-members",
+            "simulate:harness-environment-suite-member-page",
+        ):
             ids["version_id"] = uuid.uuid4()
         return reverse(view_name, kwargs=ids)
     ids = {"pk": run.job.id, "test_execution_id": run.execution.id}

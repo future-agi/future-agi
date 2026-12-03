@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Alert,
@@ -39,6 +39,8 @@ import { MONO } from "./format";
 import { buildFromAgentPayload, readyToBuild } from "./buildPayload";
 
 const DEFAULT_SCENARIO_COUNT = 10;
+const SPENT_KEY_TEXT =
+  "This build was already sent with different settings. Press Build environment again to send it as a new build.";
 const QUICK_COUNTS = [10, 25, 50, 100].filter((n) => n <= MAX_SCENARIO_COUNT);
 
 const scenarioCountOf = (text) => {
@@ -99,6 +101,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const sources = useBuildSources();
   const [testFocus, setTestFocus] = useState("");
   const [building, setBuilding] = useState(false);
+  const inFlight = useRef(false);
+  const buildKey = useRef(null);
+  useEffect(() => {
+    if (open) buildKey.current = harnessIdempotencyKey();
+  }, [open]);
   // The text outlives `errorOpen` so the alert keeps it while it collapses.
   const [error, setError] = useState("");
   const [errorOpen, setErrorOpen] = useState(false);
@@ -121,6 +128,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   const options = listed || !version ? versions : [version, ...versions];
   const preflight = useBuildPreflight(agent.id, chosen, { enabled: !!chosen });
   const blocked = !preflight.data?.ok;
+  // Nothing stops the build, so the person chooses: the button says so.
+  const warned =
+    !blocked &&
+    preflight.data.checks.some((check) => check.status === "warning");
   const reason = !name.trim()
     ? "Name it first"
     : !scenarioCount
@@ -136,6 +147,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               : "";
 
   const build = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (!buildKey.current) buildKey.current = harnessIdempotencyKey();
     setBuilding(true);
     setErrorOpen(false);
     try {
@@ -149,14 +163,18 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           testFocus,
           sourceSelection: sources.selection,
         }),
-        harnessIdempotencyKey(),
+        buildKey.current,
       );
       onClose();
       navigate(paths.dashboard.simulate.environments.detail(dto.job.job_id));
     } catch (e) {
+      const spent = e?.error === "idempotency_conflict";
+      if (spent) buildKey.current = harnessIdempotencyKey();
       setBuilding(false);
-      setError(errorMessage(e));
+      setError(spent ? SPENT_KEY_TEXT : errorMessage(e));
       setErrorOpen(true);
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -167,7 +185,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
       isLoading={building}
       title="Build environment"
       subTitle={`We read ${agent.name} and build its environment: simulated tools, seeded data, rules and scenarios.`}
-      actionBtnTitle="Build environment"
+      actionBtnTitle={warned ? "Build anyway" : "Build environment"}
       isValid={
         !!version &&
         !!name.trim() &&
