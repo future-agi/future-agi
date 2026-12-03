@@ -339,7 +339,9 @@ export default function TrialAnswersView({
       />
 
       {/* ── counts ── */}
-      <MetricStrip items={strip} sx={{ mt: 1.5 }} />
+      <Box data-testid="answer-tiles">
+        <MetricStrip items={strip} sx={{ mt: 1.5 }} />
+      </Box>
       <Typography sx={{ typography: "s3", color: "text.tertiary", mt: 0.75 }}>
         {questions.length > 1 ? `Question ${qi + 1}: ` : ""}
         {denominatorLine({
@@ -492,7 +494,11 @@ export default function TrialAnswersView({
       {outcomes.length > 0 && (
         <Box sx={{ mt: 3 }}>
           <SectionHead title="Against the run's task checks" />
-          <Table size="small" sx={{ maxWidth: 640 }}>
+          <Table
+            size="small"
+            aria-label="Answers against the run's task checks"
+            sx={{ maxWidth: 640 }}
+          >
             <TableHead>
               <TableRow>
                 <TableCell sx={headSx}>Answer</TableCell>
@@ -569,7 +575,11 @@ export default function TrialAnswersView({
           />
         ) : (
           <>
-            <Table size="small" sx={{ tableLayout: "fixed" }}>
+            <Table
+              size="small"
+              aria-label="Answers per trial"
+              sx={{ tableLayout: "fixed" }}
+            >
               <TableHead>
                 <TableRow>
                   <TableCell sx={{ ...headSx, width: 96 }}>Trial</TableCell>

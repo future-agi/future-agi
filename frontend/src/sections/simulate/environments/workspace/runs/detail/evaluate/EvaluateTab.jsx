@@ -144,7 +144,7 @@ export default function EvaluateTab({
             here, each with its own id.
           </Typography>
         )}
-        <Stack spacing={0.25}>
+        <Stack spacing={0.25} data-testid="evaluate-results">
           {asks.map((ask) => {
             const selected = !isComposing && ask.id === openId;
             return (
