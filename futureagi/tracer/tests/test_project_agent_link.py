@@ -147,6 +147,19 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
         agent_kind="source",
     )
 
+    # Warm up auth/middleware caches before counting steady-state SQL queries.
+    with patch(
+        "tracer.views.project.V2AnalyticsQueryService",
+        side_effect=RuntimeError("skip ch"),
+    ):
+        assert (
+            auth_client.get(
+                "/tracer/project/list_projects/",
+                {"project_type": "observe", "page_number": 0, "page_size": 20},
+            ).status_code
+            == status.HTTP_200_OK
+        )
+
     with (
         patch(
             "tracer.views.project.V2AnalyticsQueryService",
