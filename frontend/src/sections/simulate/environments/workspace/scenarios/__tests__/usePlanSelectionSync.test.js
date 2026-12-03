@@ -69,6 +69,36 @@ describe("usePlanSelectionSync: the scenarios table and the run plan as one pick
     expect(onPlanKeysChange).toHaveBeenCalledWith(["k1", "k2"], undefined);
   });
 
+  it("leaves the table alone when the plan opens on everything, and takes it back to every row when the plan returns to everything", async () => {
+    const { rerender, selection } = setup({ planExclude: [] });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(selection.replaceAll).not.toHaveBeenCalled();
+    const base = {
+      envId: "env-1",
+      selection,
+      planOpen: true,
+      onPlanKeysChange: vi.fn(),
+      selectionSig: "include:0:",
+    };
+    rerender({
+      ...base,
+      planExclude: ["k2"],
+      resolveKeys: async () => ({ keys: [] }),
+    });
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenCalledWith(["r2"]),
+    );
+    // The left-out one ticked again in the plan: the table follows, every row ticked.
+    rerender({
+      ...base,
+      planExclude: [],
+      resolveKeys: async () => ({ keys: [] }),
+    });
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenLastCalledWith([]),
+    );
+  });
+
   it("passes every scenario but some both ways: the table all but those rows, the plan all but those keys", async () => {
     const { rerender, selection, onPlanKeysChange } = setup({
       planExclude: ["k2"],

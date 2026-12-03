@@ -183,6 +183,7 @@ export const RUN_PLAN_COPY = {
   selectEvery: "Select every scenario that can run",
   searchScenarios: "Search scenarios",
   noMatch: "No scenario matches",
+  matchesHeld: "Every match is held back or can't run here. See below.",
   nothingUntilFixed: "Nothing can run until what's held back below is fixed",
   nothingRuns: "Nothing can run yet",
   heldTitle: "Held back",

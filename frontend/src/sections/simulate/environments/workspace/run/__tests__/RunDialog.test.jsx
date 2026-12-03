@@ -1723,6 +1723,35 @@ describe("RunDialog split of a locked version", () => {
       expect(runButton()).toHaveTextContent("Run 1 scenario");
     });
 
+    it("narrows the held-back group to a search's matches, and says when every match is held", async () => {
+      const user = userEvent.setup();
+      state.selection = selection();
+      renderDialog();
+      const list = within(screen.getByTestId("run-scenarios"));
+      await user.type(list.getByRole("textbox", { name: /search/i }), "k2");
+      await waitFor(() =>
+        expect(
+          list.getByText(
+            "Every match is held back or can't run here. See below.",
+          ),
+        ).toBeInTheDocument(),
+      );
+      expect(list.getByTestId("run-scenarios-held")).toHaveTextContent(
+        "Held back · 1",
+      );
+      // The header still counts every pick.
+      expect(screen.getByTestId("run-scenarios-count")).toHaveTextContent(
+        "1 of 2 will run · 1 held back",
+      );
+
+      await user.clear(list.getByRole("textbox", { name: /search/i }));
+      await user.type(list.getByRole("textbox", { name: /search/i }), "k1");
+      await waitFor(() =>
+        expect(list.queryByTestId("run-scenarios-held")).toBeNull(),
+      );
+      expect(list.getByRole("checkbox", { name: "k1" })).toBeInTheDocument();
+    });
+
     it("counts nothing from the last answer once every scenario is unticked", async () => {
       const user = userEvent.setup();
       state.selection = selection({

@@ -230,14 +230,22 @@ export default function ScenarioChecklist({
   const runnable = all.filter(
     (one) => !isHeld(one.scenario_key) && !isOut(one.scenario_key),
   );
-  // Held and can't-run scenarios come by key from the server; a row not loaded yet shows its key.
+  // Held and can't-run scenarios come by key from the server; a row not loaded yet shows its key. A search narrows
+  // them to its matches, as it does the list.
   const byKey = new Map(all.map((one) => [one.scenario_key, one]));
   const rowOf = (key) => byKey.get(key) || { scenario_key: key };
-  const heldRows = Object.keys(heldBack).map(rowOf);
-  const outRows = Object.keys(cantRun)
-    .filter((key) => !isHeld(key))
-    .map(rowOf);
-  const heldPicked = heldRows.filter((one) =>
+  const searching = Boolean(query.trim());
+  const heldRows = searching
+    ? all.filter((one) => isHeld(one.scenario_key))
+    : Object.keys(heldBack).map(rowOf);
+  const outRows = (
+    searching
+      ? all.filter((one) => isOut(one.scenario_key))
+      : Object.keys(cantRun).map(rowOf)
+  ).filter((one) => !isHeld(one.scenario_key));
+  // The header counts every held-back pick; the folded group, the ones it lists.
+  const heldPicked = Object.keys(heldBack).filter(isPicked).length;
+  const heldListedPicked = heldRows.filter((one) =>
     isPicked(one.scenario_key),
   ).length;
   const allOn = allState === "all";
@@ -259,7 +267,9 @@ export default function ScenarioChecklist({
 
   const cantRunCount = Object.keys(cantRun).length;
   let emptyText = COPY.nothingRuns;
-  if (query.trim()) emptyText = COPY.noMatch;
+  if (searching)
+    emptyText =
+      heldRows.length || outRows.length ? COPY.matchesHeld : COPY.noMatch;
   else if (heldRows.length) emptyText = COPY.nothingUntilFixed;
 
   return (
@@ -407,8 +417,8 @@ export default function ScenarioChecklist({
                 testId="run-scenarios-held"
                 title={COPY.heldTitle}
                 note={
-                  heldPicked
-                    ? COPY.heldNoteSelected(heldPicked)
+                  heldListedPicked
+                    ? COPY.heldNoteSelected(heldListedPicked)
                     : COPY.heldNoteNone
                 }
                 rows={heldRows}

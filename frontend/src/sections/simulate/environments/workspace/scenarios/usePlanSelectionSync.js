@@ -10,8 +10,8 @@ const pickSig = (keys, exclude) =>
  * Keeps the scenarios table's selection and the open run plan's list as one pick, matched by scenario key: a tick in
  * either shows in the other. A pick is either only some keys, or every scenario but some (the left-out ones). The
  * table holds row ids, so the plan's keys are found through the list. A key the table doesn't list (another scenario
- * version's) stays picked in the plan only. While the plan runs everything, with none left out, the table stays as
- * it is.
+ * version's) stays picked in the plan only. A plan that opens on everything leaves the table as it is; one that
+ * comes back to everything (the last left-out one ticked again) takes the table back to every row too.
  */
 export default function usePlanSelectionSync({
   envId,
@@ -28,9 +28,7 @@ export default function usePlanSelectionSync({
 }) {
   // The pick both sides last agreed on, so neither answers its own echo.
   const agreed = useRef(null);
-  let planSig = null;
-  if (planOpen && (planKeys || planExclude?.length))
-    planSig = pickSig(planKeys, planExclude);
+  const planSig = planOpen ? pickSig(planKeys, planExclude) : null;
 
   // The plan's pick → the table.
   useEffect(() => {
@@ -39,7 +37,9 @@ export default function usePlanSelectionSync({
       return undefined;
     }
     if (planSig === null || planSig === agreed.current) return undefined;
-    if (!planKeys && !allButFits) {
+    // Opening on everything, with nothing agreed yet: the table keeps its own pick.
+    const everything = !planKeys && !planExclude?.length;
+    if ((everything && agreed.current === null) || (!planKeys && !allButFits)) {
       agreed.current = planSig;
       return undefined;
     }
