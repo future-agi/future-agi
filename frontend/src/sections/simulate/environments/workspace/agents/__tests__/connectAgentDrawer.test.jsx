@@ -76,6 +76,8 @@ vi.mock("src/sections/agent-playground/connect/GitHubConnectFlow", () => ({
     <div>{`GitHub ${outcome}, back to ${returnTo}`}</div>
   ),
 }));
+// Sync beside the version has its own tests.
+vi.mock("../SyncVersionButton", () => ({ default: () => null }));
 vi.mock(
   "src/sections/agent-playground/connected/detail/AgentVersionSelect",
   () => ({ default: ({ value }) => <div>{`version ${value}`}</div> }),
