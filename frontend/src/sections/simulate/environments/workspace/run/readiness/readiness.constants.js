@@ -178,7 +178,6 @@ export const RUN_PLAN_COPY = {
   trialsLabel: "Trials per scenario",
   scenariosTitle: "Scenarios",
   cantRunHere: (n) => `${n} can't run here`,
-  willRunOf: (n, of) => `${n} of ${of} will run`,
   heldCount: (n) => `${n} held back`,
   selectEvery: "Select every scenario that can run",
   searchScenarios: "Search scenarios",

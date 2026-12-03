@@ -578,11 +578,9 @@ export const AGENT_VERSIONS_COPY = {
 
 export const RUN_DIALOG_COPY = {
   seed: "Seed (optional)",
-  seedLine: "Seed",
   seedNew: "New seed",
   edit: "Edit",
   done: "Done",
-  seedHelp: "The same seed draws the same personas and variations again",
   default: "default",
   none: "None yet",
   loading: "Loading versions…",
@@ -615,6 +613,8 @@ export const RUN_DIALOG_COPY = {
   membersError: "Couldn't load the scenarios in this version.",
   // Starts the pick again from every scenario of the picked version.
   pickAll: "Select all scenarios",
+  tooManyLeftOut: (n) =>
+    `Over ${n} left out. Clear the list and tick the ones to run instead.`,
   trials: (n) => `${n} repeat${n === 1 ? "" : "s"} each.`,
   // The train or test split of the picked versions' lock.
   split: {
@@ -650,7 +650,6 @@ export const RUN_DIALOG_COPY = {
   runAnyway: "Run anyway",
   // How many scenarios the run sends; held ones are never sent.
   runCount: (n) => `Run ${n} ${n === 1 ? "scenario" : "scenarios"}`,
-  willRun: (n, of) => `${n} of ${of} will run`,
   heldBackLabel: "Held back",
   heldBackNote: "never sent, recorded as not run",
   heldScenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,

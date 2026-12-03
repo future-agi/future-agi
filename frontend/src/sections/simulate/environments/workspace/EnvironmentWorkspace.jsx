@@ -386,6 +386,7 @@ export default function EnvironmentWorkspace() {
       env={env}
       scenarioIds={runDialog.ids}
       excludeIds={runDialog.exclude}
+      unscorableKeys={[...unscorable]}
       trials={runDialog.trials || 1}
       // The detail the Evaluations tab reads, so an evaluation added from the plan shows in it at once.
       evaluations={

@@ -13,7 +13,10 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
+import {
+  READY_TO_RUN_COPY,
+  RUN_PLAN_COPY as COPY,
+} from "./readiness/readiness.constants";
 
 const ROW_H = 32;
 const ROW_SX = {
@@ -320,7 +323,7 @@ export default function ScenarioChecklist({
               }}
             >
               {/* Of the picked; with none picked, of every one listed. */}
-              {COPY.willRunOf(picked ?? asked, asked)}
+              {READY_TO_RUN_COPY.summary.willRunOf(picked ?? asked, asked)}
               {heldPicked > 0 && (
                 <Box
                   component="span"
@@ -342,7 +345,8 @@ export default function ScenarioChecklist({
           <FormSearchField
             searchQuery={query}
             onChange={(event) => onQueryChange(event.target.value)}
-            inputProps={{ "aria-label": COPY.searchScenarios }}
+            // The server reads at most 200 characters of a search.
+            inputProps={{ "aria-label": COPY.searchScenarios, maxLength: 200 }}
             sx={{
               width: 168,
               "& .MuiInputBase-input": { py: 0.5, typography: "s1" },
@@ -432,6 +436,8 @@ export default function ScenarioChecklist({
                 note={COPY.cantRunNote}
                 rows={outRows}
                 tipOf={(key) => cantRun[key]}
+                // Shown on the row too: the tooltip can't be reached by keyboard or touch.
+                tagOf={(key) => cantRun[key]}
               />
             </>
           )}

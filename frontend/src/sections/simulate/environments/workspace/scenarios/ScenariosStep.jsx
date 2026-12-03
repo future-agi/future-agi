@@ -59,7 +59,10 @@ import {
   useRunningScenarioValidation,
 } from "src/api/simulate-environments/scenariosHooks";
 import { useDebounce } from "src/hooks/use-debounce";
-import usePlanSelectionSync from "./usePlanSelectionSync";
+import usePlanSelectionSync, {
+  pickFromRows,
+  readTableRows,
+} from "./usePlanSelectionSync";
 import useSelection from "./useSelection";
 import PagedScenarioViews from "./PagedScenarioViews";
 import BulkTagMenu from "./BulkTagMenu";
@@ -473,20 +476,8 @@ export default function ScenariosStep({
   // unfiltered list is picked (so any number runs), else the picked keys. Rows only the unsaved changes add have
   // nothing saved to run.
   const resolvePick = async () => {
-    if (sel.mode === "all" && !hasSearchOrFilters) {
-      const unticked = new Set(sel.idList);
-      const rows = await resolveScenarioSelection(env?.id, {
-        mode: "all",
-        pick: (row) => [runnableScenarioKey(row), row.id],
-      });
-      // Only rows the unsaved changes add left ticked: nothing saved runs.
-      if (!rows.some(([key, id]) => key && !unticked.has(id)))
-        return { keys: [] };
-      const exclude = rows
-        .filter(([key, id]) => key && unticked.has(id))
-        .map(([key]) => key);
-      return { keys: undefined, exclude };
-    }
+    if (sel.mode === "all" && !hasSearchOrFilters)
+      return pickFromRows(await readTableRows(env?.id), sel);
     return {
       keys: (await resolveSelection(runnableScenarioKey)).filter(Boolean),
     };
@@ -515,11 +506,11 @@ export default function ScenariosStep({
     envId: env?.id,
     selection: sel,
     selectionSig: `${sel.mode}:${sel.count}:${sel.idList.join(",")}`,
-    resolveKeys: resolvePick,
+    filtered: hasSearchOrFilters,
+    resolveFiltered: () => resolveSelection(runnableScenarioKey),
     planOpen: Boolean(runPlan),
     planKeys: runPlan?.keys,
     planExclude: runPlan?.exclude,
-    allButFits: !hasSearchOrFilters,
     onPlanKeysChange: onRunPlanKeysChange,
   });
 

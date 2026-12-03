@@ -5,6 +5,7 @@ import {
   Button,
   ButtonBase,
   Chip,
+  IconButton,
   Stack,
   TextField,
   Tooltip,
@@ -18,20 +19,21 @@ import PlanRow from "./PlanRow";
 
 const MUTED_SX = { typography: "s1", color: "text.tertiary" };
 
+// A button, so keyboard and touch reach the explanation too.
 function InfoTip({ title }) {
   return (
     <Tooltip arrow title={title}>
-      <Box
-        component="span"
+      <IconButton
+        size="small"
         aria-label={title}
-        sx={{ display: "inline-flex", flexShrink: 0 }}
+        sx={{ p: 0.25, flexShrink: 0 }}
       >
         <Iconify
           icon="solar:info-circle-linear"
           width={14}
           sx={{ color: "text.disabled" }}
         />
-      </Box>
+      </IconButton>
     </Tooltip>
   );
 }

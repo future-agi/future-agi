@@ -1,14 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Box,
-  Button,
-  MenuItem,
-  Skeleton,
-  Stack,
-  TextField,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -29,19 +21,17 @@ import {
   fixIsActive,
   useFixRun,
 } from "src/api/simulate-environments/readinessFix";
-import {
-  AGENT_VERSIONS_COPY,
-  DRAFTS_COPY,
-  RUN_DIALOG_COPY as COPY,
-} from "../workspace.constants";
+import { DRAFTS_COPY, RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import { inlineRunError, planRefusal, seedRefusal } from "./runErrors";
 import PlanFactRows from "./PlanFactRows";
 import ScenarioChecklist from "./ScenarioChecklist";
-import PlanRow, { PlanRowSkeleton } from "./PlanRow";
+import { PlanRowSkeleton } from "./PlanRow";
+import { SplitRow, TrialsRow, VersionPickerRow } from "./PlanPickerRows";
 import RunBlockedLine from "./RunBlockedLine";
 import RunPlanDrawer from "./RunPlanDrawer";
 import RunPlanNote from "./RunPlanNote";
 import { runsProblem } from "../scenarios/trialsLimits";
+import useRunPick, { KEYS_SETTLE_MS, MAX_LEFT_OUT } from "./useRunPick";
 import { named } from "../agents/agentVersionStatus";
 import HeldBackBox from "./HeldBackBox";
 import ReadyToRunSection from "./readiness/ReadyToRunSection";
@@ -59,36 +49,14 @@ const CHANGED_SINCE_PROVED = "scenarios_need_revalidation";
 // version, an agent version the server marks pickable (its check passed), and
 // always the default.
 const PICKABLE = VERSION_PIECES;
-// Who runs, where, then which scenarios.
 const ROW_ORDER = ["agent", "environment", "suite"];
-// The run API's limit on trials per scenario.
-const MAX_TRIALS = 20;
-// How long the scenario ticks rest before readiness and the plan are asked about them.
-const KEYS_SETTLE_MS = 400;
 const LIVE_SX = { transition: "opacity 150ms", "&:empty": { display: "none" } };
 const DIMMED_SX = { ...LIVE_SX, opacity: 0.5 };
 const offered = (piece, version) =>
   version.isDefault ||
   (piece === "agent" ? version.pickable : version.status === "active");
 
-// The one red line, kept for what stops the run.
 const STOP_SX = { typography: "s3", color: "error.main" };
-const PICKER_SX = {
-  minWidth: 120,
-  "& .MuiInputBase-root": { typography: "s1" },
-  "& .MuiInputBase-input": { py: 0.5 },
-};
-const SPLITS = ["train", "test"];
-const ALL = "all";
-
-// Why an agent version isn't offered: its check failed or still runs, else it can't be run yet.
-const whyNotOffered = (version) =>
-  ["failed", "pending"].includes(version.preflightStatus)
-    ? AGENT_VERSIONS_COPY.preflight[version.preflightStatus]
-    : RUN_PLAN_COPY.cantRunYet;
-
-const optionLabel = (version) =>
-  version.isDefault ? `${named(version)} (${COPY.default})` : named(version);
 
 /**
  * Pick the agent, environment and scenario versions a run uses, see what to
@@ -101,6 +69,7 @@ export default function RunDialog({
   env,
   scenarioIds,
   excludeIds,
+  unscorableKeys = [],
   trials = 1,
   onTrialsChange,
   onScenarioIdsChange,
@@ -137,7 +106,6 @@ export default function RunDialog({
       ]),
     ),
   );
-  // The split the user wants; it applies only while the picked pair is locked.
   const [split, setSplit] = useState(() => initialPicks?.split || null);
   const [splitTouched, setSplitTouched] = useState(false);
   // A re-run's versions stay picked once their plan resolves: "checking" until
@@ -147,7 +115,6 @@ export default function RunDialog({
   );
   // Only the re-run's agent version fell back; its other versions are kept.
   const [agentFellBack, setAgentFellBack] = useState(false);
-  // A refusal stays shown until the user changes a pick.
   const [dismissedError, setDismissedError] = useState(null);
   // Empty keeps the environment's seed; sent as typed so the server validates it.
   const [seed, setSeed] = useState(() => initialSeed ?? "");
@@ -177,7 +144,6 @@ export default function RunDialog({
     [data],
   );
   const defaultId = (piece) => data?.defaults?.[piece]?.id || null;
-  // A pick that is no longer an active version falls back to the default.
   const selected = Object.fromEntries(
     VERSION_PIECES.map((piece) => {
       const pick = PICKABLE.includes(piece) ? overrides[piece] : null;
@@ -192,66 +158,13 @@ export default function RunDialog({
   );
 
   const suite = options.suite.find((one) => one.id === selected.suite);
-  // The plan's own pick: every scenario but `keys` (all), or only `keys`; null follows the scenarios table's.
-  const [chosen, setChosen] = useState(null);
-  // Scenarios picked elsewhere (the scenarios table) replace the list's own ticks.
-  const idsSig = scenarioIds
-    ? `i:${scenarioIds.join("\n")}`
-    : `x:${(excludeIds || []).join("\n")}`;
-  useEffect(() => setChosen(null), [idsSig]);
-  const fromTable = useMemo(
-    () =>
-      scenarioIds
-        ? { all: false, keys: new Set(scenarioIds) }
-        : { all: true, keys: new Set(excludeIds || []) },
-    // idsSig stands for both lists.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [idsSig],
-  );
-  const current = chosen ?? fromTable;
-  const choose = (next) => {
-    setChosen(next);
-    onScenarioIdsChange?.(
-      next.all ? undefined : [...next.keys],
-      next.all ? [...next.keys] : undefined,
-    );
-  };
-  // Another scenario version may not have the left-out ones: a new pick of it starts from all of it.
-  const lastSuite = useRef(selected.suite);
-  useEffect(() => {
-    if (lastSuite.current === selected.suite) return;
-    lastSuite.current = selected.suite;
-    if (current.all && current.keys.size)
-      choose({ all: true, keys: new Set() });
-    // Only a new scenario version resets the pick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected.suite]);
   const lockedVersion = currentLockedVersion(
     data?.lockedVersions,
     selected.environment,
     selected.suite,
   );
   const runSplit = lockedVersion ? split : null;
-  // A split runs whole: its list is locked, and picks made here or in the scenarios table wait until All scenarios.
-  const picksSetAside = runSplit && !current.all ? current.keys.size : 0;
-  // Every scenario of the picked suite, as the server counts them.
   const suiteTotal = suite?.scenarioCount ?? null;
-  // The whole suite with none left out: sent as no list, so a suite of any size runs.
-  const runAll = Boolean(runSplit) || (current.all && current.keys.size === 0);
-  const runIds = runAll || current.all ? undefined : [...current.keys];
-  // The whole suite but these: sent as an exclude list, so a suite of any size runs.
-  const leftOut = runAll || !current.all ? undefined : [...current.keys];
-  // How many are picked; null until the suite's count is known.
-  let pickedCount = runIds?.length ?? null;
-  if (leftOut)
-    pickedCount = suiteTotal == null ? null : suiteTotal - leftOut.length;
-  else if (runAll && !runSplit) pickedCount = suiteTotal;
-  // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
-  // versioning on that is a saved version, whose scenarios say how many run.
-  const needsMembers =
-    runAll &&
-    !runSplit &&
-    Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
   // A split's scenarios, from its whole-split plan: readiness reads them by name. The lock's, less those the run
   // can't play now.
   const splitPlan = useRunPlan(env?.id, picks, {
@@ -259,7 +172,6 @@ export default function RunDialog({
     split: runSplit,
   });
   const splitKeys = runSplit ? splitPlan.data?.scenario_keys ?? null : null;
-  if (runSplit) pickedCount = splitKeys?.length ?? null;
   // The list to tick, read a page at a time and searched on the server; a split lists only its own.
   const [search, setSearch] = useState("");
   const searched = useDebounce(search.trim(), KEYS_SETTLE_MS);
@@ -273,42 +185,42 @@ export default function RunDialog({
     [members.data],
   );
   const listedTotal = members.data?.pages[0]?.total ?? null;
-  // The list to tick shows once the suite's scenarios are read; it says what runs, so the one-line count steps aside.
-  // A split whose scenarios couldn't be read lists none: its failure says why instead.
+  const everyKey =
+    listed &&
+    !searched &&
+    !runSplit &&
+    !members.hasNextPage &&
+    listed.length === suiteTotal
+      ? listed.map((one) => one.scenario_key)
+      : null;
+  const scenarioPick = useRunPick({
+    scenarioIds,
+    excludeIds,
+    onChange: onScenarioIdsChange,
+    suiteId: selected.suite,
+    suiteTotal,
+    split: runSplit,
+    splitKeys,
+    everyKey,
+  });
+  const { current, runAll, runIds, leftOut, pickedCount, askKeys, askLeftOut } =
+    scenarioPick;
+  // Run-all names no scenarios: the server runs the picked suite whole, or the split's scenarios of it. With
+  // versioning on that is a saved version, whose scenarios say how many run.
+  const needsMembers =
+    runAll &&
+    !runSplit &&
+    Boolean(picks.suite || (env?.versioning?.enabled && selected.suite));
   const splitFailed = Boolean(runSplit) && splitPlan.isError;
   const checklist =
     versioned &&
     Boolean(selected.suite) &&
     !(members.isError && !members.data) &&
     !splitFailed;
-  const isPicked = (key) =>
-    runSplit || (current.all ? !current.keys.has(key) : current.keys.has(key));
-  const tick = (key) => {
-    const keys = new Set(current.keys);
-    if (keys.has(key)) keys.delete(key);
-    else keys.add(key);
-    choose({ all: current.all, keys });
-  };
-
-  // Quick ticks in the list ask the server once, when the ticking stops; "*" is every scenario.
-  let keysSig = "*";
-  if (runIds) keysSig = ["i", ...runIds].join("\n");
-  else if (leftOut) keysSig = ["x", ...leftOut].join("\n");
-  const settledSig = useDebounce(keysSig, KEYS_SETTLE_MS);
-  const [lookupKeys, lookupLeftOut] = useMemo(() => {
-    if (settledSig === "*") return [null, null];
-    const [kind, ...keys] = settledSig.split("\n");
-    return kind === "i" ? [keys, null] : [null, keys];
-  }, [settledSig]);
-  const keysPending = !runSplit && settledSig !== keysSig;
   // A split is asked about once its own scenarios are known; a failed read of them says why on its own.
   const splitSettled = !runSplit || Boolean(splitKeys);
-  // A split runs whole at once: picks still settling from before it don't apply.
-  const askKeys = runSplit ? null : lookupKeys;
-  const askLeftOut = runSplit ? null : lookupLeftOut;
 
   const plan = useRunPlan(env?.id, picks, {
-    // None of the picks in the split: the blocked line says so, nothing to ask.
     enabled: open && versionsReady && splitSettled,
     scenarioKeys: askKeys,
     excludeKeys: askLeftOut,
@@ -336,8 +248,9 @@ export default function RunDialog({
   });
   // The last answers stay on screen, dimmed, until the new pick's land; Run waits for them.
   const refreshing =
-    keysPending || readiness.isPlaceholderData || plan.isPlaceholderData;
-  // An answer about earlier picks says nothing once none is picked.
+    scenarioPick.pending ||
+    readiness.isPlaceholderData ||
+    plan.isPlaceholderData;
   const selection = selectionSettled ? readiness.data?.selection : null;
   const readyView = useMemo(
     () => (readiness.data ? readinessView(readiness.data) : null),
@@ -361,16 +274,13 @@ export default function RunDialog({
   const fixActive = fixIsActive(fixRun);
   // From a Re-check click until the server says it is checking, Run waits too.
   const [sendingCheck, setSendingCheck] = useState(false);
-  // A refused split is refused whatever scenarios are picked.
   const refusedPlan =
     planRefusal(plan.error) ||
     (splitFailed ? planRefusal(splitPlan.error) : null);
-  // Picked scenarios the picked suite lacks: the server names them.
   const unknownPicks =
     readiness.error?.error === "scenario_selection_unknown"
       ? readiness.error.message
       : null;
-  // A whole split's plan is the split's own read: its failure already has a note.
   const planFailed =
     plan.isError &&
     !plan.data &&
@@ -385,7 +295,6 @@ export default function RunDialog({
         overrides[piece] &&
         !options[piece].some((one) => one.id === overrides[piece]),
     );
-    // The server refusing only the agent pick is a stale agent too.
     const agentRefused =
       refusedPlan?.error === "version_not_pickable" &&
       refusedPlan?.piece === "agent" &&
@@ -401,7 +310,6 @@ export default function RunDialog({
       setAgentFellBack(false);
       setRerun("fellBack");
     } else if (plan.data || plan.isError) {
-      // A plan that failed on the server keeps the re-run's versions.
       setRerun(agentFellBack ? "fellBack" : "done");
     }
   }, [
@@ -423,10 +331,17 @@ export default function RunDialog({
     blocked = COPY.emptySuite(named(suite));
   } else if (!runAll && pickedCount === 0) {
     blocked = RUN_PLAN_COPY.noneSelected;
+  } else if (scenarioPick.tooManyLeftOut) {
+    blocked = COPY.tooManyLeftOut(MAX_LEFT_OUT);
   }
-  // The server caps every run, a whole suite's too, at its scenarios times the repeats.
-  if (!blocked && pickedCount) blocked = runsProblem(pickedCount, trials);
-  // Tools that reach production are blocked in this controlled test.
+  // The server caps every run, a whole suite's too, at its scenarios times the repeats. A run of the whole suite
+  // leaves out the ones nothing can score, as the workspace sends it.
+  const dropped =
+    !runIds && !runSplit
+      ? unscorableKeys.filter((key) => !leftOut?.includes(key)).length
+      : 0;
+  if (!blocked && pickedCount)
+    blocked = runsProblem(Math.max(0, pickedCount - dropped), trials);
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
   if (!blocked && plan.data && !plan.data.runnable)
     blocked = COPY.allBlocked(blockedTools.map((entry) => entry.tool));
@@ -459,7 +374,6 @@ export default function RunDialog({
       ? inlineRunError(error)
       : null;
   const seedError = submitError ? seedRefusal(submitError) : null;
-  // A re-run's refused versions fall back to the defaults instead.
   const shownError =
     (seedError ? null : submitError) ||
     (rerun === "checking" ? null : refusedPlan);
@@ -481,7 +395,6 @@ export default function RunDialog({
     !refreshing &&
     versionsReady &&
     rerun === "done" &&
-    // A failed plan leaves blocking to the run's own refusal.
     (Boolean(plan.data) || planFailed) &&
     !refusedPlan &&
     !splitFailed &&
@@ -495,7 +408,6 @@ export default function RunDialog({
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
   let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
-  // Nothing to run keeps the plain label; the blocked line says why.
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
   // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
   const waiting =
@@ -503,8 +415,7 @@ export default function RunDialog({
     sendingCheck ||
     !versionsReady ||
     rerun === "checking" ||
-    (!plan.data && !planFailed);
-  // A failed split read waits on the user's retry, not on the server.
+    (!plan.data && !planFailed && !refusedPlan);
   if (waiting && !blocked && !splitFailed) runLabel = RUN_PLAN_COPY.waiting;
   if (submitting) runLabel = COPY.starting;
 
@@ -532,7 +443,6 @@ export default function RunDialog({
     );
   };
 
-  // Older picks of the pieces a fix saved new versions of.
   const switchTargets = !fixOffered
     ? []
     : ["environment", "suite"].flatMap((piece) => {
@@ -558,7 +468,6 @@ export default function RunDialog({
     if (fixOffered && draftsFromFix) return RUN_PLAN_COPY.draftFix;
     return DRAFTS_COPY.notInRun;
   };
-  // A re-run's split that its versions can no longer take.
   const splitDropped =
     Boolean(initialPicks?.split) &&
     !splitTouched &&
@@ -576,121 +485,12 @@ export default function RunDialog({
       )}
     </Typography>
   );
-  const splitRow = lockedVersion && (
-    <PlanRow
-      label={COPY.split.label}
-      labelId="run-split-label"
-      htmlFor="run-split"
-      detail={splitLine}
-    >
-      <TextField
-        id="run-split"
-        select
-        size="small"
-        value={runSplit || ALL}
-        onChange={(e) => {
-          setSplit(e.target.value === ALL ? null : e.target.value);
-          setSplitTouched(true);
-          setDismissedError(error);
-        }}
-        disabled={submitting}
-        SelectProps={{ labelId: "run-split-label" }}
-        sx={PICKER_SX}
-      >
-        <MenuItem value={ALL}>{COPY.split.all}</MenuItem>
-        {SPLITS.map((one) => (
-          <MenuItem key={one} value={one}>
-            {COPY.split.option(one, lockedVersion[one])}
-          </MenuItem>
-        ))}
-      </TextField>
-    </PlanRow>
-  );
-
   const agentName = env?.testSubject?.name;
-  const pickerField = (piece) => (
-    <PlanRow
-      key={piece}
-      label={RUN_PLAN_COPY.pickers[piece]}
-      labelId={`run-pick-${piece}-label`}
-      htmlFor={`run-pick-${piece}`}
-    >
-      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
-        {piece === "agent" && agentName && (
-          <Typography noWrap sx={{ typography: "s1", minWidth: 0 }}>
-            {agentName}
-          </Typography>
-        )}
-        <TextField
-          id={`run-pick-${piece}`}
-          select
-          size="small"
-          value={selected[piece] || ""}
-          onChange={(e) => pick(piece, e.target.value)}
-          disabled={
-            !options[piece].length || submitting || rerun === "fellBack"
-          }
-          SelectProps={{
-            labelId: `run-pick-${piece}-label`,
-            displayEmpty: true,
-            renderValue: (id) => {
-              const version = options[piece].find((one) => one.id === id);
-              return version ? optionLabel(version) : COPY.none;
-            },
-          }}
-          error={pickerError === piece}
-          helperText={pickerError === piece ? errorText : undefined}
-          sx={PICKER_SX}
-        >
-          {options[piece].map((version) => (
-            <MenuItem key={version.id} value={version.id}>
-              {optionLabel(version)}
-            </MenuItem>
-          ))}
-          {piece === "agent" &&
-            unoffered.map((version) => (
-              <MenuItem key={version.id} value={version.id} disabled>
-                {`${named(version)} · ${whyNotOffered(version)}`}
-              </MenuItem>
-            ))}
-        </TextField>
-      </Stack>
-    </PlanRow>
-  );
 
   // How many scenarios the trials multiply: the server's count once readiness has one, else the picked keys.
   const scenarioCount = Number.isInteger(selection?.running)
     ? selection.running
     : pickedCount;
-  const trialsRow = () => (
-    <PlanRow label={RUN_PLAN_COPY.trialsLabel} htmlFor="run-trials">
-      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
-        <TextField
-          id="run-trials"
-          type="number"
-          size="small"
-          value={trials}
-          onChange={(e) => {
-            const next = Math.floor(Number(e.target.value));
-            if (next >= 1 && next <= MAX_TRIALS) onTrialsChange?.(next);
-          }}
-          disabled={!onTrialsChange || submitting}
-          inputProps={{ min: 1, max: MAX_TRIALS, step: 1 }}
-          sx={{
-            width: 72,
-            "& .MuiInputBase-root": { typography: "s1" },
-            "& .MuiInputBase-input": { py: 0.5, textAlign: "right" },
-          }}
-        />
-        {scenarioCount != null && (
-          <Typography noWrap sx={{ typography: "s1", color: "text.secondary" }}>
-            {RUN_PLAN_COPY.trialsTotal(scenarioCount, trials)}
-          </Typography>
-        )}
-      </Stack>
-    </PlanRow>
-  );
-
   const scenarioLine = () => {
     const repeats = trials > 1 ? ` ${COPY.trials(trials)}` : "";
     if (blocked) return null;
@@ -698,7 +498,6 @@ export default function RunDialog({
       return pickedCount == null
         ? null
         : `${COPY.selectedScenarios(pickedCount)}${repeats}`;
-    // The Split row says it.
     if (runSplit) return null;
     if (!selected.suite) return null;
     if (!needsMembers)
@@ -707,7 +506,6 @@ export default function RunDialog({
     return `${COPY.allScenarios(suiteTotal, named(suite))}${repeats}`;
   };
 
-  // The held-back box names every reason, the blocked tools' among them.
   const blockedToolLines = plan.data && !selection?.held_back?.count && (
     <RunBlockedLine
       blockedTools={blockedTools}
@@ -800,8 +598,32 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.map(pickerField)}
-          {splitRow}
+          {ROW_ORDER.map((piece) => (
+            <VersionPickerRow
+              key={piece}
+              piece={piece}
+              agentName={agentName}
+              value={selected[piece]}
+              options={options[piece]}
+              unoffered={piece === "agent" ? unoffered : []}
+              disabled={submitting || rerun === "fellBack"}
+              errorText={pickerError === piece ? errorText : null}
+              onChange={(id) => pick(piece, id)}
+            />
+          ))}
+          {lockedVersion && (
+            <SplitRow
+              lockedVersion={lockedVersion}
+              value={runSplit}
+              line={splitLine}
+              disabled={submitting}
+              onChange={(next) => {
+                setSplit(next);
+                setSplitTouched(true);
+                setDismissedError(error);
+              }}
+            />
+          )}
           {versioned && (
             <ReadyToRunSection
               envId={env?.id}
@@ -828,7 +650,12 @@ export default function RunDialog({
               onGoToChat={onGoToChat}
             />
           )}
-          {trialsRow()}
+          <TrialsRow
+            trials={trials}
+            scenarioCount={scenarioCount}
+            disabled={submitting}
+            onChange={onTrialsChange}
+          />
           <PlanFactRows
             env={env}
             evaluations={evaluations}
@@ -849,14 +676,12 @@ export default function RunDialog({
           <ScenarioChecklist
             members={listed}
             total={listedTotal}
-            // The server's count, the last answer kept (dimmed) while new ticks are asked about, so it doesn't jump to
-            // the tick count and back; never more than are picked.
+            // The last answer stays (dimmed) while new ticks are asked about, so the count doesn't jump.
             picked={
               Number.isInteger(selection?.running) && pickedCount !== 0
                 ? Math.min(selection.running, pickedCount ?? Infinity)
                 : pickedCount
             }
-            // With none picked, of every one listed.
             asked={pickedCount || suiteTotal}
             allState={
               (runAll && "all") ||
@@ -864,25 +689,24 @@ export default function RunDialog({
             }
             query={search}
             onQueryChange={setSearch}
-            hasMore={Boolean(members.hasNextPage)}
+            hasMore={Boolean(members.hasNextPage) && !members.isError}
             loadingMore={members.isFetchingNextPage}
             onLoadMore={() => members.fetchNextPage()}
             loading={members.isLoading}
-            isPicked={isPicked}
+            isPicked={scenarioPick.isPicked}
             heldBack={heldKeys}
             cantRun={cantRunKeys}
             envLabel={environment && named(environment)}
             disabled={submitting}
-            // A split runs whole.
             locked={Boolean(runSplit)}
-            onToggle={tick}
-            onAll={(on) => choose({ all: on, keys: new Set() })}
+            onToggle={scenarioPick.tick}
+            onAll={scenarioPick.pickAll}
             onFixHeld={firstHeldArea ? () => fixHeld(firstHeldArea) : null}
           />
         )}
         {checklist && runSplit && (
           <RunPlanNote data-testid="run-split-picks">
-            {COPY.split.locked(runSplit, picksSetAside)}
+            {COPY.split.locked(runSplit, scenarioPick.setAside)}
           </RunPlanNote>
         )}
         {switchTargets.map(({ piece, saved }) => (
@@ -959,7 +783,7 @@ export default function RunDialog({
               <Button
                 size="small"
                 color="inherit"
-                onClick={() => choose({ all: true, keys: new Set() })}
+                onClick={() => scenarioPick.pickAll(true)}
               >
                 {COPY.pickAll}
               </Button>
@@ -968,7 +792,7 @@ export default function RunDialog({
             {unknownPicks}
           </RunPlanNote>
         )}
-        {members.isError && !members.data && (
+        {members.isError && (
           <RunPlanNote
             severity="warning"
             data-testid="run-members-failed"
@@ -976,7 +800,9 @@ export default function RunDialog({
               <Button
                 size="small"
                 color="inherit"
-                onClick={() => members.refetch()}
+                onClick={() =>
+                  members.data ? members.fetchNextPage() : members.refetch()
+                }
               >
                 {COPY.retryPlan}
               </Button>
@@ -985,7 +811,6 @@ export default function RunDialog({
             {COPY.membersError}
           </RunPlanNote>
         )}
-        {/* A refusal of the split shows as the plan's own error. */}
         {splitFailed && !planRefusal(splitPlan.error) && (
           <RunPlanNote
             severity="warning"
@@ -1125,6 +950,8 @@ RunDialog.propTypes = {
   scenarioIds: PropTypes.arrayOf(PropTypes.string),
   // With scenarioIds undefined, the scenarios left out of the whole suite.
   excludeIds: PropTypes.arrayOf(PropTypes.string),
+  // Scenarios nothing can score: a run of the whole suite leaves them out.
+  unscorableKeys: PropTypes.arrayOf(PropTypes.string),
   trials: PropTypes.number,
   // (n) when the plan's Trials per scenario changes; without it the field is read only.
   onTrialsChange: PropTypes.func,

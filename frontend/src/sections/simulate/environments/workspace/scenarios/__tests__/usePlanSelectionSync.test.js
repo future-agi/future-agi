@@ -1,122 +1,94 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
+import { resolveScenarioSelection } from "src/api/simulate-environments/scenarioSelection";
 
 import usePlanSelectionSync from "../usePlanSelectionSync";
 
 // The table's rows: [scenario key, row id].
 const ROWS = [
-  ["k1", "r1"],
-  ["k2", "r2"],
+  ["kA", "rA"],
+  ["kB", "rB"],
 ];
 vi.mock("src/api/simulate-environments/scenarioSelection", () => ({
   resolveScenarioSelection: vi.fn(async (envId, { pick }) =>
     ROWS.map(([scenario_key, id]) => pick({ scenario_key, id })),
   ),
+  runnableScenarioKey: (row) => row.scenario_key,
 }));
 
 const setup = (props) => {
-  const selection = { replace: vi.fn(), replaceAll: vi.fn() };
+  const selection = {
+    mode: "include",
+    idList: [],
+    replace: vi.fn(),
+    replaceAll: vi.fn(),
+  };
   const onPlanKeysChange = vi.fn();
+  const base = {
+    envId: "env-1",
+    selection,
+    selectionSig: "include:0:",
+    planOpen: true,
+    planKeys: undefined,
+    onPlanKeysChange,
+    ...props,
+  };
   const view = renderHook((p) => usePlanSelectionSync(p), {
-    initialProps: {
-      envId: "env-1",
-      selection,
-      selectionSig: "include:0:",
-      resolveKeys: vi.fn(async () => ({ keys: [] })),
-      planOpen: true,
-      planKeys: undefined,
-      onPlanKeysChange,
-      ...props,
-    },
+    initialProps: base,
   });
-  return { ...view, selection, onPlanKeysChange };
+  // The table's pick changes as the user ticks rows.
+  const tick = (mode, idList) =>
+    view.rerender({
+      ...base,
+      selection: { ...selection, mode, idList },
+      selectionSig: `${mode}:${idList.length}:${idList.join(",")}`,
+    });
+  return { ...view, base, selection, onPlanKeysChange, tick };
 };
 
 describe("usePlanSelectionSync: the scenarios table and the run plan as one pick", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("ticks the table rows of the plan's keys, and leaves a key the table lacks to the plan", async () => {
-    const { selection, onPlanKeysChange } = setup({ planKeys: ["k2", "k9"] });
-    await waitFor(() => expect(selection.replace).toHaveBeenCalledWith(["r2"]));
+  it("ticks the table rows of the plan's keys, and keeps a key the table lacks in the plan when the table changes", async () => {
+    const { selection, onPlanKeysChange, tick } = setup({
+      planKeys: ["kA", "kZ"],
+    });
+    await waitFor(() => expect(selection.replace).toHaveBeenCalledWith(["rA"]));
     expect(onPlanKeysChange).not.toHaveBeenCalled();
+    tick("include", ["rA", "rB"]);
+    await waitFor(() =>
+      expect(onPlanKeysChange).toHaveBeenCalledWith(
+        ["kA", "kB", "kZ"],
+        undefined,
+      ),
+    );
   });
 
-  it("sends the table's new pick to the plan, but not the plan's own pick back", async () => {
-    const { rerender, selection, onPlanKeysChange } = setup({
-      planKeys: ["k1"],
+  it("passes every scenario but some both ways, and reads the table's rows once while the plan is open", async () => {
+    const { selection, onPlanKeysChange, tick } = setup({
+      planExclude: ["kB"],
     });
-    await waitFor(() => expect(selection.replace).toHaveBeenCalledWith(["r1"]));
-    const base = {
-      envId: "env-1",
-      selection,
-      planOpen: true,
-      planKeys: ["k1"],
-      onPlanKeysChange,
-    };
-    // The table now shows the plan's pick: no echo.
-    rerender({
-      ...base,
-      selectionSig: "include:1:r1",
-      resolveKeys: async () => ({ keys: ["k1"] }),
-    });
-    // The user ticks another row in the table.
-    rerender({
-      ...base,
-      selectionSig: "include:2:r1,r2",
-      resolveKeys: async () => ({ keys: ["k1", "k2"] }),
-    });
-    await waitFor(() => expect(onPlanKeysChange).toHaveBeenCalledTimes(1));
-    expect(onPlanKeysChange).toHaveBeenCalledWith(["k1", "k2"], undefined);
+    await waitFor(() =>
+      expect(selection.replaceAll).toHaveBeenCalledWith(["rB"]),
+    );
+    tick("all", ["rA"]);
+    await waitFor(() =>
+      expect(onPlanKeysChange).toHaveBeenCalledWith(undefined, ["kA"]),
+    );
+    expect(resolveScenarioSelection).toHaveBeenCalledTimes(1);
   });
 
   it("leaves the table alone when the plan opens on everything, and takes it back to every row when the plan returns to everything", async () => {
-    const { rerender, selection } = setup({ planExclude: [] });
-    await new Promise((done) => setTimeout(done, 20));
+    const { rerender, base, selection } = setup({ planExclude: [] });
+    await new Promise((done) => setTimeout(done, 400));
     expect(selection.replaceAll).not.toHaveBeenCalled();
-    const base = {
-      envId: "env-1",
-      selection,
-      planOpen: true,
-      onPlanKeysChange: vi.fn(),
-      selectionSig: "include:0:",
-    };
-    rerender({
-      ...base,
-      planExclude: ["k2"],
-      resolveKeys: async () => ({ keys: [] }),
-    });
+    rerender({ ...base, planExclude: ["kB"] });
     await waitFor(() =>
-      expect(selection.replaceAll).toHaveBeenCalledWith(["r2"]),
+      expect(selection.replaceAll).toHaveBeenCalledWith(["rB"]),
     );
-    // The left-out one ticked again in the plan: the table follows, every row ticked.
-    rerender({
-      ...base,
-      planExclude: [],
-      resolveKeys: async () => ({ keys: [] }),
-    });
+    rerender({ ...base, planExclude: [] });
     await waitFor(() =>
       expect(selection.replaceAll).toHaveBeenLastCalledWith([]),
-    );
-  });
-
-  it("passes every scenario but some both ways: the table all but those rows, the plan all but those keys", async () => {
-    const { rerender, selection, onPlanKeysChange } = setup({
-      planExclude: ["k2"],
-    });
-    await waitFor(() =>
-      expect(selection.replaceAll).toHaveBeenCalledWith(["r2"]),
-    );
-    rerender({
-      envId: "env-1",
-      selection,
-      planOpen: true,
-      planExclude: ["k2"],
-      onPlanKeysChange,
-      selectionSig: "all:0:r1,r2",
-      resolveKeys: async () => ({ keys: undefined, exclude: ["k1", "k2"] }),
-    });
-    await waitFor(() =>
-      expect(onPlanKeysChange).toHaveBeenCalledWith(undefined, ["k1", "k2"]),
     );
   });
 });

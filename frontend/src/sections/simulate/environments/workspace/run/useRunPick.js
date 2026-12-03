@@ -1,0 +1,105 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useDebounce } from "src/hooks/use-debounce";
+
+// How long the scenario ticks rest before readiness and the plan are asked about them.
+export const KEYS_SETTLE_MS = 400;
+// The most left-out keys a run plan read sends in its address; past it, the picked ones are the shorter list.
+export const MAX_LEFT_OUT = 200;
+
+/**
+ * The run plan's pick of scenarios: the whole suite but some (`all`), or only some. It starts from the scenarios
+ * table's pick and reports each change back so the table follows. A new scenario version starts again from all of
+ * it, since it may lack the left-out ones. With more left out than picked and every key of the suite known, the
+ * picked ones are named instead. Quick ticks settle before the plan and readiness are asked; a split runs whole and
+ * names none.
+ */
+export default function useRunPick({
+  scenarioIds,
+  excludeIds,
+  onChange,
+  suiteId,
+  suiteTotal,
+  split,
+  splitKeys,
+  everyKey,
+}) {
+  const [chosen, setChosen] = useState(null);
+  const tableSig = scenarioIds
+    ? `i:${scenarioIds.join("\n")}`
+    : `x:${(excludeIds || []).join("\n")}`;
+  useEffect(() => setChosen(null), [tableSig]);
+  const fromTable = useMemo(
+    () =>
+      scenarioIds
+        ? { all: false, keys: new Set(scenarioIds) }
+        : { all: true, keys: new Set(excludeIds || []) },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tableSig stands for both lists
+    [tableSig],
+  );
+  const current = chosen ?? fromTable;
+  const choose = (pick) => {
+    const next =
+      pick.all && everyKey && pick.keys.size * 2 > everyKey.length
+        ? {
+            all: false,
+            keys: new Set(everyKey.filter((key) => !pick.keys.has(key))),
+          }
+        : pick;
+    setChosen(next);
+    onChange?.(
+      next.all ? undefined : [...next.keys],
+      next.all ? [...next.keys] : undefined,
+    );
+  };
+  const lastSuite = useRef(suiteId);
+  useEffect(() => {
+    if (lastSuite.current === suiteId) return;
+    lastSuite.current = suiteId;
+    if (current.all && current.keys.size)
+      choose({ all: true, keys: new Set() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new scenario version resets the pick
+  }, [suiteId]);
+
+  const runAll = Boolean(split) || (current.all && current.keys.size === 0);
+  const runIds = runAll || current.all ? undefined : [...current.keys];
+  const leftOut = runAll || !current.all ? undefined : [...current.keys];
+  // How many are picked; null until the count is known.
+  let pickedCount = runIds?.length ?? null;
+  if (split) pickedCount = splitKeys?.length ?? null;
+  else if (leftOut)
+    pickedCount = suiteTotal == null ? null : suiteTotal - leftOut.length;
+  else if (runAll) pickedCount = suiteTotal;
+
+  let sig = "*";
+  if (runIds) sig = ["i", ...runIds].join("\n");
+  else if (leftOut) sig = ["x", ...leftOut].join("\n");
+  const settled = useDebounce(sig, KEYS_SETTLE_MS);
+  const [askKeys, askLeftOut] = useMemo(() => {
+    if (split || settled === "*") return [null, null];
+    const [kind, ...keys] = settled.split("\n");
+    return kind === "i" ? [keys, null] : [null, keys];
+  }, [settled, split]);
+
+  return {
+    current,
+    runAll,
+    runIds,
+    leftOut,
+    pickedCount,
+    pending: !split && settled !== sig,
+    askKeys,
+    askLeftOut,
+    setAside: split && !current.all ? current.keys.size : 0,
+    tooManyLeftOut: (leftOut?.length ?? 0) > MAX_LEFT_OUT,
+    isPicked: (key) =>
+      Boolean(split) ||
+      (current.all ? !current.keys.has(key) : current.keys.has(key)),
+    tick: (key) => {
+      const keys = new Set(current.keys);
+      if (keys.has(key)) keys.delete(key);
+      else keys.add(key);
+      choose({ all: current.all, keys });
+    },
+    pickAll: (on) => choose({ all: on, keys: new Set() }),
+  };
+}

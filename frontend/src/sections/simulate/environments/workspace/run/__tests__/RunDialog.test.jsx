@@ -531,6 +531,8 @@ describe("RunDialog", () => {
     );
     expect(screen.queryByTestId("run-plan-failed")).toBeNull();
     expect(runButton()).toBeDisabled();
+    // A refusal is an answer: Run doesn't read as still checking.
+    expect(runButton()).not.toHaveTextContent("Checking…");
 
     // Back at the defaults the plan resolves again.
     await pickOption(user, "Environment", "v2 (default)");
@@ -963,10 +965,13 @@ describe("RunDialog", () => {
     await user.click(screen.getByRole("checkbox", { name: /k1/ }));
     await user.click(screen.getByRole("checkbox", { name: /k2/ }));
     await waitForRun();
-    const asked = planCalls.map((call) => JSON.stringify(call.excludeKeys));
-    expect(asked).toContain(JSON.stringify(["k1", "k2"]));
+    // Two of three left out: the one left to run is the shorter list, so it goes by name.
+    const asked = planCalls.map((call) =>
+      JSON.stringify([call.scenarioKeys, call.excludeKeys]),
+    );
+    expect(asked).toContain(JSON.stringify([["k3"], null]));
     // The pick between the two ticks was never sent.
-    expect(asked).not.toContain(JSON.stringify(["k1"]));
+    expect(asked).not.toContain(JSON.stringify([null, ["k1"]]));
   });
 
   it("keeps Run off once every scenario is unticked", async () => {
