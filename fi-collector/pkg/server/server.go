@@ -436,7 +436,8 @@ func (s *Server) RunWithReady(ctx context.Context, ready func(httpAddr, grpcAddr
 		// compressed bytes, not the call, so it cannot wait on the call for a
 		// share of the wire pool or hold that share until the handler
 		// returns, as OTLP/HTTP gzip requests do. A gzip call gets
-		// UNIMPLEMENTED before its message is read.
+		// UNIMPLEMENTED before its message is read; grpcEncodingRefusals
+		// counts and logs it.
 		// TestGRPCGzipDecompressorIsNotRegistered (cmd/fi-collector) fails if
 		// any import registers one.
 		// Export authenticates in its handler, before its message is read
