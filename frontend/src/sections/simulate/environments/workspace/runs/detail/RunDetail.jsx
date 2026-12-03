@@ -80,6 +80,7 @@ import RunReport from "./RunReport";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
+import EvaluateTab from "./evaluate/EvaluateTab";
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
@@ -671,6 +672,7 @@ export default function RunDetail({
               />
             )}
             <Tab value="analytics" label="Analytics" />
+            {backed && <Tab value="evaluate" label="Evaluate" />}
             {env?.composition && <Tab value="report" label="Report" />}
           </CustomTabs>
 
@@ -757,6 +759,32 @@ export default function RunDetail({
                 showCall({ task, source: "analytics", page: null })
               }
               onOpenCalls={openCallsWith}
+            />
+          )}
+
+          {/* Questions asked of this run's saved calls. No licence check
+              here: the server's check says why an ask can't run, and the
+              tab shows its message. Mounted only while open, so its reads
+              wait for it. */}
+          {tab === "evaluate" && backed && (
+            <EvaluateTab
+              executionId={executionId}
+              runLabel={
+                fixRun
+                  ? `Check run ${fixRun.label}`
+                  : identity
+                    ? `Run ${identity.ordinal}`
+                    : "This run"
+              }
+              disabledReason={
+                !access.canRun
+                  ? "You don't have permission to ask about this run."
+                  : live
+                    ? "Wait for this run to finish before asking about its trials."
+                    : null
+              }
+              canStop={!!access.canRun}
+              onOpenCall={(callId) => openById(callId)}
             />
           )}
 

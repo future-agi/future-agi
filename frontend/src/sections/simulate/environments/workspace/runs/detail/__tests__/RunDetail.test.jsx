@@ -310,6 +310,9 @@ RunAnalyticsStub.propTypes = {
   onOpenCall: PropTypes.func,
 };
 vi.mock("../RunAnalytics", () => ({ default: RunAnalyticsStub }));
+vi.mock("../evaluate/EvaluateTab", () => ({
+  default: () => <div>evaluate tab</div>,
+}));
 
 function CallDrawerStub({
   task,
@@ -1910,6 +1913,18 @@ describe("RunDetail", () => {
       "ex1",
       expect.objectContaining({ callsShown: false }),
     );
+  });
+
+  // The capabilities read here lists no features, so Instant eval is not
+  // granted: the tab still opens, and the server's check says why an ask
+  // can't run.
+  it("opens Evaluate with no licence check on the screen", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("tab", { name: "Evaluate" }));
+
+    expect(screen.getByText("evaluate tab")).toBeInTheDocument();
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {
