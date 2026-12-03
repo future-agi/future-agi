@@ -2510,6 +2510,19 @@ class HostedHarnessProvider:
                 *secret_values,
             ]
         try:
+            from simulate.services.hosted_harness_gateway import _effective_connector
+            from simulate.services.phone_telephony import (
+                refuse_while_platform_telephony_paused,
+            )
+
+            # Before anything is written, a replay included: `auto` resolves from the
+            # credential names as the launch resolves it, never from their values.
+            credential_names = dict.fromkeys(
+                [*payload["agent"]["secret_refs"], *secret_values, *available_names]
+            )
+            refuse_while_platform_telephony_paused(
+                payload, _effective_connector(payload, credential_names)
+            )
             _validate_secret_refs_hosted(payload["agent"]["secret_refs"])
             _validate_phone_connectivity(payload)
             _validate_known_hosted_egress(payload, base_url)

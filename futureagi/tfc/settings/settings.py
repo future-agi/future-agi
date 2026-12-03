@@ -1376,6 +1376,11 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Kill switch for the platform LiveKit project: on, hosted phone, Vapi and Retell voice
+# jobs are refused at creation and at each launch. Chat and LiveKit agents still run.
+HARNESS_PLATFORM_TELEPHONY_PAUSED = os.getenv(
+    "HARNESS_PLATFORM_TELEPHONY_PAUSED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 

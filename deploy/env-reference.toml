@@ -803,6 +803,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
+    keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` pauses simulations that use the platform's own LiveKit project: new phone, Vapi and Retell voice environments are refused with `platform_telephony_paused` (HTTP 503), and every launch of such a job, runs and reruns of existing environments included, fails with that code before a sandbox is created. Chat and LiveKit agents are not affected. `false` runs them as before."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
     default = "`2400`"
     setups = ["S", "D", "H"]
