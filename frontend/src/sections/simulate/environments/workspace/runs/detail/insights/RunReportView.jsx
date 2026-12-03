@@ -337,14 +337,6 @@ export default function RunReportView({
               <Box sx={{ mt: 1 }}>
                 <Legend segments={segments} onClick={openCategory} dense />
               </Box>
-              {(config.runs?.length ?? 1) <= 1 && (
-                <Typography
-                  sx={{ typography: "s3", color: "text.tertiary", mt: 1 }}
-                >
-                  One run so far. Run this report on the next run to see how it
-                  moves.
-                </Typography>
-              )}
             </Box>
 
             <Box>
