@@ -139,6 +139,10 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
             non_retryable=True,
         )
     job = json.loads(input.job_json)
+    # Refuse a secret_env ref that names a denied value before any child slot,
+    # scratch dir or DID lease is taken. _child_environment and
+    # _resolve_voice_secret_env repeat the check for their own callers.
+    _refuse_denied_secret_env_sources(job)
     # Wait for child capacity before creating scratch state or leasing a scarce
     # DID. Heartbeats keep the Temporal activity alive while all local child
     # slots are occupied.
@@ -412,16 +416,52 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         "ALK_RUNNER_TARGET_API_KEY",
         "ALK_RUNNER_INTERNAL_SECRET",
         "FI_INTERNAL_SUBMIT_SECRET",
+        # Database and ClickHouse logins. The child talks to the platform only
+        # through the ingestion API, never to a store directly.
+        "PG_PASSWORD",
+        "PG_USER",
+        "CH_PASSWORD",
+        "CH_USERNAME",
+        "PROPERTY_CATALOG_CH_PASSWORD",
+        # Backend encryption key and object-store keys the child never uses.
+        "INTEGRATION_ENCRYPTION_KEY",
+        "S3_SECRET_KEY",
+        "GCS_HMAC_SECRET_KEY",
+        # Gateway admin/internal/webhook/harness secrets. Exact names on
+        # purpose: the child's own gateway values (AGENTCC_API_KEY,
+        # AGENTCC_BASE_URL) must still be inherited, so no AGENTCC_ prefix.
+        "AGENTCC_INTERNAL_API_KEY",
+        "AGENTCC_ADMIN_TOKEN",
+        "AGENTCC_WEBHOOK_SECRET",
+        "AGENTCC_HARNESS_API_KEY",
+        # Channel-layer broker URL (carries its credentials).
+        "CHANNEL_REDIS_URL",
+        # An org-bound platform API key pair (and the SDK's alias names for
+        # it). If inherited, the child's sink sends it instead of the job's
+        # internal submit secret. Blocked from inheritance only: a sink ref
+        # with purpose api_key/secret_key is still overlaid after this filter
+        # (_SINK_ENV_BY_PURPOSE).
+        "FI_API_KEY",
+        "FI_SECRET_KEY",
+        "FUTURE_AGI_API_KEY",
+        "FUTURE_AGI_SECRET_KEY",
+        "AGENT_LEARNING_API_KEY",
+        "AGENT_LEARNING_SECRET_KEY",
     }
 )
 _CHILD_ENV_DENY_PREFIXES = (
+    # Database, workflow, task-broker, cache, ClickHouse and channel-layer
+    # settings: backend-only connection details and logins.
     "POSTGRES_",
     "PGBOUNCER_",
+    "PG_",
     "TEMPORAL_",
     "CELERY_",
     "RABBITMQ_",
     "REDIS_",
     "CLICKHOUSE_",
+    "CH_",
+    "CHANNEL_",
 )
 
 
@@ -451,12 +491,17 @@ def _secret_env_ref_keys(job: dict[str, Any]) -> set[str]:
 
 
 def _child_environment(job: dict[str, Any]) -> dict[str, str]:
+    # A secret_env ref that would read a denied name from the worker is
+    # refused before anything is copied or resolved.
+    _refuse_denied_secret_env_sources(job)
     # Copy the worker env MINUS backend-only secrets the SDK child never needs
-    # (DB creds, the internal API secret — the child instead receives that by
-    # ref below via _SINK_ENV_BY_PURPOSE — plus Temporal/Celery/broker/cache
-    # creds). A strict allowlist is the stronger posture but risks omitting a
-    # provider/LiveKit var the child depends on; the denylist closes the named
-    # leak without that breakage risk. TODO: tighten to an allowlist once the
+    # (DB and ClickHouse creds, the internal API secret — the child instead
+    # receives that by ref below via _SINK_ENV_BY_PURPOSE — the platform API
+    # key pair, gateway admin secrets, encryption/object-store keys, plus
+    # Temporal/Celery/broker/cache/channel-layer creds). A strict allowlist is
+    # the stronger posture but risks omitting a provider/LiveKit var the child
+    # depends on; the denylist closes the named leak without that breakage
+    # risk. TODO(follow-up card to be filed): tighten to an allowlist once the
     # child's required env is enumerated.
     env = {k: v for k, v in os.environ.items() if not _is_backend_only_secret(k)}
     # Deny every CUSTOMER-provider secret key by its EXACT name — derived
@@ -544,16 +589,50 @@ def _target_secret_refs(job: dict[str, Any]) -> list[dict[str, Any]]:
     return refs
 
 
+def _refuse_denied_secret_env_sources(job: dict[str, Any]) -> None:
+    """Refuse any ``metadata.secret_env`` ref that would read a denied name.
+
+    A provider_credentials ref reads only its own credential row. Every other
+    manager (env passthrough, setting, or one added later) reads the worker's
+    own environment or settings, so a ref whose key, source or setting is a
+    denied name or prefix would hand the child exactly what
+    _child_environment strips. The whole list is checked before any ref
+    resolves, and the named value is never read.
+    """
+    for ref in (job.get("metadata") or {}).get("secret_env") or []:
+        if ref.get("manager") == "provider_credentials":
+            continue
+        for attr in ("key", "source", "setting"):
+            name = ref.get(attr)
+            if name and _is_backend_only_secret(str(name)):
+                raise ApplicationError(
+                    f"secret_env ref {attr} {str(name)!r} names a backend-only "
+                    "value the child may not receive",
+                    type="secret_env_source_refused",
+                    non_retryable=True,
+                )
+
+
 async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
     """Resolve the job target's provider_credentials refs into child env vars.
 
     Goes through ``_resolve_provider_credential``, so a missing credential row
     or an empty stored key fails the job instead of falling back to any value
-    in the worker environment.
+    in the worker environment. Each row must also belong to the job's
+    organization (``metadata.organization_id``); a job without one cannot be
+    checked and is refused.
     """
     refs = _target_secret_refs(job)
     if not refs:
         return {}
+    organization_id = str((job.get("metadata") or {}).get("organization_id") or "")
+    if not organization_id:
+        raise ApplicationError(
+            "job has target secret refs but no metadata.organization_id, so "
+            "the target credential's owner cannot be checked",
+            type="target_credential_scope_refused",
+            non_retryable=True,
+        )
 
     def _resolve() -> dict[str, str]:
         close_old_connections()
@@ -563,7 +642,9 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             key = ref.get("key")
             if not key:
                 continue
-            value = _resolve_provider_credential(ref, cache)
+            value = _resolve_provider_credential(
+                ref, cache, organization_id=organization_id
+            )
             if value:
                 resolved[str(key)] = str(value)
         return resolved
@@ -589,6 +670,9 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
     secret_env = ((job.get("metadata") or {}).get("secret_env")) or []
     if not secret_env:
         return {}
+    # Before any ref resolves, so no credential is decrypted for a job that
+    # is then refused.
+    _refuse_denied_secret_env_sources(job)
 
     def _resolve() -> dict[str, str]:
         close_old_connections()
@@ -640,8 +724,16 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
 
 
 def _resolve_provider_credential(
-    ref: dict[str, Any], cache: dict[str, Any]
+    ref: dict[str, Any],
+    cache: dict[str, Any],
+    *,
+    organization_id: str | None = None,
 ) -> str | None:
+    """Decrypt one provider_credentials ref.
+
+    With ``organization_id`` set (the target path), the row must belong to
+    that organization before any secret is decrypted.
+    """
     from simulate.models.agent_definition import ProviderCredentials
 
     credential_id = ref.get("credential_id")
@@ -662,6 +754,8 @@ def _resolve_provider_credential(
                 non_retryable=True,
             ) from None
         cache[credential_id] = credentials
+    if organization_id is not None:
+        _require_credential_organization(credentials, credential_id, organization_id)
     field = ref.get("field")
     value = (
         credentials.get_api_secret()
@@ -676,6 +770,31 @@ def _resolve_provider_credential(
             non_retryable=True,
         )
     return value
+
+
+def _require_credential_organization(
+    credentials: Any, credential_id: Any, organization_id: str
+) -> None:
+    """Refuse a credential row the job's organization does not own.
+
+    The owner is the organization of the row's agent version and/or agent
+    definition. A row with neither, or with any owner that differs, is
+    refused. The message names only the credential id, not the owner.
+    """
+    owners: set[str] = set()
+    version = credentials.agent_version
+    if version is not None:
+        owners.add(str(version.organization_id))
+    definition = credentials.agent_definition
+    if definition is not None:
+        owners.add(str(definition.organization_id))
+    if owners != {organization_id}:
+        raise ApplicationError(
+            f"provider credential {credential_id} does not belong to this "
+            "job's organization",
+            type="target_credential_scope_refused",
+            non_retryable=True,
+        )
 
 
 async def _acquire_did_slot(job_id: str, run_seconds: int) -> dict[str, Any] | None:

@@ -6423,6 +6423,34 @@ class TestVoiceSecretResolution:
 
 _CHAT_TARGET_URL = "https://chat.example.test/v1"
 
+# Worker env names the hosted child must never inherit: each added exact name,
+# plus one name per added prefix. Literal on purpose, so the list does not
+# follow the module's constants if an entry is removed there.
+_NEWLY_DENIED_CHILD_ENV = [
+    "PG_PASSWORD",
+    "PG_USER",
+    "CH_PASSWORD",
+    "CH_USERNAME",
+    "INTEGRATION_ENCRYPTION_KEY",
+    "AGENTCC_INTERNAL_API_KEY",
+    "AGENTCC_ADMIN_TOKEN",
+    "AGENTCC_WEBHOOK_SECRET",
+    "AGENTCC_HARNESS_API_KEY",
+    "PROPERTY_CATALOG_CH_PASSWORD",
+    "S3_SECRET_KEY",
+    "GCS_HMAC_SECRET_KEY",
+    "CHANNEL_REDIS_URL",
+    "FI_API_KEY",
+    "FI_SECRET_KEY",
+    "FUTURE_AGI_API_KEY",
+    "FUTURE_AGI_SECRET_KEY",
+    "AGENT_LEARNING_API_KEY",
+    "AGENT_LEARNING_SECRET_KEY",
+    "PG_SOMETHING",
+    "CH_SOMETHING",
+    "CHANNEL_SOMETHING",
+]
+
 
 def _chat_job(target_secret_refs):
     return {
@@ -6474,6 +6502,34 @@ def _run_chat_job(monkeypatch, tmp_path, job, exec_calls=None):
     out = asyncio.run(hr.run_hosted_sdk_job(inp))
     assert out.phase == "completed"
     return seen_env
+
+
+def _watch_run_state(monkeypatch, tmp_path):
+    """Point scratch and the run root at empty dirs under ``tmp_path`` and
+    note the free child slots, so a refused run can be checked for leftovers."""
+    import tempfile
+
+    from simulate.temporal.activities import hosted_runner as hr
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    return SimpleNamespace(
+        scratch=scratch, runs=runs, free_slots=hr._child_semaphore._value
+    )
+
+
+def _assert_no_partial_state(state, exec_calls):
+    """A refused run started no child and left no scratch dir (job.json), no
+    run root and no held child slot."""
+    from simulate.temporal.activities import hosted_runner as hr
+
+    assert exec_calls == []
+    assert list(state.scratch.iterdir()) == []
+    assert list(state.runs.iterdir()) == []
+    assert hr._child_semaphore._value == state.free_slots
 
 
 def _build_http_target(monkeypatch, creds):
@@ -6602,15 +6658,256 @@ class TestHostedChatTargetKey:
             "purpose": "api_key",
         }
         exec_calls: list = []
+        state = _watch_run_state(monkeypatch, tmp_path)
 
         with pytest.raises(ApplicationError) as excinfo:
             _run_chat_job(
-                monkeypatch, tmp_path, _chat_job({"api_key": ref}), exec_calls
+                monkeypatch, state.runs, _chat_job({"api_key": ref}), exec_calls
             )
 
         assert excinfo.value.type == "target_secret_ref_refused"
         assert excinfo.value.non_retryable
-        assert exec_calls == []
+        _assert_no_partial_state(state, exec_calls)
+
+    @pytest.mark.parametrize("name", _NEWLY_DENIED_CHILD_ENV)
+    def test_denied_worker_value_is_not_inherited(self, monkeypatch, name):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv(name, "synthetic-denied-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert name not in child_env
+
+    def test_hosted_chat_job_starts_with_the_env_the_child_needs(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("AGENTCC_API_KEY", "synthetic-gateway-key")
+        monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
+        monkeypatch.setenv("ALK_UNSAFE_INPROCESS_CODE_ACTORS", "1")
+        monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-sink-value")
+        monkeypatch.setenv("FI_API_KEY", "synthetic-worker-api-key")
+        monkeypatch.setenv("FI_SECRET_KEY", "synthetic-worker-secret-key")
+        monkeypatch.setenv("PG_PASSWORD", "synthetic-db-value")
+        monkeypatch.setenv("CH_PASSWORD", "synthetic-ch-value")
+        job = _chat_job({})
+        # The backend emits a callable target for hosted chat today.
+        job["spec"]["target"] = {
+            "adapter": "callable",
+            "adapter_version": "1",
+            "config": {"target": "my_module:reply"},
+            "secret_refs": {},
+            "required_capabilities": ["text"],
+        }
+        job["sink"]["run_test_id"] = "run-test-x"
+        job["sink"]["test_execution_id"] = "test-execution-x"
+        job["sink"]["secret_refs"] = {
+            "internal_api_secret": {
+                "manager": "env",
+                "key": "INTERNAL_API_SECRET",
+                "purpose": "internal_api_secret",
+            }
+        }
+        exec_calls: list = []
+
+        seen_env = _run_chat_job(monkeypatch, tmp_path, job, exec_calls)
+
+        assert len(exec_calls) == 1
+        assert seen_env["AGENTCC_API_KEY"] == "synthetic-gateway-key"
+        assert seen_env["AGENTCC_BASE_URL"] == "https://gateway.example.test"
+        assert seen_env["ALK_UNSAFE_INPROCESS_CODE_ACTORS"] == "1"
+        assert seen_env["FI_INTERNAL_SUBMIT_SECRET"] == "synthetic-sink-value"
+        assert seen_env["FI_BASE_URL"] == "http://localhost:8000"
+        assert seen_env["FI_RUN_TEST_ID"] == "run-test-x"
+        assert seen_env["FI_TEST_EXECUTION_ID"] == "test-execution-x"
+        assert seen_env["FI_RUN_ROOT"] == str(tmp_path / "job-x")
+        for name in (
+            "INTERNAL_API_SECRET",
+            "FI_API_KEY",
+            "FI_SECRET_KEY",
+            "PG_PASSWORD",
+            "CH_PASSWORD",
+        ):
+            assert name not in seen_env
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            {"key": "SIM_VALUE", "manager": "env", "source": "INTERNAL_API_SECRET"},
+            {"key": "SIM_VALUE", "manager": "env", "source": "PG_PASSWORD"},
+            {"key": "SIM_VALUE", "manager": "env", "source": "PG_SOMETHING"},
+            {"key": "FI_API_KEY", "manager": "env"},
+            {"key": "AGENTCC_ADMIN_TOKEN", "manager": "env"},
+            {"key": "SIM_VALUE", "manager": "setting", "setting": "CH_PASSWORD"},
+            {"key": "SIM_VALUE", "manager": "setting", "setting": "CHANNEL_REDIS_URL"},
+            {"key": "SIM_VALUE", "manager": "setting", "setting": "SECRET_KEY"},
+            {"key": "DATABASE_URL", "manager": "setting", "setting": "SIM_VALUE"},
+        ],
+    )
+    def test_secret_env_ref_cannot_source_a_denied_name(self, monkeypatch, ref):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_voice_secret_env,
+        )
+
+        for attr in ("key", "source", "setting"):
+            if ref.get(attr):
+                monkeypatch.setenv(ref[attr], "synthetic-denied-value")
+        job = {"metadata": {"secret_env": [ref]}}
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(_resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert "synthetic-denied-value" not in str(excinfo.value)
+
+    def test_denied_source_is_refused_before_any_credential_resolves(self, monkeypatch):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        resolved_refs: list = []
+
+        def _record(credential_ref, cache, **kwargs):
+            resolved_refs.append(credential_ref)
+            return "value"
+
+        monkeypatch.setattr(hr, "_resolve_provider_credential", _record)
+        job = {
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "VAPI_API_KEY",
+                        "manager": "provider_credentials",
+                        "credential_id": str(uuid.uuid4()),
+                        "field": "api_key",
+                    },
+                    {"key": "SIM_VALUE", "manager": "env", "source": "PG_PASSWORD"},
+                ]
+            }
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_voice_secret_env(job))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert resolved_refs == []
+
+    def test_denied_secret_env_source_leaves_no_partial_state(
+        self, monkeypatch, tmp_path
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-denied-value")
+        job = _chat_job({})
+        job["metadata"]["secret_env"] = [
+            {"key": "SIM_VALUE", "manager": "env", "source": "INTERNAL_API_SECRET"}
+        ]
+        exec_calls: list = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        _assert_no_partial_state(state, exec_calls)
+
+    def test_denied_secret_env_source_on_sip_job_takes_no_did_lease(
+        self, monkeypatch, tmp_path
+    ):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+        from simulate.temporal.types.hosted_runner import RunHostedJobInput
+
+        lease_calls: list = []
+        release_calls: list = []
+        exec_calls: list = []
+
+        async def _acquire(job_id, run_seconds):
+            lease_calls.append(job_id)
+            return {"slot_id": "slot-x"}
+
+        async def _release(slot):
+            release_calls.append(slot)
+
+        async def _fake_exec(*args, **kwargs):
+            exec_calls.append(args)
+            return _FakeProc([])
+
+        monkeypatch.setenv("INTERNAL_API_SECRET", "synthetic-denied-value")
+        state = _watch_run_state(monkeypatch, tmp_path)
+        monkeypatch.setenv("ALK_RUNNER_RUN_ROOT", str(state.runs))
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", _fake_exec)
+        monkeypatch.setattr(hr.activity, "heartbeat", lambda *a, **k: None)
+        monkeypatch.setattr(hr, "_acquire_did_slot", _acquire)
+        monkeypatch.setattr(hr, "_release_did_slot", _release)
+        job = {
+            "mode": "voice_sip",
+            "metadata": {
+                "secret_env": [
+                    {
+                        "key": "SIM_VALUE",
+                        "manager": "env",
+                        "source": "INTERNAL_API_SECRET",
+                    }
+                ]
+            },
+        }
+        inp = RunHostedJobInput(
+            job_id="job-x",
+            run_id="run-x",
+            mode="voice_sip",
+            job_json=json.dumps(job),
+            run_seconds=900,
+        )
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr.run_hosted_sdk_job(inp))
+
+        assert excinfo.value.type == "secret_env_source_refused"
+        assert excinfo.value.non_retryable
+        assert lease_calls == []
+        assert release_calls == []
+        _assert_no_partial_state(state, exec_calls)
+
+    def test_target_ref_without_job_organization_is_refused(self, monkeypatch):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        resolved_refs: list = []
+
+        def _record(credential_ref, cache, **kwargs):
+            resolved_refs.append(credential_ref)
+            return "value"
+
+        monkeypatch.setattr(hr, "_resolve_provider_credential", _record)
+        ref = {
+            "key": "ALK_RUNNER_TARGET_API_KEY",
+            "manager": "provider_credentials",
+            "credential_id": str(uuid.uuid4()),
+            "field": "api_key",
+            "purpose": "api_key",
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(hr._resolve_target_secret_env(_chat_job({"api_key": ref})))
+
+        assert excinfo.value.type == "target_credential_scope_refused"
+        assert excinfo.value.non_retryable
+        assert resolved_refs == []
 
 
 @pytest.mark.integration
@@ -6641,10 +6938,10 @@ class TestHostedChatTargetKeyResolution:
         monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
         target = _build_http_target(monkeypatch, creds)
         assert target["secret_refs"]["api_key"]["credential_id"] == str(creds.id)
+        job = _chat_job(target["secret_refs"])
+        job["metadata"]["organization_id"] = str(organization.id)
 
-        seen_env = _run_chat_job(
-            monkeypatch, tmp_path, _chat_job(target["secret_refs"])
-        )
+        seen_env = _run_chat_job(monkeypatch, tmp_path, job)
 
         assert seen_env["ALK_RUNNER_TARGET_API_KEY"] == "customer-chat-value"
 
@@ -6665,11 +6962,71 @@ class TestHostedChatTargetKeyResolution:
             "field": "api_key",
             "purpose": "api_key",
         }
+        job = _chat_job({"api_key": ref})
+        job["metadata"]["organization_id"] = str(uuid.uuid4())
 
         with pytest.raises(ApplicationError) as excinfo:
-            asyncio.run(_resolve_target_secret_env(_chat_job({"api_key": ref})))
+            asyncio.run(_resolve_target_secret_env(job))
 
         assert excinfo.value.type == "provider_credentials_missing"
+        assert excinfo.value.non_retryable
+
+    def test_credential_of_another_organization_is_refused(
+        self, organization, workspace, monkeypatch, tmp_path
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.models.agent_definition import ProviderCredentials
+
+        creds = self._credentials(organization, workspace, "customer-chat-value")
+        target = _build_http_target(monkeypatch, creds)
+        job = _chat_job(target["secret_refs"])
+        job["metadata"]["organization_id"] = str(uuid.uuid4())
+        exec_calls: list = []
+        state = _watch_run_state(monkeypatch, tmp_path)
+
+        with (
+            patch.object(ProviderCredentials, "get_api_key", autospec=True) as decrypt,
+            pytest.raises(ApplicationError) as excinfo,
+        ):
+            _run_chat_job(monkeypatch, state.runs, job, exec_calls)
+
+        assert excinfo.value.type == "target_credential_scope_refused"
+        assert excinfo.value.non_retryable
+        assert "customer-chat-value" not in str(excinfo.value)
+        assert str(organization.id) not in str(excinfo.value)
+        decrypt.assert_not_called()
+        _assert_no_partial_state(state, exec_calls)
+
+    def test_credential_without_an_owner_is_refused(self, organization):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.models.agent_definition import ProviderCredentials
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_target_secret_env,
+        )
+
+        creds = ProviderCredentials.objects.create(
+            provider_type="vapi",
+            api_key="customer-chat-value",
+            server_url=_CHAT_TARGET_URL,
+        )
+        ref = {
+            "key": "ALK_RUNNER_TARGET_API_KEY",
+            "manager": "provider_credentials",
+            "credential_id": str(creds.id),
+            "field": "api_key",
+            "purpose": "api_key",
+        }
+        job = _chat_job({"api_key": ref})
+        job["metadata"]["organization_id"] = str(organization.id)
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(_resolve_target_secret_env(job))
+
+        assert excinfo.value.type == "target_credential_scope_refused"
         assert excinfo.value.non_retryable
 
 
