@@ -232,7 +232,8 @@ function SourceReviewEditor({
   const canRepair = changingTable || Boolean(repairBody.schema_repairs?.length);
   const hasRepairButton =
     (state === "needs_repair" && hasRepairControls) ||
-    (state === "ready" && changingTable);
+    (state === "ready" && changingTable) ||
+    rereading;
   const unmappedRecords = sources.filter(
     ({ pin }) =>
       pin?.role === "seed_records" &&
@@ -796,22 +797,22 @@ function SourceReviewEditor({
                   }
             }
           >
-            <Button
-              variant="outlined"
-              size="small"
-              disabled={!canEdit || requesting}
-              onClick={() =>
-                cancel.mutate({
-                  ...pins,
-                  expected_draft_digest: digest || null,
-                })
-              }
-            >
-              {scope.kind === "environment" ? "Reject" : "Cancel review"}
-            </Button>
-            {((state === "needs_repair" && hasRepairControls) ||
-              (state === "ready" && changingTable) ||
-              rereading) && (
+            {!onAcceptable && (
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={!canEdit || requesting}
+                onClick={() =>
+                  cancel.mutate({
+                    ...pins,
+                    expected_draft_digest: digest || null,
+                  })
+                }
+              >
+                {scope.kind === "environment" ? "Reject" : "Cancel review"}
+              </Button>
+            )}
+            {hasRepairButton && (
               <LoadingButton
                 variant="contained"
                 size="small"

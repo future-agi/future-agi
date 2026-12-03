@@ -16,45 +16,45 @@ import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { AGENT_SUMMARY_COPY } from "./overview.constants";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import PromptDrawer from "./PromptDrawer";
+import PlatformLogo from "../../components/PlatformLogo";
+import { agentLineOf } from "./agentLine";
 import { useAgentDetail } from "src/api/agents/agentDetail";
-
-// The agent definition's provider, named the way the Agents pages name it;
-// harness connector names cover the rest.
-const providerLabel = (provider) =>
-  VOICE_CHAT_PROVIDERS.find((p) => p.value === provider)?.label ||
-  CONNECTOR_LABEL[provider] ||
-  provider;
 
 // An agent with no tracing project gets a nudge to link one.
 function TracingNudge({ agentId }) {
   const { data } = useAgentDetail(agentId);
   if (!data || data.observeProject) return null;
   return (
-    <Typography sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}>
+    <Typography
+      sx={{
+        typography: "s3",
+        color: "text.subtitle",
+        px: 2,
+        pb: 1.25,
+        mt: -0.5,
+      }}
+    >
       {AGENT_SUMMARY_COPY.tracingNudge}
     </Typography>
   );
 }
 TracingNudge.propTypes = { agentId: PropTypes.string.isRequired };
 
-// With `onManageVersions`, a "Manage versions" action opens the agent versions.
-export default function AgentSummarySection({ subject, onManageVersions }) {
-  const title = subject
-    ? AGENT_SUMMARY_COPY.agentTitle(subject.name, subject.active_version)
-    : AGENT_SUMMARY_COPY.noAgentTitle;
-  const body = subject ? null : AGENT_SUMMARY_COPY.portableBody;
-  // Where the agent runs and how many versions it has, from the agent
-  // definition the environment tests.
-  const facts = subject
-    ? [
-        subject.provider && providerLabel(subject.provider),
-        subject.versions_count != null &&
-          AGENT_SUMMARY_COPY.versions(subject.versions_count),
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-  const agentId = subject?.id;
+export default function AgentSummarySection({
+  subject,
+  source,
+  connector,
+  policy,
+  noWorld = false,
+  onManageVersions,
+  systemPrompt,
+  systemPromptOrigin,
+}) {
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const line = agentLineOf({ subject, source, connector, policy, noWorld });
+  const hasMenu = Boolean(systemPrompt || onManageVersions);
 
   return (
     <Box
@@ -99,32 +99,12 @@ export default function AgentSummarySection({ subject, onManageVersions }) {
                 {` · ${line.facts}`}
               </Box>
             )}
-          </Stack>
-          <Typography
-            sx={{ typography: "s1", fontWeight: "fontWeightMedium", mt: 0.25 }}
-          >
-            {title}
           </Typography>
-          {facts && (
-            <Typography
-              sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}
-            >
-              {facts}
-            </Typography>
-          )}
-          {body && (
-            <Typography
-              sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}
-            >
-              {body}
-            </Typography>
-          )}
-          {agentId && <TracingNudge agentId={agentId} />}
-        </Box>
-        {agentId && (
+        </OverflowTooltip>
+        {subject?.id && (
           <Button
             component={RouterLink}
-            href={`${CONNECTED_AGENTS_PATH}/${agentId}`}
+            href={`${CONNECTED_AGENTS_PATH}/${subject.id}`}
             size="small"
             variant="outlined"
             endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
@@ -133,9 +113,8 @@ export default function AgentSummarySection({ subject, onManageVersions }) {
             {AGENT_SUMMARY_COPY.viewAgent}
           </Button>
         )}
-        {onManageVersions && (
-          <Button
-            variant="outlined"
+        {hasMenu && (
+          <IconButton
             size="small"
             aria-label={AGENT_SUMMARY_COPY.more}
             onClick={(event) => setMenuAnchor(event.currentTarget)}
@@ -144,6 +123,7 @@ export default function AgentSummarySection({ subject, onManageVersions }) {
           </IconButton>
         )}
       </Stack>
+      {subject?.id && <TracingNudge agentId={subject.id} />}
       <Menu
         anchorEl={menuAnchor}
         open={Boolean(menuAnchor)}
@@ -199,6 +179,14 @@ AgentSummarySection.propTypes = {
     versions_count: PropTypes.number,
     active_version: PropTypes.string,
   }),
+  source: PropTypes.shape({
+    kind: PropTypes.string,
+    ref: PropTypes.string,
+    commit_sha: PropTypes.string,
+  }),
+  connector: PropTypes.string,
+  policy: PropTypes.string,
+  noWorld: PropTypes.bool,
   onManageVersions: PropTypes.func,
   systemPrompt: PropTypes.string,
   systemPromptOrigin: PropTypes.object,

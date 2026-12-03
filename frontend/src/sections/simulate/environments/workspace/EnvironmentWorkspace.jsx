@@ -209,6 +209,16 @@ export default function EnvironmentWorkspace() {
     !["accepted", "cancelled", "expired"].includes(
       metadata.source_review?.state,
     );
+  const designReviewStatus = metadata.design_review?.status;
+  const reviewSources = metadata.review_sources || [];
+  const sourcedReview =
+    Boolean(reviewId) &&
+    reviewSources.length > 0 &&
+    !design &&
+    (["reading", "awaiting_approval"].includes(designReviewStatus) ||
+      (designReviewStatus === "approved" &&
+        SOURCE_REVIEW_STAGES.includes(jobStage)));
+  const sourcedReady = sourcedReview && designReviewStatus !== "reading";
   const reviewStage =
     !sourcedReview &&
     (SOURCE_REVIEW_STAGES.includes(jobStage) ||
@@ -597,10 +607,7 @@ export default function EnvironmentWorkspace() {
     return <LoadingScreen />;
   }
 
-  if (
-    (env?.awaitingApproval && !metadata.design && !reviewStage) ||
-    sourcedReady
-  ) {
+  if ((env?.awaitingApproval && !design && !reviewStage) || sourcedReady) {
     return (
       <Box
         sx={{
@@ -654,10 +661,7 @@ export default function EnvironmentWorkspace() {
   // hero animation freezes and the header reads "Failed" (LivePill), rather than
   // a dead-end error page. Run is gated off and Fork is hidden (locked) until it
   // goes Live, at which point buildStatus flips and the branch below takes over.
-  if (
-    (building || buildFailed) &&
-    (!backed || metadata.design || reviewStage)
-  ) {
+  if ((building || buildFailed) && (!backed || design || reviewStage)) {
     const buildingEnv = {
       ...env,
       name: evalDetailQuery.data?.overview?.name || metadata.name || env.name,
@@ -1036,6 +1040,8 @@ export default function EnvironmentWorkspace() {
         }
         runBlockedReason={runReason(
           (designJob && WORKSPACE_COPY.designTooltip) ||
+            (building && WORKSPACE_COPY.buildingTooltip) ||
+            (buildFailed && WORKSPACE_COPY.failedTooltip) ||
             detailBlock ||
             blockedReason(
               envState,

@@ -83,8 +83,11 @@ function ProposedPlan({
     (Boolean(proposal) &&
       !proposal.modality &&
       (question.options || []).some((o) => TYPE_IDS.includes(o?.id)));
-  const names = (items = []) => items.map((name) => ({ name }));
-  const texts = (items = []) => items.map((text) => ({ text }));
+  const kept = (section) => (item) => !edits.isRemoved(section, item.index);
+  const names = (items = [], section) =>
+    items.map((name, index) => ({ name, index })).filter(kept(section));
+  const texts = (items = [], section) =>
+    items.map((text, index) => ({ text, index })).filter(kept(section));
   const review = useEnvironmentSourceReview(sourceReviewId);
   const sources = (
     review.data?.state === "accepted" ? review.data.preview?.sources || [] : []
@@ -162,7 +165,8 @@ function ProposedPlan({
     records: names(proposal?.records, "records"),
     tools: names(proposal?.tools, "tools"),
     rules,
-    people: names(proposal?.people),
+    people: names(proposal?.people, "people"),
+    scenarios: texts(proposal?.use_cases, "use_cases"),
     deps: (proposal?.dependencies || []).map((request) => ({
       id: request,
       request,
@@ -176,7 +180,10 @@ function ProposedPlan({
         : "The builder is drafting the design. Nothing is built until you approve it.",
     sources,
     unusable: [],
-    approveBlocked: Boolean(proposal?.dependencies?.length) || askingType,
+    approveBlocked:
+      Boolean(proposal?.dependencies?.length) ||
+      askingType ||
+      (Boolean(question) && !edits.canApprove),
     approveNote: askingType
       ? "Pick the agent type. The builder finishes the design with it, then you approve."
       : null,

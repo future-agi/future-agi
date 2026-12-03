@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Box, Collapse, Stack, Tooltip, Typography, Grid } from "@mui/material";
@@ -85,8 +86,8 @@ export default function OverviewPanel({
   backedWorld,
   waits = {},
 }) {
-  const { env, fromDesign } = useApprovedDesign(builtEnv);
-  const counts = fromDesign
+  const { env, fromDesign: fromReview } = useApprovedDesign(builtEnv);
+  const counts = fromReview
     ? { ...builtCounts, hardRules: env.rules.length }
     : builtCounts;
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
@@ -240,7 +241,13 @@ export default function OverviewPanel({
       >
         <Fact
           label={OVERVIEW_COPY.facts.channel}
-          value={surface?.label ?? (fromDesign ? "Not decided yet" : "-")}
+          value={
+            !surface && waits.contract && !waits.contract.stopped ? (
+              <FactSkeleton />
+            ) : (
+              surface?.label ?? (fromDesign ? "Not decided yet" : "-")
+            )
+          }
         />
         {connectorLabel && !isCodeSource(env.source) && (
           <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
@@ -315,6 +322,12 @@ export default function OverviewPanel({
 
       <AgentSummarySection
         subject={env.testSubject}
+        source={env.source}
+        connector={connector}
+        policy={env.agentPolicy}
+        noWorld={worldKnown ? noWorld : null}
+        systemPrompt={env.systemPrompt}
+        systemPromptOrigin={env.systemPromptOrigin}
         onManageVersions={
           canManageVersions ? () => setAgentDrawerOpen(true) : undefined
         }

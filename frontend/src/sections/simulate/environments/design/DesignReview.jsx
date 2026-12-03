@@ -604,6 +604,7 @@ export default function DesignReview({
             </PlanLine>
           ))}
         </PlanRow>
+        {afterParts}
       </Stack>
 
       <FilePreview

@@ -194,7 +194,12 @@ export default function PlatformConnectFlow({
     onSuccess: (data) => {
       const agentId = data?.agent?.id;
       queryClient.invalidateQueries({ queryKey: ["agents", "connected"] });
-      enqueueSnackbar(`${form.name.trim()} connected`, { variant: "success" });
+      enqueueSnackbar(
+        data?.exists
+          ? "This agent is already connected"
+          : `${form.name.trim()} connected`,
+        { variant: data?.exists ? "info" : "success" },
+      );
       if (onConnected && agentId) onConnected(mapConnectedAgent(data.agent));
       else if (agentId)
         navigate(`${CONNECTED_AGENTS_PATH}/${agentId}/overview`);
