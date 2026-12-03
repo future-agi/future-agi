@@ -207,6 +207,10 @@ def url_address_error(url, *, strict=True):
         return INVALID_URL_MESSAGE
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return INVALID_URL_MESSAGE
+    # Clients join the path onto the base URL, where "//" starts a new host,
+    # and some only recognise a scheme written in lower case.
+    if strict and (not text.startswith(f"{parsed.scheme}://") or "//" in parsed.path):
+        return INVALID_URL_MESSAGE
     if parsed.username is not None or parsed.password is not None:
         return URL_CREDENTIALS_MESSAGE
     try:

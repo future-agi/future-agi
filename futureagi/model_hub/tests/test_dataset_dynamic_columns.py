@@ -54,6 +54,7 @@ from model_hub.utils.api_column_request import (
     redirect_message,
     resolve_secret_value,
     send_api_request,
+    url_address_error,
     vector_db_config_error,
 )
 from model_hub.views import develop_dataset as develop_dataset_views
@@ -2491,6 +2492,8 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
     split_urls = [
         "https://public.example\\127.0.0.1/",
         "https://public\x01.example:6333",
+        "http://public.example//127.0.0.1:6333/",
+        "http://public.example/.//127.0.0.1/",
     ]
     # The older copies in develop_dataset may also run in a worker.
     views = (AddVectorDBColumnView, develop_dataset_views.AddVectorDBColumnView)
@@ -3118,6 +3121,11 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             ("qdrant", "https://public.example\xa0/collections"),
             ("qdrant", "https://public.example%2f127.0.0.1:6333"),
             ("qdrant", "https://public.example:63x3"),
+            ("qdrant", "http://public.example//127.0.0.1:6333/"),
+            ("qdrant", "http://public.example/.//127.0.0.1/"),
+            ("qdrant", "http://public.example/a/..//127.0.0.1:6333/"),
+            ("qdrant", "HTTP://public.example:6333"),
+            ("weaviate", "HTTPS://cluster.example"),
             ("weaviate", "https://public.example\\127.0.0.1/"),
             ("weaviate", "public.example\\127.0.0.1"),
             ("weaviate", "public\x7f.example"),
@@ -3134,6 +3142,10 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                     assert str(refused.value) == INVALID_URL_MESSAGE
 
         resolve.assert_not_called()
+
+    def test_client_url_with_a_single_slash_path_prefix_is_accepted(self):
+        assert url_address_error("https://public.example:6333/qdrant") is None
+        assert url_address_error("http://public.example/a/b/") is None
 
     def test_url_with_parser_split_characters_is_refused_before_the_client(self):
         dataset, _, _ = self.create_test_dataset(num_rows=1)
