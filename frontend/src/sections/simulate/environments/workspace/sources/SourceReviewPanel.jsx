@@ -16,6 +16,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
+import { visuallyHidden } from "@mui/utils";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import {
   useAcceptSourceReview,
@@ -145,6 +147,9 @@ function SourceReviewEditor({
   const error = accept.error || cancel.error || reprepare.error;
   const action = useRef();
   const sources = preview?.sources ?? [];
+  // Prepare again re-reads files already shown: the button shows the wait, the old preview stays.
+  const rereading =
+    reprepare.isPending || (state === "reading" && sources.length > 0);
   const tables = preview?.destination_tables ?? scope.destination_tables ?? [];
   const inferRepairs = scope.kind !== "environment" && !scope.target_table;
   const diagnostics = preview?.diagnostics || [];
@@ -227,7 +232,8 @@ function SourceReviewEditor({
   const canRepair = changingTable || Boolean(repairBody.schema_repairs?.length);
   const hasRepairButton =
     (state === "needs_repair" && hasRepairControls) ||
-    (state === "ready" && changingTable);
+    (state === "ready" && changingTable) ||
+    rereading;
   const unmappedRecords = sources.filter(
     ({ pin }) =>
       pin?.role === "seed_records" &&
@@ -576,16 +582,16 @@ function SourceReviewEditor({
             Reading {name}…
           </Typography>
         ))}
-      {state === "reading" && !readingNames.length && (
+      {state === "reading" && !readingNames.length && !rereading && (
         <Stack direction="row" alignItems="center" spacing={1} role="status">
           <CircularProgress size={16} />
           <Typography>Reading sources…</Typography>
         </Stack>
       )}
-      {reprepare.isPending && (
-        <Typography role="status">
-          Preparing the revised source preview…
-        </Typography>
+      {rereading && (
+        <Box role="status" sx={visuallyHidden}>
+          Reading the sources again with your changes…
+        </Box>
       )}
       {state === "accepted" && (
         <Alert severity="success">Source review accepted.</Alert>
@@ -632,6 +638,7 @@ function SourceReviewEditor({
                   group={group}
                   count={inGroup.length}
                   first={index === 0}
+                  flush={compact}
                   inset={0}
                 />
                 {inGroup.map(renderItem)}
@@ -806,16 +813,17 @@ function SourceReviewEditor({
               </Button>
             )}
             {hasRepairButton && (
-              <Button
+              <LoadingButton
                 variant="contained"
                 size="small"
+                loading={rereading}
                 disabled={!editable || !canRepair}
                 onClick={() => doRepair(repairBody)}
               >
                 {changingTable || tables.length > 0
                   ? "Prepare for this table"
                   : "Prepare again"}
-              </Button>
+              </LoadingButton>
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
