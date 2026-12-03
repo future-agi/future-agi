@@ -988,6 +988,24 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
     ]
 
 
+@pytest.mark.parametrize(
+    "scope_status",
+    [
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+    ],
+)
+def test_span_export_fails_closed_when_a_later_page_loses_scope(scope_status):
+    failure = SimpleNamespace(status_code=scope_status)
+    response, _listing = _export_spans(
+        [_span_page([{"span_id": "span-1"}], next_cursor="c1"), failure]
+    )
+
+    # No earlier rows are released once the scope check fails mid-walk.
+    assert response is failure
+
+
 def test_span_export_continues_when_page_and_request_walls_are_equal():
     with (
         patch("tracer.views.observation_span.SPAN_LIST_PAGE_WALL_MS", 60_000),

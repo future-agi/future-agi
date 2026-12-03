@@ -288,6 +288,16 @@ SPAN_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 SPAN_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 
 
+# A later export page answering with these statuses lost its scope mid-walk.
+_SCOPE_FAILURES = frozenset(
+    {
+        status.HTTP_401_UNAUTHORIZED,
+        status.HTTP_403_FORBIDDEN,
+        status.HTTP_404_NOT_FOUND,
+    }
+)
+
+
 class SpanNavigationReadUnavailable(RuntimeError):
     def __init__(self, code: str):
         self.code = code
@@ -4501,7 +4511,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 export_cursor=cursor,
             )
             if page_response.status_code != status.HTTP_200_OK:
-                if cursor is None:
+                # The first page's failure, or a later page losing project or
+                # workspace scope, fails the export closed: no rows are
+                # released. Other later failures keep the rows already read
+                # and end the CSV with the truncation row.
+                if cursor is None or page_response.status_code in _SCOPE_FAILURES:
                     return page_response, [], {}
                 logger.warning(
                     "observation_span_export_page_failed",
