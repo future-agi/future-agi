@@ -180,6 +180,31 @@ describe("editor navigation guard", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("drops an open leave prompt when a saved draft moves to another entry of the editor, and asks again later", async () => {
+    window.history.replaceState({ idx: 0 }, "", "/editor");
+    window.history.pushState({ idx: 1 }, "", "/previous");
+    window.history.pushState({ idx: 2 }, "", "/editor?other=1");
+    window.history.go(-2);
+    await waitFor(() => expect(window.location.search).toBe(""));
+    expect(window.location.pathname).toBe("/editor");
+    const { rerender } = render(<BrowserRouter><Harness dirty ownedParams={["assist"]} /></BrowserRouter>);
+    // Forward to another page: blocked and restored.
+    await act(async () => window.history.forward());
+    await screen.findByRole("dialog");
+    expect(window.location.pathname).toBe("/editor");
+    // Autosave finishes, then a two-entry jump lands on the same editor with a param it does not own.
+    rerender(<BrowserRouter><Harness dirty={false} ownedParams={["assist"]} /></BrowserRouter>);
+    await act(async () => window.history.go(2));
+    await screen.findByText("search=?other=1");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // New edits still ask before leaving.
+    rerender(<BrowserRouter><Harness dirty ownedParams={["assist"]} /></BrowserRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/editor");
+    fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+  });
+
   it("drops an open leave prompt when an owned param is set on the same view", async () => {
     window.history.replaceState({ idx: 0 }, "", "/previous");
     window.history.pushState({ idx: 1 }, "", "/editor");

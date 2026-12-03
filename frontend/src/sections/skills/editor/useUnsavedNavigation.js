@@ -48,8 +48,9 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
       pending.current = next;
       setBlocked(true);
     };
-    // A same-view step taken while the leave prompt is open means the author stayed in the editor. Drop the
-    // prompt (as Stay would) so a blocked Back/Forward's relative step is never resumed from another entry.
+    // Any step the guard lets through while the leave prompt is open (a same-view step, or one taken after the
+    // edits were saved) moves the author to another entry. Drop the prompt (as Stay would) so a blocked
+    // Back/Forward's relative step is never resumed from a different entry.
     const stay = () => {
       if (!pending.current) return;
       pending.current = null;
@@ -62,7 +63,7 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
         const stays = method !== "go" && sameView(here.current, toPath(args[0]), owned.current);
         if (dirty.current && !bypass.current && !stays) block(next);
         else {
-          if (stays) stay();
+          stay();
           next();
         }
       };
@@ -84,10 +85,16 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
         stay();
         return;
       }
-      if (!dirty.current) return;
+      if (!dirty.current) {
+        stay();
+        return;
+      }
       const target = event.state?.idx;
       // Only intercept entries owned by BrowserRouter; document exits use beforeunload.
-      if (typeof target !== "number" || typeof index.current !== "number") return;
+      if (typeof target !== "number" || typeof index.current !== "number") {
+        stay();
+        return;
+      }
       const delta = target - index.current;
       if (!delta) return;
       event.stopImmediatePropagation();
