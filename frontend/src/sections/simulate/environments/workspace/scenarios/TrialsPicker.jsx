@@ -5,7 +5,13 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { CompositionLabels } from "../composition/CompositionPanel";
-import { MAX_TRIALS, MIN_TRIALS, TRIALS_COPY, trialsProblem } from "./trialsLimits";
+import {
+  MAX_TRIALS,
+  MIN_TRIALS,
+  TRIALS_COPY,
+  trialsProblem,
+  useMaxRuns,
+} from "./trialsLimits";
 
 // Reliability dial — pick how many times each scenario should run. 1 is the
 // single-shot; 3/5/8 are the common repeat counts; Custom covers anything else
@@ -31,7 +37,8 @@ export default function TrialsPicker({ trials, onChange, scenarioCount = 0, comp
     setCustomOpen(false);
     setCustomValue(String(v));
   };
-  const customProblem = trialsProblem(customValue, scenarioCount);
+  const maxRuns = useMaxRuns();
+  const customProblem = trialsProblem(customValue, scenarioCount, maxRuns);
   const commitCustom = () => {
     if (customProblem) return;
     apply(Number(customValue));

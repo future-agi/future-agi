@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => ({ data: {} }),
+}));
+
 import SelectionBar from "../SelectionBar";
 
 // Base handlers — each test overrides the ones it asserts on.
