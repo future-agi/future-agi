@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import hashlib
 
+from types import SimpleNamespace
+
 import pytest
 
-from ee.agenthub.insights import facets, summary
+from ee.agenthub.insights import facets, llm, report, summary
 
 OBSERVE_UNITS = ("traces", "sessions", "users")
 
@@ -77,6 +79,47 @@ def fingerprints(summary_module, facets_module, unit, monkeypatch) -> dict[str, 
     }
 
 
+def ask_fingerprint(report_module, unit, monkeypatch) -> str:
+    """A hash of the prompt a question about a report of ``unit`` sends."""
+    sent = []
+
+    def chat_json(system, prompt, **_):
+        sent.append((system, prompt))
+        return {}
+
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+    run = SimpleNamespace(
+        unit=unit,
+        settings={
+            "question": "Where does it fail?",
+            "engine": {"kind": "builtin", "version": "builtin/v1"},
+        },
+    )
+    units = [
+        {
+            "key": "u1",
+            "unit_id": "u1",
+            "time": "2026-10-01T10:00:00Z",
+            "summary": "Asked twice.",
+            "category_id": "t1",
+            "sub_category_id": "s1",
+        }
+    ]
+    result = _result()
+    for category in result["categories"]:
+        category["stats"].update(failure_rate=0.5, unresolved_rate=0.25)
+    report_module.answer(
+        run,
+        result,
+        units,
+        {},
+        "Why?",
+        [{"role": "user", "content": "Hi"}],
+        summary.Spend(),
+    )
+    return hashlib.sha256("\n".join(sent[0]).encode()).hexdigest()[:16]
+
+
 # Taken from the code before reports over calls were added.
 GOLDEN = {
     "traces": {
@@ -120,3 +163,31 @@ def test_a_calls_summary_names_no_users(monkeypatch):
     )
     assert "users" not in sent[0].split("Categories")[0].replace("a user", "")
     assert " calls (" in sent[0] and "users" not in sent[0].split("Examples:")[0]
+
+
+GOLDEN_ASK = dict.fromkeys(OBSERVE_UNITS, "4ca6cc3589a0f7e3")
+
+
+@pytest.mark.parametrize("unit", OBSERVE_UNITS)
+def test_observes_ask_prompts_are_byte_identical(unit, monkeypatch):
+    assert ask_fingerprint(report, unit, monkeypatch) == GOLDEN_ASK[unit]
+
+
+def test_a_calls_ask_prompt_names_calls_and_no_users(monkeypatch):
+    sent = []
+    monkeypatch.setattr(
+        llm, "chat_json", lambda system, prompt, **_: sent.append(prompt) or {}
+    )
+    run = SimpleNamespace(
+        unit="calls",
+        settings={
+            "question": "Where does it fail?",
+            "engine": {"kind": "builtin", "version": "builtin/v1"},
+        },
+    )
+    result = _result()
+    report.answer(run, result, [], {}, "Why?", [], summary.Spend())
+    prompt = sent[0]
+    assert "users" not in prompt
+    assert "Totals: 10 calls analysed." in prompt
+    assert "[t1] Loops: 6 calls (60%)" in prompt
