@@ -26,8 +26,11 @@ def _authenticated_user():
 
 
 def test_api_request_distinct_id_is_the_user_id_not_the_email(monkeypatch):
+    import tfc.deployment_telemetry.config as telemetry_config
     from analytics.posthog_util import PostHogTracker
 
+    # The hosted service; the self-hosted event is covered below.
+    monkeypatch.setattr(telemetry_config, "is_self_hosted_deployment", lambda: False)
     monkeypatch.setenv("POSTHOG_API_KEY", "phc_test")
     user = _authenticated_user()
     request = RequestFactory().get("/model-hub/datasets/")
