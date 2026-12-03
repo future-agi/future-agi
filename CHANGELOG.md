@@ -20,6 +20,36 @@ Epoch now labels results with no held-back cases “Proven on the targets only�
 
 The update does not rewrite existing pull requests. Those opened by the old backend keep “Limited validation” for results with no held-back cases, or “Verified by Epoch” and the “Verdict: Verified” heading for verified results. The underlying results do not change.
 
+## [1.63.0](https://github.com/future-agi/future-agi/compare/v1.62.0...v1.63.0) (2026-12-03)
+
+
+### Features
+
+* **collector:** bound how long a project's PII setting is served ([a7e07ba](https://github.com/future-agi/future-agi/commit/a7e07ba9ae05e6cb2cc983ec340158cd6bc6d133))
+* **simulate:** lock and run splits of an environment started from a prebuilt one ([ef06661](https://github.com/future-agi/future-agi/commit/ef0666103482449359795d7eedfe842ace7bed48))
+* **simulate:** turn Observe sessions, calls and traces into environment tests inside the Add scenarios drawer ([cd914fc](https://github.com/future-agi/future-agi/commit/cd914fc05f06d7dfbb0dd5bc270ce58e0a1b6abe))
+
+
+### Bug Fixes
+
+* **datasets:** apply the outbound address policy to API-call and vector-DB columns ([e20680f](https://github.com/future-agi/future-agi/commit/e20680f74c255a8f2cb62c4eb99962d9148e8795))
+* **falcon-ai:** keep chat frames to conversations in the socket's workspace ([58de2be](https://github.com/future-agi/future-agi/commit/58de2be2fe83cb6d0010a2d10f59b8c7cb2167af))
+* **falcon-ai:** use only workspaces and memories the member can access ([3e35532](https://github.com/future-agi/future-agi/commit/3e355327c633b7162775a813d358403d555933eb))
+* **falcon-ai:** use only workspaces and memories the member can access ([aa52cc0](https://github.com/future-agi/future-agi/commit/aa52cc0d9a2def91169296e7bcf6bc6d423e5987))
+* **mcp:** refuse revoked OAuth access tokens until they expire ([8a56a8e](https://github.com/future-agi/future-agi/commit/8a56a8e86260c955986346357cf3fd72c32c696e))
+* **metrics:** publish metrics for legacy projects without a workspace ([94f8d39](https://github.com/future-agi/future-agi/commit/94f8d392bc0151f7ef12b680d0ed19ee369d3c4c))
+* **model-hub:** check eval, knowledge base and version refs before any write ([222f056](https://github.com/future-agi/future-agi/commit/222f05675746195cccd28e878ee967536a2b4ef7))
+* **model-hub:** keep experiment comparisons and assistant search within the organization ([732fed0](https://github.com/future-agi/future-agi/commit/732fed0926fd22dd15eb971d7457252f28c90fd1))
+* **simulate:** keep the review's waiting toast off its Add button ([4fde950](https://github.com/future-agi/future-agi/commit/4fde9507b43add8a5022cb1af79d554bcf3e021d))
+* **simulate:** stopping a finished run keeps its outcome ([1f96f76](https://github.com/future-agi/future-agi/commit/1f96f765bac6ba890a88967495a595f257a29d11))
+* **skills:** close follow-ups to the skill-load source denylist ([a4a8eea](https://github.com/future-agi/future-agi/commit/a4a8eeae45b546d7b3fa024fcc8d6cff3f0677e6))
+* **skills:** keep the API path prefix in Skills install commands ([c1f7809](https://github.com/future-agi/future-agi/commit/c1f780983fb7801d21acbe712e8c242e80f23243))
+* **tracer:** limit trace and span writes to the request organization ([ef56836](https://github.com/future-agi/future-agi/commit/ef56836297d0fa1496c70d4e025622ac28a7df19))
+* **tracer:** look up custom eval configs and their references within scope ([fa1cfcc](https://github.com/future-agi/future-agi/commit/fa1cfcce865278d96628f6019b84976061ae45ec))
+* **tracer:** scope span eval configs and bulk relation ids to the organization ([05e32e1](https://github.com/future-agi/future-agi/commit/05e32e10a654e3115d265e63400b6b31b64bf97f))
+* **tracer:** send provider calls with the project's own workspace key ([c5e59c5](https://github.com/future-agi/future-agi/commit/c5e59c53206f82491af0a32a69c78fde4460e0dd))
+* **voice:** bind saved credentials to their version and destination ([7bca7b7](https://github.com/future-agi/future-agi/commit/7bca7b7ad1d9bdf838eb44d8c2f3b0d8d9fd1beb))
+
 ## [1.62.0](https://github.com/future-agi/future-agi/compare/v1.61.0...v1.62.0) (2026-12-03)
 
 

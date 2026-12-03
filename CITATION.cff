@@ -6,7 +6,7 @@ authors:
 title: "Future AGI"
 # Keep these fields aligned with the release manifest and changelog.
 # release-please refreshes both when preparing a release; do not pin them manually.
-version: 1.62.0 # x-release-please-version
+version: 1.63.0 # x-release-please-version
 date-released: 2026-12-03 # x-release-please-date
 # See LICENSE and LICENSE-EE for the repository's dual licensing terms.
 repository-code: "https://github.com/future-agi/future-agi"
