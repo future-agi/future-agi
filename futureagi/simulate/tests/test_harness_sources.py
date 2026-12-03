@@ -905,9 +905,10 @@ def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
     saved = drafts._default_authoring(environment)
     assert assembly.manifest_facts(saved.sealed)[0] == _reseal_digest(2)
     assert {"grounded_1", "grounded_2"} <= _bundled(saved.sealed)
-    assert {
-        one["scenario_key"] for one in versions.suite_documents(saved.suite)
-    } >= {"grounded-1", "grounded-2"}
+    assert {one["scenario_key"] for one in versions.suite_documents(saved.suite)} >= {
+        "grounded-1",
+        "grounded-2",
+    }
 
 
 def _edit_scenarios(environment, user, processor):
