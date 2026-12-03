@@ -1565,6 +1565,20 @@ class TestCheckRuns:
             HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run).count() == 1
         )
 
+    def test_the_same_baseline_label_replays_after_running_below_the_setting(
+        self, source_run, settings, temporal
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        fix_run = _fix_run(source_run)
+        baseline = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 4
+        _degraded(baseline, to=1)
+
+        replay = _check(fix_run, label="baseline", keys=KEYS, trials=3)
+
+        assert replay.id == baseline.id
+        assert (temporal.usage.call_count, temporal.start_run.call_count) == (1, 1)
+
     def test_a_label_reused_for_other_scenarios_is_refused(self, source_run):
         fix_run = _fix_run(source_run)
         _check(fix_run)

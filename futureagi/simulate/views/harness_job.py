@@ -23,6 +23,7 @@ from simulate.serializers.harness_environment import (
     HarnessScenarioListResponseSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessJobActionSerializer,
     HarnessJobAdjustmentSerializer,
     HarnessJobCreateSerializer,
@@ -69,6 +70,7 @@ class HarnessJobViewSet(viewsets.ViewSet):
     @viewer_denied("create an environment")
     @validated_request(
         request_serializer=HarnessJobCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessJobReadSerializer},
         reject_unknown_fields=True,
     )

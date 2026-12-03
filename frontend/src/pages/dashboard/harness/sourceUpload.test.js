@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { prepareSourceFolder, MAX_UPLOAD_FILES } from "./sourceUpload";
+import { CODE_UPLOAD_COPY } from "src/sections/simulate/environments/codeUpload.constants";
+import {
+  prepareSourceFolder,
+  MAX_UPLOAD_FILES,
+  uploadErrorText,
+} from "./sourceUpload";
 
 const file = (path, size = 1) => ({
   name: path.split("/").at(-1),
@@ -56,9 +61,36 @@ describe("prepareSourceFolder", () => {
   });
 
   it("accepts a folder exactly at the file-count limit", () => {
+    // The server's DATA_UPLOAD_MAX_NUMBER_FILES.
+    expect(MAX_UPLOAD_FILES).toBe(1000);
     const exact = Array.from({ length: MAX_UPLOAD_FILES }, (_, i) =>
       file(`agent/src/f${i}.py`),
     );
     expect(() => prepareSourceFolder(exact)).not.toThrow();
+  });
+});
+
+describe("uploadErrorText", () => {
+  const otherwise = (error) => error.detail;
+
+  it("shows the server's words when it refuses an archive", () => {
+    const refused = {
+      statusCode: 400,
+      detail: "upload the expanded project folder; archives are not supported",
+    };
+    expect(uploadErrorText(refused, otherwise)).toBe(
+      "upload the expanded project folder; archives are not supported",
+    );
+  });
+
+  it("names too many files when the server refuses the file count", () => {
+    const refused = {
+      statusCode: 400,
+      code: "source_file_limit_exceeded",
+      detail: "uploads support at most 1000 files",
+    };
+    expect(uploadErrorText(refused, otherwise)).toBe(
+      CODE_UPLOAD_COPY.tooManyFiles,
+    );
   });
 });

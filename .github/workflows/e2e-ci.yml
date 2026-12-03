@@ -91,6 +91,8 @@ jobs:
       db: ${{ steps.db.outputs.db }}
       db_artifact: ${{ steps.db.outputs.artifact }}
       journeys: ${{ steps.journeys.outputs.journeys }}
+      # A trusted base planner predating the profile cannot narrow its impact.
+      error_feed_needed: ${{ steps.filter.outputs.error_feed_needed || 'true' }}
     steps:
       - name: Validate host update fallibility opt-in
         if: github.event_name == 'workflow_dispatch' && inputs.host_update_fallibility && inputs.stack != 'distributed'
@@ -1997,6 +1999,155 @@ jobs:
             --registered "$RUNNER_TEMP/skills-journeys" --run-id "$GITHUB_RUN_ID" --journeys "$JOURNEYS" --pair "$RUNNER_TEMP/skill-pair" --sdk "$SDK_COMMIT" \
             --traceai "$TRACEAI_COMMIT" --pair-sha "$PAIR_SHA" --sdk-sha "$SDK_SHA" --application-sha "$APP_SHA"
 
+  error-feed:
+    name: Error Feed E2E
+    needs: [changes, lock-wheels]
+    if: needs.changes.outputs.error_feed_needed == 'true'
+    runs-on: ubuntu-latest
+    # Stays inside the merge queue's 240-minute check timeout: at most 45 minutes of setup,
+    # 170 for the suite and 20 for receipts and teardown.
+    timeout-minutes: 235
+    permissions:
+      contents: read
+      packages: read
+    env:
+      E2E_STACK: error-feed
+      E2E_ERROR_FEED_ONLY: '1'
+      E2E_INCLUDE_QUARANTINED: '1' # Every case in this profile must actually pass.
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Set the latest suite start time
+        run: echo "SUITE_START_BY=$(( $(date +%s) + 45 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Reclaim runner disk
+        env:
+          RECLAIM_DELETE: background
+        run: scripts/reclaim-runner-disk.sh
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: ghcr login for read-only cache imports
+        if: >-
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+          || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Place this run's verified lock wheels in the backend build context
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: e2e-lock-wheels
+          path: futureagi/docker/lock-wheels
+      - name: Build the five profile images from the tested commit
+        # Use the standard backend as built: this profile mounts its fixtures.
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker buildx bake -f e2e/stack/docker-bake.hcl --set backend.args.IMAGE_VARIANT=standard \
+            --set frontend.args.VITE_HOST_API=http://localhost:28113 default
+          docker buildx prune -af
+          for var in FUTURE_AGI_VERSION FRONTEND_VERSION FI_COLLECTOR_VERSION E2E_FI_COLLECTOR_VERSION \
+              AGENTCC_GATEWAY_VERSION CODE_EXECUTOR_VERSION E2E_GOOGLE_IMAGE_TAG; do
+            echo "$var=$IMAGE_TAG" >> "$GITHUB_ENV"
+          done
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
+          cache: yarn
+          cache-dependency-path: e2e/yarn.lock
+      - name: Check the entitled spec inventory and receipt controls
+        run: node --test e2e/scripts/error-feed-receipt.test.mjs
+      - name: Install harness
+        working-directory: e2e
+        run: yarn install --frozen-lockfile
+      - name: Restore Playwright browser cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ hashFiles('e2e/yarn.lock') }}
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+      - name: Generate a one-day profile licence with the backend's locked dependencies
+        run: |
+          umask 077
+          private=$(mktemp -d /tmp/error-feed.XXXXXXXX)
+          echo "ERROR_FEED_DIR=$private" >> "$GITHUB_ENV"
+          echo "TH8613_LICENSE_ENV=$private/license.env" >> "$GITHUB_ENV"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --entrypoint python \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$private:$private" "futureagi/future-agi:$IMAGE_TAG" \
+            -I /src/e2e/scripts/create-error-feed-license.py --output "$private/license.env"
+      - name: Prefetch vendor images
+        # The same retried vendor pulls as the other stack boots, one service at a
+        # time, so one registry rate limit or transient error cannot fail the boot.
+        # .github/scripts/registry-retry.sh retries rate limits (30, 60, 120 s) and
+        # transient errors, and fails at once on auth, tag and configuration errors.
+        # The entitled profile reads the generated licence file, so this runs after it.
+        shell: bash
+        run: |
+          command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
+          services=(postgres clickhouse redis minio temporal mock-llm mock-slack mock-daytona
+            peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker
+            peerdb-flow-api peerdb-catalog peerdb-temporal peerdb-minio
+            property-catalog-kafka property-catalog-topic-init
+            property-catalog-runtime-volume-init)
+          for service in "${services[@]}"; do
+            bash .github/scripts/registry-retry.sh "Vendor prefetch for $service" bin/e2e compose pull --policy missing "$service"
+          done
+      - name: Boot the entitled stack and verify its images and one-shot services
+        run: |
+          command -v rg >/dev/null || sudo apt-get install -y --no-install-recommends ripgrep
+          bin/e2e image-plan "$IMAGE_TAG" > "$ERROR_FEED_DIR/images"
+          bin/e2e up
+          bin/e2e verify-images "$ERROR_FEED_DIR/images" "$IMAGE_TAG"
+          for job in postgres-schema-bootstrap clickhouse-native-bootstrap peerdb-init clickhouse-cdc-bootstrap \
+              sql-workbench-bootstrap metrics-schema-bootstrap error-feed-feature-bootstrap; do
+            id=$(bin/e2e compose ps --all --quiet "$job")
+            test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$id")" = 'exited 0'
+            echo "$job: exited 0" >> "$ERROR_FEED_DIR/bootstrap"
+          done
+      - name: List and run entitled cases serially without retries
+        # The per-case budgets are ceilings; the suite as a whole gets 170 minutes.
+        timeout-minutes: 170
+        id: suite
+        run: |
+          if (( $(date +%s) > SUITE_START_BY )); then
+            echo "::error::Setup exceeded 45 minutes; not starting the suite without its cleanup budget."
+            exit 1
+          fi
+          umask 077
+          args=(--workers=1 --retries=0 --trace=off --reporter=json --output="$ERROR_FEED_DIR/results")
+          # Reporter errors, attachments and fixture diagnostics can contain actor data.
+          for phase in listed ran; do
+            extra=()
+            if [[ "$phase" == listed ]]; then extra+=(--list); fi
+            if ! PLAYWRIGHT_JSON_OUTPUT_FILE="$ERROR_FEED_DIR/$phase.json" bin/e2e test "${args[@]}" "${extra[@]}" \
+                > "$ERROR_FEED_DIR/$phase.log" 2>&1; then
+              echo "::error::Error Feed $phase phase failed; see the sanitized case receipt."
+              exit 1
+            fi
+          done
+      - name: Reconcile the manifest, independent listing and observed passes
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
+        run: node e2e/scripts/error-feed-receipt.mjs
+      - name: Remove the stack, volumes and private files
+        if: always() && env.ERROR_FEED_DIR != ''
+        run: |
+          down=0
+          if [[ -s "$TH8613_LICENSE_ENV" ]]; then bin/e2e down --volumes --remove-orphans || down=$?; fi
+          rm -rf -- "${ERROR_FEED_DIR:?}"
+          exit "$down"
+      - name: Upload only the case receipt
+        if: ${{ !cancelled() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: error-feed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/error-feed-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+
   report:
     # One report for all shards of a stack, and the proof that sharding dropped
     # nothing: every test an unsharded listing names must have exactly one
@@ -2135,7 +2286,7 @@ jobs:
 
   e2e-tests:
     name: E2E Tests Pass
-    needs: [changes, e2e, report, skills-receipts]
+    needs: [changes, e2e, report, skills-receipts, error-feed]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -2178,6 +2329,16 @@ jobs:
             echo "::error::Skills E2E did not pass (receipts: $SKILLS, e2e needed: ${E2E_NEEDED:-<none>})."
             exit 1
           fi
+
+      - name: Require the Error Feed result selected by the plan
+        env:
+          NEEDED: ${{ needs.changes.outputs.error_feed_needed }}
+          ERROR_FEED: ${{ needs.error-feed.result }}
+        run: |
+          case "$NEEDED/$ERROR_FEED" in
+            true/success|false/skipped) echo "Error Feed: $NEEDED/$ERROR_FEED" ;;
+            *) echo "::error::Unexpected Error Feed result: ${NEEDED:-<none>}/$ERROR_FEED"; exit 1 ;;
+          esac
 
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run
