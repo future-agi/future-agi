@@ -1,4 +1,4 @@
-"""Shards may restore only a dump that a successful dev push of this repo saved."""
+"""Shards may restore only a dump whose dev push job checked and saved it."""
 
 import contextlib
 import hashlib
@@ -12,12 +12,30 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import e2e_db
 import fetch_migrated_db as fetcher
 
+ROOT = Path(__file__).resolve().parents[2]
 NAME = "migrated-db-v3-" + "1" * 40
 RECIPE = NAME + "-" + "2" * 16
 API = "repos/owner/repo/actions"
 LISTING = f"{API}/artifacts?name={NAME}&per_page=100"
+E2E = ".github/workflows/e2e-ci.yml"
+E2E_NAME = "e2e-migrated-db-v1-standalone-" + "3" * 40
+# The jobs API's names for the job that checks and saves each dump.
+DUMP_JOB = "Fresh migrate and database dump"
+E2E_JOB = "e2e (standalone, 3/6)"
+# A leg cancelled before its matrix expanded.
+TEMPLATE = "e2e (${{ matrix.stack }}, ${{ matrix.shard }}/${{ matrix.total }})"
+BACKEND = fetcher.producer_job(fetcher.WORKFLOW, NAME)
+STANDALONE = fetcher.producer_job(E2E, E2E_NAME)
+# A dump job's run, around every artifact's created_at below, and a dump it
+# saved: the job vouches only for a dump made while it ran.
+STARTED = "2026-10-31T00:00:00Z"
+FINISHED = "2026-11-30T00:00:00Z"
+SAVED = {"created_at": "2026-11-01T00:00:00Z"}
+# A re-run of that job, after the dump was saved.
+RERUN = {"started": "2026-11-02T00:00:00Z", "finished": "2026-11-03T00:00:00Z"}
 
 
 def record(**members):
@@ -49,6 +67,37 @@ def run_row(run_id, **overrides):
     }
 
 
+def job(
+    run_id,
+    name=DUMP_JOB,
+    status="completed",
+    conclusion="success",
+    started=STARTED,
+    finished=FINISHED,
+):
+    return {
+        "name": name,
+        "run_id": run_id,
+        "status": status,
+        "conclusion": conclusion,
+        "started_at": started,
+        "completed_at": finished,
+    }
+
+
+def jobs_at(run_id, page=1):
+    return f"{API}/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}"
+
+
+def jobs_reply(*jobs):
+    return {"total_count": len(jobs), "jobs": list(jobs)}
+
+
+def done(run_id, name=DUMP_JOB):
+    """A run's jobs once its dump job has succeeded: it and an unrelated one."""
+    return jobs_reply(job(run_id, "changes"), job(run_id, name))
+
+
 def artifact(artifact_id, run_id, raw, day, **overrides):
     return {
         "id": artifact_id,
@@ -68,72 +117,264 @@ def artifact(artifact_id, run_id, raw, day, **overrides):
 
 
 class EligibleRunTest(unittest.TestCase):
-    def test_only_a_successful_backend_ci_dev_push_of_this_repository(self):
-        self.assertTrue(fetcher.eligible(run_row(1), "owner/repo"))
+    def test_a_dev_push_of_this_repository_whose_dump_job_succeeded(self):
+        good = {
+            "jobs": [job(1, "changes"), job(1)],
+            "producer": BACKEND,
+            "artifact": SAVED,
+        }
+        self.assertTrue(fetcher.eligible(run_row(1), "owner/repo", **good))
+        # The run's own outcome is not read: still going, or red elsewhere.
+        for change in (
+            {"status": "in_progress", "conclusion": None},
+            {"status": "completed", "conclusion": "failure"},
+        ):
+            run = run_row(1, **change)
+            self.assertTrue(fetcher.eligible(run, "owner/repo", **good), change)
         for change in (
             {"event": "pull_request"},
             {"event": "workflow_dispatch"},
             {"head_branch": "main"},
-            {"conclusion": "failure"},
-            {"conclusion": None},
             {"path": ".github/workflows/other.yml"},
             {"head_repository": {"full_name": "fork/repo"}},
             {"head_repository": None},
             {"repository": {"full_name": "other/repo"}},
         ):
-            self.assertFalse(
-                fetcher.eligible(run_row(1, **change), "owner/repo"), change
-            )
+            run = run_row(1, **change)
+            self.assertFalse(fetcher.eligible(run, "owner/repo", **good), change)
+        # Without the dump job's word no run is eligible, a successful one too.
+        self.assertFalse(fetcher.eligible(run_row(1), "owner/repo"))
+        self.assertFalse(fetcher.eligible(run_row(1), "owner/repo", jobs=[job(1)]))
+        self.assertFalse(fetcher.eligible(run_row(1), "owner/repo", producer=BACKEND))
 
     def test_each_refusal_is_named_and_agrees_with_eligible(self):
-        self.assertEqual(fetcher.rejected(run_row(1), "owner/repo"), [])
+        good = {"jobs": [job(1)], "producer": BACKEND, "artifact": SAVED}
+        self.assertEqual(fetcher.rejected(run_row(1), "owner/repo", **good), [])
         fork = "fork or other repository"
         for change, reasons in (
             ({"event": "pull_request"}, ["not a push"]),
             ({"event": "workflow_dispatch"}, ["not a push"]),
             ({"head_branch": "main"}, ["not dev"]),
-            ({"conclusion": "failure"}, ["run not successful"]),
-            ({"conclusion": None}, ["run not successful"]),
             ({"path": ".github/workflows/other.yml"}, ["other workflow"]),
             ({"head_repository": {"full_name": "fork/repo"}}, [fork]),
             ({"head_repository": None}, [fork]),
             ({"repository": {"full_name": "other/repo"}}, ["other repository"]),
             (
                 {"event": "pull_request", "head_branch": "main", "conclusion": None},
-                ["not a push", "not dev", "run not successful"],
+                ["not a push", "not dev"],
             ),
         ):
             run = run_row(1, **change)
             with self.subTest(change=change):
-                self.assertEqual(fetcher.rejected(run, "owner/repo"), reasons)
-                self.assertFalse(fetcher.eligible(run, "owner/repo"))
-        # Every combination of these fields, good or bad: eligible() accepts
-        # exactly the runs rejected() has no reason for, so the two cannot drift.
-        variants = {
-            "event": ["push", "pull_request", "merge_group", None],
-            "head_branch": ["dev", "main", None],
-            "conclusion": ["success", "failure", "cancelled", None],
-            "path": [".github/workflows/backend-ci.yml", ".github/workflows/x.yml"],
-            "head_repository": [
-                {"full_name": "owner/repo"},
-                {"full_name": "f/r"},
-                None,
-            ],
-            "repository": [{"full_name": "owner/repo"}, {"full_name": "o/r"}, None],
-        }
-        for values in itertools.product(*variants.values()):
-            run = run_row(1, **dict(zip(variants, values, strict=True)))
-            with self.subTest(run=values):
-                self.assertEqual(
-                    fetcher.eligible(run, "owner/repo"),
-                    fetcher.rejected(run, "owner/repo") == [],
-                )
-        # Another workflow's dumps: the same rule, with its own path.
-        e2e = ".github/workflows/e2e-ci.yml"
-        self.assertEqual(fetcher.rejected(run_row(1, path=e2e), "owner/repo", e2e), [])
+                self.assertEqual(fetcher.rejected(run, "owner/repo", **good), reasons)
+                self.assertFalse(fetcher.eligible(run, "owner/repo", **good))
+        # Another workflow's dumps: the same rule, with its own path and job.
+        good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
+        run = run_row(1, path=E2E)
+        self.assertEqual(fetcher.rejected(run, "owner/repo", E2E, **good), [])
         self.assertEqual(
-            fetcher.rejected(run_row(1), "owner/repo", e2e), ["other workflow"]
+            fetcher.rejected(run_row(1), "owner/repo", E2E, **good),
+            ["other workflow"],
         )
+
+    def test_each_refusal_by_the_dump_job_is_a_fixed_token(self):
+        unreadable = "producer jobs unreadable"
+        missing = "producer job not found"
+        failed = "producer job not successful"
+        for jobs, producer, reason in (
+            (None, BACKEND, unreadable),
+            ({"jobs": [job(1)]}, BACKEND, unreadable),
+            ([job(1), "x"], BACKEND, unreadable),
+            ([], BACKEND, missing),
+            ([job(1, "changes")], BACKEND, missing),
+            ([job(1, DUMP_JOB + " ")], BACKEND, missing),
+            ([job(1, TEMPLATE)], STANDALONE, missing),
+            ([job(1, "e2e (standalone, 2/6)")], STANDALONE, missing),
+            ([job(1, "e2e (distributed, 3/6)")], STANDALONE, missing),
+            ([job(1), job(1)], BACKEND, "producer job ambiguous"),
+            ([job(2)], BACKEND, "producer job of another run"),
+            ([job("1")], BACKEND, "producer job of another run"),
+            (
+                [job(1, status="in_progress", conclusion=None)],
+                BACKEND,
+                "producer job not finished",
+            ),
+            ([job(1, conclusion="failure")], BACKEND, failed),
+            ([job(1, conclusion="cancelled")], BACKEND, failed),
+            ([job(1, E2E_JOB, conclusion="failure")], STANDALONE, failed),
+            ([job(1)], None, "no producer job known"),
+            ([job(1, **RERUN)], BACKEND, "producer job did not save it"),
+        ):
+            with self.subTest(jobs=jobs, producer=producer):
+                kw = {"jobs": jobs, "producer": producer, "artifact": SAVED}
+                run = run_row(1)
+                self.assertEqual(fetcher.rejected(run, "owner/repo", **kw), [reason])
+                self.assertFalse(fetcher.eligible(run, "owner/repo", **kw))
+
+    def test_only_a_dump_made_while_its_job_ran_is_vouched_for(self):
+        # Artifacts belong to the run, not an attempt: a re-run's green dump
+        # job whose control saved nothing leaves the first attempt's dump on
+        # the run, and must not vouch for it. Times that are missing or do not
+        # parse with a zone refuse it too.
+        moment = SAVED["created_at"]
+        for jobs, saved, ok in (
+            ([job(1)], SAVED, True),
+            ([job(1, started=moment, finished=moment)], SAVED, True),
+            ([job(1)], {"created_at": "2026-11-01T00:00:00+00:00"}, True),
+            ([job(1, **RERUN)], SAVED, False),
+            ([job(1, finished="2026-10-31T12:00:00Z")], SAVED, False),
+            ([job(1)], {"created_at": "2026-12-01T00:00:00Z"}, False),
+            ([job(1)], None, False),
+            ([job(1)], {}, False),
+            ([job(1)], [SAVED], False),
+            ([job(1)], {"created_at": "yesterday"}, False),
+            ([job(1)], {"created_at": "2026-11-01T00:00:00"}, False),
+            ([job(1)], {"created_at": 1}, False),
+            ([job(1, started=None)], SAVED, False),
+            ([job(1, finished=None)], SAVED, False),
+            ([job(1, started="2026-10-31T00:00:00")], SAVED, False),
+            ([job(1, finished="")], SAVED, False),
+        ):
+            with self.subTest(jobs=jobs, saved=saved):
+                kw = {"jobs": jobs, "producer": BACKEND, "artifact": saved}
+                run = run_row(1, status="in_progress", conclusion=None)
+                self.assertEqual(
+                    fetcher.rejected(run, "owner/repo", **kw),
+                    [] if ok else ["producer job did not save it"],
+                )
+                self.assertEqual(fetcher.eligible(run, "owner/repo", **kw), ok)
+
+    def test_eligible_accepts_exactly_what_rejected_has_no_reason_for(self):
+        # Every combination of these fields and job lists, good or bad:
+        # eligible() accepts exactly the runs rejected() has no reason for, so
+        # the two cannot drift.
+        for workflow, producer, name, accepted in (
+            (fetcher.WORKFLOW, BACKEND, DUMP_JOB, 12),
+            (E2E, STANDALONE, E2E_JOB, 12),
+            (E2E, None, E2E_JOB, 0),
+        ):
+            variants = {
+                "event": ["push", "pull_request", None],
+                "head_branch": ["dev", "main"],
+                "status": ["completed", "in_progress"],
+                "conclusion": ["success", "failure", None],
+                "path": [workflow, ".github/workflows/x.yml"],
+                "head_repository": [
+                    {"full_name": "owner/repo"},
+                    {"full_name": "f/r"},
+                    None,
+                ],
+                "repository": [{"full_name": "owner/repo"}, {"full_name": "o/r"}],
+                "jobs": [
+                    None,
+                    {"jobs": [job(1, name)]},
+                    [job(1, name), "x"],
+                    [],
+                    [job(1, "changes")],
+                    [job(1, name)],
+                    [job(1, "changes"), job(1, name)],
+                    [job(1, name, "in_progress", None)],
+                    [job(1, name, "completed", "failure")],
+                    [job(1, name), job(1, name)],
+                    [job(2, name)],
+                    [job(1, name, **RERUN)],
+                    [job(1, name, finished=None)],
+                ],
+                "artifact": [SAVED, None, {"created_at": "2026-12-01T00:00:00Z"}],
+            }
+            count = 0
+            for values in itertools.product(*variants.values()):
+                fields = dict(zip(variants, values, strict=True))
+                kw = {
+                    "jobs": fields.pop("jobs"),
+                    "producer": producer,
+                    "artifact": fields.pop("artifact"),
+                }
+                run = run_row(1, **fields)
+                ok = fetcher.eligible(run, "owner/repo", workflow, **kw)
+                count += ok
+                with self.subTest(workflow=workflow, producer=producer, run=values):
+                    self.assertEqual(
+                        ok,
+                        fetcher.rejected(run, "owner/repo", workflow, **kw) == [],
+                    )
+            # Not a vacuous match: a dev push of this repository and workflow,
+            # any run status or conclusion, either list with one good dump job,
+            # and only the dump saved while that job ran.
+            self.assertEqual(count, accepted, workflow)
+
+
+class ProducerJobTest(unittest.TestCase):
+    def test_each_dump_is_vouched_for_by_the_one_job_that_saved_it(self):
+        self.assertTrue(BACKEND.fullmatch(DUMP_JOB))
+        self.assertIsNone(BACKEND.fullmatch(DUMP_JOB + " (2)"))
+        # The backend dump's job is the same whatever its name.
+        self.assertEqual(fetcher.producer_job(fetcher.WORKFLOW, "x"), BACKEND)
+        for job_name, matches in (
+            ("e2e (standalone, 3/6)", True),
+            ("e2e (standalone, 3/8)", True),
+            ("e2e (standalone, 3/12)", True),
+            ("e2e (standalone, 2/6)", False),
+            ("e2e (standalone, 3/)", False),
+            ("e2e (distributed, 3/6)", False),
+            (TEMPLATE, False),
+            ("pre / e2e (standalone, 3/6)", False),
+            (DUMP_JOB, False),
+        ):
+            with self.subTest(job=job_name):
+                self.assertEqual(STANDALONE.fullmatch(job_name) is not None, matches)
+        distributed = "e2e-migrated-db-v1-distributed-" + "a" * 40
+        producer = fetcher.producer_job(E2E, distributed)
+        self.assertTrue(producer.fullmatch("e2e (distributed, 3/8)"))
+        self.assertIsNone(producer.fullmatch(E2E_JOB))
+
+    def test_no_known_dump_job_means_no_run_is_eligible(self):
+        for workflow, name in (
+            (E2E, NAME),
+            (E2E, E2E_NAME[:-1]),
+            (E2E, E2E_NAME.replace("standalone", "Standalone")),
+            (E2E, E2E_NAME + "-pg160004"),
+            (".github/workflows/other.yml", E2E_NAME),
+            (".github/workflows/e2e ci.yml", "a b`|"),
+        ):
+            with self.subTest(workflow=workflow, name=name):
+                producer = fetcher.producer_job(workflow, name)
+                self.assertIsNone(producer)
+                kw = {
+                    "jobs": [job(1), job(1, E2E_JOB)],
+                    "producer": producer,
+                    "artifact": SAVED,
+                }
+                run = run_row(1, path=workflow)
+                self.assertEqual(
+                    fetcher.rejected(run, "owner/repo", workflow, **kw),
+                    ["no producer job known"],
+                )
+                self.assertFalse(fetcher.eligible(run, "owner/repo", workflow, **kw))
+
+
+class ProducerPinTest(unittest.TestCase):
+    """A renamed dump job would quietly make every saved dump ineligible."""
+
+    def test_the_workflows_still_name_and_gate_the_dump_jobs_so(self):
+        backend = (ROOT / fetcher.WORKFLOW).read_text()
+        self.assertIn(f"\n    name: {fetcher.BACKEND_PRODUCER}\n", backend)
+        e2e = (ROOT / fetcher.E2E_WORKFLOW).read_text()
+        self.assertIn(f"\n    name: {TEMPLATE}\n", e2e)
+        # Only the control shard saves a stack's dump.
+        save = e2e.index("- name: Save the database dump for later dev runs\n")
+        gate = e2e[save:].splitlines()[1]
+        self.assertIn(f" matrix.shard == {fetcher.CONTROL_SHARD} ", gate)
+        self.assertEqual(fetcher.CONTROL_SHARD, e2e_db.CONTROL_SHARD)
+        source = Path(e2e_db.__file__).read_text()
+        self.assertIn(
+            'f"e2e-migrated-db-v{VERSION}-{stack}-{digest.hexdigest()[:40]}"', source
+        )
+        for stack in e2e_db.STACKS:
+            key = f"e2e-migrated-db-v{e2e_db.VERSION}-{stack}-" + "0" * 40
+            with self.subTest(stack=stack):
+                producer = fetcher.producer_job(fetcher.E2E_WORKFLOW, key)
+                self.assertTrue(producer.fullmatch(f"e2e ({stack}, 3/6)"))
 
 
 class UnpackTest(unittest.TestCase):
@@ -173,9 +414,6 @@ class UnpackTest(unittest.TestCase):
 class AnotherWorkflowTest(unittest.TestCase):
     """E2E saves its own dump, under its own name, from its own workflow."""
 
-    E2E = ".github/workflows/e2e-ci.yml"
-    E2E_NAME = "e2e-migrated-db-v1-" + "3" * 40
-
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -186,19 +424,16 @@ class AnotherWorkflowTest(unittest.TestCase):
         # A given name is used as it is: the backend's key tool is not asked.
         self.tool = self.enterContext(mock.patch.object(fetcher.subprocess, "run"))
 
-    def serve(self, run):
-        recipe = (self.E2E_NAME + "-pg160004\n").encode()
+    def serve(self, run, jobs=None):
+        # One build: each zip entry is stamped with the time it was written.
+        raw = record(recipe=(E2E_NAME + "-pg160004\n").encode())
         responses = {
-            f"{API}/artifacts?name={self.E2E_NAME}&per_page=100": {
-                "artifacts": [
-                    {
-                        **artifact(31, 301, record(recipe=recipe), 3),
-                        "name": self.E2E_NAME,
-                    }
-                ]
+            f"{API}/artifacts?name={E2E_NAME}&per_page=100": {
+                "artifacts": [{**artifact(31, 301, raw, 3), "name": E2E_NAME}]
             },
             f"{API}/runs/301": run,
-            f"{API}/artifacts/31/zip": record(recipe=recipe),
+            jobs_at(301): done(301, E2E_JOB) if jobs is None else jobs,
+            f"{API}/artifacts/31/zip": raw,
         }
         self.enterContext(
             mock.patch.object(
@@ -213,36 +448,72 @@ class AnotherWorkflowTest(unittest.TestCase):
         )
 
     def test_a_dev_push_of_the_named_workflow_is_fetched_under_the_given_name(self):
-        self.serve(run_row(301, path=self.E2E))
-        recipe, _source = fetcher.fetch(
-            self.target, workflow=self.E2E, name=self.E2E_NAME
-        )
-        self.assertEqual(recipe, self.E2E_NAME + "-pg160004")
+        self.serve(run_row(301, path=E2E))
+        recipe, _source = fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+        self.assertEqual(recipe, E2E_NAME + "-pg160004")
         self.tool.assert_not_called()
 
-    def test_a_run_of_any_other_workflow_is_not_eligible(self):
-        self.assertTrue(
-            fetcher.eligible(run_row(1, path=self.E2E), "owner/repo", self.E2E)
+    def test_a_stack_dump_is_used_once_its_shard_3_passed_while_the_run_goes_on(self):
+        # The shape of a dump saved while its run still had legs to finish.
+        # The other stack's control leg and this stack's other legs: no say.
+        self.serve(
+            run_row(301, path=E2E, status="in_progress", conclusion=None),
+            jobs_reply(
+                job(301, "changes"),
+                job(301, "e2e (standalone, 1/6)", "in_progress", None),
+                job(301, E2E_JOB),
+                job(301, "e2e (distributed, 3/8)", "completed", "failure"),
+                job(301, "e2e (distributed, 5/8)", "queued", None),
+            ),
         )
-        self.assertFalse(fetcher.eligible(run_row(1), "owner/repo", self.E2E))
+        recipe, source = fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+        self.assertEqual(recipe, E2E_NAME + "-pg160004")
+        self.assertIn("dev run `301`", source)
+
+    def test_a_stack_whose_shard_3_failed_or_never_expanded_is_refused(self):
+        failed = job(301, E2E_JOB, "completed", "failure")
+        unexpanded = job(301, TEMPLATE, "completed", "cancelled")
+        for jobs, reason in (
+            (jobs_reply(failed), "producer job not successful"),
+            (jobs_reply(unexpanded), "producer job not found"),
+            (jobs_reply(job(301, "e2e (distributed, 3/8)")), "producer job not found"),
+        ):
+            with self.subTest(reason=reason):
+                self.serve(
+                    run_row(301, path=E2E, status="in_progress", conclusion=None),
+                    jobs,
+                )
+                with self.assertRaises(fetcher.MissError) as caught:
+                    fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
+                self.assertIn(
+                    f"| 31 | 301 | push | dev | in_progress | - | {reason} |",
+                    caught.exception.summary,
+                )
+                self.assertFalse(self.target.exists())
+
+    def test_a_run_of_any_other_workflow_is_not_eligible(self):
+        good = {"jobs": [job(1, E2E_JOB)], "producer": STANDALONE, "artifact": SAVED}
+        run = run_row(1, path=E2E)
+        self.assertTrue(fetcher.eligible(run, "owner/repo", E2E, **good))
+        self.assertFalse(fetcher.eligible(run_row(1), "owner/repo", E2E, **good))
         # A backend dev push saved it: not a dump the E2E control checked.
         self.serve(run_row(301))
         with self.assertRaises(fetcher.MissError) as caught:
-            fetcher.fetch(self.target, workflow=self.E2E, name=self.E2E_NAME)
+            fetcher.fetch(self.target, workflow=E2E, name=E2E_NAME)
         # The report judges by, and names, the workflow that was asked for.
         report = caught.exception.summary
-        self.assertIn(f"none eligible for `{self.E2E_NAME}`", report)
+        self.assertIn(f"none eligible for `{E2E_NAME}`", report)
         self.assertIn(
             "| 31 | 301 | push | dev | - | success | other workflow |", report
         )
-        self.assertIn(f"successful `{self.E2E}` dev push", report)
+        self.assertIn(f"none from a `{E2E}` dev push", report)
 
     def test_the_command_line_takes_both_and_keeps_the_backend_defaults(self):
-        self.serve(run_row(301, path=self.E2E))
+        self.serve(run_row(301, path=E2E))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = fetcher.cli(
-                [str(self.target), "--workflow", self.E2E, "--name", self.E2E_NAME]
+                [str(self.target), "--workflow", E2E, "--name", E2E_NAME]
             )
         self.assertEqual(code, 0, out.getvalue())
         self.assertTrue((self.target / "dump.sql.gz").is_file())
@@ -284,6 +555,8 @@ class FetchTest(unittest.TestCase):
         def api(endpoint):
             calls.append(endpoint)
             reply = responses[endpoint]
+            if isinstance(reply, Exception):
+                raise reply
             return reply if isinstance(reply, bytes) else json.dumps(reply).encode()
 
         self.enterContext(mock.patch.object(fetcher, "api", api))
@@ -303,7 +576,9 @@ class FetchTest(unittest.TestCase):
                 },
                 f"{API}/runs/102": run_row(102, event="pull_request"),
                 f"{API}/runs/101": run_row(101, conclusion="failure"),
+                jobs_at(101): jobs_reply(job(101, conclusion="failure")),
                 f"{API}/runs/100": run_row(100),
+                jobs_at(100): done(100),
                 f"{API}/artifacts/10/zip": good,
             }
         )
@@ -313,6 +588,8 @@ class FetchTest(unittest.TestCase):
         self.assertEqual((self.target / "dump.sql.gz").read_bytes(), b"dump")
         self.assertNotIn(f"{API}/runs/103", calls)
         self.assertNotIn(f"{API}/artifacts/12/zip", calls)
+        # A pull request's jobs are never read.
+        self.assertNotIn(jobs_at(102), calls)
 
     def test_other_names_forks_and_other_branches_are_dropped_before_any_lookup(self):
         good = record()
@@ -343,11 +620,20 @@ class FetchTest(unittest.TestCase):
                     ]
                 },
                 f"{API}/runs/100": run_row(100),
+                jobs_at(100): done(100),
                 f"{API}/artifacts/10/zip": good,
             }
         )
         self.assertEqual(fetcher.fetch(self.target)[0], RECIPE)
-        self.assertEqual(calls, [LISTING, f"{API}/runs/100", f"{API}/artifacts/10/zip"])
+        self.assertEqual(
+            calls,
+            [
+                LISTING,
+                f"{API}/runs/100",
+                f"{API}/runs/100/jobs?filter=latest&per_page=100&page=1",
+                f"{API}/artifacts/10/zip",
+            ],
+        )
 
     def test_only_the_newest_candidates_are_looked_up_and_size_is_capped(self):
         good = record()
@@ -355,12 +641,10 @@ class FetchTest(unittest.TestCase):
             artifact(30 + i, 300 + i, good, 20 - i) for i in range(fetcher.CANDIDATES)
         ]
         responses = {LISTING: {"artifacts": [*older, artifact(10, 100, good, 1)]}}
-        responses.update(
-            {
-                f"{API}/runs/{300 + i}": run_row(300 + i, conclusion="failure")
-                for i in range(fetcher.CANDIDATES)
-            }
-        )
+        for i in range(fetcher.CANDIDATES):
+            run_id = 300 + i
+            responses[f"{API}/runs/{run_id}"] = run_row(run_id, conclusion="failure")
+            responses[jobs_at(run_id)] = jobs_reply(job(run_id, conclusion="failure"))
         calls = self.serve(responses)
         with self.assertRaisesRegex(fetcher.FetchError, "no dump") as caught:
             fetcher.fetch(self.target)
@@ -369,7 +653,8 @@ class FetchTest(unittest.TestCase):
         report = caught.exception.summary
         self.assertIn(f"{fetcher.CANDIDATES + 1} candidate artifacts", report)
         self.assertIn(
-            "| 30 | 300 | push | dev | - | failure | run not successful |", report
+            "| 30 | 300 | push | dev | - | failure | producer job not successful |",
+            report,
         )
         self.assertIn(
             "| 10 | 100 | - | dev | - | - | not looked up: older than the newest"
@@ -377,9 +662,239 @@ class FetchTest(unittest.TestCase):
             report,
         )
         big = artifact(10, 100, good, 1, size_in_bytes=fetcher.MAX_BYTES + 1)
-        self.serve({LISTING: {"artifacts": [big]}, f"{API}/runs/100": run_row(100)})
+        self.serve(
+            {
+                LISTING: {"artifacts": [big]},
+                f"{API}/runs/100": run_row(100),
+                jobs_at(100): done(100),
+            }
+        )
         with self.assertRaisesRegex(fetcher.FetchError, "too large"):
             fetcher.fetch(self.target)
+
+    def test_a_dump_whose_job_succeeded_is_used_while_its_run_goes_on(self):
+        good = record()
+        going = run_row(100, status="in_progress", conclusion=None)
+        calls = self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
+                f"{API}/runs/100": going,
+                jobs_at(100): jobs_reply(
+                    job(100, "changes"),
+                    job(100, "plan"),
+                    job(100, DUMP_JOB),
+                    job(100, "test (1/40)", "in_progress", None),
+                    job(100, "test (2/40)", "queued", None),
+                ),
+                f"{API}/artifacts/10/zip": good,
+            }
+        )
+        recipe, source = fetcher.fetch(self.target)
+        self.assertEqual(recipe, RECIPE)
+        self.assertIn("dev run `100`", source)
+        self.assertEqual(
+            calls,
+            [LISTING, f"{API}/runs/100", jobs_at(100), f"{API}/artifacts/10/zip"],
+        )
+
+    def test_a_dump_whose_job_succeeded_is_used_after_another_job_failed(self):
+        good = record()
+        red = run_row(100, status="completed", conclusion="failure")
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
+                f"{API}/runs/100": red,
+                jobs_at(100): jobs_reply(
+                    job(100, DUMP_JOB),
+                    job(100, "test (7/40)", "completed", "failure"),
+                ),
+                f"{API}/artifacts/10/zip": good,
+            }
+        )
+        self.assertEqual(fetcher.fetch(self.target)[0], RECIPE)
+
+    def test_a_successful_run_is_eligible_through_its_dump_job_alone(self):
+        good = record()
+        green = run_row(100, status="completed")
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
+                f"{API}/runs/100": green,
+                jobs_at(100): done(100),
+                f"{API}/artifacts/10/zip": good,
+            }
+        )
+        self.assertEqual(fetcher.fetch(self.target)[0], RECIPE)
+        # A green run whose jobs do not show the dump job: refused all the same.
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
+                f"{API}/runs/100": green,
+                jobs_at(100): jobs_reply(job(100, "changes")),
+            }
+        )
+        with self.assertRaises(fetcher.MissError) as caught:
+            fetcher.fetch(self.target.parent / "again")
+        self.assertIn(
+            "| 10 | 100 | push | dev | completed | success | producer job not found |",
+            caught.exception.summary,
+        )
+
+    def test_a_dump_job_that_failed_or_cannot_be_told_apart_refuses_the_dump(self):
+        going = run_row(100, status="in_progress", conclusion=None)
+        for jobs, reason in (
+            (jobs_reply(job(100, conclusion="failure")), "producer job not successful"),
+            (
+                jobs_reply(job(100, conclusion="cancelled")),
+                "producer job not successful",
+            ),
+            (
+                jobs_reply(job(100, status="in_progress", conclusion=None)),
+                "producer job not finished",
+            ),
+            (jobs_reply(job(100, "changes")), "producer job not found"),
+            (jobs_reply(job(100), job(100)), "producer job ambiguous"),
+            (jobs_reply(job(99)), "producer job of another run"),
+            ({"total_count": 1, "jobs": None}, "producer jobs unreadable"),
+            ({"jobs": [job(100)]}, "producer jobs unreadable"),
+            ([job(100)], "producer jobs unreadable"),
+        ):
+            with self.subTest(reason=reason, jobs=jobs):
+                self.serve(
+                    {
+                        LISTING: {"artifacts": [artifact(10, 100, record(), 1)]},
+                        f"{API}/runs/100": going,
+                        jobs_at(100): jobs,
+                    }
+                )
+                with self.assertRaises(fetcher.MissError) as caught:
+                    fetcher.fetch(self.target)
+                self.assertIn(
+                    f"| 10 | 100 | push | dev | in_progress | - | {reason} |",
+                    caught.exception.summary,
+                )
+                self.assertFalse(self.target.exists())
+
+    def test_an_unfinished_dump_job_passes_the_turn_to_an_older_dump(self):
+        old, new = record(), record(**{"dump.sql.gz": b"newer"})
+        calls = self.serve(
+            {
+                LISTING: {
+                    "artifacts": [
+                        artifact(11, 101, new, 2),
+                        artifact(10, 100, old, 1),
+                    ]
+                },
+                f"{API}/runs/101": run_row(101, status="in_progress", conclusion=None),
+                jobs_at(101): jobs_reply(
+                    job(101, status="in_progress", conclusion=None)
+                ),
+                f"{API}/runs/100": run_row(100),
+                jobs_at(100): done(100),
+                f"{API}/artifacts/10/zip": old,
+            }
+        )
+        recipe, source = fetcher.fetch(self.target)
+        self.assertEqual(recipe, RECIPE)
+        self.assertIn("dev run `100`", source)
+        self.assertNotIn(f"{API}/artifacts/11/zip", calls)
+
+    def test_a_rerun_dump_job_does_not_vouch_for_an_earlier_attempts_dump(self):
+        # Attempt 1 saved the dump on the 3rd and its job went red; a re-run
+        # of failed jobs went green on the 4th but its control saved nothing,
+        # so the run still holds attempt 1's dump. The jobs read are the
+        # re-run's: its job started after the dump was made.
+        rerun = job(
+            100, started="2026-11-04T00:00:00Z", finished="2026-11-04T01:00:00Z"
+        )
+        calls = self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, record(), 3)]},
+                f"{API}/runs/100": run_row(100),
+                jobs_at(100): jobs_reply(job(100, "changes"), rerun),
+            }
+        )
+        with self.assertRaises(fetcher.MissError) as caught:
+            fetcher.fetch(self.target)
+        self.assertIn(
+            "| 10 | 100 | push | dev | - | success | producer job did not save it |",
+            caught.exception.summary,
+        )
+        self.assertNotIn(f"{API}/artifacts/10/zip", calls)
+        self.assertFalse(self.target.exists())
+
+    def test_a_jobs_read_that_fails_refuses_the_dump_and_leaks_nothing(self):
+        # Fail closed, as a failed run lookup does: no dump, never the body.
+        sp = fetcher.subprocess
+        for reply, shown in (
+            (sp.CalledProcessError(1, "gh", stderr=b"secret body"), "CalledProcess"),
+            (sp.TimeoutExpired("gh", 30, output=b"secret body"), "TimeoutExpired"),
+            (b"secret body", "JSONDecodeError"),
+        ):
+            with self.subTest(shown=shown):
+                calls = self.serve(
+                    {
+                        LISTING: {"artifacts": [artifact(10, 100, record(), 1)]},
+                        f"{API}/runs/100": run_row(100),
+                        jobs_at(100): reply,
+                    }
+                )
+                code, out = self.main()
+                self.assertEqual(code, 1)
+                self.assertIn(shown, out)
+                self.assertNotIn("secret", out)
+                self.assertNotIn(f"{API}/artifacts/10/zip", calls)
+                self.assertFalse(self.target.exists())
+
+    def test_jobs_are_read_for_the_latest_attempt_and_every_page_counts(self):
+        good = record()
+        others = [job(100, f"test ({i}/100)") for i in range(100)]
+        listing = {"artifacts": [artifact(10, 100, good, 1)]}
+        going = run_row(100, status="in_progress", conclusion=None)
+        # The dump job on the second page: both pages are read.
+        calls = self.serve(
+            {
+                LISTING: listing,
+                f"{API}/runs/100": going,
+                jobs_at(100): {"total_count": 101, "jobs": others},
+                jobs_at(100, 2): {"total_count": 101, "jobs": [job(100)]},
+                f"{API}/artifacts/10/zip": good,
+            }
+        )
+        self.assertEqual(fetcher.fetch(self.target)[0], RECIPE)
+        self.assertEqual(
+            calls,
+            [
+                LISTING,
+                f"{API}/runs/100",
+                f"{API}/runs/100/jobs?filter=latest&per_page=100&page=1",
+                f"{API}/runs/100/jobs?filter=latest&per_page=100&page=2",
+                f"{API}/artifacts/10/zip",
+            ],
+        )
+        # More jobs than the pages read, or a page that ends early: not taken
+        # as absent, and no page past the bound is asked for.
+        for total, second in ((250, others), (101, [])):
+            with self.subTest(total=total):
+                calls = self.serve(
+                    {
+                        LISTING: listing,
+                        f"{API}/runs/100": going,
+                        jobs_at(100): {"total_count": total, "jobs": others},
+                        jobs_at(100, 2): {"total_count": total, "jobs": second},
+                    }
+                )
+                with self.assertRaises(fetcher.MissError) as caught:
+                    fetcher.fetch(self.target.parent / str(total))
+                self.assertIn(
+                    "| 10 | 100 | push | dev | in_progress | -"
+                    " | producer jobs unreadable |",
+                    caught.exception.summary,
+                )
+                self.assertEqual(
+                    [call for call in calls if "/jobs?" in call],
+                    [jobs_at(100), jobs_at(100, 2)],
+                )
 
     def test_no_eligible_dump_is_a_notice_and_never_a_failure_of_the_gate(self):
         self.serve(
@@ -438,11 +953,16 @@ class FetchTest(unittest.TestCase):
                         artifact(11, 101, raw, 4),
                     ],
                 },
-                # Still running, red, and a dispatch from another repository.
+                # Its dump job still running, its dump job red, and a dispatch
+                # from another repository.
                 f"{API}/runs/102": run_row(102, status="in_progress", conclusion=None),
+                jobs_at(102): jobs_reply(
+                    job(102, status="in_progress", conclusion=None)
+                ),
                 f"{API}/runs/101": run_row(
                     101, status="completed", conclusion="failure"
                 ),
+                jobs_at(101): jobs_reply(job(101, conclusion="failure")),
                 f"{API}/runs/100": run_row(
                     100,
                     event="workflow_dispatch",
@@ -460,25 +980,34 @@ class FetchTest(unittest.TestCase):
                 " artifacts, none eligible; shards migrate from zero\n",
             ),
         )
-        # The report reuses what was read: no extra API call.
+        # The report reuses what was read: no extra API call, and the
+        # dispatch's jobs are never read.
         self.assertEqual(
             calls,
-            [LISTING, f"{API}/runs/102", f"{API}/runs/101", f"{API}/runs/100"],
+            [
+                LISTING,
+                f"{API}/runs/102",
+                jobs_at(102),
+                f"{API}/runs/101",
+                jobs_at(101),
+                f"{API}/runs/100",
+            ],
         )
         self.assertEqual(
             summary.read_text(),
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
-            "5 candidate artifacts under these migrate inputs; none accepted as a"
-            " successful `.github/workflows/backend-ci.yml` dev push of this"
-            " repository. Shards migrate from zero.\n"
+            "5 candidate artifacts under these migrate inputs; none from a"
+            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " dump job succeeded. Shards migrate from zero.\n"
             "2 more under this key were not listed: only the first page is read.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
             " | refused because |\n"
             "| --- | --- | --- | --- | --- | --- | --- |\n"
-            "| 12 | 102 | push | dev | in_progress | - | run not successful |\n"
-            "| 11 | 101 | push | dev | completed | failure | run not successful |\n"
+            "| 12 | 102 | push | dev | in_progress | - | producer job not finished |\n"
+            "| 11 | 101 | push | dev | completed | failure"
+            " | producer job not successful |\n"
             "| 10 | 100 | workflow_dispatch | dev | completed | success"
             " | not a push, other repository |\n"
             "| 9 | 99 | - | dev | - | - | fork or other repository |\n"
@@ -521,12 +1050,36 @@ class FetchTest(unittest.TestCase):
             self.assertNotIn("<b>", text)
         self.assertEqual(out.count("\n"), 1)
         self.assertIn(
-            "| 10 | 100 | other | other | other | other"
-            " | not a push, not dev, run not successful |",
+            "| 10 | 100 | other | other | other | other | not a push, not dev |",
             report,
         )
         self.assertIn(
             "| 9 | 99 | - | other | - | - | not dev, fork or other repository |",
+            report,
+        )
+
+    def test_job_names_and_states_from_the_api_are_never_repeated(self):
+        hostile = "e2e`|<b>x</b>\n::error::pwned"
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, record(), 1)]},
+                f"{API}/runs/100": run_row(100, status="in_progress", conclusion=None),
+                jobs_at(100): jobs_reply(
+                    job(100, hostile, hostile, hostile),
+                    job(100, DUMP_JOB + hostile),
+                    job(100, DUMP_JOB, hostile, hostile),
+                ),
+            }
+        )
+        summary = self.summary_file()
+        code, out = self.main()
+        self.assertEqual(code, 1)
+        report = summary.read_text()
+        for text in (out, report):
+            self.assertNotIn("pwned", text)
+            self.assertNotIn("<b>", text)
+        self.assertIn(
+            "| 10 | 100 | push | dev | in_progress | - | producer job not finished |",
             report,
         )
 
@@ -544,6 +1097,7 @@ class FetchTest(unittest.TestCase):
                     ]
                 },
                 f"{API}/runs/102": run_row(102, conclusion="failure"),
+                jobs_at(102): jobs_reply(job(102, conclusion="failure")),
             }
         )
         summary = self.summary_file()
@@ -559,14 +1113,14 @@ class FetchTest(unittest.TestCase):
             summary.read_text(),
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
-            "4 candidate artifacts under these migrate inputs; none accepted as a"
-            " successful `.github/workflows/backend-ci.yml` dev push of this"
-            " repository. Shards migrate from zero.\n"
+            "4 candidate artifacts under these migrate inputs; none from a"
+            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
             " | refused because |\n"
             "| --- | --- | --- | --- | --- | --- | --- |\n"
-            "| 12 | 102 | push | dev | - | failure | run not successful |\n"
+            "| 12 | 102 | push | dev | - | failure | producer job not successful |\n"
             "| 18 | 107 | - | dev | - | - | other name |\n"
             "| - | - | - | dev | - | - | expired |\n"
             "| - | - | - | dev | - | - | expired |\n"
@@ -602,6 +1156,7 @@ class FetchTest(unittest.TestCase):
             {
                 LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
                 f"{API}/runs/102": run_row(102, conclusion="failure"),
+                jobs_at(102): jobs_reply(job(102, conclusion="failure")),
             }
         )
         self.assertEqual(self.main()[0], 1)
@@ -613,14 +1168,14 @@ class FetchTest(unittest.TestCase):
             " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n"
             f"### Database dump: none eligible for `{NAME}`\n"
             "\n"
-            "1 candidate artifact under these migrate inputs; none accepted as a"
-            " successful `.github/workflows/backend-ci.yml` dev push of this"
-            " repository. Shards migrate from zero.\n"
+            "1 candidate artifact under these migrate inputs; none from a"
+            " `.github/workflows/backend-ci.yml` dev push of this repository whose"
+            " dump job succeeded. Shards migrate from zero.\n"
             "\n"
             "| artifact | run | event | branch | status | conclusion"
             " | refused because |\n"
             "| --- | --- | --- | --- | --- | --- | --- |\n"
-            "| 12 | 102 | push | dev | - | failure | run not successful |\n"
+            "| 12 | 102 | push | dev | - | failure | producer job not successful |\n"
             "\n",
         )
 
@@ -629,6 +1184,7 @@ class FetchTest(unittest.TestCase):
             {
                 LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
                 f"{API}/runs/102": run_row(102, conclusion="failure"),
+                jobs_at(102): jobs_reply(job(102, conclusion="failure")),
             }
         )
         unset = self.main()
@@ -650,6 +1206,7 @@ class FetchTest(unittest.TestCase):
             {
                 LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
                 f"{API}/runs/100": run_row(100),
+                jobs_at(100): done(100),
                 f"{API}/artifacts/10/zip": good,
             }
         )

@@ -291,8 +291,10 @@ jobs:
         # per stack of a dev push saves the dumps and checks them
         # (futureagi/.ci/e2e-db-control.sh). Each stack has its own dump.
         #
-        # Only a dump saved by a successful dev push of this workflow is
-        # fetched: on a dev push for every stack, on any other run only for
+        # Only a dump saved by a dev push of this workflow whose saving leg
+        # (the stack's shard 3, which checks the dump before it saves it)
+        # succeeded is fetched, even while the rest of that run goes on:
+        # on a dev push for every stack, on any other run only for
         # the stacks the switch names. No dump, or any failure here, means
         # every leg migrates from zero; it never fails the plan. The scripts
         # come out of Git at the policy commit, as the migration check's do:
