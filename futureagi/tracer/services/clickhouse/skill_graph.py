@@ -6,6 +6,9 @@ from datetime import UTC, datetime
 
 from django.core.cache import cache
 
+from tracer.services.clickhouse.query_builders.filters import (
+    skill_load_via_denylist_fingerprint,
+)
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     UnsupportedFilterShapeError,
 )
@@ -40,6 +43,11 @@ def skill_graph_cache_key(
         "metric": metric_id,
         "split_by": "skill_version",
     }
+    # B7: a cached series must not outlive a denylist change. An empty
+    # denylist adds nothing, so the pre-B7 key stays unchanged.
+    fingerprint = skill_load_via_denylist_fingerprint()
+    if fingerprint:
+        identity["load_via_denylist"] = fingerprint
     return (
         CACHE_NAMESPACE
         + ":"
