@@ -1797,9 +1797,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         ):
             for index, target in enumerate(self.internal_urls):
                 with self.subTest(target=target):
-                    response = self._save(
-                        dataset, f"API {index}", self._config(target)
-                    )
+                    response = self._save(dataset, f"API {index}", self._config(target))
                     assert response.status_code == status.HTTP_400_BAD_REQUEST
                     assert ADDRESS_REFUSED_MESSAGE in json.dumps(response.json())
 
@@ -1888,8 +1886,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert [cell.value for cell in cells] == ['{"answer": 42}'] * len(rows)
         assert all(
-            json.loads(cell.value_infos) == {"response_status": 200}
-            for cell in cells
+            json.loads(cell.value_infos) == {"response_status": 200} for cell in cells
         )
         resolve.assert_called_with("api.example.com")
         open_pool.assert_called_with(
@@ -2171,9 +2168,9 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
 
         assert resolve.called
         open_pool.assert_not_called()
-        assert results == [
-            (ADDRESS_REFUSED_MESSAGE, {"response_status": 400})
-        ] * len(targets)
+        assert results == [(ADDRESS_REFUSED_MESSAGE, {"response_status": 400})] * len(
+            targets
+        )
 
     def test_older_copy_reads_other_organization_secret_as_missing(self):
         dataset, _, rows = self.create_test_dataset(num_rows=1)
