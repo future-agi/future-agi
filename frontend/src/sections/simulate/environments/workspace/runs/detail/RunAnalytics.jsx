@@ -224,7 +224,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const interval = reliability?.pass_rate_interval;
   const evalSummary = dashboard.evaluation_summary;
   const subtitles = {
-    goal_outcome: `${summary.measured} evaluated of ${summary.total} · errored and not-evaluated calls never count against the agent`,
+    goal_outcome: `${summary.measured} graded of ${summary.total} · an errored call counts as failed unless it is an environment error on its linked hosted run`,
     disconnection:
       "Every provider's end reason mapped to one list; unrecognised reasons stay visible",
     provider_success:
@@ -269,6 +269,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
   const metricsByKey = Object.fromEntries(
     dashboard.metrics.map((metric) => [metric.key, metric]),
   );
+  const passRate = metricsByKey.pass_rate;
   const trialPass = metricsByKey.trial_pass;
   const dropOff = metricsByKey.drop_off;
   const costPerPass = metricsByKey.cost_per_pass;
@@ -321,20 +322,35 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
     ),
   ].filter(Boolean);
   const headlines = [
-    {
-      key: "trial_pass",
-      // The run's one trial pass, as its header and the runs list read it; label and note served with it.
-      label: trialPass?.label,
+    // The run's pass rate, the same number the runs list, the agent's pages and
+    // an environment's last run show; the server's note says what it counts.
+    passRate && {
+      key: "pass_rate",
+      label: "Pass rate",
       // no_score means nothing to score, not missing data.
-      value: trialPass?.no_score
+      value: passRate.no_score
         ? STATUS_META.no_score.label
-        : format(trialPass?.value, "percent"),
-      reported: trialPass?.value != null || Boolean(trialPass?.no_score),
+        : format(passRate.value, "percent"),
+      reported: passRate.value != null || Boolean(passRate.no_score),
+      detail: null,
+      coverage: `${summary.outcomes?.passed ?? 0} / ${passRate.measured ?? 0} passed`,
+      note: passRate.note,
+    },
+    trialPass && {
+      key: "trial_pass",
+      // The run's trial reliability, as its header reads it; label and note served with it. The pass rate
+      // tile above is the run's pass rate, so the server labels this as reliability.
+      label: trialPass.label,
+      // no_score means nothing to score, not missing data.
+      value: trialPass.no_score
+        ? STATUS_META.no_score.label
+        : format(trialPass.value, "percent"),
+      reported: trialPass.value != null || Boolean(trialPass.no_score),
       // No range here: pass^1's range brackets the scenario average, which this
       // pooled rate need not sit inside.
       detail: null,
       coverage: `${summary.trials_passed} / ${summary.trials_evaluated} evaluated · ${summary.trials_inconclusive} inconclusive`,
-      note: trialPass?.note,
+      note: trialPass.note,
     },
     {
       key: "drop_off",
@@ -381,7 +397,7 @@ function AnalyticsDashboard({ executionId, onOpenCall, onOpenCalls }) {
       note: "Newly passing / newly failing, on scenarios evaluated in both runs",
     },
     ...callTiles,
-  ];
+  ].filter(Boolean);
   const healthIssues = [];
   const notConnected = (health?.attempted ?? 0) - (health?.connected ?? 0);
   if (notConnected)

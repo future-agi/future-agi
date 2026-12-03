@@ -96,12 +96,15 @@ describe("toRun", () => {
       errored: 0,
       noScore: 0,
       skipped: 0,
-      // The trial pass the environment's runs list shows, never the older call-based rate.
-      passRate: 33.33,
+      // The run page's pass rate, as the environment's runs list now shows it: never the
+      // trial reliability (33.33) nor the receipt-based `pass_rate`.
+      passRate: 30,
+      passPassed: 3,
+      passMeasured: 10,
       trialsPassed: 3,
       trialsEvaluated: 9,
       trialsInconclusive: 1,
-      trialsExcluded: 0,
+      trialsExcluded: 1,
       scored: 10,
       startedAt: "2026-10-14T11:58:53.368130+00:00",
       completedAt: "2026-10-14T12:27:36.569945+00:00",
@@ -116,6 +119,31 @@ describe("toRun", () => {
     expect(r.partial).toBeNull();
     expect(r.passRate).toBeNull();
     expect(r.completedAt).toBeNull();
+  });
+
+  // The worked example (2 passes, 1 world error on the linked hosted run, 1
+  // unlinked error). The linked world error sits outside both bases; the
+  // unlinked error is what tells the two rates apart: counted as failed on the
+  // run page (2 of 3), left out of the trial reliability (2 of 2).
+  it("reads the run page's pass rate for the worked example, not the trial reliability", () => {
+    const r = toRun({
+      ...ENVIRONMENT_RUN,
+      outcome_passed: null,
+      outcome_failed: null,
+      pass_rate: null,
+      graded_passed: 2,
+      graded_measured: 3,
+      graded_pass_rate: 66.67,
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trials_excluded_not_comparable: 0,
+      trial_pass_rate: 100,
+    });
+    expect([r.passRate, r.passPassed, r.passMeasured]).toEqual([66.67, 2, 3]);
+    expect([r.trialsPassed, r.trialsEvaluated, r.trialsExcluded]).toEqual([
+      2, 2, 0,
+    ]);
   });
 });
 

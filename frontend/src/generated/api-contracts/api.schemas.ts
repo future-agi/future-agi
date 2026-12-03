@@ -25130,6 +25130,12 @@ export const HarnessRunSummaryApiOutcomeStatus = {
 } as const;
 
 export interface HarnessRunSummaryApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
@@ -40881,6 +40887,12 @@ export const TestExecutionItemResponseApiSplit = {
 } as const;
 
 export interface TestExecutionItemResponseApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
