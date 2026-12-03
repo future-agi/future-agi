@@ -80,6 +80,12 @@ class ProjectDetailResultSerializer(ProjectSerializer):
         ]
 
 
+class ProjectDetailQuerySerializer(StrictInputSerializer):
+    """Query contract for ``GET /tracer/project/{id}/``."""
+
+    include_has_traces = serializers.BooleanField(required=False, default=False)
+
+
 class ProjectDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField(default=True)
     result = ProjectDetailResultSerializer()

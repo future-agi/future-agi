@@ -1911,6 +1911,7 @@ import type {
   TracerProjectListProjectsParams,
   TracerProjectProjectSdkCode200,
   TracerProjectProjectSdkCodeParams,
+  TracerProjectReadParams,
   TracerProjectVersionGetProjectVersionIds200,
   TracerProjectVersionGetProjectVersionIdsParams,
   TracerProjectVersionGetRunInsights200,
@@ -112489,8 +112490,27 @@ export type tracerProjectReadResponse =
   | tracerProjectReadResponseSuccess
   | tracerProjectReadResponseError;
 
-export const getTracerProjectReadUrl = (id: string) => {
-  return `/tracer/project/${id}/`;
+export const getTracerProjectReadUrl = (
+  id: string,
+  params?: TracerProjectReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/tracer/project/${id}/?${stringifiedParams}`
+    : `/tracer/project/${id}/`;
 };
 
 /**
@@ -112498,12 +112518,16 @@ export const getTracerProjectReadUrl = (id: string) => {
  */
 export const tracerProjectRead = async (
   id: string,
+  params?: TracerProjectReadParams,
   options?: RequestInit,
 ): Promise<tracerProjectReadResponse> => {
-  return apiMutator<tracerProjectReadResponse>(getTracerProjectReadUrl(id), {
-    ...options,
-    method: "GET",
-  });
+  return apiMutator<tracerProjectReadResponse>(
+    getTracerProjectReadUrl(id, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
 };
 
 export type tracerProjectUpdateResponse200 = {

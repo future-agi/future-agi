@@ -39,6 +39,7 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
 )
 from tracer.serializers.project import (
+    ProjectDetailQuerySerializer,
     ProjectDetailResponseSerializer,
     ProjectGraphDataQuerySerializer,
     ProjectGraphDataResponseSerializer,
@@ -205,10 +206,10 @@ _PROJECT_HAS_TRACES_READ_SETTINGS = {
 
 
 def _project_has_traces(project_id: str) -> bool | None:
-    """Bounded ClickHouse presence check for a single project's traces.
+    """Bounded ClickHouse presence check for a single Observe project's traces.
 
     Reads the lightweight ``trace_count_rollup`` first and falls back to
-    ``spans`` for older data (>90d rollup TTL). Fails open to ``None`` on
+    ``spans`` for projects predating the rollup. Fails open to ``None`` on
     ClickHouse errors or budget exhaustion so callers render a neutral state.
     """
     try:
@@ -536,12 +537,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_PROJECT"))
 
     @validated_request(
+        query_serializer=ProjectDetailQuerySerializer,
         responses={
             200: ProjectDetailResponseSerializer,
             400: ApiErrorResponseSerializer,
             404: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
     def retrieve(self, request, *args, **kwargs):
         """
@@ -560,7 +562,11 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             data["sampling_rate"] = 0
 
         data["linked_agent"] = getattr(instance, "linked_agent_payload", None)
-        data["has_traces"] = _project_has_traces(str(instance.id))
+        if (
+            instance.trace_type == "observe"
+            and request.validated_query_data["include_has_traces"]
+        ):
+            data["has_traces"] = _project_has_traces(str(instance.id))
 
         return self._gm.success_response(data)
 
@@ -811,18 +817,18 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             start = page_number * page_size
             end = start + page_size
 
-            paginated_queryset = annotate_linked_agent(queryset)[start:end]
-
-            projects_data = list(
-                paginated_queryset.values(
-                    "id",
-                    "name",
-                    "created_at",
-                    "updated_at",
-                    "tags",
-                    "linked_agent_payload",
-                )
+            include_linked_agent = (
+                self.request.query_params.get("project_type") == "observe"
             )
+            page_source = (
+                annotate_linked_agent(queryset) if include_linked_agent else queryset
+            )
+            paginated_queryset = page_source[start:end]
+
+            value_fields = ["id", "name", "created_at", "updated_at", "tags"]
+            if include_linked_agent:
+                value_fields.append("linked_agent_payload")
+            projects_data = list(paginated_queryset.values(*value_fields))
 
             # Get 30-day volume from ClickHouse for just this page of projects
             volume_map = {}

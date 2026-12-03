@@ -32,9 +32,13 @@ const meaningfulTokens = (tokens: string[]): string[] => {
   return filtered.length ? filtered : tokens;
 };
 
+export const isLinkableAgent = (agent: ConnectedAgentRow): boolean =>
+  agent.agentKind === "source";
+
 /**
- * Rank workspace agents for a tracing project so name matches surface first
- * and unlinked agents rank ahead of agents already linked elsewhere.
+ * Rank workspace agents for a tracing project so linkable code agents appear
+ * ahead of non-code agents, name matches surface first, and unlinked agents
+ * rank ahead of agents already linked elsewhere.
  */
 export function rankAgentsForProject(
   agents: ConnectedAgentRow[],
@@ -46,13 +50,14 @@ export function rankAgentsForProject(
 
   return agents
     .map((agent, index) => {
+      const linkable = isLinkableAgent(agent);
       const agentTokens = tokenize(agent.name);
       const agentNormalized = agentTokens.join(" ");
 
       let score = 0;
       let matchReason: string | null = null;
 
-      if (projectNormalized && agentNormalized) {
+      if (linkable && projectNormalized && agentNormalized) {
         if (agentNormalized === projectNormalized) {
           score = 3;
           matchReason = "Matches project name";
@@ -75,9 +80,10 @@ export function rankAgentsForProject(
         }
       }
 
-      return { agent, score, matchReason, index };
+      return { agent, linkable, score, matchReason, index };
     })
     .sort((a, b) => {
+      if (a.linkable !== b.linkable) return a.linkable ? -1 : 1;
       if (b.score !== a.score) return b.score - a.score;
       const aLinked = a.agent.observeProject ? 1 : 0;
       const bLinked = b.agent.observeProject ? 1 : 0;

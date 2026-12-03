@@ -95,7 +95,7 @@ export const isPlatformSource = (source) =>
   isProviderSource(source) || source === "phone" || source === "livekit";
 
 export const tracingProjectLabel = ({ observeProject }) =>
-  observeProject?.name
+  observeProject?.id && observeProject?.name
     ? { text: observeProject.name, id: observeProject.id, empty: false }
     : { text: "Not linked", id: null, empty: true };
 

@@ -1,5 +1,6 @@
 """Tests for project -> linked_agent, bounded detail has_traces, and soft-delete link cleanup."""
 
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -12,7 +13,9 @@ from rest_framework import status
 
 from accounts.models import Organization
 from model_hub.models.ai_model import AIModel
+from simulate.models import AgentVersion
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.project import Project
 from tracer.serializers.project import ProjectDetailResponseSerializer
@@ -21,13 +24,15 @@ from tracer.services.project_deletion import soft_delete_projects
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
 
-def _make_project(organization, workspace, name: str) -> Project:
+def _make_project(
+    organization, workspace, name: str, *, trace_type: str = "observe"
+) -> Project:
     return Project.objects.create(
         name=name,
         organization=organization,
         workspace=workspace,
         model_type=AIModel.ModelTypes.GENERATIVE_LLM,
-        trace_type="observe",
+        trace_type=trace_type,
     )
 
 
@@ -38,6 +43,7 @@ def _make_agent(
     *,
     production_project: Project | None = None,
     observability_provider: ObservabilityProvider | None = None,
+    agent_kind: str | None = None,
     deleted: bool = False,
 ) -> AgentDefinition:
     agent = AgentDefinition.no_workspace_objects.create(
@@ -50,6 +56,34 @@ def _make_agent(
         production_project=production_project,
         observability_provider=observability_provider,
     )
+    if agent_kind is not None:
+        version = AgentVersion.no_workspace_objects.create(
+            agent_definition=agent,
+            organization=organization,
+            workspace=workspace,
+            description=f"v1 of {name}",
+            commit_message="init",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        AgentVersionSetup.no_workspace_objects.create(
+            agent_version=version,
+            status=AgentVersionSetup.Status.STORED,
+            setup_hash=f"sh1:{uuid.uuid4().hex}{uuid.uuid4().hex}",
+            schema_version="1",
+            sdk_version="0.1.0",
+            agent_type="voice",
+            agent_kind=agent_kind,
+            name=name,
+            provider="github" if agent_kind == "source" else "vapi",
+            provider_agent_id="",
+            direction_answer="inbound",
+            supports_inbound=True,
+            supports_outbound=False,
+            gaps=[],
+            instrumentation="none",
+            raw_setup={},
+            origin=AgentVersionSetup.Origin.BUILD,
+        )
     if deleted:
         AgentDefinition._base_manager.filter(pk=agent.pk).update(
             deleted=True, deleted_at=timezone.now()
@@ -106,7 +140,11 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
     """list_projects resolves linked_agent via a single Subquery (0 N+1) and omits has_traces."""
     p_single = _make_project(organization, workspace, "Alpha")
     agent_alpha = _make_agent(
-        organization, workspace, "Alpha Agent", production_project=p_single
+        organization,
+        workspace,
+        "Alpha Agent",
+        production_project=p_single,
+        agent_kind="source",
     )
 
     with (
@@ -125,13 +163,21 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
     # Add 4 more projects covering linked, hosted-provider linked, deleted-agent, and unlinked.
     p_beta = _make_project(organization, workspace, "Beta")
     agent_beta = _make_agent(
-        organization, workspace, "Beta Agent", production_project=p_beta
+        organization,
+        workspace,
+        "Beta Agent",
+        production_project=p_beta,
+        agent_kind="source",
     )
 
     p_hosted = _make_project(organization, workspace, "Hosted Voice")
     provider = _make_provider(organization, workspace, p_hosted, enabled=True)
     agent_hosted = _make_agent(
-        organization, workspace, "Hosted Vapi Agent", observability_provider=provider
+        organization,
+        workspace,
+        "Hosted Vapi Agent",
+        observability_provider=provider,
+        agent_kind="hosted",
     )
 
     p_deleted_agent = _make_project(organization, workspace, "Deleted Agent Proj")
@@ -140,6 +186,7 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
         workspace,
         "Gone Agent",
         production_project=p_deleted_agent,
+        agent_kind="source",
         deleted=True,
     )
 
@@ -180,17 +227,91 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
         assert "has_traces" not in row
 
 
+def test_code_agent_observability_provider_project_is_not_reported_as_linked(
+    auth_client, organization, workspace
+):
+    """A code agent's observability_provider switch project must not claim linked_agent."""
+    sim_export_project = _make_project(organization, workspace, "Code Switch Export")
+    prod_project = _make_project(organization, workspace, "Code Prod Traces")
+    switch_provider = _make_provider(
+        organization, workspace, sim_export_project, enabled=True
+    )
+    code_agent = _make_agent(
+        organization,
+        workspace,
+        "Billing Code Agent",
+        production_project=prod_project,
+        observability_provider=switch_provider,
+        agent_kind="source",
+    )
+
+    resp_switch = auth_client.get(f"/tracer/project/{sim_export_project.id}/")
+    assert resp_switch.status_code == status.HTTP_200_OK
+    assert resp_switch.json()["result"]["linked_agent"] is None
+
+    resp_prod = auth_client.get(f"/tracer/project/{prod_project.id}/")
+    assert resp_prod.status_code == status.HTTP_200_OK
+    assert resp_prod.json()["result"]["linked_agent"] == {
+        "id": str(code_agent.id),
+        "name": "Billing Code Agent",
+    }
+
+    with patch(
+        "tracer.views.project.V2AnalyticsQueryService",
+        side_effect=RuntimeError("skip ch"),
+    ):
+        resp_list = auth_client.get(
+            "/tracer/project/list_projects/",
+            {"project_type": "observe", "page_number": 0, "page_size": 20},
+        )
+    assert resp_list.status_code == status.HTTP_200_OK
+    rows = {row["id"]: row for row in resp_list.json()["result"]["table"]}
+    assert rows[str(sim_export_project.id)]["linked_agent"] is None
+    assert rows[str(prod_project.id)]["linked_agent"] == {
+        "id": str(code_agent.id),
+        "name": "Billing Code Agent",
+    }
+
+
+def test_retrieve_skips_clickhouse_by_default_and_for_experiments(
+    auth_client, organization, workspace
+):
+    """Default retrieve and experiment projects must make zero ClickHouse calls."""
+    observe_proj = _make_project(organization, workspace, "Observe Default")
+    exp_proj = _make_project(
+        organization, workspace, "Experiment Proj", trace_type="experiment"
+    )
+
+    with patch("tracer.views.project.V2AnalyticsQueryService") as ch_cls:
+        resp_default = auth_client.get(f"/tracer/project/{observe_proj.id}/")
+        resp_exp = auth_client.get(
+            f"/tracer/project/{exp_proj.id}/", {"include_has_traces": "true"}
+        )
+
+    assert resp_default.status_code == status.HTTP_200_OK
+    assert "has_traces" not in resp_default.json()["result"]
+    assert resp_exp.status_code == status.HTTP_200_OK
+    assert "has_traces" not in resp_exp.json()["result"]
+    ch_cls.assert_not_called()
+
+
 def test_retrieve_returns_linked_agent_and_has_traces_from_rollup(
     auth_client, organization, workspace
 ):
     project = _make_project(organization, workspace, "Billing Prod")
     agent = _make_agent(
-        organization, workspace, "Billing Agent", production_project=project
+        organization,
+        workspace,
+        "Billing Agent",
+        production_project=project,
+        agent_kind="source",
     )
     ch = _mock_ch_service([[{"present": 1}]])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(f"/tracer/project/{project.id}/")
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
 
     assert response.status_code == status.HTTP_200_OK
     payload = response.json()
@@ -219,7 +340,9 @@ def test_retrieve_has_traces_falls_back_to_spans_for_older_traces(
     ch = _mock_ch_service([[], [{"present": 1}]])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(f"/tracer/project/{project.id}/")
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
 
     assert response.status_code == status.HTTP_200_OK
     result = response.json()["result"]
@@ -240,7 +363,9 @@ def test_retrieve_has_traces_false_when_empty(auth_client, organization, workspa
     ch = _mock_ch_service([[], []])
 
     with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(f"/tracer/project/{project.id}/")
+        response = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
 
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["result"]["has_traces"] is False
@@ -256,7 +381,9 @@ def test_retrieve_has_traces_fails_open_to_none_on_ch_error_or_locked_profile(
         "tracer.views.project.V2AnalyticsQueryService",
         side_effect=RuntimeError("CH timeout"),
     ):
-        resp_error = auth_client.get(f"/tracer/project/{project.id}/")
+        resp_error = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
     assert resp_error.status_code == status.HTTP_200_OK
     assert resp_error.json()["result"]["has_traces"] is None
 
@@ -264,7 +391,9 @@ def test_retrieve_has_traces_fails_open_to_none_on_ch_error_or_locked_profile(
     with patch(
         "tracer.views.project.V2AnalyticsQueryService", return_value=locked_service
     ):
-        resp_locked = auth_client.get(f"/tracer/project/{project.id}/")
+        resp_locked = auth_client.get(
+            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+        )
     assert resp_locked.status_code == status.HTTP_200_OK
     assert resp_locked.json()["result"]["has_traces"] is None
 
@@ -293,7 +422,6 @@ def test_linked_agent_deterministic_tiebreak_and_tenant_scoping(
         other_org, None, "Foreign Agent", production_project=project
     )
 
-    # Set explicit updated_at timestamps to guarantee deterministic ordering.
     AgentDefinition._base_manager.filter(pk=older.pk).update(
         updated_at=now - timedelta(minutes=10)
     )
@@ -307,9 +435,7 @@ def test_linked_agent_deterministic_tiebreak_and_tenant_scoping(
         updated_at=now + timedelta(minutes=10)
     )
 
-    ch = _mock_ch_service([[], []])
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        resp = auth_client.get(f"/tracer/project/{project.id}/")
+    resp = auth_client.get(f"/tracer/project/{project.id}/")
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["result"]["linked_agent"] == {
         "id": str(newer.id),
@@ -322,9 +448,7 @@ def test_linked_agent_deterministic_tiebreak_and_tenant_scoping(
         updated_at=same_ts
     )
     expected_winner = older if str(older.id) > str(newer.id) else newer
-    ch2 = _mock_ch_service([[], []])
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch2):
-        resp2 = auth_client.get(f"/tracer/project/{project.id}/")
+    resp2 = auth_client.get(f"/tracer/project/{project.id}/")
     assert resp2.status_code == status.HTTP_200_OK
     assert resp2.json()["result"]["linked_agent"] == {
         "id": str(expected_winner.id),
@@ -338,12 +462,14 @@ def test_linked_agent_ignores_disabled_or_deleted_observability_provider(
     project = _make_project(organization, workspace, "Hosted Off")
     disabled = _make_provider(organization, workspace, project, enabled=False)
     _make_agent(
-        organization, workspace, "Disabled Hosted", observability_provider=disabled
+        organization,
+        workspace,
+        "Disabled Hosted",
+        observability_provider=disabled,
+        agent_kind="hosted",
     )
 
-    ch = _mock_ch_service([[], []])
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        resp = auth_client.get(f"/tracer/project/{project.id}/")
+    resp = auth_client.get(f"/tracer/project/{project.id}/")
     assert resp.status_code == status.HTTP_200_OK
     assert resp.json()["result"]["linked_agent"] is None
 

@@ -100800,7 +100800,15 @@
             "get": {
                 "operationId": "tracer_project_read",
                 "description": "Get a single project by ID with sampling rate.",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "include_has_traces",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",

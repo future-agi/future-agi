@@ -10,14 +10,32 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import axios from "src/utils/axios";
+import {
+  BUILD_ENVIRONMENT_PATH,
+  CONNECT_AGENT_PATH,
+} from "src/sections/agent-playground/agentsTabs";
 import ProjectAgentLink from "../ProjectAgentLink";
-import { rankAgentsForProject } from "../projectAgentMatch";
+import { isLinkableAgent, rankAgentsForProject } from "../projectAgentMatch";
 
 const mocks = vi.hoisted(() => ({
-  auth: { authenticated: true, role: "Owner", user: { id: "u-1" } },
+  auth: { authenticated: true, role: "Owner", user: { id: "u-1" } } as {
+    authenticated?: boolean;
+    role?: string;
+    user?: { id: string };
+  } | null,
+  connectPath: "/dashboard/agents/connect",
   agentsResponse: {
-    count: 3,
+    count: 4,
     results: [
+      {
+        id: "agent-hosted",
+        agent_name: "Billing Assistant Voice",
+        source: "vapi",
+        agent_kind: "hosted",
+        observe_project: null,
+        environments: [],
+        environment_count: 0,
+      },
       {
         id: "agent-other",
         agent_name: "Support Bot",
@@ -51,6 +69,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => mocks.auth,
+}));
+
+vi.mock("src/sections/agent-playground/useConnectAgentPath", () => ({
+  default: () => mocks.connectPath,
 }));
 
 vi.mock("src/utils/axios", () => ({
@@ -110,27 +132,43 @@ const renderLink = (props: {
 };
 
 describe("rankAgentsForProject", () => {
-  it("ranks exact and similar name matches ahead of unlinked and already-linked agents", () => {
+  it("ranks linkable name matches ahead of unlinked, linked, and non-code agents", () => {
     const ranked = rankAgentsForProject(
       [
         {
+          id: "a-hosted-exact",
+          name: "Billing Assistant",
+          agentKind: "hosted",
+          observeProject: null,
+        },
+        {
           id: "a-linked",
           name: "Orders Helper",
+          agentKind: "source",
           observeProject: { id: "p-1", name: "orders" },
+        },
+        {
+          id: "a-unknown-kind",
+          name: "Billing Assistant Legacy",
+          agentKind: null,
+          observeProject: null,
         },
         {
           id: "a-unlinked",
           name: "Clinic Desk",
+          agentKind: "source",
           observeProject: null,
         },
         {
           id: "a-similar",
           name: "Billing Support",
+          agentKind: "source",
           observeProject: null,
         },
         {
           id: "a-exact",
           name: "Billing Assistant",
+          agentKind: "source",
           observeProject: null,
         },
       ],
@@ -142,10 +180,16 @@ describe("rankAgentsForProject", () => {
       "a-similar",
       "a-unlinked",
       "a-linked",
+      "a-hosted-exact",
+      "a-unknown-kind",
     ]);
     expect(ranked[0].matchReason).toBe("Matches project name");
     expect(ranked[1].matchReason).toBe("Similar name");
     expect(ranked[2].matchReason).toBeNull();
+    expect(ranked[4].matchReason).toBeNull();
+    expect(isLinkableAgent(ranked[0].agent)).toBe(true);
+    expect(isLinkableAgent(ranked[4].agent)).toBe(false);
+    expect(isLinkableAgent(ranked[5].agent)).toBe(false);
   });
 });
 
@@ -153,6 +197,7 @@ describe("ProjectAgentLink", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.auth = { authenticated: true, role: "Owner", user: { id: "u-1" } };
+    mocks.connectPath = CONNECT_AGENT_PATH;
     (axios.get as ReturnType<typeof vi.fn>).mockResolvedValue({
       data: mocks.agentsResponse,
     });
@@ -176,7 +221,7 @@ describe("ProjectAgentLink", () => {
     expect(axios.get).not.toHaveBeenCalled();
   });
 
-  it("shows Agent: not linked with Link an agent, ranks name matches first, and saves link via PUT", async () => {
+  it("shows Agent: not linked with Link an agent, ranks linkable name matches first, disables hosted agents, and invalidates caches on replacement", async () => {
     const { invalidateSpy } = renderLink({ linkedAgent: null });
 
     expect(screen.getByText("Agent: not linked")).toBeInTheDocument();
@@ -190,13 +235,29 @@ describe("ProjectAgentLink", () => {
     ).toBeInTheDocument();
 
     const options = await within(dialog).findAllByRole("option");
-    expect(options).toHaveLength(3);
+    expect(options).toHaveLength(4);
     expect(
       within(options[0]).getByText("Billing Assistant"),
     ).toBeInTheDocument();
     expect(
       within(options[0]).getByText(/Matches project name/),
     ).toBeInTheDocument();
+
+    // Non-code hosted agent is ranked last, marked disabled, and cannot be selected.
+    const hostedOption = options[3];
+    expect(
+      within(hostedOption).getByText("Billing Assistant Voice"),
+    ).toBeInTheDocument();
+    expect(hostedOption).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(hostedOption).getByText(
+        /Hosted agent — turn on observability on its page/,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(hostedOption);
+    expect(
+      within(dialog).getByRole("button", { name: "Link agent" }),
+    ).toBeDisabled();
 
     // Selecting an agent already linked to another project shows a replacement warning.
     fireEvent.click(within(dialog).getByText("Support Bot"));
@@ -206,30 +267,33 @@ describe("ProjectAgentLink", () => {
       ),
     ).toBeInTheDocument();
 
-    // Switch selection to the name-matched unlinked agent and submit.
-    fireEvent.click(within(dialog).getByText("Billing Assistant"));
-    expect(
-      within(dialog).queryByText(/already linked to support-prod/i),
-    ).not.toBeInTheDocument();
-
     fireEvent.click(
-      within(dialog).getByRole("button", { name: "Link to Billing Assistant" }),
+      within(dialog).getByRole("button", { name: "Link to Support Bot" }),
     );
 
     await waitFor(() =>
       expect(axios.put).toHaveBeenCalledWith(
-        "/simulate/agent-definitions/agent-match/edit/",
+        "/simulate/agent-definitions/agent-other/edit/",
         { production_project_id: "proj-billing" },
       ),
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "billing-assistant is linked to Billing Assistant.",
+        "billing-assistant is linked to Support Bot.",
         { variant: "success" },
       ),
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["project-detail", "proj-billing"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["harness-environments-for-project", "proj-billing"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["project-detail", "proj-other"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["harness-environments-for-project", "proj-other"],
     });
   });
 
@@ -257,7 +321,7 @@ describe("ProjectAgentLink", () => {
     ).toBeInTheDocument();
   });
 
-  it("navigates to Connect agent with projectId query param", async () => {
+  it("navigates to Connect agent with projectId when connect route is enabled", async () => {
     renderLink({ linkedAgent: null });
 
     fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
@@ -272,11 +336,48 @@ describe("ProjectAgentLink", () => {
     });
   });
 
-  it("hides the Link an agent trigger for read-only viewers", () => {
-    mocks.auth = { authenticated: true, role: "Viewer", user: { id: "u-2" } };
+  it("falls back to build environment path when connect agent reading is disabled", async () => {
+    mocks.connectPath = BUILD_ENVIRONMENT_PATH;
     renderLink({ linkedAgent: null });
 
+    fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Connect agent" }),
+    );
+
+    expect(`${currentLocation.pathname}${currentLocation.search}`).toBe(
+      BUILD_ENVIRONMENT_PATH,
+    );
+  });
+
+  it("shows a truncation hint when workspace has more agents than the picker page", async () => {
+    (axios.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      data: { ...mocks.agentsResponse, count: 142 },
+    });
+    renderLink({ linkedAgent: null });
+
+    fireEvent.click(screen.getByRole("button", { name: "Link an agent" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      await within(dialog).findByText(
+        "Showing first 4 of 142 agents — search to narrow.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("hides the Link an agent trigger for read-only viewers and missing auth roles", () => {
+    mocks.auth = { authenticated: true, role: "Viewer", user: { id: "u-2" } };
+    const view = renderLink({ linkedAgent: null });
+
     expect(screen.getByText("Agent: not linked")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Link an agent" }),
+    ).not.toBeInTheDocument();
+
+    mocks.auth = null;
+    view.queryClient.clear();
+    renderLink({ linkedAgent: null });
     expect(
       screen.queryByRole("button", { name: "Link an agent" }),
     ).not.toBeInTheDocument();

@@ -26,15 +26,18 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { useConnectedAgents } from "src/api/agents/connectedAgents";
 import { agentDetailQueryKey } from "src/api/agents/agentDetail";
 import { projectDetailQueryKey } from "src/api/project/project-detail";
+import { linkedEnvironmentsKey } from "src/api/simulate-environments/evidenceReview";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   CONNECT_AGENT_PATH,
   CONNECTED_AGENTS_PATH,
 } from "src/sections/agent-playground/agentsTabs";
+import useConnectAgentPath from "src/sections/agent-playground/useConnectAgentPath";
 import { sourceLabel } from "src/sections/agent-playground/connected/connectedAgentLabels";
 import {
   type ConnectedAgentRow,
   type LinkedAgentRef,
+  isLinkableAgent,
   rankAgentsForProject,
 } from "./projectAgentMatch";
 
@@ -44,51 +47,58 @@ export interface ProjectAgentLinkProps {
   linkedAgent: LinkedAgentRef | null;
 }
 
+interface LinkAgentPickerDialogProps {
+  projectId: string;
+  projectName?: string;
+  onClose: () => void;
+}
+
+interface LinkAgentPayload {
+  agentId: string;
+  agentName: string;
+  previousProjectId: string | null;
+}
+
 const PICKER_PAGE_SIZE = 100;
 
-export default function ProjectAgentLink({
+function LinkAgentPickerDialog({
   projectId,
   projectName,
-  linkedAgent,
-}: ProjectAgentLinkProps) {
+  onClose,
+}: LinkAgentPickerDialogProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const auth = useSafeAuthContext();
-  const [open, setOpen] = useState(false);
+  const connectPath = useConnectAgentPath();
   const [search, setSearch] = useState("");
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
 
   const debouncedSearch = useDebounce(search.trim(), 300);
-  const displayName = projectName?.trim() || "this project";
+  const rawProjectName = projectName?.trim() || "";
+  const displayName = rawProjectName || "this project";
 
-  const role = (auth as { role?: string })?.role;
-  const canLink = role
-    ? Boolean(RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role])
-    : !auth?.authenticated;
-
-  const { data, isLoading, isError, refetch } = useConnectedAgents(
-    {
-      page: 0,
-      pageSize: PICKER_PAGE_SIZE,
-      search: debouncedSearch,
-      filters: null,
-    },
-    { enabled: open },
-  );
+  const { data, isLoading, isError, refetch } = useConnectedAgents({
+    page: 0,
+    pageSize: PICKER_PAGE_SIZE,
+    search: debouncedSearch,
+    filters: null,
+  });
 
   const ranked = useMemo(
     () =>
       rankAgentsForProject(
         (data?.items ?? []) as ConnectedAgentRow[],
-        displayName,
+        rawProjectName,
       ),
-    [data?.items, displayName],
+    [data?.items, rawProjectName],
   );
 
   const totalAgents = data?.total ?? 0;
   const pickedRow = useMemo(
-    () => ranked.find((row) => row.agent.id === pickedId) ?? null,
+    () =>
+      ranked.find(
+        (row) => isLinkableAgent(row.agent) && row.agent.id === pickedId,
+      ) ?? null,
     [ranked, pickedId],
   );
   const previousProject =
@@ -99,19 +109,18 @@ export default function ProjectAgentLink({
 
   const linkMutation = useMutation({
     meta: { errorHandled: true },
-    mutationFn: (agentId: string) =>
+    mutationFn: ({ agentId }: LinkAgentPayload) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         production_project_id: projectId,
       }),
-    onSuccess: async (_res, agentId) => {
-      const targetName = pickedRow?.agent.name || "agent";
-      setOpen(false);
-      setPickedId(null);
-      setSearch("");
-      setLinkError(null);
-      await Promise.all([
+    onSuccess: async (_res, { agentId, agentName, previousProjectId }) => {
+      onClose();
+      const invalidations = [
         queryClient.invalidateQueries({
           queryKey: projectDetailQueryKey(projectId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: linkedEnvironmentsKey(projectId),
         }),
         queryClient.invalidateQueries({ queryKey: ["observe-projects"] }),
         queryClient.invalidateQueries({ queryKey: ["project-list"] }),
@@ -119,8 +128,19 @@ export default function ProjectAgentLink({
         queryClient.invalidateQueries({
           queryKey: agentDetailQueryKey(agentId),
         }),
-      ]);
-      enqueueSnackbar(`${displayName} is linked to ${targetName}.`, {
+      ];
+      if (previousProjectId) {
+        invalidations.push(
+          queryClient.invalidateQueries({
+            queryKey: projectDetailQueryKey(previousProjectId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: linkedEnvironmentsKey(previousProjectId),
+          }),
+        );
+      }
+      await Promise.all(invalidations);
+      enqueueSnackbar(`${displayName} is linked to ${agentName}.`, {
         variant: "success",
       });
     },
@@ -128,6 +148,331 @@ export default function ProjectAgentLink({
       setLinkError(errorMessage(err) || "Couldn't link that agent.");
     },
   });
+
+  const handleClose = () => {
+    if (linkMutation.isPending) return;
+    onClose();
+  };
+
+  const handleConnectNew = () => {
+    if (linkMutation.isPending) return;
+    onClose();
+    navigate(
+      connectPath === CONNECT_AGENT_PATH
+        ? `${CONNECT_AGENT_PATH}?${new URLSearchParams({ projectId }).toString()}`
+        : connectPath,
+    );
+  };
+
+  const handleConfirmLink = () => {
+    if (
+      !pickedRow ||
+      !isLinkableAgent(pickedRow.agent) ||
+      linkMutation.isPending
+    ) {
+      return;
+    }
+    setLinkError(null);
+    linkMutation.mutate({
+      agentId: pickedRow.agent.id,
+      agentName: pickedRow.agent.name,
+      previousProjectId: previousProject?.id ?? null,
+    });
+  };
+
+  return (
+    <ClosableDialog
+      open
+      onClose={handleClose}
+      fullWidth
+      maxWidth="sm"
+      PaperProps={{
+        sx: {
+          borderRadius: 2,
+          bgcolor: "background.paper",
+          backgroundImage: "none",
+          border: "1px solid",
+          borderColor: "divider",
+        },
+      }}
+    >
+      <DialogTitle sx={{ pb: 1, typography: "m1" }}>
+        {`Link an agent to ${displayName}`}
+      </DialogTitle>
+      <DialogContent sx={{ pt: 0 }}>
+        <Typography sx={{ typography: "s3", color: "text.secondary", mb: 1.5 }}>
+          {`Pick the agent that sends ${displayName}'s traces.`}
+        </Typography>
+
+        {(totalAgents > 5 || search.length > 0) && (
+          <FormSearchField
+            searchQuery={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setLinkError(null);
+            }}
+            disabled={linkMutation.isPending}
+            size="small"
+            placeholder="Search your agents"
+            fullWidth
+            sx={{ mb: 1.5 }}
+          />
+        )}
+
+        {isLoading ? (
+          <Stack
+            alignItems="center"
+            justifyContent="center"
+            spacing={1}
+            sx={{ py: 4 }}
+          >
+            <CircularProgress size={20} />
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              Loading agents...
+            </Typography>
+          </Stack>
+        ) : isError ? (
+          <ErrorState
+            title="Couldn't load your agents"
+            onRetry={() => refetch()}
+          />
+        ) : ranked.length === 0 ? (
+          <Box
+            sx={{
+              py: 3,
+              px: 2,
+              textAlign: "center",
+              border: "1px solid",
+              borderColor: "divider",
+              borderRadius: 1,
+            }}
+          >
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {debouncedSearch
+                ? `No agents match "${debouncedSearch}".`
+                : "No agents connected yet."}
+            </Typography>
+          </Box>
+        ) : (
+          <>
+            <Box
+              role="listbox"
+              aria-label="Your agents"
+              sx={{
+                border: "1px solid",
+                borderColor: "divider",
+                borderRadius: 1,
+                maxHeight: 280,
+                overflowY: "auto",
+              }}
+            >
+              {ranked.map(({ agent, matchReason }, index) => {
+                const linkable = isLinkableAgent(agent);
+                const selected = linkable && agent.id === pickedId;
+                const linkStatus = agent.observeProject
+                  ? agent.observeProject.id === projectId
+                    ? "Linked to this project"
+                    : `Linked to ${agent.observeProject.name}`
+                  : "No tracing project yet";
+                const notLinkableReason =
+                  agent.agentKind === "hosted"
+                    ? "Hosted agent — turn on observability on its page"
+                    : "Link from the agent's page";
+                const meta = linkable
+                  ? [
+                      agent.source ? sourceLabel(agent.source) : null,
+                      linkStatus,
+                      matchReason,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : [
+                      agent.source ? sourceLabel(agent.source) : null,
+                      notLinkableReason,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+
+                const toggleSelect = () => {
+                  if (!linkable || linkMutation.isPending) return;
+                  setPickedId(selected ? null : agent.id);
+                  setLinkError(null);
+                };
+
+                return (
+                  <Stack
+                    key={agent.id}
+                    role="option"
+                    aria-selected={selected}
+                    aria-disabled={!linkable || linkMutation.isPending}
+                    tabIndex={linkable ? 0 : -1}
+                    direction="row"
+                    alignItems="center"
+                    spacing={1.25}
+                    onClick={toggleSelect}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleSelect();
+                      }
+                    }}
+                    sx={{
+                      px: 1.5,
+                      py: 1,
+                      cursor:
+                        !linkable || linkMutation.isPending
+                          ? "not-allowed"
+                          : "pointer",
+                      opacity: linkable ? 1 : 0.6,
+                      borderTop: index > 0 ? "1px solid" : "none",
+                      borderColor: "divider",
+                      bgcolor: selected ? "action.selected" : "transparent",
+                      "&:hover": {
+                        bgcolor:
+                          !linkable || linkMutation.isPending
+                            ? selected
+                              ? "action.selected"
+                              : "transparent"
+                            : selected
+                              ? "action.selected"
+                              : "action.hover",
+                      },
+                    }}
+                  >
+                    <Box sx={{ flex: 1, minWidth: 0 }}>
+                      <Typography
+                        noWrap
+                        sx={{
+                          typography: "s1",
+                          fontWeight: 500,
+                          color: "text.primary",
+                        }}
+                      >
+                        {agent.name}
+                      </Typography>
+                      <Typography
+                        noWrap
+                        sx={{ typography: "s3", color: "text.secondary" }}
+                      >
+                        {meta}
+                      </Typography>
+                    </Box>
+                    {linkable && (
+                      <Iconify
+                        icon={
+                          selected
+                            ? "solar:check-circle-bold"
+                            : "solar:circle-linear"
+                        }
+                        width={16}
+                        sx={{
+                          color: selected ? "primary.main" : "text.disabled",
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
+                  </Stack>
+                );
+              })}
+            </Box>
+            {totalAgents > ranked.length && (
+              <Typography
+                sx={{ typography: "s3", color: "text.secondary", mt: 1 }}
+              >
+                {`Showing first ${ranked.length} of ${totalAgents} agents — search to narrow.`}
+              </Typography>
+            )}
+          </>
+        )}
+
+        {previousProject && pickedRow && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            {`${pickedRow.agent.name} is already linked to ${previousProject.name}. Linking here replaces that project, and ${previousProject.name} will have no linked agent.`}
+          </Alert>
+        )}
+
+        {linkError && (
+          <Alert severity="error" sx={{ mt: 1.5 }}>
+            {linkError}
+          </Alert>
+        )}
+
+        <Stack
+          direction="row"
+          justifyContent="flex-end"
+          spacing={1}
+          sx={{ mt: 2 }}
+        >
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={handleClose}
+            disabled={linkMutation.isPending}
+          >
+            Cancel
+          </Button>
+          <LoadingButton
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={!pickedRow}
+            loading={linkMutation.isPending}
+            onClick={handleConfirmLink}
+          >
+            {pickedRow ? `Link to ${pickedRow.agent.name}` : "Link agent"}
+          </LoadingButton>
+        </Stack>
+
+        <Divider sx={{ my: 2 }} />
+
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          spacing={1.5}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography
+              sx={{
+                typography: "s1",
+                fontWeight: 500,
+                color: "text.primary",
+              }}
+            >
+              Or connect a new agent
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              Not in Agents yet — connect its code, platform, or endpoint, then
+              link it to this project.
+            </Typography>
+          </Box>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={handleConnectNew}
+            disabled={linkMutation.isPending}
+            sx={{ flexShrink: 0 }}
+          >
+            Connect agent
+          </Button>
+        </Stack>
+      </DialogContent>
+    </ClosableDialog>
+  );
+}
+
+export default function ProjectAgentLink({
+  projectId,
+  projectName,
+  linkedAgent,
+}: ProjectAgentLinkProps) {
+  const auth = useSafeAuthContext();
+  const [open, setOpen] = useState(false);
+
+  const role = (auth as { role?: string } | null)?.role;
+  const canLink = Boolean(
+    role && RolePermission.AGENTS[PERMISSIONS.UPDATE][role],
+  );
 
   if (!projectId) return null;
 
@@ -177,33 +522,6 @@ export default function ProjectAgentLink({
     );
   }
 
-  const handleOpen = () => {
-    setPickedId(null);
-    setLinkError(null);
-    setOpen(true);
-  };
-
-  const handleClose = () => {
-    if (linkMutation.isPending) return;
-    setOpen(false);
-    setPickedId(null);
-    setSearch("");
-    setLinkError(null);
-  };
-
-  const handleConnectNew = () => {
-    setOpen(false);
-    navigate(
-      `${CONNECT_AGENT_PATH}?${new URLSearchParams({ projectId }).toString()}`,
-    );
-  };
-
-  const handleConfirmLink = () => {
-    if (!pickedRow || linkMutation.isPending) return;
-    setLinkError(null);
-    linkMutation.mutate(pickedRow.agent.id);
-  };
-
   return (
     <>
       <Stack
@@ -230,7 +548,7 @@ export default function ProjectAgentLink({
               ·
             </Box>
             <ButtonBase
-              onClick={handleOpen}
+              onClick={() => setOpen(true)}
               sx={{
                 typography: "s1",
                 fontWeight: 500,
@@ -245,246 +563,13 @@ export default function ProjectAgentLink({
         )}
       </Stack>
 
-      <ClosableDialog
-        open={open}
-        onClose={handleClose}
-        fullWidth
-        maxWidth="sm"
-        PaperProps={{
-          sx: {
-            borderRadius: 2,
-            bgcolor: "background.paper",
-            backgroundImage: "none",
-            border: "1px solid",
-            borderColor: "divider",
-          },
-        }}
-      >
-        <DialogTitle sx={{ pb: 1, typography: "m1" }}>
-          {`Link an agent to ${displayName}`}
-        </DialogTitle>
-        <DialogContent sx={{ pt: 0 }}>
-          <Typography
-            sx={{ typography: "s3", color: "text.secondary", mb: 1.5 }}
-          >
-            {`Pick the agent that sends ${displayName}'s traces.`}
-          </Typography>
-
-          {(totalAgents > 5 || search.length > 0) && (
-            <FormSearchField
-              searchQuery={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setLinkError(null);
-              }}
-              size="small"
-              placeholder="Search your agents"
-              fullWidth
-              sx={{ mb: 1.5 }}
-            />
-          )}
-
-          {isLoading ? (
-            <Stack
-              alignItems="center"
-              justifyContent="center"
-              spacing={1}
-              sx={{ py: 4 }}
-            >
-              <CircularProgress size={20} />
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Loading agents...
-              </Typography>
-            </Stack>
-          ) : isError ? (
-            <ErrorState
-              title="Couldn't load your agents"
-              onRetry={() => refetch()}
-            />
-          ) : ranked.length === 0 ? (
-            <Box
-              sx={{
-                py: 3,
-                px: 2,
-                textAlign: "center",
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-                {debouncedSearch
-                  ? `No agents match "${debouncedSearch}".`
-                  : "No agents connected yet."}
-              </Typography>
-            </Box>
-          ) : (
-            <Box
-              role="listbox"
-              aria-label="Your agents"
-              sx={{
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-                maxHeight: 280,
-                overflowY: "auto",
-              }}
-            >
-              {ranked.map(({ agent, matchReason }, index) => {
-                const selected = agent.id === pickedId;
-                const linkStatus = agent.observeProject
-                  ? agent.observeProject.id === projectId
-                    ? "Linked to this project"
-                    : `Linked to ${agent.observeProject.name}`
-                  : "No tracing project yet";
-                const meta = [
-                  agent.source ? sourceLabel(agent.source) : null,
-                  linkStatus,
-                  matchReason,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-
-                return (
-                  <Stack
-                    key={agent.id}
-                    role="option"
-                    aria-selected={selected}
-                    tabIndex={0}
-                    direction="row"
-                    alignItems="center"
-                    spacing={1.25}
-                    onClick={() => {
-                      setPickedId(selected ? null : agent.id);
-                      setLinkError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setPickedId(selected ? null : agent.id);
-                        setLinkError(null);
-                      }
-                    }}
-                    sx={{
-                      px: 1.5,
-                      py: 1,
-                      cursor: "pointer",
-                      borderTop: index > 0 ? "1px solid" : "none",
-                      borderColor: "divider",
-                      bgcolor: selected ? "action.selected" : "transparent",
-                      "&:hover": {
-                        bgcolor: selected ? "action.selected" : "action.hover",
-                      },
-                    }}
-                  >
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography
-                        noWrap
-                        sx={{
-                          typography: "s1",
-                          fontWeight: 500,
-                          color: "text.primary",
-                        }}
-                      >
-                        {agent.name}
-                      </Typography>
-                      <Typography
-                        noWrap
-                        sx={{ typography: "s3", color: "text.secondary" }}
-                      >
-                        {meta}
-                      </Typography>
-                    </Box>
-                    <Iconify
-                      icon={
-                        selected
-                          ? "solar:check-circle-bold"
-                          : "solar:circle-linear"
-                      }
-                      width={16}
-                      sx={{
-                        color: selected ? "primary.main" : "text.disabled",
-                        flexShrink: 0,
-                      }}
-                    />
-                  </Stack>
-                );
-              })}
-            </Box>
-          )}
-
-          {previousProject && pickedRow && (
-            <Alert severity="warning" sx={{ mt: 1.5 }}>
-              {`${pickedRow.agent.name} is already linked to ${previousProject.name}. Linking here replaces that project, and ${previousProject.name} will have no linked agent.`}
-            </Alert>
-          )}
-
-          {linkError && (
-            <Alert severity="error" sx={{ mt: 1.5 }}>
-              {linkError}
-            </Alert>
-          )}
-
-          <Stack
-            direction="row"
-            justifyContent="flex-end"
-            spacing={1}
-            sx={{ mt: 2 }}
-          >
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleClose}
-              disabled={linkMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <LoadingButton
-              size="small"
-              variant="contained"
-              color="primary"
-              disabled={!pickedRow}
-              loading={linkMutation.isPending}
-              onClick={handleConfirmLink}
-            >
-              {pickedRow ? `Link to ${pickedRow.agent.name}` : "Link agent"}
-            </LoadingButton>
-          </Stack>
-
-          <Divider sx={{ my: 2 }} />
-
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-            spacing={1.5}
-          >
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography
-                sx={{
-                  typography: "s1",
-                  fontWeight: 500,
-                  color: "text.primary",
-                }}
-              >
-                Or connect a new agent
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                Not in Agents yet — connect its code, platform, or endpoint with
-                this project.
-              </Typography>
-            </Box>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleConnectNew}
-              sx={{ flexShrink: 0 }}
-            >
-              Connect agent
-            </Button>
-          </Stack>
-        </DialogContent>
-      </ClosableDialog>
+      {open && (
+        <LinkAgentPickerDialog
+          projectId={projectId}
+          projectName={projectName}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   );
 }

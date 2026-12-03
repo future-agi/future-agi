@@ -289,8 +289,15 @@ describe("tracingProjectLabel", () => {
     ).toEqual({ text: "billing-prod", id: "proj-1", empty: false });
   });
 
-  it("shows Not linked for legacy agents with no tracing project", () => {
+  it("shows Not linked for legacy agents with no tracing project or missing id", () => {
     expect(tracingProjectLabel({ observeProject: null })).toEqual({
+      text: "Not linked",
+      id: null,
+      empty: true,
+    });
+    expect(
+      tracingProjectLabel({ observeProject: { id: null, name: "orphan" } }),
+    ).toEqual({
       text: "Not linked",
       id: null,
       empty: true,

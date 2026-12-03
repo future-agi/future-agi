@@ -64261,6 +64261,10 @@ export type TracerProjectProjectSdkCode200 = {
   results: ProjectApi[];
 };
 
+export type TracerProjectReadParams = {
+  include_has_traces?: boolean;
+};
+
 export type TracerSavedSqlQueryListParams = {
   project_id: string;
   /**

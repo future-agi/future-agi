@@ -43,6 +43,9 @@ vi.mock("src/routes/hooks/use-url-state", () => ({
   useUrlState: (_key, initial) => [initial, vi.fn()],
 }));
 vi.mock("src/hooks/use-debounce", () => ({ useDebounce: (value) => value }));
+vi.mock("src/auth/hooks/use-auth-context", () => ({
+  useSafeAuthContext: () => ({ authenticated: true, role: "Owner" }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
   projectDetailQueryKey: (id) => ["project-detail", id],
   useGetProjectDetails: () => ({ data: h.projectDetail }),

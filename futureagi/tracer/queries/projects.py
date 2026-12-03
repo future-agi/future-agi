@@ -26,6 +26,7 @@ from django.db.models.expressions import RawSQL
 from django.db.models.functions import Cast, JSONObject
 
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_setup import AgentVersionSetup
 from tracer.models.project import Project
 from tracer.utils.filters import normalize_filter_item
 
@@ -135,16 +136,31 @@ def annotate_linked_agent(queryset: QuerySet[Project]) -> QuerySet[Project]:
     """Attach the deterministically chosen linked agent `{id, name}` via Subquery.
 
     Explicit ``production_project`` links rank ahead of active hosted
-    ``observability_provider`` links; ties break deterministically by
-    ``-updated_at`` then ``-id``. Evaluated inside the project query (zero N+1).
+    ``observability_provider`` links; code agents (``agent_kind == "source"``)
+    are excluded from the ``observability_provider`` branch so their simulation
+    export project is never reported as a production link (matching
+    ``simulate.services.agent_overview.observe_project``). Ties break
+    deterministically by ``-updated_at`` then ``-id``. Zero N+1 queries.
     """
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+
     linked_agents = (
-        AgentDefinition.no_workspace_objects.filter(
+        AgentDefinition.no_workspace_objects.annotate(
+            _agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        )
+        .filter(
             Q(production_project_id=OuterRef("id"))
-            | Q(
-                observability_provider__project_id=OuterRef("id"),
-                observability_provider__enabled=True,
-                observability_provider__deleted=False,
+            | (
+                Q(
+                    observability_provider__project_id=OuterRef("id"),
+                    observability_provider__enabled=True,
+                    observability_provider__deleted=False,
+                )
+                & (Q(_agent_kind__isnull=True) | ~Q(_agent_kind="source"))
             ),
             organization_id=OuterRef("organization_id"),
         )
