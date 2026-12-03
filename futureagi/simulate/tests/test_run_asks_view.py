@@ -1199,6 +1199,40 @@ def test_exactly_as_many_gradings_as_an_ask_takes_are_checked(
     assert response.status_code == status.HTTP_200_OK, response.data
 
 
+# --- a run of another organisation ----------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_a_run_of_another_organisation_is_not_found_on_every_route_and_starts_nothing(
+    auth_client, run, calls, gate_passes, queued, no_model
+):
+    from accounts.models.organization import Organization
+
+    ask = _ask_with_states(
+        auth_client, run, calls, [(RESULT.ANSWERED, "Yes")] * len(calls)
+    )
+    queued.reset_mock()
+    other = Organization.objects.create(name="Another organisation")
+    RunTest.objects.filter(id=run.run_test_id).update(organization=other)
+    before = _nothing_written()
+
+    responses = [
+        _check(auth_client, run),
+        _launch(auth_client, run, requested=len(calls)),
+        auth_client.get(ASKS.format(run.id)),
+        auth_client.get(ASK.format(run.id, ask.id)),
+        auth_client.post(STOP.format(run.id, ask.id), {}, format="json"),
+    ]
+
+    for response in responses:
+        assert response.status_code == status.HTTP_404_NOT_FOUND, response.data
+        body = response.content.decode()
+        assert QUESTION["question"] not in body
+        assert "Because Yes" not in body
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
 # --- the documented shapes agree with the serializers ---------------------------------
 
 
