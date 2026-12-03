@@ -3076,6 +3076,37 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         ('{"input": "Q"}', ""),
         ('{"input": "Q", "output": null}', ""),
         ('{"input": "Q", "output": {"query": "Q"}, "score": null}', ""),
+        ('{"role": "Assistant", "content": "A"}', "A"),
+        ('{"role": "ASSISTANT", "content": "A"}', "A"),
+        ('{"role": "Researcher", "output": "A"}', "A"),
+        ('{"role": "CHATBOT", "message": "Hi"}', "Hi"),
+        ('{"id": 7, "name": "Ada", "role": "admin"}', None),
+        ('{"id": 7, "name": "Ada", "role": "User"}', None),
+        ('{"name": "Ann", "role": "Agent", "team": "Support"}', None),
+        ('{"result": {"id": 7, "name": "Ada", "role": "admin"}}', None),
+        (
+            '{"input": "Q", "output": {"name": "Ada", "role": "admin"}}',
+            '{"name": "Ada", "role": "admin"}',
+        ),
+        ('{"role": "system", "content": "S"}', ""),
+        ('{"role": "tool", "content": "T"}', ""),
+        (
+            '{"text": {"format": {"type": "text"}},'
+            ' "output": [{"type": "function_call", "name": "f", "arguments": "{}"}]}',
+            None,
+        ),
+        ('{"text": {"format": {"type": "text"}}, "output": []}', None),
+        ('{"result": {"rows": [1]}, "explanation": "Top customers"}', None),
+        (
+            '{"input": "Q", "result": {"score": 1}, "error": "timeout"}',
+            '{"result": {"score": 1}, "error": "timeout"}',
+        ),
+        (
+            '{"query": "Q", "output": [{"type": "function_call", "name": "f"}],'
+            ' "text": {"format": {"type": "text"}}}',
+            '{"output": [{"type": "function_call", "name": "f"}],'
+            ' "text": {"format": {"type": "text"}}}',
+        ),
     ],
     ids=[
         "none",
@@ -3112,12 +3143,32 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         "question-only",
         "question-and-null-output",
         "question-and-nulls-only",
+        "capitalised-agent-role",
+        "upper-case-agent-role",
+        "unknown-role-agent-field",
+        "unknown-role-message-field",
+        "unknown-role-raw",
+        "record-with-capitalised-user-role-raw",
+        "record-with-capitalised-agent-role-raw",
+        "unknown-role-nested-raw",
+        "unknown-role-nested-beside-question",
+        "single-system-message",
+        "single-tool-message",
+        "responses-no-assistant-item-raw",
+        "responses-empty-output-raw",
+        "agent-field-and-sibling-raw",
+        "question-dropped-siblings-kept",
+        "responses-no-assistant-item-question-dropped",
     ],
 )
 def test_agent_text_never_reads_the_users_side(value, reply):
     """The agent's side of an output: nothing for no output, a nested agent
-    field read as the output is, and one message object read by its role.
-    The user's ``input`` or ``query`` is never the reply. None: the raw text."""
+    field read as the output is, and one message object read by its role,
+    matched exactly; an object whose role is not a message role (including a
+    record's capitalised ``User`` or ``Agent``) reads as any other object.
+    The user's ``input`` or ``query`` is never the reply,
+    and the JSON left without them keeps every sibling field unless one agent
+    field is all that holds a value. None: the raw text."""
     found = rows_service.agent_text(value)
 
     assert found == (value if reply is None else reply)
@@ -3131,27 +3182,46 @@ def test_agent_text_reads_a_deeply_nested_output_as_its_raw_text():
 
 def test_agent_text_follows_nested_fields_in_one_pass(monkeypatch):
     """Following agent fields down a deep output works out which parts hold a
-    value once, not with a walk of the remaining output at every level."""
+    value once (``_holding``), then reads only each level's own fields, not a
+    walk of the remaining output at every level. An output without the
+    user's question is not walked for values at all."""
     node = [1] + [None] * 200
+    values = len(node)
     for _ in range(60):
         node = {"result": node, "score": None}
+        values += 2
     output = json.dumps({"input": "Q", "result": node})
-    walks = []
-    holds_value = rows_service._holds_value
+    plain = json.dumps({"result": node})
+    passes, checks = [], []
+    holding, held = rows_service._holding, rows_service._held
 
-    def counted(value):
-        walks.append(1)
-        return holds_value(value)
+    def counted_holding(root):
+        passes.append(1)
+        return holding(root)
 
-    monkeypatch.setattr(rows_service, "_holds_value", counted)
+    def counted_held(value, found):
+        checks.append(1)
+        return held(value, found)
+
+    monkeypatch.setattr(rows_service, "_holding", counted_holding)
+    monkeypatch.setattr(rows_service, "_held", counted_held)
 
     reply = rows_service.agent_text(output)
 
     # The innermost array holds only a number and nulls: no reply, so its JSON.
     assert "Q" not in reply
     assert reply.startswith("[1, null")
-    # One check of the top-level fields at most; none per level of the chain.
-    assert len(walks) <= 2
+    # One pass over the output; then each level checks only its own fields,
+    # so the value checks stay within twice the values the output holds; a
+    # walk of the remaining output per level goes past that.
+    assert len(passes) == 1
+    assert len(checks) <= 2 * values
+
+    passes.clear()
+    checks.clear()
+
+    assert rows_service.agent_text(plain) is plain
+    assert passes == [] and checks == []
 
 
 @pytest.mark.django_db

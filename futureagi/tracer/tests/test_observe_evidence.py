@@ -668,6 +668,9 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         ({"role": "user", "text": "Q"}, None),
         ({"input": "Q"}, None),
         ({"input": "Q", "output": None}, None),
+        ({"role": "Assistant", "content": "14 days."}, "14 days."),
+        ({"role": "Researcher", "output": "A"}, "A"),
+        ({"role": "system", "content": "be brief"}, None),
     ],
     ids=[
         "messages-object",
@@ -702,6 +705,9 @@ def _lc(cls: str, kind: str | None, content: str) -> dict:
         "user-message-text-field",
         "question-only",
         "question-and-null-output",
+        "capitalised-agent-role",
+        "unknown-role-agent-field",
+        "single-system-message",
     ],
 )
 def test_the_agent_turn_never_holds_the_users_words(project, output, reply):
@@ -764,6 +770,14 @@ def test_a_deeply_nested_output_reads_as_its_raw_text(project):
             },
             "Hi",
         ),
+        ({"id": 7, "name": "Ada", "role": "admin"}, None),
+        (
+            {
+                "text": {"format": {"type": "text"}},
+                "output": [{"type": "function_call", "name": "f", "arguments": "{}"}],
+            },
+            None,
+        ),
     ],
     ids=[
         "input-answer",
@@ -782,6 +796,8 @@ def test_a_deeply_nested_output_reads_as_its_raw_text(project):
         "top-level-array-item-reply",
         "query-dropped-at-every-depth",
         "responses-api-shape",
+        "unknown-role-raw",
+        "responses-no-assistant-item-raw",
     ],
 )
 def test_an_output_gives_an_agent_field_or_its_raw_text(project, output, reply):

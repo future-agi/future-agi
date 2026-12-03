@@ -826,6 +826,12 @@ class TestUnitText:
             ({"role": "assistant", "output": "A"}, "A"),
             ({"input": "Q"}, ""),
             ({"input": "Q", "output": None}, ""),
+            ({"role": "Assistant", "content": "14 days."}, "14 days."),
+            ({"role": "Researcher", "output": "A"}, "A"),
+            (
+                {"id": 7, "name": "Ada", "role": "admin"},
+                '{"id": 7, "name": "Ada", "role": "admin"}',
+            ),
         ],
         ids=[
             "otel-parts",
@@ -850,6 +856,9 @@ class TestUnitText:
             "agent-message-output-field",
             "question-only",
             "question-and-null-output",
+            "capitalised-agent-role",
+            "unknown-role-agent-field",
+            "unknown-role-raw",
         ],
     )
     def test_a_reply_held_in_message_parts_or_beside_the_messages(self, output, reply):
