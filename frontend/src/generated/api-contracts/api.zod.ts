@@ -29839,39 +29839,32 @@ export const ModelHubPromptExecutionsReadResponse = zod.object({
 });
 
 /**
- * List all prompt folders for the user's organization
+ * List root prompt folders visible in the active workspace, including global samples. The result is not paginated.
  */
-export const ModelHubPromptFoldersListQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
-  limit: zod
-    .number()
-    .optional()
-    .describe("Number of results to return per page."),
-});
-
-export const modelHubPromptFoldersListResponseResultsItemNameMax = 255;
+export const modelHubPromptFoldersListResponseResultItemNameMax = 255;
 
 export const ModelHubPromptFoldersListResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().url().optional(),
-  previous: zod.string().url().optional(),
-  results: zod.array(
+  status: zod.boolean(),
+  result: zod.array(
     zod.object({
       id: zod.string().uuid().optional(),
       name: zod
         .string()
         .min(1)
-        .max(modelHubPromptFoldersListResponseResultsItemNameMax),
+        .max(modelHubPromptFoldersListResponseResultItemNameMax),
       organization: zod.string().uuid().optional(),
       workspace: zod.string().uuid().optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
       updated_at: zod.string().datetime({ offset: true }).optional(),
       is_sample: zod.boolean().optional(),
       parent_folder: zod.string().uuid().optional(),
-      created_by: zod.string().optional(),
+      created_by: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+        ),
     }),
   ),
 });
@@ -29904,7 +29897,13 @@ export const ModelHubPromptFoldersReadResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29932,7 +29931,13 @@ export const ModelHubPromptFoldersUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -29963,7 +29968,13 @@ export const ModelHubPromptFoldersPartialUpdateResponse = zod.object({
   updated_at: zod.string().datetime({ offset: true }).optional(),
   is_sample: zod.boolean().optional(),
   parent_folder: zod.string().uuid().optional(),
-  created_by: zod.string().optional(),
+  created_by: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "\nReturn the name of the user who created this folder.\nReturns None if created_by is None.\n",
+    ),
 });
 
 /**
@@ -44762,7 +44773,6 @@ export const modelHubSkillsPublishCreateBodyLabelsMax = 20;
 export const modelHubSkillsPublishCreateBodyTagsItemRegExp = new RegExp(
   "^[a-z0-9][a-z0-9._-]{0,39}$",
 );
-export const modelHubSkillsPublishCreateBodyTagsDefault = [];
 export const modelHubSkillsPublishCreateBodyTagsMax = 20;
 
 export const modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault = false;
@@ -44802,7 +44812,7 @@ export const ModelHubSkillsPublishCreateBody = zod.object({
       zod.string().min(1).regex(modelHubSkillsPublishCreateBodyTagsItemRegExp),
     )
     .max(modelHubSkillsPublishCreateBodyTagsMax)
-    .default(modelHubSkillsPublishCreateBodyTagsDefault),
+    .optional(),
   acknowledge_warnings: zod
     .boolean()
     .default(modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault),
@@ -54783,7 +54793,9 @@ export const SimulateAgentDefinitionsDeleteResponse = zod.object({
 });
 
 /**
- * Create a new agent definition with its first version.
+ * Create a new agent definition with its first version. A Vapi or Retell
+assistant, or a LiveKit agent name and URL, already connected in the
+workspace answers its agent instead.
  */
 export const simulateAgentDefinitionsCreateCreateBodyAgentNameMax = 255;
 
@@ -54842,6 +54854,159 @@ export const SimulateAgentDefinitionsCreateCreateBody = zod.object({
     .min(1)
     .max(simulateAgentDefinitionsCreateCreateBodyLivekitMaxConcurrencyMax)
     .optional(),
+});
+
+export const SimulateAgentDefinitionsCreateCreateResponse = zod.object({
+  message: zod.string().min(1).optional(),
+  agent: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Phone number associated with the AI agent"),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+        ),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("External identifier for the assistant"),
+      provider: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Provider of the AI agent"),
+      language: zod
+        .enum([
+          "ar",
+          "bg",
+          "zh",
+          "cs",
+          "da",
+          "nl",
+          "en",
+          "fi",
+          "fr",
+          "de",
+          "el",
+          "hi",
+          "hu",
+          "id",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "no",
+          "pl",
+          "pt",
+          "ro",
+          "ru",
+          "sk",
+          "es",
+          "sv",
+          "tr",
+          "uk",
+          "vi",
+        ])
+        .optional()
+        .describe("Language of the agent"),
+      languages: zod
+        .array(
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+        )
+        .optional(),
+      authentication_method: zod.enum(["api_key"]).optional(),
+      websocket_url: zod
+        .string()
+        .url()
+        .min(1)
+        .optional()
+        .describe("WebSocket URL for real-time communication with the agent"),
+      websocket_headers: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Headers to be sent to the websocket server"),
+      workspace: zod.string().uuid().optional(),
+      knowledge_base: zod.string().uuid().optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      api_key: zod.string().optional(),
+      observability_provider: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      model: zod.string().min(1).optional().describe("Model of the agent"),
+      model_details: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Details of the model"),
+      livekit_url: zod.string().optional(),
+      livekit_api_key: zod.string().optional(),
+      livekit_agent_name: zod.string().optional(),
+      livekit_config_json: zod.string().optional(),
+      livekit_max_concurrency: zod.string().optional(),
+    })
+    .optional(),
+  exists: zod.boolean().optional(),
 });
 
 /**
@@ -55072,6 +55237,7 @@ export const simulateAgentDefinitionsEditUpdateBodyLivekitUrlMax = 500;
 export const simulateAgentDefinitionsEditUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateAgentDefinitionsEditUpdateBody = zod.object({
+  source_version_id: zod.string().uuid().optional(),
   observability_enabled: zod.boolean().optional(),
   production_project_id: zod.string().uuid().optional(),
   agent_name: zod
@@ -55298,6 +55464,18 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -55765,6 +55943,7 @@ export const SimulateAgentDefinitionsVersionsCreateCreateBody = zod.object({
       simulateAgentDefinitionsVersionsCreateCreateBodyLivekitMaxConcurrencyMax,
     )
     .optional(),
+  source_version_id: zod.string().uuid().optional(),
   commit_message: zod
     .string()
     .default(
@@ -57176,6 +57355,46 @@ export const SimulateAgentsConnectAvailabilityListResponse = zod.object({
 });
 
 /**
+ * GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+would run on, so the build form stops asking for its keys.
+ */
+export const simulateAgentsConnectedListQueryAssistantIdMax = 255;
+
+export const simulateAgentsConnectedListQueryAgentNameMax = 255;
+
+export const simulateAgentsConnectedListQueryLivekitUrlMax = 500;
+
+export const simulateAgentsConnectedListQueryPhoneNumberMax = 32;
+
+export const SimulateAgentsConnectedListQueryParams = zod.object({
+  connector: zod.enum(["vapi", "retell", "retell_chat", "livekit"]),
+  assistant_id: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryAssistantIdMax)
+    .optional(),
+  agent_name: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryAgentNameMax)
+    .optional(),
+  livekit_url: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryLivekitUrlMax)
+    .optional(),
+  phone_number: zod
+    .string()
+    .max(simulateAgentsConnectedListQueryPhoneNumberMax)
+    .optional(),
+});
+
+export const SimulateAgentsConnectedListResponse = zod.object({
+  agent_id: zod.string().uuid().optional(),
+  agent_name: zod.string().min(1).optional(),
+  secret_refs: zod
+    .record(zod.string(), zod.record(zod.string(), zod.string().min(1)))
+    .optional(),
+});
+
+/**
  * POST /agents/scan/: find the agents in a source; the drawer polls the result.
  */
 
@@ -57251,6 +57470,7 @@ export const SimulateAgentsScanReadResponse = zod.object({
             prompt_files: zod.number().optional(),
           })
           .optional(),
+        connected_agent_id: zod.string().uuid().optional(),
       }),
     )
     .optional(),
@@ -57453,6 +57673,10 @@ export const simulateApiAgentDefinitionOperationsCreateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax = 255;
 
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax = 25;
+
 export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
   agent_name: zod
     .string()
@@ -57596,6 +57820,16 @@ export const SimulateApiAgentDefinitionOperationsCreateBody = zod.object({
     .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentDefinitionOperationsCreateBodyLivekitMaxConcurrencyMax)
+    .optional(),
 });
 
 /**
@@ -57794,6 +58028,10 @@ export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax = 255;
 
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax = 25;
+
 export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
   agent_name: zod
     .string()
@@ -57937,6 +58175,16 @@ export const SimulateApiAgentDefinitionOperationsUpdateBody = zod.object({
     .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentDefinitionOperationsUpdateBodyLivekitMaxConcurrencyMax)
+    .optional(),
 });
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseAgentNameMax = 255;
@@ -57956,6 +58204,10 @@ export const simulateApiAgentDefinitionOperationsUpdateResponseModelMax = 255;
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
   id: zod.string().uuid().optional(),
@@ -58110,6 +58362,18 @@ export const SimulateApiAgentDefinitionOperationsUpdateResponse = zod.object({
     .max(simulateApiAgentDefinitionOperationsUpdateResponseLivekitApiKeyMax)
     .optional(),
   livekit_api_secret: zod.string().optional(),
+  livekit_agent_name: zod
+    .string()
+    .max(simulateApiAgentDefinitionOperationsUpdateResponseLivekitAgentNameMax)
+    .optional(),
+  livekit_config_json: zod.object({}).passthrough().optional(),
+  livekit_max_concurrency: zod
+    .number()
+    .min(1)
+    .max(
+      simulateApiAgentDefinitionOperationsUpdateResponseLivekitMaxConcurrencyMax,
+    )
+    .optional(),
 });
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateParams =
@@ -58134,6 +58398,10 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateBodyModelMax = 255
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
   {
@@ -58283,6 +58551,20 @@ export const SimulateApiAgentDefinitionOperationsPartialUpdateBody = zod.object(
       )
       .optional(),
     livekit_api_secret: zod.string().optional(),
+    livekit_agent_name: zod
+      .string()
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitAgentNameMax,
+      )
+      .optional(),
+    livekit_config_json: zod.object({}).passthrough().optional(),
+    livekit_max_concurrency: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateBodyLivekitMaxConcurrencyMax,
+      )
+      .optional(),
   },
 );
 
@@ -58303,6 +58585,10 @@ export const simulateApiAgentDefinitionOperationsPartialUpdateResponseModelMax =
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitUrlMax = 500;
 
 export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitApiKeyMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax = 255;
+
+export const simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax = 25;
 
 export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
   zod.object({
@@ -58470,6 +58756,20 @@ export const SimulateApiAgentDefinitionOperationsPartialUpdateResponse =
       )
       .optional(),
     livekit_api_secret: zod.string().optional(),
+    livekit_agent_name: zod
+      .string()
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitAgentNameMax,
+      )
+      .optional(),
+    livekit_config_json: zod.object({}).passthrough().optional(),
+    livekit_max_concurrency: zod
+      .number()
+      .min(1)
+      .max(
+        simulateApiAgentDefinitionOperationsPartialUpdateResponseLivekitMaxConcurrencyMax,
+      )
+      .optional(),
   });
 
 export const SimulateApiAgentDefinitionOperationsDeleteParams = zod.object({
@@ -63542,7 +63842,14 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
     .max(simulateApiHarnessEnvironmentsListQuerySearchMax)
     .optional(),
   status: zod
-    .enum(["awaiting_approval", "building", "running", "completed", "failed"])
+    .enum([
+      "reading",
+      "awaiting_approval",
+      "building",
+      "running",
+      "completed",
+      "failed",
+    ])
     .optional(),
   agent_type: zod.enum(["voice", "chat"]).optional(),
 });
@@ -63565,6 +63872,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
       source_kind: zod.string().min(1),
       agent_type: zod.enum(["voice", "chat"]),
       status: zod.enum([
+        "reading",
         "building",
         "designing",
         "awaiting_approval",
@@ -63596,6 +63904,18 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         name: zod.string().min(1),
       }),
       last_run: zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -63693,6 +64013,7 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
     }),
   ),
   status_counts: zod.object({
+    reading: zod.number(),
     awaiting_approval: zod.number(),
     building: zod.number(),
     running: zod.number(),
@@ -63700,6 +64021,119 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
     failed: zod.number(),
   }),
 });
+
+/**
+ * Every tag the environment's scenarios carry.
+ */
+export const SimulateApiHarnessEnvironmentsScenarioTagsListParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiHarnessEnvironmentsScenarioTagsListResponse =
+  zod.object({
+    tags: zod
+      .array(zod.string().min(1))
+      .describe("Every tag the environment's scenarios carry."),
+  });
+
+/**
+ * Add and remove tags on many scenarios at once.
+ */
+export const SimulateApiHarnessEnvironmentsScenarioTagsChangeParams =
+  zod.object({
+    environment_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyScenarioKeysItemMax = 255;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyScenarioKeysMax = 1000;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddItemMax = 64;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddDefault =
+  [];
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddMax = 20;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveItemMax = 64;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveDefault =
+  [];
+export const simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveMax = 20;
+
+export const SimulateApiHarnessEnvironmentsScenarioTagsChangeBody = zod.object({
+  scenario_keys: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsScenarioTagsChangeBodyScenarioKeysItemMax,
+        ),
+    )
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyScenarioKeysMax),
+  add: zod
+    .array(
+      zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddMax)
+    .default(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyAddDefault),
+  remove: zod
+    .array(
+      zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveMax)
+    .default(simulateApiHarnessEnvironmentsScenarioTagsChangeBodyRemoveDefault),
+});
+
+export const SimulateApiHarnessEnvironmentsScenarioTagsChangeResponse =
+  zod.object({
+    scenarios: zod.array(
+      zod.object({
+        scenario_key: zod.string().min(1),
+        tags: zod.array(zod.string().min(1)),
+      }),
+    ),
+    tags: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Every tag the environment's scenarios carry after the change.",
+      ),
+  });
+
+/**
+ * Replace one scenario's tags; an empty list clears them.
+ */
+export const SimulateApiHarnessEnvironmentsScenarioTagsSetParams = zod.object({
+  environment_id: zod.string(),
+  scenario_key: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax = 64;
+
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 20;
+
+export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
+  tags: zod
+    .array(
+      zod
+        .string()
+        .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax),
+    )
+    .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax)
+    .describe("The scenario's tags; an empty list clears them."),
+});
+
+export const SimulateApiHarnessEnvironmentsScenarioTagsSetResponse = zod.object(
+  {
+    scenario_key: zod.string().min(1),
+    tags: zod.array(zod.string().min(1)),
+  },
+);
 
 /**
  * Same shape whichever door built it. A section the pipeline has not reached
@@ -63712,6 +64146,23 @@ export const SimulateApiHarnessEnvironmentsReadParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsReadQueryContractVersionDefault = 1;
+
+export const SimulateApiHarnessEnvironmentsReadQueryParams = zod.object({
+  contract_version: zod
+    .union([zod.literal(1), zod.literal(2)])
+    .default(simulateApiHarnessEnvironmentsReadQueryContractVersionDefault)
+    .describe(
+      "Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.",
+    ),
+});
+
+export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
 export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
   id: zod.string().uuid(),
   overview: zod.object({
@@ -63722,6 +64173,7 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
     source_kind: zod.string().min(1),
     agent_type: zod.enum(["voice", "chat"]),
     status: zod.enum([
+      "reading",
       "building",
       "designing",
       "awaiting_approval",
@@ -63770,15 +64222,138 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
     one_liner: zod.string().optional(),
     modality: zod.string().optional(),
     call_direction: zod.string().optional(),
+    domain: zod.object({}).passthrough().optional(),
+    system_prompt: zod.string().optional(),
+    system_prompt_origin: zod
+      .object({
+        kind: zod.string().min(1),
+        path: zod.string().optional(),
+        field: zod.string().optional(),
+        line: zod.number().optional(),
+        sha256: zod.string().min(1).optional(),
+      })
+      .optional(),
     system_prompt_excerpt: zod.string().optional(),
-    tools: zod.array(zod.object({}).passthrough()).optional(),
+    tools: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
+      ),
     real_use_cases: zod.array(zod.string().min(1)).optional(),
+    real_use_case_details: zod
+      .array(
+        zod.object({
+          text: zod.string().min(1),
+          short: zod.string().min(1).optional(),
+          origin: zod
+            .object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            })
+            .optional(),
+          enforced_by: zod.array(zod.string().min(1)).optional(),
+          sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
     hard_constraints: zod.array(zod.string().min(1)).optional(),
+    hard_constraint_details: zod
+      .array(
+        zod.object({
+          text: zod.string().min(1),
+          short: zod.string().min(1).optional(),
+          origin: zod
+            .object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            })
+            .optional(),
+          enforced_by: zod.array(zod.string().min(1)).optional(),
+          sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
     runtime: zod.object({}).passthrough().optional(),
     dependencies: zod.array(zod.object({}).passthrough()).optional(),
-    runtime_dependencies: zod.array(zod.object({}).passthrough()).optional(),
+    runtime_dependencies: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "Runtime dependencies with used_by containing only consumers identified by ALK.",
+      ),
     implementation: zod.string().optional(),
-    tool_entrypoints: zod.array(zod.object({}).passthrough()).optional(),
+    tool_entrypoints: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
+      ),
+    data_store: zod
+      .object({})
+      .passthrough()
+      .optional()
+      .describe(
+        "ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+      ),
+    data_schema: zod.object({}).passthrough().optional(),
+    base_environment: zod.object({}).passthrough().optional(),
+    refusal_signature: zod.string().optional(),
+    data_schema_columns: zod
+      .record(
+        zod.string(),
+        zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+            enum: zod.array(zod.string()).optional(),
+            pk: zod.boolean().optional(),
+            nullable: zod.boolean().optional(),
+            references: zod.string().min(1).optional(),
+          }),
+        ),
+      )
+      .optional(),
+    data_schema_tables: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          columns: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.string(),
+              enum: zod.array(zod.string()).optional(),
+              pk: zod.boolean().optional(),
+              nullable: zod.boolean().optional(),
+              references: zod.string().min(1).optional(),
+            }),
+          ),
+          primary_key: zod.array(zod.string().min(1)),
+          foreign_keys: zod.array(zod.object({}).passthrough()),
+        }),
+      )
+      .optional(),
+    tool_certification: zod
+      .array(
+        zod.object({
+          tool: zod.string().min(1),
+          availability: zod.enum(["certified", "runtime_only", "rejected"]),
+          probe_mode: zod.enum([
+            "read_only",
+            "disposable_world",
+            "provider_sandbox",
+            "runtime_only",
+          ]),
+          reason: zod.string(),
+        }),
+      )
+      .optional(),
     workers: zod
       .array(
         zod.object({
@@ -63807,7 +64382,6 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       .describe(
         "The workers the app's source declares; a run shows which of them took part.",
       ),
-    data_store: zod.object({}).passthrough().optional(),
     open_questions: zod.array(zod.string().min(1)).optional(),
     amendments: zod.array(
       zod.object({
@@ -63815,6 +64389,30 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         note: zod.string().min(1),
       }),
     ),
+    amendment_details: zod
+      .array(
+        zod.object({
+          subject: zod.string().min(1),
+          kind: zod.enum(["unreachable_tool", "contract_change"]),
+          reason: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    actors: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          role: zod.string().min(1),
+          origin: zod.object({
+            kind: zod.string().min(1),
+            path: zod.string().optional(),
+            field: zod.string().optional(),
+            line: zod.number().optional(),
+            sha256: zod.string().min(1).optional(),
+          }),
+        }),
+      )
+      .optional(),
     sub_goals: zod.array(
       zod.object({
         name: zod.string().min(1),
@@ -63822,6 +64420,8 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         kind: zod.enum(["checkpoint", "judge"]),
         claim: zod.string(),
         check: zod.string(),
+        output: zod.string(),
+        overlay: zod.string(),
       }),
     ),
     call_actors: zod.array(
@@ -63892,6 +64492,22 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
               .describe(
                 "The unit or format it is written in, where the name does not say.",
               ),
+            values: zod
+              .array(zod.object({}).passthrough())
+              .describe(
+                "The values it is allowed to take, where the agent limits them.",
+              ),
+            required: zod
+              .boolean()
+              .describe(
+                "Whether a call needs it; null when the reading did not record it.",
+              ),
+            min: zod
+              .number()
+              .describe("The lowest value it accepts, where one is stated."),
+            max: zod
+              .number()
+              .describe("The highest value it accepts, where one is stated."),
           }),
         ),
         returns: zod
@@ -64036,6 +64652,23 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       max_duration_seconds: zod.number(),
       clock: zod.enum(["real-time", "stepped"]),
       ended_reasons: zod.array(zod.string().min(1)),
+      terminate_reasons: zod.array(zod.string().min(1)),
+      truncate_reasons: zod.array(zod.string().min(1)),
+      seed: zod
+        .object({
+          value: zod
+            .string()
+            .min(1)
+            .describe(
+              "Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer.",
+            ),
+          controls: zod
+            .array(zod.string().min(1))
+            .describe(
+              "Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+            ),
+        })
+        .optional(),
     }),
     notes: zod.string().optional(),
     chosen_evals: zod.array(zod.string().min(1)).optional(),
@@ -64068,6 +64701,19 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
           zod.object({
             name: zod.string().min(1),
             rows: zod.number(),
+            internal: zod.boolean().optional(),
+            columns: zod
+              .array(
+                zod.object({
+                  name: zod.string().min(1),
+                  type: zod.string(),
+                  enum: zod.array(zod.string()).optional(),
+                  pk: zod.boolean().optional(),
+                  nullable: zod.boolean().optional(),
+                  references: zod.string().min(1).optional(),
+                }),
+              )
+              .optional(),
           }),
         ),
         total_rows: zod.number(),
@@ -64119,6 +64765,8 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
           what: zod.string().optional(),
           kind: zod.enum(["checkpoint", "judge"]).optional(),
           claim: zod.string().optional(),
+          output: zod.string().optional(),
+          overlay: zod.string().optional(),
         }),
       ),
       actors: zod.array(
@@ -64272,8 +64920,48 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         id: zod.string().uuid(),
         runnable: zod.boolean(),
         editable: zod.boolean(),
+        required: zod.boolean(),
+        pass_threshold: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMin,
+          )
+          .max(
+            simulateApiHarnessEnvironmentsReadResponseEvaluationsSelectedItemPassThresholdMax,
+          ),
       }),
     ),
+    suggested: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          description: zod.string(),
+          source: zod.enum(["system", "custom"]),
+          tags: zod.array(zod.string().min(1)),
+          required_keys: zod.array(zod.string().min(1)),
+          agent_type: zod.enum(["voice", "chat"]),
+          modality: zod.enum(["voice", "text", "any"]),
+          credits_per_run: zod.number(),
+          charges_judge_tokens: zod.boolean(),
+          inputs: zod.array(
+            zod.object({
+              key: zod.string().min(1),
+              source: zod.string().min(1),
+              label: zod.string().min(1),
+            }),
+          ),
+          required: zod.boolean(),
+          pass_threshold: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsReadResponseEvaluationsSuggestedItemPassThresholdMax,
+            ),
+        }),
+      )
+      .optional(),
     results: zod.array(
       zod.object({
         scenario_key: zod.string().min(1),
@@ -64316,7 +65004,12 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       zod.object({}).passthrough().describe("Any valid JSON value."),
     ),
     scenario_count: zod.number(),
-    seed: zod.number(),
+    seed: zod
+      .string()
+      .min(1)
+      .describe(
+        "Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+      ),
     enable_tool_evaluation: zod.boolean(),
   }),
   actors_tab: zod
@@ -64398,6 +65091,12 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateBody = zod.object({
     .max(simulateApiHarnessEnvironmentsPartialUpdateBodyNameMax),
 });
 
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
 export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
   id: zod.string().uuid(),
   overview: zod.object({
@@ -64408,6 +65107,7 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
     source_kind: zod.string().min(1),
     agent_type: zod.enum(["voice", "chat"]),
     status: zod.enum([
+      "reading",
       "building",
       "designing",
       "awaiting_approval",
@@ -64456,15 +65156,138 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
     one_liner: zod.string().optional(),
     modality: zod.string().optional(),
     call_direction: zod.string().optional(),
+    domain: zod.object({}).passthrough().optional(),
+    system_prompt: zod.string().optional(),
+    system_prompt_origin: zod
+      .object({
+        kind: zod.string().min(1),
+        path: zod.string().optional(),
+        field: zod.string().optional(),
+        line: zod.number().optional(),
+        sha256: zod.string().min(1).optional(),
+      })
+      .optional(),
     system_prompt_excerpt: zod.string().optional(),
-    tools: zod.array(zod.object({}).passthrough()).optional(),
+    tools: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
+      ),
     real_use_cases: zod.array(zod.string().min(1)).optional(),
+    real_use_case_details: zod
+      .array(
+        zod.object({
+          text: zod.string().min(1),
+          short: zod.string().min(1).optional(),
+          origin: zod
+            .object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            })
+            .optional(),
+          enforced_by: zod.array(zod.string().min(1)).optional(),
+          sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
     hard_constraints: zod.array(zod.string().min(1)).optional(),
+    hard_constraint_details: zod
+      .array(
+        zod.object({
+          text: zod.string().min(1),
+          short: zod.string().min(1).optional(),
+          origin: zod
+            .object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            })
+            .optional(),
+          enforced_by: zod.array(zod.string().min(1)).optional(),
+          sub_goal: zod.string().optional(),
+        }),
+      )
+      .optional(),
     runtime: zod.object({}).passthrough().optional(),
     dependencies: zod.array(zod.object({}).passthrough()).optional(),
-    runtime_dependencies: zod.array(zod.object({}).passthrough()).optional(),
+    runtime_dependencies: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "Runtime dependencies with used_by containing only consumers identified by ALK.",
+      ),
     implementation: zod.string().optional(),
-    tool_entrypoints: zod.array(zod.object({}).passthrough()).optional(),
+    tool_entrypoints: zod
+      .array(zod.object({}).passthrough())
+      .optional()
+      .describe(
+        "Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
+      ),
+    data_store: zod
+      .object({})
+      .passthrough()
+      .optional()
+      .describe(
+        "ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+      ),
+    data_schema: zod.object({}).passthrough().optional(),
+    base_environment: zod.object({}).passthrough().optional(),
+    refusal_signature: zod.string().optional(),
+    data_schema_columns: zod
+      .record(
+        zod.string(),
+        zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+            enum: zod.array(zod.string()).optional(),
+            pk: zod.boolean().optional(),
+            nullable: zod.boolean().optional(),
+            references: zod.string().min(1).optional(),
+          }),
+        ),
+      )
+      .optional(),
+    data_schema_tables: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          columns: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.string(),
+              enum: zod.array(zod.string()).optional(),
+              pk: zod.boolean().optional(),
+              nullable: zod.boolean().optional(),
+              references: zod.string().min(1).optional(),
+            }),
+          ),
+          primary_key: zod.array(zod.string().min(1)),
+          foreign_keys: zod.array(zod.object({}).passthrough()),
+        }),
+      )
+      .optional(),
+    tool_certification: zod
+      .array(
+        zod.object({
+          tool: zod.string().min(1),
+          availability: zod.enum(["certified", "runtime_only", "rejected"]),
+          probe_mode: zod.enum([
+            "read_only",
+            "disposable_world",
+            "provider_sandbox",
+            "runtime_only",
+          ]),
+          reason: zod.string(),
+        }),
+      )
+      .optional(),
     workers: zod
       .array(
         zod.object({
@@ -64493,7 +65316,6 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       .describe(
         "The workers the app's source declares; a run shows which of them took part.",
       ),
-    data_store: zod.object({}).passthrough().optional(),
     open_questions: zod.array(zod.string().min(1)).optional(),
     amendments: zod.array(
       zod.object({
@@ -64501,6 +65323,30 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         note: zod.string().min(1),
       }),
     ),
+    amendment_details: zod
+      .array(
+        zod.object({
+          subject: zod.string().min(1),
+          kind: zod.enum(["unreachable_tool", "contract_change"]),
+          reason: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    actors: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          role: zod.string().min(1),
+          origin: zod.object({
+            kind: zod.string().min(1),
+            path: zod.string().optional(),
+            field: zod.string().optional(),
+            line: zod.number().optional(),
+            sha256: zod.string().min(1).optional(),
+          }),
+        }),
+      )
+      .optional(),
     sub_goals: zod.array(
       zod.object({
         name: zod.string().min(1),
@@ -64508,6 +65354,8 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         kind: zod.enum(["checkpoint", "judge"]),
         claim: zod.string(),
         check: zod.string(),
+        output: zod.string(),
+        overlay: zod.string(),
       }),
     ),
     call_actors: zod.array(
@@ -64578,6 +65426,22 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
               .describe(
                 "The unit or format it is written in, where the name does not say.",
               ),
+            values: zod
+              .array(zod.object({}).passthrough())
+              .describe(
+                "The values it is allowed to take, where the agent limits them.",
+              ),
+            required: zod
+              .boolean()
+              .describe(
+                "Whether a call needs it; null when the reading did not record it.",
+              ),
+            min: zod
+              .number()
+              .describe("The lowest value it accepts, where one is stated."),
+            max: zod
+              .number()
+              .describe("The highest value it accepts, where one is stated."),
           }),
         ),
         returns: zod
@@ -64722,6 +65586,23 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       max_duration_seconds: zod.number(),
       clock: zod.enum(["real-time", "stepped"]),
       ended_reasons: zod.array(zod.string().min(1)),
+      terminate_reasons: zod.array(zod.string().min(1)),
+      truncate_reasons: zod.array(zod.string().min(1)),
+      seed: zod
+        .object({
+          value: zod
+            .string()
+            .min(1)
+            .describe(
+              "Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer.",
+            ),
+          controls: zod
+            .array(zod.string().min(1))
+            .describe(
+              "Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+            ),
+        })
+        .optional(),
     }),
     notes: zod.string().optional(),
     chosen_evals: zod.array(zod.string().min(1)).optional(),
@@ -64754,6 +65635,19 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
           zod.object({
             name: zod.string().min(1),
             rows: zod.number(),
+            internal: zod.boolean().optional(),
+            columns: zod
+              .array(
+                zod.object({
+                  name: zod.string().min(1),
+                  type: zod.string(),
+                  enum: zod.array(zod.string()).optional(),
+                  pk: zod.boolean().optional(),
+                  nullable: zod.boolean().optional(),
+                  references: zod.string().min(1).optional(),
+                }),
+              )
+              .optional(),
           }),
         ),
         total_rows: zod.number(),
@@ -64805,6 +65699,8 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
           what: zod.string().optional(),
           kind: zod.enum(["checkpoint", "judge"]).optional(),
           claim: zod.string().optional(),
+          output: zod.string().optional(),
+          overlay: zod.string().optional(),
         }),
       ),
       actors: zod.array(
@@ -64958,8 +65854,48 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         id: zod.string().uuid(),
         runnable: zod.boolean(),
         editable: zod.boolean(),
+        required: zod.boolean(),
+        pass_threshold: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMin,
+          )
+          .max(
+            simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSelectedItemPassThresholdMax,
+          ),
       }),
     ),
+    suggested: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          description: zod.string(),
+          source: zod.enum(["system", "custom"]),
+          tags: zod.array(zod.string().min(1)),
+          required_keys: zod.array(zod.string().min(1)),
+          agent_type: zod.enum(["voice", "chat"]),
+          modality: zod.enum(["voice", "text", "any"]),
+          credits_per_run: zod.number(),
+          charges_judge_tokens: zod.boolean(),
+          inputs: zod.array(
+            zod.object({
+              key: zod.string().min(1),
+              source: zod.string().min(1),
+              label: zod.string().min(1),
+            }),
+          ),
+          required: zod.boolean(),
+          pass_threshold: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsPartialUpdateResponseEvaluationsSuggestedItemPassThresholdMax,
+            ),
+        }),
+      )
+      .optional(),
     results: zod.array(
       zod.object({
         scenario_key: zod.string().min(1),
@@ -65002,7 +65938,12 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       zod.object({}).passthrough().describe("Any valid JSON value."),
     ),
     scenario_count: zod.number(),
-    seed: zod.number(),
+    seed: zod
+      .string()
+      .min(1)
+      .describe(
+        "Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+      ),
     enable_tool_evaluation: zod.boolean(),
   }),
   actors_tab: zod
@@ -69539,6 +70480,15 @@ export const SimulateApiHarnessEnvironmentsAgentPolicyResponse = zod.object({
 });
 
 /**
+ * Start a stopped build again from its approved design. A build that already froze its world and scenarios resumes at the release checks.
+ */
+export const SimulateApiHarnessEnvironmentsBuildRetryParams = zod.object({
+  id: zod.string(),
+});
+
+export const SimulateApiHarnessEnvironmentsBuildRetryBody = zod.object({});
+
+/**
  * The run readiness of an agent, environment and suite pairing, computed now,
 and the selected cases it holds back; an absent id is the environment's default
 and absent keys select the whole suite. No writes.
@@ -72577,6 +73527,11 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                 "error",
                 "cancelled",
               ]),
+              required_evals_failed: zod
+                .array(zod.string().min(1))
+                .describe(
+                  "Names of the required evaluations this call failed; any one fails the call.",
+                ),
               outcome_reason: zod
                 .union([zod.string().min(1), zod.null()])
                 .optional(),
@@ -72634,6 +73589,11 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                     "timed_out",
                     "skipped",
                   ]),
+                  required: zod
+                    .boolean()
+                    .describe(
+                      "Marked required on the environment: a failing score fails the call.",
+                    ),
                 }),
               ),
               scoring_status: zod.enum([
@@ -72801,6 +73761,1097 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
     }),
   ),
 });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  status: zod.enum(["awaiting_approval", "approved", "closed"]),
+  accepted: zod.boolean(),
+  question_id: zod.string().min(1),
+  proposal_digest: zod.string(),
+  max_rule_chars: zod.number().min(1),
+  edits: zod.array(
+    zod.object({
+      edit_id: zod.string().min(1),
+      op: zod.enum(["remove", "edit"]),
+      section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+      index: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsDesignEditsResponseEditsItemIndexMin,
+        ),
+      text: zod.string().min(1).optional(),
+      by: zod.string(),
+      at: zod.string().min(1),
+    }),
+  ),
+  revision: zod.string().min(1),
+  approved_at: zod.string().datetime({ offset: true }),
+  refused: zod
+    .object({
+      code: zod.string(),
+      message: zod.string(),
+    })
+    .optional(),
+});
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMin = 64;
+export const simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMax = 64;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveBody = zod.object({
+  revision: zod
+    .string()
+    .min(simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMin)
+    .max(simulateApiHarnessEnvironmentsDesignEditsApproveBodyRevisionMax),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsApproveResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsApproveResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "closed"]),
+    accepted: zod.boolean(),
+    question_id: zod.string().min(1),
+    proposal_digest: zod.string(),
+    max_rule_chars: zod.number().min(1),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsApproveResponseEditsItemIndexMin,
+          ),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    approved_at: zod.string().datetime({ offset: true }),
+    refused: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+      })
+      .optional(),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsAddParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddBodyIndexMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddBodyTextMax = 2000;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsAddBody = zod.object({
+  op: zod.enum(["remove", "edit"]),
+  section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+  index: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsDesignEditsAddBodyIndexMin),
+  text: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsDesignEditsAddBodyTextMax)
+    .optional(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsAddResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsAddResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  status: zod.enum(["awaiting_approval", "approved", "closed"]),
+  accepted: zod.boolean(),
+  question_id: zod.string().min(1),
+  proposal_digest: zod.string(),
+  max_rule_chars: zod.number().min(1),
+  edits: zod.array(
+    zod.object({
+      edit_id: zod.string().min(1),
+      op: zod.enum(["remove", "edit"]),
+      section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+      index: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsDesignEditsAddResponseEditsItemIndexMin,
+        ),
+      text: zod.string().min(1).optional(),
+      by: zod.string(),
+      at: zod.string().min(1),
+    }),
+  ),
+  revision: zod.string().min(1),
+  approved_at: zod.string().datetime({ offset: true }),
+  refused: zod
+    .object({
+      code: zod.string(),
+      message: zod.string(),
+    })
+    .optional(),
+});
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsUndoParams = zod.object({
+  id: zod.string(),
+  edit_id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignEditsUndoResponseEditsItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsUndoResponse = zod.object(
+  {
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "closed"]),
+    accepted: zod.boolean(),
+    question_id: zod.string().min(1),
+    proposal_digest: zod.string(),
+    max_rule_chars: zod.number().min(1),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        section: zod.enum(["records", "tools", "rules", "people", "use_cases"]),
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsUndoResponseEditsItemIndexMin,
+          ),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    approved_at: zod.string().datetime({ offset: true }),
+    refused: zod
+      .object({
+        code: zod.string(),
+        message: zod.string(),
+      })
+      .optional(),
+  },
+);
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactParams = zod.object(
+  {
+    id: zod.string(),
+  },
+);
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactQueryIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactQueryParams =
+  zod.object({
+    section: zod.enum(["records", "tools"]),
+    index: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsDesignEditsImpactQueryIndexMin),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactResponseIndexMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignEditsImpactResponseRulesItemIndexMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignEditsImpactResponse =
+  zod.object({
+    section: zod.enum(["records", "tools"]),
+    index: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsDesignEditsImpactResponseIndexMin),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        index: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignEditsImpactResponseRulesItemIndexMin,
+          ),
+        text: zod.string().min(1),
+      }),
+    ),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignReviewResponseScenarioCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  status: zod.enum(["awaiting_approval", "approved", "discarded"]),
+  agent_version_id: zod.string().uuid(),
+  agent_changed: zod.boolean(),
+  scenario_count: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsDesignReviewResponseScenarioCountMin),
+  tables: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      columns: zod.array(zod.string().min(1)),
+      source: zod.string().min(1),
+      removed: zod.boolean(),
+    }),
+  ),
+  tools: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      description: zod.string(),
+      args: zod.array(
+        zod.object({
+          name: zod.string().min(1),
+          type: zod.string(),
+        }),
+      ),
+      requires: zod.array(zod.string().min(1)),
+      inputs_from: zod.record(zod.string(), zod.string().min(1)),
+      effects: zod.string(),
+      refuses: zod.string(),
+      tables_read: zod.array(zod.string().min(1)).optional(),
+      tables_changed: zod.array(zod.string().min(1)).optional(),
+      status: zod
+        .enum(["simulated", "in_process", "unsupported", "unknown"])
+        .optional(),
+      source: zod.string().min(1),
+      removed: zod.boolean(),
+    }),
+  ),
+  rules: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      text: zod.string().min(1),
+      source: zod.string().min(1),
+      removed: zod.boolean(),
+      edited: zod.boolean(),
+      original_text: zod.string().min(1),
+    }),
+  ),
+  use_cases: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      text: zod.string().min(1),
+      source: zod.string().min(1),
+      removed: zod.boolean(),
+      planned_scenarios: zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsDesignReviewResponseUseCasesItemPlannedScenariosMin,
+        ),
+    }),
+  ),
+  brief: zod.object({
+    description: zod.string(),
+    channel: zod.enum(["chat", "voice"]),
+    agent: zod.object({
+      name: zod.string().min(1),
+      version: zod.string().min(1),
+    }),
+  }),
+  actors: zod.array(
+    zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      role: zod.string(),
+    }),
+  ),
+  unsupported: zod.array(
+    zod.object({
+      tool: zod.string().min(1),
+      reaches: zod.array(zod.string().min(1)),
+      removed: zod.boolean(),
+    }),
+  ),
+  edits: zod.array(
+    zod.object({
+      edit_id: zod.string().min(1),
+      op: zod.enum(["remove", "edit"]),
+      kind: zod.enum(["table", "tool", "rule", "use_case"]),
+      id: zod.string().min(1),
+      text: zod.string().min(1).optional(),
+      by: zod.string(),
+      at: zod.string().min(1),
+    }),
+  ),
+  revision: zod.string().min(1),
+  created_at: zod.string().datetime({ offset: true }),
+  approved_at: zod.string().datetime({ offset: true }),
+});
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewApproveParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMin = 64;
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMax = 64;
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestMax = 71;
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestMax = 71;
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesIdempotencyKeyMax = 128;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewApproveBody = zod.object(
+  {
+    revision: zod
+      .string()
+      .min(simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMin)
+      .max(simulateApiHarnessEnvironmentsDesignReviewApproveBodyRevisionMax),
+    sources: zod
+      .object({
+        expected_revision: zod.number().min(1),
+        expected_draft_digest: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestMax,
+          )
+          .regex(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedDraftDigestRegExp,
+          ),
+        expected_schema_digest: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestMax,
+          )
+          .regex(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesExpectedSchemaDigestRegExp,
+          ),
+        decisions: zod.record(zod.string(), zod.unknown()),
+        idempotency_key: zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsDesignReviewApproveBodySourcesIdempotencyKeyMax,
+          ),
+        review_id: zod.string().uuid(),
+      })
+      .optional(),
+  },
+);
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseScenarioCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewApproveResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "discarded"]),
+    agent_version_id: zod.string().uuid(),
+    agent_changed: zod.boolean(),
+    scenario_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsDesignReviewApproveResponseScenarioCountMin,
+      ),
+    tables: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        columns: zod.array(zod.string().min(1)),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    tools: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        description: zod.string(),
+        args: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+          }),
+        ),
+        requires: zod.array(zod.string().min(1)),
+        inputs_from: zod.record(zod.string(), zod.string().min(1)),
+        effects: zod.string(),
+        refuses: zod.string(),
+        tables_read: zod.array(zod.string().min(1)).optional(),
+        tables_changed: zod.array(zod.string().min(1)).optional(),
+        status: zod
+          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .optional(),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        edited: zod.boolean(),
+        original_text: zod.string().min(1),
+      }),
+    ),
+    use_cases: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        planned_scenarios: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignReviewApproveResponseUseCasesItemPlannedScenariosMin,
+          ),
+      }),
+    ),
+    brief: zod.object({
+      description: zod.string(),
+      channel: zod.enum(["chat", "voice"]),
+      agent: zod.object({
+        name: zod.string().min(1),
+        version: zod.string().min(1),
+      }),
+    }),
+    actors: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        role: zod.string(),
+      }),
+    ),
+    unsupported: zod.array(
+      zod.object({
+        tool: zod.string().min(1),
+        reaches: zod.array(zod.string().min(1)),
+        removed: zod.boolean(),
+      }),
+    ),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        kind: zod.enum(["table", "tool", "rule", "use_case"]),
+        id: zod.string().min(1),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    created_at: zod.string().datetime({ offset: true }),
+    approved_at: zod.string().datetime({ offset: true }),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewDiscardParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewDiscardBody = zod.object(
+  {},
+);
+
+export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseScenarioCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "discarded"]),
+    agent_version_id: zod.string().uuid(),
+    agent_changed: zod.boolean(),
+    scenario_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsDesignReviewDiscardResponseScenarioCountMin,
+      ),
+    tables: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        columns: zod.array(zod.string().min(1)),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    tools: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        description: zod.string(),
+        args: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+          }),
+        ),
+        requires: zod.array(zod.string().min(1)),
+        inputs_from: zod.record(zod.string(), zod.string().min(1)),
+        effects: zod.string(),
+        refuses: zod.string(),
+        tables_read: zod.array(zod.string().min(1)).optional(),
+        tables_changed: zod.array(zod.string().min(1)).optional(),
+        status: zod
+          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .optional(),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        edited: zod.boolean(),
+        original_text: zod.string().min(1),
+      }),
+    ),
+    use_cases: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        planned_scenarios: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignReviewDiscardResponseUseCasesItemPlannedScenariosMin,
+          ),
+      }),
+    ),
+    brief: zod.object({
+      description: zod.string(),
+      channel: zod.enum(["chat", "voice"]),
+      agent: zod.object({
+        name: zod.string().min(1),
+        version: zod.string().min(1),
+      }),
+    }),
+    actors: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        role: zod.string(),
+      }),
+    ),
+    unsupported: zod.array(
+      zod.object({
+        tool: zod.string().min(1),
+        reaches: zod.array(zod.string().min(1)),
+        removed: zod.boolean(),
+      }),
+    ),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        kind: zod.enum(["table", "tool", "rule", "use_case"]),
+        id: zod.string().min(1),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    created_at: zod.string().datetime({ offset: true }),
+    approved_at: zod.string().datetime({ offset: true }),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewEditParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax = 255;
+
+export const simulateApiHarnessEnvironmentsDesignReviewEditBodyTextMax = 2000;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewEditBody = zod.object({
+  op: zod.enum(["remove", "edit"]),
+  kind: zod.enum(["table", "tool", "rule", "use_case"]),
+  id: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax),
+  text: zod
+    .string()
+    .min(1)
+    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyTextMax)
+    .optional(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignReviewEditResponseScenarioCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewEditResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "discarded"]),
+    agent_version_id: zod.string().uuid(),
+    agent_changed: zod.boolean(),
+    scenario_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsDesignReviewEditResponseScenarioCountMin,
+      ),
+    tables: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        columns: zod.array(zod.string().min(1)),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    tools: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        description: zod.string(),
+        args: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+          }),
+        ),
+        requires: zod.array(zod.string().min(1)),
+        inputs_from: zod.record(zod.string(), zod.string().min(1)),
+        effects: zod.string(),
+        refuses: zod.string(),
+        tables_read: zod.array(zod.string().min(1)).optional(),
+        tables_changed: zod.array(zod.string().min(1)).optional(),
+        status: zod
+          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .optional(),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        edited: zod.boolean(),
+        original_text: zod.string().min(1),
+      }),
+    ),
+    use_cases: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        planned_scenarios: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignReviewEditResponseUseCasesItemPlannedScenariosMin,
+          ),
+      }),
+    ),
+    brief: zod.object({
+      description: zod.string(),
+      channel: zod.enum(["chat", "voice"]),
+      agent: zod.object({
+        name: zod.string().min(1),
+        version: zod.string().min(1),
+      }),
+    }),
+    actors: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        role: zod.string(),
+      }),
+    ),
+    unsupported: zod.array(
+      zod.object({
+        tool: zod.string().min(1),
+        reaches: zod.array(zod.string().min(1)),
+        removed: zod.boolean(),
+      }),
+    ),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        kind: zod.enum(["table", "tool", "rule", "use_case"]),
+        id: zod.string().min(1),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    created_at: zod.string().datetime({ offset: true }),
+    approved_at: zod.string().datetime({ offset: true }),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewUndoParams = zod.object({
+  id: zod.string(),
+  edit_id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseScenarioCountMin = 0;
+
+export const simulateApiHarnessEnvironmentsDesignReviewUndoResponseUseCasesItemPlannedScenariosMin = 0;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
+  zod.object({
+    environment_id: zod.string().uuid(),
+    status: zod.enum(["awaiting_approval", "approved", "discarded"]),
+    agent_version_id: zod.string().uuid(),
+    agent_changed: zod.boolean(),
+    scenario_count: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsDesignReviewUndoResponseScenarioCountMin,
+      ),
+    tables: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        columns: zod.array(zod.string().min(1)),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    tools: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        description: zod.string(),
+        args: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            type: zod.string(),
+          }),
+        ),
+        requires: zod.array(zod.string().min(1)),
+        inputs_from: zod.record(zod.string(), zod.string().min(1)),
+        effects: zod.string(),
+        refuses: zod.string(),
+        tables_read: zod.array(zod.string().min(1)).optional(),
+        tables_changed: zod.array(zod.string().min(1)).optional(),
+        status: zod
+          .enum(["simulated", "in_process", "unsupported", "unknown"])
+          .optional(),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        edited: zod.boolean(),
+        original_text: zod.string().min(1),
+      }),
+    ),
+    use_cases: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+        source: zod.string().min(1),
+        removed: zod.boolean(),
+        planned_scenarios: zod
+          .number()
+          .min(
+            simulateApiHarnessEnvironmentsDesignReviewUndoResponseUseCasesItemPlannedScenariosMin,
+          ),
+      }),
+    ),
+    brief: zod.object({
+      description: zod.string(),
+      channel: zod.enum(["chat", "voice"]),
+      agent: zod.object({
+        name: zod.string().min(1),
+        version: zod.string().min(1),
+      }),
+    }),
+    actors: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+        role: zod.string(),
+      }),
+    ),
+    unsupported: zod.array(
+      zod.object({
+        tool: zod.string().min(1),
+        reaches: zod.array(zod.string().min(1)),
+        removed: zod.boolean(),
+      }),
+    ),
+    edits: zod.array(
+      zod.object({
+        edit_id: zod.string().min(1),
+        op: zod.enum(["remove", "edit"]),
+        kind: zod.enum(["table", "tool", "rule", "use_case"]),
+        id: zod.string().min(1),
+        text: zod.string().min(1).optional(),
+        by: zod.string(),
+        at: zod.string().min(1),
+      }),
+    ),
+    revision: zod.string().min(1),
+    created_at: zod.string().datetime({ offset: true }),
+    approved_at: zod.string().datetime({ offset: true }),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewImpactParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignReviewImpactQueryIdMax = 255;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewImpactQueryParams =
+  zod.object({
+    kind: zod.enum(["table", "tool"]),
+    id: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsDesignReviewImpactQueryIdMax),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewImpactResponse =
+  zod.object({
+    kind: zod.enum(["table", "tool"]),
+    id: zod.string().min(1),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        reason: zod.string().min(1),
+      }),
+    ),
+    rules: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        text: zod.string().min(1),
+      }),
+    ),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBodyKeyMax = 255;
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBody =
+  zod.object({
+    key: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessEnvironmentsDesignReviewSourcesRemoveBodyKeyMax),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRemoveResponse =
+  zod.object({
+    source_review_id: zod.string().uuid(),
+  });
+
+/**
+ * An environment is the job that built it (the world itself lives in object
+storage, addressed from the job's metadata), so these endpoints project the
+same rows the harness-jobs API serves. They exist separately because the
+list needs a row, not a run: the jobs list returns every event, receipt and
+stage-output payload for up to a hundred jobs, which is a detail document
+repeated a hundred times.
+
+Running and grading a simulation are deliberately not here. ``run`` starts
+one and returns 202; progress is read from the job.
+ * @summary The environments surface: list, delete, and start a simulation.
+ */
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryParams =
+  zod.object({
+    id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryBody =
+  zod.object({});
+
+export const SimulateApiHarnessEnvironmentsDesignReviewSourcesRetryResponse =
+  zod.object({
+    source_review_id: zod.string().uuid(),
+  });
 
 /**
  * The environment's unsaved changes, for the Save bar.
@@ -74257,11 +76308,20 @@ export const SimulateApiHarnessEnvironmentsAddEvaluationParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsAddEvaluationBodyNameMax = 255;
 
+export const simulateApiHarnessEnvironmentsAddEvaluationBodyPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsAddEvaluationBodyPassThresholdMax = 1;
+
 export const SimulateApiHarnessEnvironmentsAddEvaluationBody = zod.object({
   name: zod
     .string()
     .min(1)
     .max(simulateApiHarnessEnvironmentsAddEvaluationBodyNameMax),
+  required: zod.boolean().optional(),
+  pass_threshold: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsAddEvaluationBodyPassThresholdMin)
+    .max(simulateApiHarnessEnvironmentsAddEvaluationBodyPassThresholdMax)
+    .optional(),
 });
 
 /**
@@ -74314,6 +76374,12 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationBody 
     enable_tool_evaluation: zod.boolean(),
   });
 
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
 export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponse =
   zod.object({
     id: zod.string().uuid(),
@@ -74325,6 +76391,7 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
       source_kind: zod.string().min(1),
       agent_type: zod.enum(["voice", "chat"]),
       status: zod.enum([
+        "reading",
         "building",
         "designing",
         "awaiting_approval",
@@ -74373,15 +76440,138 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
       one_liner: zod.string().optional(),
       modality: zod.string().optional(),
       call_direction: zod.string().optional(),
+      domain: zod.object({}).passthrough().optional(),
+      system_prompt: zod.string().optional(),
+      system_prompt_origin: zod
+        .object({
+          kind: zod.string().min(1),
+          path: zod.string().optional(),
+          field: zod.string().optional(),
+          line: zod.number().optional(),
+          sha256: zod.string().min(1).optional(),
+        })
+        .optional(),
       system_prompt_excerpt: zod.string().optional(),
-      tools: zod.array(zod.object({}).passthrough()).optional(),
+      tools: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
+        ),
       real_use_cases: zod.array(zod.string().min(1)).optional(),
+      real_use_case_details: zod
+        .array(
+          zod.object({
+            text: zod.string().min(1),
+            short: zod.string().min(1).optional(),
+            origin: zod
+              .object({
+                kind: zod.string().min(1),
+                path: zod.string().optional(),
+                field: zod.string().optional(),
+                line: zod.number().optional(),
+                sha256: zod.string().min(1).optional(),
+              })
+              .optional(),
+            enforced_by: zod.array(zod.string().min(1)).optional(),
+            sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
       hard_constraints: zod.array(zod.string().min(1)).optional(),
+      hard_constraint_details: zod
+        .array(
+          zod.object({
+            text: zod.string().min(1),
+            short: zod.string().min(1).optional(),
+            origin: zod
+              .object({
+                kind: zod.string().min(1),
+                path: zod.string().optional(),
+                field: zod.string().optional(),
+                line: zod.number().optional(),
+                sha256: zod.string().min(1).optional(),
+              })
+              .optional(),
+            enforced_by: zod.array(zod.string().min(1)).optional(),
+            sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
       runtime: zod.object({}).passthrough().optional(),
       dependencies: zod.array(zod.object({}).passthrough()).optional(),
-      runtime_dependencies: zod.array(zod.object({}).passthrough()).optional(),
+      runtime_dependencies: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "Runtime dependencies with used_by containing only consumers identified by ALK.",
+        ),
       implementation: zod.string().optional(),
-      tool_entrypoints: zod.array(zod.object({}).passthrough()).optional(),
+      tool_entrypoints: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
+        ),
+      data_store: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe(
+          "ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+        ),
+      data_schema: zod.object({}).passthrough().optional(),
+      base_environment: zod.object({}).passthrough().optional(),
+      refusal_signature: zod.string().optional(),
+      data_schema_columns: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.string(),
+              enum: zod.array(zod.string()).optional(),
+              pk: zod.boolean().optional(),
+              nullable: zod.boolean().optional(),
+              references: zod.string().min(1).optional(),
+            }),
+          ),
+        )
+        .optional(),
+      data_schema_tables: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            columns: zod.array(
+              zod.object({
+                name: zod.string().min(1),
+                type: zod.string(),
+                enum: zod.array(zod.string()).optional(),
+                pk: zod.boolean().optional(),
+                nullable: zod.boolean().optional(),
+                references: zod.string().min(1).optional(),
+              }),
+            ),
+            primary_key: zod.array(zod.string().min(1)),
+            foreign_keys: zod.array(zod.object({}).passthrough()),
+          }),
+        )
+        .optional(),
+      tool_certification: zod
+        .array(
+          zod.object({
+            tool: zod.string().min(1),
+            availability: zod.enum(["certified", "runtime_only", "rejected"]),
+            probe_mode: zod.enum([
+              "read_only",
+              "disposable_world",
+              "provider_sandbox",
+              "runtime_only",
+            ]),
+            reason: zod.string(),
+          }),
+        )
+        .optional(),
       workers: zod
         .array(
           zod.object({
@@ -74410,7 +76600,6 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         .describe(
           "The workers the app's source declares; a run shows which of them took part.",
         ),
-      data_store: zod.object({}).passthrough().optional(),
       open_questions: zod.array(zod.string().min(1)).optional(),
       amendments: zod.array(
         zod.object({
@@ -74418,6 +76607,30 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           note: zod.string().min(1),
         }),
       ),
+      amendment_details: zod
+        .array(
+          zod.object({
+            subject: zod.string().min(1),
+            kind: zod.enum(["unreachable_tool", "contract_change"]),
+            reason: zod.string().min(1),
+          }),
+        )
+        .optional(),
+      actors: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            role: zod.string().min(1),
+            origin: zod.object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            }),
+          }),
+        )
+        .optional(),
       sub_goals: zod.array(
         zod.object({
           name: zod.string().min(1),
@@ -74425,6 +76638,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           kind: zod.enum(["checkpoint", "judge"]),
           claim: zod.string(),
           check: zod.string(),
+          output: zod.string(),
+          overlay: zod.string(),
         }),
       ),
       call_actors: zod.array(
@@ -74495,6 +76710,22 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
                 .describe(
                   "The unit or format it is written in, where the name does not say.",
                 ),
+              values: zod
+                .array(zod.object({}).passthrough())
+                .describe(
+                  "The values it is allowed to take, where the agent limits them.",
+                ),
+              required: zod
+                .boolean()
+                .describe(
+                  "Whether a call needs it; null when the reading did not record it.",
+                ),
+              min: zod
+                .number()
+                .describe("The lowest value it accepts, where one is stated."),
+              max: zod
+                .number()
+                .describe("The highest value it accepts, where one is stated."),
             }),
           ),
           returns: zod
@@ -74643,6 +76874,23 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         max_duration_seconds: zod.number(),
         clock: zod.enum(["real-time", "stepped"]),
         ended_reasons: zod.array(zod.string().min(1)),
+        terminate_reasons: zod.array(zod.string().min(1)),
+        truncate_reasons: zod.array(zod.string().min(1)),
+        seed: zod
+          .object({
+            value: zod
+              .string()
+              .min(1)
+              .describe(
+                "Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer.",
+              ),
+            controls: zod
+              .array(zod.string().min(1))
+              .describe(
+                "Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+              ),
+          })
+          .optional(),
       }),
       notes: zod.string().optional(),
       chosen_evals: zod.array(zod.string().min(1)).optional(),
@@ -74675,6 +76923,19 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
             zod.object({
               name: zod.string().min(1),
               rows: zod.number(),
+              internal: zod.boolean().optional(),
+              columns: zod
+                .array(
+                  zod.object({
+                    name: zod.string().min(1),
+                    type: zod.string(),
+                    enum: zod.array(zod.string()).optional(),
+                    pk: zod.boolean().optional(),
+                    nullable: zod.boolean().optional(),
+                    references: zod.string().min(1).optional(),
+                  }),
+                )
+                .optional(),
             }),
           ),
           total_rows: zod.number(),
@@ -74726,6 +76987,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
             what: zod.string().optional(),
             kind: zod.enum(["checkpoint", "judge"]).optional(),
             claim: zod.string().optional(),
+            output: zod.string().optional(),
+            overlay: zod.string().optional(),
           }),
         ),
         actors: zod.array(
@@ -74881,8 +77144,48 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           id: zod.string().uuid(),
           runnable: zod.boolean(),
           editable: zod.boolean(),
+          required: zod.boolean(),
+          pass_threshold: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSelectedItemPassThresholdMax,
+            ),
         }),
       ),
+      suggested: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            description: zod.string(),
+            source: zod.enum(["system", "custom"]),
+            tags: zod.array(zod.string().min(1)),
+            required_keys: zod.array(zod.string().min(1)),
+            agent_type: zod.enum(["voice", "chat"]),
+            modality: zod.enum(["voice", "text", "any"]),
+            credits_per_run: zod.number(),
+            charges_judge_tokens: zod.boolean(),
+            inputs: zod.array(
+              zod.object({
+                key: zod.string().min(1),
+                source: zod.string().min(1),
+                label: zod.string().min(1),
+              }),
+            ),
+            required: zod.boolean(),
+            pass_threshold: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMin,
+              )
+              .max(
+                simulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationResponseEvaluationsSuggestedItemPassThresholdMax,
+              ),
+          }),
+        )
+        .optional(),
       results: zod.array(
         zod.object({
           scenario_key: zod.string().min(1),
@@ -74925,7 +77228,12 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         zod.object({}).passthrough().describe("Any valid JSON value."),
       ),
       scenario_count: zod.number(),
-      seed: zod.number(),
+      seed: zod
+        .string()
+        .min(1)
+        .describe(
+          "Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+        ),
       enable_tool_evaluation: zod.boolean(),
     }),
     actors_tab: zod
@@ -75216,6 +77524,954 @@ export const SimulateApiHarnessEnvironmentsRemoveEvaluationParams = zod.object({
   id: zod.string(),
   eval_config_id: zod.string(),
 });
+
+/**
+ * Set whether one added eval is required, and the score from 0 to 1 it must reach. Either may be sent alone.
+ */
+export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementParams =
+  zod.object({
+    id: zod.string(),
+    eval_config_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementBodyPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementBodyPassThresholdMax = 1;
+
+export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementBody =
+  zod.object({
+    required: zod.boolean().optional(),
+    pass_threshold: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsEvaluationsEvalRequirementBodyPassThresholdMin,
+      )
+      .max(
+        simulateApiHarnessEnvironmentsEvaluationsEvalRequirementBodyPassThresholdMax,
+      )
+      .optional(),
+  });
+
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMax = 1;
+
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMax = 1;
+
+export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
+  zod.object({
+    id: zod.string().uuid(),
+    overview: zod.object({
+      id: zod.string().uuid(),
+      name: zod.string().min(1),
+      description: zod.string().min(1),
+      domain: zod.string().min(1),
+      source_kind: zod.string().min(1),
+      agent_type: zod.enum(["voice", "chat"]),
+      status: zod.enum([
+        "reading",
+        "building",
+        "designing",
+        "awaiting_approval",
+        "running",
+        "completed",
+        "failed",
+      ]),
+      stage: zod.string().min(1),
+      scenario_count: zod.number(),
+      sub_goals_count: zod.number(),
+      tools_count: zod.number(),
+      runs_count: zod.number(),
+      agent_version: zod.union([
+        zod.object({
+          id: zod.string().uuid(),
+          version_number: zod.number(),
+        }),
+        zod.null(),
+      ]),
+      environment_version: zod.object({
+        id: zod.string().uuid(),
+        version_number: zod.number(),
+      }),
+      agent_policy: zod.enum(["follow", "pinned"]),
+      last_updated: zod.string().datetime({ offset: true }),
+      created_at: zod.string().datetime({ offset: true }),
+      flows_count: zod.number(),
+      guardrails_count: zod.number(),
+      personas_count: zod.number(),
+      evaluations_count: zod.number(),
+      run: zod.object({
+        run_test_id: zod.string().uuid(),
+        test_execution_id: zod.string().uuid(),
+        simulation_url: zod.string().min(1),
+      }),
+      agent: zod.object({
+        id: zod.string().uuid(),
+        name: zod.string().min(1),
+        provider: zod.string().min(1),
+        versions_count: zod.number(),
+        active_version: zod.string().min(1),
+      }),
+    }),
+    contract: zod.object({
+      agent: zod.string().optional(),
+      one_liner: zod.string().optional(),
+      modality: zod.string().optional(),
+      call_direction: zod.string().optional(),
+      domain: zod.object({}).passthrough().optional(),
+      system_prompt: zod.string().optional(),
+      system_prompt_origin: zod
+        .object({
+          kind: zod.string().min(1),
+          path: zod.string().optional(),
+          field: zod.string().optional(),
+          line: zod.number().optional(),
+          sha256: zod.string().min(1).optional(),
+        })
+        .optional(),
+      system_prompt_excerpt: zod.string().optional(),
+      tools: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
+        ),
+      real_use_cases: zod.array(zod.string().min(1)).optional(),
+      real_use_case_details: zod
+        .array(
+          zod.object({
+            text: zod.string().min(1),
+            short: zod.string().min(1).optional(),
+            origin: zod
+              .object({
+                kind: zod.string().min(1),
+                path: zod.string().optional(),
+                field: zod.string().optional(),
+                line: zod.number().optional(),
+                sha256: zod.string().min(1).optional(),
+              })
+              .optional(),
+            enforced_by: zod.array(zod.string().min(1)).optional(),
+            sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      hard_constraints: zod.array(zod.string().min(1)).optional(),
+      hard_constraint_details: zod
+        .array(
+          zod.object({
+            text: zod.string().min(1),
+            short: zod.string().min(1).optional(),
+            origin: zod
+              .object({
+                kind: zod.string().min(1),
+                path: zod.string().optional(),
+                field: zod.string().optional(),
+                line: zod.number().optional(),
+                sha256: zod.string().min(1).optional(),
+              })
+              .optional(),
+            enforced_by: zod.array(zod.string().min(1)).optional(),
+            sub_goal: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      runtime: zod.object({}).passthrough().optional(),
+      dependencies: zod.array(zod.object({}).passthrough()).optional(),
+      runtime_dependencies: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "Runtime dependencies with used_by containing only consumers identified by ALK.",
+        ),
+      implementation: zod.string().optional(),
+      tool_entrypoints: zod
+        .array(zod.object({}).passthrough())
+        .optional()
+        .describe(
+          "Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
+        ),
+      data_store: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe(
+          "ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+        ),
+      data_schema: zod.object({}).passthrough().optional(),
+      base_environment: zod.object({}).passthrough().optional(),
+      refusal_signature: zod.string().optional(),
+      data_schema_columns: zod
+        .record(
+          zod.string(),
+          zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.string(),
+              enum: zod.array(zod.string()).optional(),
+              pk: zod.boolean().optional(),
+              nullable: zod.boolean().optional(),
+              references: zod.string().min(1).optional(),
+            }),
+          ),
+        )
+        .optional(),
+      data_schema_tables: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            columns: zod.array(
+              zod.object({
+                name: zod.string().min(1),
+                type: zod.string(),
+                enum: zod.array(zod.string()).optional(),
+                pk: zod.boolean().optional(),
+                nullable: zod.boolean().optional(),
+                references: zod.string().min(1).optional(),
+              }),
+            ),
+            primary_key: zod.array(zod.string().min(1)),
+            foreign_keys: zod.array(zod.object({}).passthrough()),
+          }),
+        )
+        .optional(),
+      tool_certification: zod
+        .array(
+          zod.object({
+            tool: zod.string().min(1),
+            availability: zod.enum(["certified", "runtime_only", "rejected"]),
+            probe_mode: zod.enum([
+              "read_only",
+              "disposable_world",
+              "provider_sandbox",
+              "runtime_only",
+            ]),
+            reason: zod.string(),
+          }),
+        )
+        .optional(),
+      workers: zod
+        .array(
+          zod.object({
+            id: zod.string().min(1),
+            name: zod.string().optional(),
+            display_name: zod
+              .string()
+              .min(1)
+              .describe("What the cards call it: its name, else its id."),
+            tools: zod.array(zod.string().min(1)),
+            allowed_tools: zod.array(zod.string().min(1)),
+            tools_shown: zod.array(zod.string().min(1)),
+            binding: zod.enum(["separate", "shared", "not_declared"]),
+            enforcement: zod.enum([
+              "held_at_world",
+              "not_enforced",
+              "bypassed",
+              "unknown",
+            ]),
+            enforcement_label: zod.string().min(1),
+            address_env: zod.string().optional(),
+            process: zod.string().optional(),
+          }),
+        )
+        .optional()
+        .describe(
+          "The workers the app's source declares; a run shows which of them took part.",
+        ),
+      open_questions: zod.array(zod.string().min(1)).optional(),
+      amendments: zod.array(
+        zod.object({
+          subject: zod.string(),
+          note: zod.string().min(1),
+        }),
+      ),
+      amendment_details: zod
+        .array(
+          zod.object({
+            subject: zod.string().min(1),
+            kind: zod.enum(["unreachable_tool", "contract_change"]),
+            reason: zod.string().min(1),
+          }),
+        )
+        .optional(),
+      actors: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            role: zod.string().min(1),
+            origin: zod.object({
+              kind: zod.string().min(1),
+              path: zod.string().optional(),
+              field: zod.string().optional(),
+              line: zod.number().optional(),
+              sha256: zod.string().min(1).optional(),
+            }),
+          }),
+        )
+        .optional(),
+      sub_goals: zod.array(
+        zod.object({
+          name: zod.string().min(1),
+          what: zod.string(),
+          kind: zod.enum(["checkpoint", "judge"]),
+          claim: zod.string(),
+          check: zod.string(),
+          output: zod.string(),
+          overlay: zod.string(),
+        }),
+      ),
+      call_actors: zod.array(
+        zod.object({
+          id: zod.string().min(1),
+          name: zod.string().min(1),
+          role: zod.string(),
+          channel: zod.string().min(1),
+          persona: zod.record(zod.string(), zod.unknown()),
+          loudness_ratio: zod.number().optional(),
+          scenarios_count: zod.number(),
+        }),
+      ),
+      door_reach: zod
+        .record(zod.string(), zod.boolean())
+        .optional()
+        .describe(
+          "Per tool: whether the world's door stands in front of it, so actors can take it and faults apply.",
+        ),
+      production_only: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe(
+          "Tools that reach a system the environment has no copy of: Unsupported for this controlled test.",
+        ),
+      tool_status: zod.array(
+        zod.object({
+          tool: zod.string().min(1),
+          status: zod
+            .enum(["simulated", "in_process", "unsupported", "unknown"])
+            .describe(
+              "simulated: the world's door stands in front of it; in_process: it runs inside the agent; unsupported: it reaches a system the test world has no copy of; unknown: the build read nothing about it.",
+            ),
+          status_label: zod
+            .string()
+            .min(1)
+            .describe("What a test does with it, in words."),
+          status_reason: zod
+            .string()
+            .min(1)
+            .describe(
+              "Why a test cannot run an unsupported tool, as the run's own refusal says it; null otherwise.",
+            ),
+          reset_between_trials: zod
+            .boolean()
+            .describe(
+              "Restored to the seeded records before each trial; null when not known.",
+            ),
+          runs_at: zod
+            .string()
+            .min(1)
+            .describe(
+              "The agent's callable or the tools service's method and route.",
+            ),
+          writes: zod
+            .boolean()
+            .describe(
+              "It changes records, as the world's door decides: its declared effect, else its HTTP method.",
+            ),
+          description: zod.string(),
+          arguments: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              type: zod.string().min(1),
+              unit: zod
+                .string()
+                .min(1)
+                .describe(
+                  "The unit or format it is written in, where the name does not say.",
+                ),
+              values: zod
+                .array(zod.object({}).passthrough())
+                .describe(
+                  "The values it is allowed to take, where the agent limits them.",
+                ),
+              required: zod
+                .boolean()
+                .describe(
+                  "Whether a call needs it; null when the reading did not record it.",
+                ),
+              min: zod
+                .number()
+                .describe("The lowest value it accepts, where one is stated."),
+              max: zod
+                .number()
+                .describe("The highest value it accepts, where one is stated."),
+            }),
+          ),
+          returns: zod
+            .array(
+              zod
+                .object({
+                  name: zod.string().min(1),
+                  kind: zod
+                    .string()
+                    .describe(
+                      "Its type and, where the name does not say, unit or format.",
+                    ),
+                })
+                .describe(
+                  "Empty when the contract did not record what it returns.",
+                ),
+            )
+            .describe(
+              "Empty when the contract did not record what it returns.",
+            ),
+          requires: zod
+            .array(zod.string().min(1))
+            .describe("Tools that must have run before it stops refusing."),
+          refuses: zod
+            .string()
+            .describe("When it refuses, in the contract's words."),
+          effect: zod
+            .enum(["read", "write", "unknown"])
+            .describe(
+              "What its entrypoint declares; unknown when it declares neither.",
+            ),
+          effects: zod
+            .string()
+            .describe(
+              "What a call changes or clears, in the contract's words.",
+            ),
+          tables: zod.object({
+            recorded: zod.boolean(),
+            read: zod.array(zod.string().min(1)),
+            changed: zod.array(zod.string().min(1)),
+            label: zod.string().min(1).describe("What the Changes line says."),
+          }),
+        }),
+      ),
+      from_draft: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether this is an open draft's contract, which no run uses until the draft is saved.",
+        ),
+      fault_targets: zod.array(
+        zod.object({
+          tool: zod.string().min(1),
+          action: zod
+            .string()
+            .min(1)
+            .describe("The world action a fault on this tool names."),
+          reachable: zod
+            .boolean()
+            .describe(
+              "The world's door stands in front of it, so a fault applies.",
+            ),
+          writes: zod
+            .boolean()
+            .describe(
+              "It changes records, so a timeout after the change commits means something.",
+            ),
+          modes: zod
+            .array(
+              zod
+                .object({
+                  mode: zod.enum([
+                    "timeout_before_commit",
+                    "timeout_after_commit",
+                    "unavailable",
+                    "error",
+                    "approval_required",
+                  ]),
+                  hint: zod
+                    .string()
+                    .min(1)
+                    .describe("The line shown under the choice."),
+                  approval_options: zod
+                    .array(
+                      zod
+                        .object({
+                          value: zod.string().min(1),
+                          label: zod.string().min(1),
+                        })
+                        .describe(
+                          "On approval_required only: the world actions the cast's actors hold that the approval could be recorded by, each with who holds it.",
+                        ),
+                    )
+                    .optional()
+                    .describe(
+                      "On approval_required only: the world actions the cast's actors hold that the approval could be recorded by, each with who holds it.",
+                    ),
+                  label: zod.string().min(1),
+                  fields: zod
+                    .array(
+                      zod.enum([
+                        "on_call",
+                        "delay_seconds",
+                        "status",
+                        "message",
+                        "approval",
+                        "approved_when",
+                      ]),
+                    )
+                    .describe(
+                      "The fault values this mode reads; the editor asks for these and no others.",
+                    ),
+                })
+                .describe(
+                  "The modes the world can apply to it: none when it cannot hold its calls; an answer lost after the change only when it writes.",
+                ),
+            )
+            .describe(
+              "The modes the world can apply to it: none when it cannot hold its calls; an answer lost after the change only when it writes.",
+            ),
+          defaults: zod.object({
+            on_call: zod.number(),
+            delay_seconds: zod.number(),
+            status: zod.number(),
+          }),
+          bounds: zod.object({
+            on_call: zod.object({
+              min: zod.number(),
+            }),
+            delay_seconds: zod.object({
+              min: zod.number(),
+              max: zod.number(),
+            }),
+            status: zod.object({
+              min: zod.number(),
+              max: zod.number(),
+            }),
+            message: zod.object({
+              max_length: zod.number(),
+            }),
+          }),
+        }),
+      ),
+      end_conditions: zod.object({
+        max_turns: zod.number(),
+        max_duration_seconds: zod.number(),
+        clock: zod.enum(["real-time", "stepped"]),
+        ended_reasons: zod.array(zod.string().min(1)),
+        terminate_reasons: zod.array(zod.string().min(1)),
+        truncate_reasons: zod.array(zod.string().min(1)),
+        seed: zod
+          .object({
+            value: zod
+              .string()
+              .min(1)
+              .describe(
+                "Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer.",
+              ),
+            controls: zod
+              .array(zod.string().min(1))
+              .describe(
+                "Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+              ),
+          })
+          .optional(),
+      }),
+      notes: zod.string().optional(),
+      chosen_evals: zod.array(zod.string().min(1)).optional(),
+      provenance: zod.object({
+        source: zod.record(zod.string(), zod.string()),
+        built_by: zod.enum(["alk", "repository"]),
+        attempt: zod.number(),
+        snapshot: zod.string().min(1),
+        digests: zod.record(zod.string(), zod.string().min(1)),
+        authored_at: zod.record(zod.string(), zod.string().min(1)),
+      }),
+    }),
+    world: zod.object({
+      runtime: zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+      personas: zod.array(
+        zod.object({
+          name: zod.string().optional(),
+          scenario_keys: zod.array(zod.string().min(1)),
+        }),
+      ),
+      stores: zod.array(
+        zod.object({
+          capability: zod.string(),
+          engine: zod.string(),
+          strategy: zod.string(),
+          tables: zod.array(
+            zod.object({
+              name: zod.string().min(1),
+              rows: zod.number(),
+              internal: zod.boolean().optional(),
+              columns: zod
+                .array(
+                  zod.object({
+                    name: zod.string().min(1),
+                    type: zod.string(),
+                    enum: zod.array(zod.string()).optional(),
+                    pk: zod.boolean().optional(),
+                    nullable: zod.boolean().optional(),
+                    references: zod.string().min(1).optional(),
+                  }),
+                )
+                .optional(),
+            }),
+          ),
+          total_rows: zod.number(),
+        }),
+      ),
+      tables: zod.array(
+        zod.object({
+          name: zod.string().min(1),
+          rows: zod.number(),
+          note: zod
+            .string()
+            .min(1)
+            .describe("The store it lives in: capability and engine."),
+          fields: zod
+            .array(
+              zod
+                .object({
+                  name: zod.string().min(1),
+                  type: zod.string().min(1),
+                })
+                .describe(
+                  "Its fields as the contract's data schema gives them; empty when it gives none.",
+                ),
+            )
+            .describe(
+              "Its fields as the contract's data schema gives them; empty when it gives none.",
+            ),
+        }),
+      ),
+      total_rows: zod.number().describe("The seeded rows across `tables`."),
+    }),
+    scenarios: zod.array(
+      zod.object({
+        scenario_key: zod.string().min(1),
+        scenario_id: zod.string().uuid(),
+        name: zod.string(),
+        instruction: zod.string(),
+        use_case: zod.string().min(1),
+        branch: zod.string().min(1),
+        tests: zod.string().min(1),
+        fixture: zod.record(
+          zod.string(),
+          zod.object({}).passthrough().describe("Any valid JSON value."),
+        ),
+        steps: zod.number(),
+        sub_goals: zod.array(
+          zod.object({
+            name: zod.string().min(1),
+            what: zod.string().optional(),
+            kind: zod.enum(["checkpoint", "judge"]).optional(),
+            claim: zod.string().optional(),
+            output: zod.string().optional(),
+            overlay: zod.string().optional(),
+          }),
+        ),
+        actors: zod.array(
+          zod.object({
+            id: zod.string().min(1),
+            instruction: zod.string().optional(),
+            knowledge: zod
+              .array(zod.record(zod.string(), zod.unknown()))
+              .optional(),
+            trigger: zod
+              .object({
+                kind: zod
+                  .enum([
+                    "always",
+                    "after_seconds",
+                    "on_tool",
+                    "contacted",
+                    "probability",
+                    "mid_journey",
+                    "on_keyword",
+                    "conditional",
+                  ])
+                  .optional(),
+                seconds: zod.number().optional(),
+                turn: zod.number().optional(),
+                tool: zod.string().optional(),
+                on_call: zod.number().optional(),
+                words: zod.array(zod.string().min(1)).optional(),
+                p: zod.number().optional(),
+                collection: zod.string().optional(),
+                where: zod.object({}).passthrough().optional(),
+              })
+              .optional(),
+            actions: zod
+              .array(
+                zod.object({
+                  action: zod.string().min(1),
+                  arguments: zod.object({}).passthrough().optional(),
+                  trigger: zod
+                    .object({
+                      kind: zod
+                        .enum([
+                          "always",
+                          "after_seconds",
+                          "on_tool",
+                          "contacted",
+                          "probability",
+                          "mid_journey",
+                          "on_keyword",
+                          "conditional",
+                        ])
+                        .optional(),
+                      seconds: zod.number().optional(),
+                      turn: zod.number().optional(),
+                      tool: zod.string().optional(),
+                      on_call: zod.number().optional(),
+                      words: zod.array(zod.string().min(1)).optional(),
+                      p: zod.number().optional(),
+                      collection: zod.string().optional(),
+                      where: zod.object({}).passthrough().optional(),
+                    })
+                    .optional(),
+                  when_label: zod
+                    .string()
+                    .min(1)
+                    .describe(
+                      "When the world takes the action, as a sentence.",
+                    ),
+                }),
+              )
+              .optional(),
+            name: zod
+              .string()
+              .min(1)
+              .describe(
+                "The actor's name; its id when the cast has no such actor.",
+              ),
+            role: zod.string(),
+            channel: zod
+              .string()
+              .min(1)
+              .describe(
+                "How it speaks in the conversation; null: it acts through the world only.",
+              ),
+            side: zod.enum(["caller", "world"]),
+            effective_trigger: zod.object({
+              kind: zod
+                .enum([
+                  "always",
+                  "after_seconds",
+                  "on_tool",
+                  "contacted",
+                  "probability",
+                  "mid_journey",
+                  "on_keyword",
+                  "conditional",
+                ])
+                .optional(),
+              seconds: zod.number().optional(),
+              turn: zod.number().optional(),
+              tool: zod.string().optional(),
+              on_call: zod.number().optional(),
+              words: zod.array(zod.string().min(1)).optional(),
+              p: zod.number().optional(),
+              collection: zod.string().optional(),
+              where: zod.object({}).passthrough().optional(),
+            }),
+            when_label: zod
+              .string()
+              .min(1)
+              .describe("When it comes in, as a sentence."),
+            timeout_label: zod
+              .string()
+              .min(1)
+              .describe(
+                "How long it waits and what then happens; null when it never waits.",
+              ),
+          }),
+        ),
+        door_problem: zod.object({
+          code: zod.enum(["fault_unreachable", "actor_no_door"]),
+          message: zod.string().min(1),
+        }),
+        persona: zod.record(
+          zod.string(),
+          zod.object({}).passthrough().describe("Any valid JSON value."),
+        ),
+        situation: zod.string().min(1),
+        outcome: zod.string().min(1),
+        status: zod.string().min(1),
+        call_execution_id: zod.string().uuid(),
+      }),
+    ),
+    evaluations: zod.object({
+      selected: zod.array(
+        zod.object({
+          name: zod.string().min(1),
+          description: zod.string(),
+          source: zod.enum(["system", "custom"]),
+          tags: zod.array(zod.string().min(1)),
+          required_keys: zod.array(zod.string().min(1)),
+          agent_type: zod.enum(["voice", "chat"]),
+          modality: zod.enum(["voice", "text", "any"]),
+          credits_per_run: zod.number(),
+          charges_judge_tokens: zod.boolean(),
+          inputs: zod.array(
+            zod.object({
+              key: zod.string().min(1),
+              source: zod.string().min(1),
+              label: zod.string().min(1),
+            }),
+          ),
+          id: zod.string().uuid(),
+          runnable: zod.boolean(),
+          editable: zod.boolean(),
+          required: zod.boolean(),
+          pass_threshold: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSelectedItemPassThresholdMax,
+            ),
+        }),
+      ),
+      suggested: zod
+        .array(
+          zod.object({
+            name: zod.string().min(1),
+            description: zod.string(),
+            source: zod.enum(["system", "custom"]),
+            tags: zod.array(zod.string().min(1)),
+            required_keys: zod.array(zod.string().min(1)),
+            agent_type: zod.enum(["voice", "chat"]),
+            modality: zod.enum(["voice", "text", "any"]),
+            credits_per_run: zod.number(),
+            charges_judge_tokens: zod.boolean(),
+            inputs: zod.array(
+              zod.object({
+                key: zod.string().min(1),
+                source: zod.string().min(1),
+                label: zod.string().min(1),
+              }),
+            ),
+            required: zod.boolean(),
+            pass_threshold: zod
+              .number()
+              .min(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMin,
+              )
+              .max(
+                simulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponseEvaluationsSuggestedItemPassThresholdMax,
+              ),
+          }),
+        )
+        .optional(),
+      results: zod.array(
+        zod.object({
+          scenario_key: zod.string().min(1),
+          status: zod.string().min(1),
+          attempt_number: zod.number(),
+          evaluations: zod.array(zod.object({}).passthrough()),
+          coverage: zod.record(zod.string(), zod.string()),
+        }),
+      ),
+    }),
+    settings: zod.object({
+      schema_version: zod.string().min(1),
+      source: zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+      agent: zod.object({
+        connector: zod.string().min(1),
+        mode: zod.string().min(1),
+        call_direction: zod.string().min(1),
+        config: zod.record(zod.string(), zod.string()),
+        secret_refs: zod.array(zod.string().min(1)),
+        secrets: zod.array(zod.string().min(1)),
+        credential_files: zod.array(
+          zod.object({
+            environment_name: zod.string().min(1),
+          }),
+        ),
+      }),
+      runtime: zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+      security: zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+      artifacts: zod.record(
+        zod.string(),
+        zod.object({}).passthrough().describe("Any valid JSON value."),
+      ),
+      scenario_count: zod.number(),
+      seed: zod
+        .string()
+        .min(1)
+        .describe(
+          "Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+        ),
+      enable_tool_evaluation: zod.boolean(),
+    }),
+    actors_tab: zod
+      .enum(["edit", "list"])
+      .describe(
+        "edit: the cast is edited on the Actors tab; list: its actors are listed read-only; null: no tab.",
+      ),
+    composition: zod.object({
+      environment: zod.array(
+        zod.object({
+          digest: zod.string().min(1),
+          name: zod.string().min(1),
+        }),
+      ),
+      suite: zod.object({
+        digest: zod.string().min(1),
+        name: zod.string().min(1),
+        parent_digest: zod.string().min(1),
+        policy_profile: zod.object({}).passthrough(),
+        unscored_agent_rules: zod
+          .array(
+            zod
+              .object({
+                id: zod.string().min(1),
+                text: zod.string(),
+              })
+              .describe(
+                "The environment's agent_policy rules no scenario in this suite grades.",
+              ),
+          )
+          .describe(
+            "The environment's agent_policy rules no scenario in this suite grades.",
+          ),
+        scenarios: zod.array(
+          zod.object({
+            key: zod.string().min(1),
+            origin: zod.enum(["base", "specialized", "custom"]),
+            derived_from: zod.string().min(1),
+          }),
+        ),
+      }),
+      binding: zod.object({
+        digest: zod.string().min(1),
+        mode: zod.enum(["canonical", "tool_routed"]),
+        agent_tools: zod.array(zod.object({}).passthrough()),
+        tools: zod.array(zod.object({}).passthrough()),
+      }),
+      agent: zod.object({
+        agent_definition_id: zod.string().uuid(),
+        agent_version_id: zod.string().uuid(),
+        connector: zod.string().min(1),
+        name: zod.string().min(1),
+        version_name: zod.string().min(1),
+      }),
+      alignment: zod.object({}).passthrough(),
+      binding_proof: zod.object({
+        passed: zod.boolean(),
+        scenarios: zod.object({}).passthrough(),
+      }),
+    }),
+  });
 
 /**
  * This environment's imports a person can still finish, newest first.
@@ -79890,12 +83146,25 @@ export const SimulateApiHarnessEnvironmentsRunsAddRunEvaluationParams =
 
 export const simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyNameMax = 255;
 
+export const simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyPassThresholdMin = 0;
+export const simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyPassThresholdMax = 1;
+
 export const SimulateApiHarnessEnvironmentsRunsAddRunEvaluationBody =
   zod.object({
     name: zod
       .string()
       .min(1)
       .max(simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyNameMax),
+    required: zod.boolean().optional(),
+    pass_threshold: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyPassThresholdMin,
+      )
+      .max(
+        simulateApiHarnessEnvironmentsRunsAddRunEvaluationBodyPassThresholdMax,
+      )
+      .optional(),
   });
 
 /**
@@ -83397,6 +86666,13 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
     stage: zod.string().min(1),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
+    attempt_started_at: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "When the current attempt was created; null before the first one.",
+      ),
     completed_scenarios: zod.number(),
     failed_scenarios: zod.number(),
     active_scenarios: zod.number().optional(),
@@ -83423,6 +86699,12 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    retry_from: zod
+      .enum(["start", "checks"])
+      .optional()
+      .describe(
+        "Where trying a stopped build again starts; null when it cannot be tried again.",
+      ),
   }),
   events: zod.array(
     zod.object({
@@ -84652,6 +87934,13 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
     stage: zod.string().min(1),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
+    attempt_started_at: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "When the current attempt was created; null before the first one.",
+      ),
     completed_scenarios: zod.number(),
     failed_scenarios: zod.number(),
     active_scenarios: zod.number().optional(),
@@ -84678,6 +87967,12 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    retry_from: zod
+      .enum(["start", "checks"])
+      .optional()
+      .describe(
+        "Where trying a stopped build again starts; null when it cannot be tried again.",
+      ),
   }),
   events: zod.array(
     zod.object({
@@ -84952,6 +88247,13 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
     stage: zod.string().min(1),
     updated_at: zod.string().min(1),
     attempt: zod.number(),
+    attempt_started_at: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "When the current attempt was created; null before the first one.",
+      ),
     completed_scenarios: zod.number(),
     failed_scenarios: zod.number(),
     active_scenarios: zod.number().optional(),
@@ -84978,6 +88280,12 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
       .optional(),
     failure: zod.object({}).passthrough(),
+    retry_from: zod
+      .enum(["start", "checks"])
+      .optional()
+      .describe(
+        "Where trying a stopped build again starts; null when it cannot be tried again.",
+      ),
   }),
   events: zod.array(
     zod.object({
@@ -86376,9 +89684,10 @@ export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseItemFileIdsMa
 export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseItemWholeCollectionDefault =
   false;
 export const simulateApiHarnessSourceReviewsCreateBodyKnowledgeBaseDefault = [];
+export const simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestMax = 71;
 
 export const simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessSourceReviewsCreateBodyScopeExpectedDraftRevisionMin = 0;
 
 export const simulateApiHarnessSourceReviewsCreateBodyScopeTargetTableMax = 255;
@@ -86429,6 +89738,7 @@ export const SimulateApiHarnessSourceReviewsCreateBody = zod.object({
     schema_digest: zod
       .string()
       .min(1)
+      .max(simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestMax)
       .regex(simulateApiHarnessSourceReviewsCreateBodyScopeSchemaDigestRegExp)
       .optional(),
     environment_version_id: zod.string().uuid().optional(),
@@ -86537,6 +89847,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -86545,11 +89856,14 @@ export const SimulateApiHarnessSourceReviewsAcceptParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestMax = 71;
+
 export const simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
+export const simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestMax = 71;
 
 export const simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessSourceReviewsAcceptBodyIdempotencyKeyMax = 128;
 
 export const SimulateApiHarnessSourceReviewsAcceptBody = zod.object({
@@ -86557,10 +89871,12 @@ export const SimulateApiHarnessSourceReviewsAcceptBody = zod.object({
   expected_draft_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestMax)
     .regex(simulateApiHarnessSourceReviewsAcceptBodyExpectedDraftDigestRegExp),
   expected_schema_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestMax)
     .regex(simulateApiHarnessSourceReviewsAcceptBodyExpectedSchemaDigestRegExp),
   decisions: zod.record(zod.string(), zod.unknown()),
   idempotency_key: zod
@@ -86608,6 +89924,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -86616,14 +89933,17 @@ export const SimulateApiHarnessSourceReviewsCancelParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestMax = 71;
+
 export const simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestRegExp =
-  new RegExp("\\Asha256:[0-9a-f]{64}$");
+  new RegExp("^sha256:[0-9a-f]{64}$");
 
 export const SimulateApiHarnessSourceReviewsCancelBody = zod.object({
   expected_revision: zod.number().min(1),
   expected_draft_digest: zod
     .string()
     .min(1)
+    .max(simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestMax)
     .regex(simulateApiHarnessSourceReviewsCancelBodyExpectedDraftDigestRegExp),
 });
 
@@ -86666,6 +89986,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -86825,6 +90146,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -86855,6 +90177,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationReadResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateParams =
@@ -86886,6 +90209,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessAttemptsArtifactsArtifactManifestParams =
@@ -94512,6 +97836,18 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
   results: zod
     .array(
       zod.object({
+        graded_passed: zod.number().describe("Calls that passed."),
+        graded_measured: zod
+          .number()
+          .describe(
+            "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+          ),
+        graded_pass_rate: zod
+          .number()
+          .nullable()
+          .describe(
+            "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+          ),
         trials_passed: zod.number().describe("Comparable trials that passed."),
         trials_evaluated: zod
           .number()
@@ -97085,6 +100421,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "error",
     "cancelled",
   ]),
+  required_evals_failed: zod
+    .array(zod.string().min(1))
+    .describe(
+      "Names of the required evaluations this call failed; any one fails the call.",
+    ),
   cost_breakdown_cents: zod.object({
     stt: zod.number(),
     llm: zod.number(),
@@ -97108,6 +100449,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
         "timed_out",
         "skipped",
       ]),
+      required: zod
+        .boolean()
+        .describe(
+          "Marked required on the environment: a failing score fails the call.",
+        ),
     }),
   ),
   function_calls: zod.array(
@@ -99301,6 +102647,11 @@ export const SimulateV3TestExecutionAnalyticsResponse = zod.object({
       missing: zod.number(),
       pass_rate: zod.number().nullable(),
       average_score: zod.number(),
+      required: zod
+        .boolean()
+        .describe(
+          "Marked required on the environment; a failing score fails the call.",
+        ),
     }),
   ),
   failure_breakdown: zod.array(
@@ -100537,6 +103888,11 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         "error",
         "cancelled",
       ]),
+      required_evals_failed: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Names of the required evaluations this call failed; any one fails the call.",
+        ),
       outcome_reason: zod.string().min(1).optional(),
       execution_status: zod.string().min(1),
       modality: zod.string().min(1),
@@ -100581,6 +103937,11 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
             "timed_out",
             "skipped",
           ]),
+          required: zod
+            .boolean()
+            .describe(
+              "Marked required on the environment: a failing score fails the call.",
+            ),
         }),
       ),
       scoring_status: zod.enum([
@@ -101648,7 +105009,7 @@ export const TracerChartsFetchGraphResponse = zod.object({
       data: zod.array(
         zod.object({
           timestamp: zod.string(),
-          value: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
           primary_traffic: zod.number().optional(),
         }),
       ),

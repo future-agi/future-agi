@@ -11,7 +11,7 @@ from uuid import UUID
 import structlog
 from django.conf import settings
 from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import models
+from django.db import DatabaseError, InterfaceError, models
 from django.db.models import (
     Avg,
     BooleanField,
@@ -203,7 +203,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.otel import CallAttributes, ConversationAttributes
 from tracer.utils.property_registry import validate_property_graph_namespace
-from tracer.views.observation_span import get_observation_spans
+from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
 logger = structlog.get_logger(__name__)
 
@@ -3159,6 +3159,25 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                 trace["project"] = project
                 trace["project_version"] = project_version
                 trace["session"] = session
+                # A ``<relation>_id`` key may name the caller's own row; it is
+                # looked up in the request organization and the trace's project.
+                versions = _project_version_queryset_for_request(request)
+                sessions = _trace_session_queryset_for_request(request)
+                relation_error = _relation_id_key_error(
+                    Trace,
+                    trace,
+                    {
+                        "project": project,
+                        "project_version": project_version,
+                        "session": session,
+                    },
+                    {
+                        "project_version": versions.filter(project=project),
+                        "session": sessions.filter(project=project),
+                    },
+                )
+                if relation_error:
+                    raise ValueError(relation_error)
             traces = [Trace(**trace) for trace in traces_data]
             added_traces = Trace.objects.bulk_create(traces)
             traceIds = [trace.id for trace in added_traces]
@@ -5365,9 +5384,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
 
         tasks: dict[str, Any] = {}
 
-        def _probe_skill_links(client):
+        def _probe_skill_links(client, compiler):
             # Discover across the project, not just this page's traces. Only an
             # elected load inside the *full* time filter proves availability.
+            # ``compiler`` arrives with its B7 denials already resolved on the
+            # request thread, so this worker thread never touches Postgres.
             from tracer.services.clickhouse.application_read_policy import (
                 application_read_context,
             )
@@ -5378,9 +5399,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             from tracer.services.clickhouse.skill_replay_errors import (
                 SkillReplayBudgetExceeded,
             )
-            from tracer.services.clickhouse.v2.query_builders.filters import (
-                ClickHouseFilterBuilderV2,
-            )
             from tracer.services.clickhouse.v2.query_builders.skill_runtime import (
                 iter_runtime_load_replays,
             )
@@ -5388,7 +5406,6 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             start, end = builder.parse_time_range(filters)
             assert start is not None and end is not None
             window = SkillEvidenceWindow.from_bounds(start, end, filters)
-            compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
             calls = rows = payload_bytes = 0
             expires_at = read_deadline.started + read_deadline.total_ms / 1000
 
@@ -6077,10 +6094,34 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
             if getattr(
                 analytics, "supports_per_query_read_settings", False
             ) and isinstance(client, ClickHouseClient):
+                from tracer.services.clickhouse.v2.query_builders.filters import (
+                    ClickHouseFilterBuilderV2,
+                )
+
+                probe_compiler = ClickHouseFilterBuilderV2(project_id=str(project_id))
                 probe_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
                 try:
                     read_deadline.remaining_ms()
-                    future = probe_pool.submit(_probe_skill_links, client)
+                    # B7 workspace denials read Postgres. Resolve them here on the
+                    # request thread, not on the throwaway probe thread. A failed
+                    # read degrades this optional hint and fails closed: the
+                    # project takes every workspace's denials.
+                    degraded = False
+                    try:
+                        probe_compiler.prime_skill_load_via_exclusions()
+                    except (DatabaseError, InterfaceError) as exc:
+                        logger.warning(
+                            "trace_list_skill_links_denylist_degraded",
+                            error_type=type(exc).__name__,
+                            project_id=str(project_id),
+                            page_number=page_number,
+                            exc_info=True,
+                        )
+                        probe_compiler.deny_every_workspace_skill_load_via()
+                        degraded = True
+                    future = probe_pool.submit(
+                        _probe_skill_links, client, probe_compiler
+                    )
                     wait_ms = max(
                         0, read_deadline.total_ms - read_deadline.elapsed_ms()
                     )
@@ -6090,8 +6131,11 @@ class TraceView(BaseModelViewSetMixin, ModelViewSet):
                     query_count += calls
                     query_rows_returned += rows
                     query_result_payload_bytes += payload_bytes
+                    # Denying every workspace's vias can hide a link the real
+                    # denylist keeps, so a degraded probe proves only True.
                     if (
                         verdict is not None
+                        and (verdict or not degraded)
                         and read_deadline.elapsed_ms() < read_deadline.total_ms
                     ):
                         metadata["skill_links_exist"] = verdict
@@ -7834,7 +7878,9 @@ class GetUserCodeExampleView(APIView):
         project_name = "New Project"
         project_id = request.GET.get("project_id")
         if project_id:
-            project = get_object_or_404(Project, id=project_id)
+            project = get_object_or_404(
+                _project_queryset_for_request(request), id=project_id
+            )
             project_name = project.name
             project_type = project.trace_type
             if project_type != "observe":

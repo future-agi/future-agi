@@ -63,6 +63,7 @@ from accounts.serializers.contracts import (
 )
 from accounts.serializers.user import UpdateUserSerializer
 from accounts.services.token_service import issue_tokens
+from accounts.services.two_factor_challenge import clear_account_limits
 from accounts.utils import (
     WorkEmailRequired,
     build_password_reset_link,
@@ -225,6 +226,8 @@ def verify_recaptcha(token, action=None):
         )
     score = result.get("score")
     minimum = float(getattr(settings, "RECAPTCHA_MIN_SCORE", 0.5))
+    if action == "signup":
+        minimum = float(getattr(settings, "RECAPTCHA_SIGNUP_MIN_SCORE", minimum))
     if not isinstance(score, int | float) or score < minimum:
         return _recaptcha_refused("score", score=score, minimum=minimum)
     hostnames = getattr(settings, "RECAPTCHA_HOSTNAMES", ())
@@ -984,6 +987,9 @@ def reset_password_confirm(request, uidb64, token):
             cache.delete(f"refresh_token_{refresh_id}")
         for access_id in access_ids:
             cache.delete(f"access_token_{access_id}")
+        # Verification attempts counted before the reset no longer count
+        # against the account's second-factor limits.
+        clear_account_limits(user)
 
         return _gm.success_response(
             {"message": "Password has been reset with the new password."}

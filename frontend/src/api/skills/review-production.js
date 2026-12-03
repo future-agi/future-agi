@@ -225,9 +225,12 @@ const decisionInput = ({ revision, expectedFingerprint, decision, comment }) => 
 export function useDecideReleaseRequest() {
   return useSkillV11Mutation({ send: async ({ requestId, idempotencyKey, ...input }, config) => mapRequest(skillV11Result(await axios.post(decisions(requestId), decisionInput(input), { ...config, headers: { ...config.headers, ...idempotencyHeaders(idempotencyKey) } }))), invalidate: () => [['release-request'], ['review-inbox']] });
 }
+// Executing moves the subject's label. For a skill, also refresh its adoption,
+// protection and move comparison (header chip, move card), as a direct label
+// move does.
 export function useExecuteReleaseRequest() {
   return useSkillV11Mutation({ send: async ({ requestId, revision, expectedFingerprint, idempotencyKey }, config) => {
     const result = skillV11Result(await axios.post(execute(requestId), { revision, expected_fingerprint: expectedFingerprint }, { ...config, headers: { ...config.headers, ...idempotencyHeaders(idempotencyKey) } }));
     return mapReleaseReceipt(result);
-  }, invalidate: () => [['release-request'], ['review-inbox'], ['agent_context']] });
+  }, invalidate: (receipt) => [['release-request'], ['review-inbox'], ['agent_context'], ...(receipt?.subjectKind === 'skill' && receipt.subjectId ? ['adoption', 'protection', 'runtimeComparison'].map((part) => [receipt.subjectId, part]) : [])] });
 }

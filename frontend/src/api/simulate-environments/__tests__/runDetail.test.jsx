@@ -48,6 +48,7 @@ const executionsPayload = () => ({
       success_rate: 100,
       outcome_status: "passed",
       pass_rate: 74,
+      graded_pass_rate: 74,
       trial_pass_rate: 74,
     },
     {
@@ -59,6 +60,7 @@ const executionsPayload = () => ({
       success_rate: 60,
       outcome_status: "failed",
       pass_rate: 55,
+      graded_pass_rate: 55,
       trial_pass_rate: 55,
     },
   ],
@@ -138,6 +140,7 @@ describe("buildRunStats", () => {
           outcome_skipped: 0,
           outcome_status: "running",
           pass_rate: 67,
+          graded_pass_rate: 67,
           trial_pass_rate: 67,
           scored: 3,
         },
