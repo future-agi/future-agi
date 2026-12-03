@@ -1339,6 +1339,12 @@ class ResendInviteAPIView(APIView):
             except User.DoesNotExist:
                 return self._gm.not_found("User not found in organization")
 
+            # This endpoint sends a fresh password, which only suits an
+            # account that has not been activated yet. An active account
+            # keeps its password.
+            if target_user.is_active:
+                return self._gm.bad_request("User has already accepted the invitation")
+
             # Get current workspace context
             current_workspace = get_current_workspace()
             # Validate workspace belongs to organization

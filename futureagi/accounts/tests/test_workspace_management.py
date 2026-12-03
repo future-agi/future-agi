@@ -652,6 +652,46 @@ class TestResendInviteAPIView:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    def test_resend_invite_keeps_password_of_active_user(
+        self, auth_client, member_user, monkeypatch
+    ):
+        """An active member keeps their password and gets no invite email."""
+        import accounts.views.workspace_management as wm
+
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(member_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        member_user.refresh_from_db()
+        assert member_user.check_password("memberpassword123")
+        assert sent == []
+
+    def test_resend_invite_sets_new_password_for_inactive_user(
+        self, auth_client, inactive_user, monkeypatch
+    ):
+        """A user who has not activated yet still gets a fresh password."""
+        import accounts.views.workspace_management as wm
+
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = auth_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        inactive_user.refresh_from_db()
+        assert not inactive_user.check_password("inactivepassword123")
+        assert len(sent) == 1
+
 
 # =============================================================================
 # DeleteUserAPIView Tests - POST /accounts/user/delete/
