@@ -9,6 +9,13 @@ from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from conftest import WorkspaceAwareAPIClient
+from model_hub.models.choices import (
+    AnnotationTypeChoices,
+    DataTypeChoices,
+    SourceChoices,
+)
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.develop_dataset import Column, Dataset
 from simulate.models.agent_definition import AgentDefinition
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -16,6 +23,7 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 
 DASHBOARD_URL = "/tracer/dashboard/"
 AGENTS_URL = "/tracer/dashboard/simulation-agents/"
+DATASET_METRICS_URL = "/tracer/dashboard/metrics/?workflow=dataset"
 
 
 @pytest.fixture
@@ -217,3 +225,88 @@ def test_simulation_agents_with_workspace_still_return_own_agents(
     ids = {a["id"] for a in response.json()["result"]["agents"]}
     assert str(own_agent.id) in ids
     assert str(other_agent.id) not in ids
+
+
+def _label_without_workspace(organization, name):
+    clear_workspace_context()
+    label = AnnotationsLabels.no_workspace_objects.create(
+        name=name,
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=organization,
+        workspace=None,
+    )
+    label.refresh_from_db()
+    assert label.workspace_id is None
+    return label
+
+
+def _column_without_workspace(organization, workspace, name):
+    clear_workspace_context()
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"{name} Dataset",
+        organization=organization,
+        workspace=workspace,
+    )
+    Dataset.no_workspace_objects.filter(id=dataset.id).update(workspace=None)
+    dataset.refresh_from_db()
+    assert dataset.workspace_id is None
+    return Column.no_workspace_objects.create(
+        name=name,
+        data_type=DataTypeChoices.FLOAT.value,
+        source=SourceChoices.OTHERS.value,
+        dataset=dataset,
+    )
+
+
+@pytest.mark.django_db
+def test_dataset_metrics_without_workspace_skip_other_organization_rows(
+    client_without_workspace, organization, workspace, other_workspace
+):
+    other_organization = other_workspace.organization
+    own_label = _label_without_workspace(organization, "Own Label")
+    other_label = _label_without_workspace(other_organization, "Other Label")
+    own_column = _column_without_workspace(organization, workspace, "Own Score")
+    other_column = _column_without_workspace(
+        other_organization, other_workspace, "Other Score"
+    )
+
+    response = client_without_workspace.get(DATASET_METRICS_URL)
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    label_ids = {m["name"] for m in result["annotation_metrics"]}
+    column_ids = {c["name"] for c in result["custom_columns"]}
+    assert str(own_label.id) in label_ids
+    assert str(other_label.id) not in label_ids
+    assert str(own_column.id) in column_ids
+    assert str(other_column.id) not in column_ids
+
+
+@pytest.mark.django_db
+def test_dataset_metrics_with_workspace_still_return_own_labels(
+    auth_client, organization, workspace, other_workspace
+):
+    clear_workspace_context()
+    own_label = AnnotationsLabels.no_workspace_objects.create(
+        name="Own Workspace Label",
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=organization,
+        workspace=workspace,
+    )
+    other_label = AnnotationsLabels.no_workspace_objects.create(
+        name="Other Workspace Label",
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=other_workspace.organization,
+        workspace=other_workspace,
+    )
+
+    response = auth_client.get(DATASET_METRICS_URL)
+
+    assert response.status_code == 200
+    result = response.json()["result"]
+    label_ids = {m["name"] for m in result["annotation_metrics"]}
+    assert str(own_label.id) in label_ids
+    assert str(other_label.id) not in label_ids

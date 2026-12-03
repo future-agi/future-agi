@@ -3101,6 +3101,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Return dataset metrics in the old grouped format."""
         try:
             workspace = request.workspace
+            # A request can resolve an organization without a workspace. The
+            # workspace filters below then match rows with no workspace, so
+            # each read also filters on the caller's organization.
+            organization = getattr(request, "organization", None) or getattr(
+                workspace, "organization", None
+            )
 
             system_metrics = [
                 {
@@ -3141,6 +3147,16 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 },
             ]
 
+            if organization is None:
+                return self._gm.success_response(
+                    {
+                        "system_metrics": system_metrics,
+                        "eval_metrics": [],
+                        "annotation_metrics": [],
+                        "custom_columns": [],
+                    }
+                )
+
             from model_hub.models.develop_annotations import AnnotationsLabels
             from model_hub.models.develop_dataset import Column
             from model_hub.models.evals_metric import UserEvalMetric
@@ -3149,6 +3165,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     UserEvalMetric.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                     )
                     .select_related("template")
@@ -3182,6 +3199,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     AnnotationsLabels.no_workspace_objects.filter(
+                        organization=organization,
                         workspace=workspace,
                     )
                     .order_by("name", "id")
@@ -3201,6 +3219,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 deadline,
                 lambda: list(
                     Column.no_workspace_objects.filter(
+                        dataset__organization=organization,
                         dataset__workspace=workspace,
                         dataset__deleted=False,
                         data_type__in=["float", "integer", "boolean"],
