@@ -3006,10 +3006,13 @@ class TestExecutor:
                     CallExecution.CallStatus.ONGOING,
                 ],
             )
+            # Read once: update() below clears the queryset's cache, and the calls it
+            # cancels no longer match, so iterating it again would end no provider call.
+            active_calls = list(call_executions)
 
             # Release phone numbers for outbound calls before cancelling (if phone was acquired)
 
-            for call_execution in call_executions:
+            for call_execution in active_calls:
                 try:
                     is_outbound = (
                         call_execution.call_metadata.get("call_direction") == "outbound"
@@ -3040,17 +3043,30 @@ class TestExecutor:
                 f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
             )
 
-            # 3. Update TestExecution status
-            test_execution_record.status = TestExecution.ExecutionStatus.CANCELLED
-            test_execution_record.completed_at = timezone.now()
-            test_execution_record.picked_up_by_executor = False
-            test_execution_record.save()
+            # 3. Update TestExecution status, unless the run has finished meanwhile:
+            # its outcome and completion time stay as they are.
+            now = timezone.now()
+            TestExecution.no_workspace_objects.filter(
+                id=test_execution_record.id
+            ).exclude(
+                status__in=[
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                    TestExecution.ExecutionStatus.CANCELLED,
+                ]
+            ).update(
+                status=TestExecution.ExecutionStatus.CANCELLED,
+                completed_at=now,
+                picked_up_by_executor=False,
+                updated_at=now,
+            )
+            test_execution_record.refresh_from_db()
 
             logger.info(
                 f"Successfully cancelled test execution {test_execution_record.id}"
             )
 
-            for call_execution in call_executions:
+            for call_execution in active_calls:
                 try:
                     # If call has a service_provider_call_id and is ongoing, try to cancel it via API
                     if call_execution.service_provider_call_id:

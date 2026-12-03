@@ -36,12 +36,8 @@ class InternalServiceAuthentication(BaseAuthentication):
         if not configured_secret:
             return None
 
-        try:
-            supplied_secret = parts[1].decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
-        if not secrets.compare_digest(supplied_secret, configured_secret):
+        # Compared as bytes: compare_digest refuses non-ASCII str input.
+        if not secrets.compare_digest(parts[1], configured_secret.encode("utf-8")):
             return None
         # Authentication has already consumed the bearer credential. Do not
         # retain the fleet-wide secret on request.auth for downstream code or
