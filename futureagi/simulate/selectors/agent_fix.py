@@ -1668,7 +1668,7 @@ def recheck_preview(fix_run: AgentFixRun) -> dict[str, Any] | None:
         return None
     baseline = reusable_recheck_baseline(fix_run, current_version["id"], keys)
     steps = 1 if baseline is not None else 2
-    per_exec = worst_case_usd_per_execution(fix_run, graded=False)
+    per_exec = worst_case_usd_per_execution()
     estimated_credits = round(float(len(keys) * steps * per_exec) * 100, 2)
     return {
         "reuses_baseline": baseline is not None,

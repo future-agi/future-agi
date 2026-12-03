@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0139_release_backed_versions"),
+        ("simulate", "0140_simulate_ask_and_eval_result"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
