@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-
 SUITE_DIR = Path(__file__).parent
 
 
