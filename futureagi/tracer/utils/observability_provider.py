@@ -1236,6 +1236,10 @@ def _export_provider_call_to_collector(
             organization_id=organization_id,
             workspace_id=str(project.workspace_id) if project.workspace_id else None,
             service_name="fi-provider",
+            # Send with the project's own workspace key: the org's system key
+            # can name another workspace, where the collector would file the
+            # call under (or create) a project of the same name.
+            workspace_key=True,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
     except Exception as exc:
