@@ -459,6 +459,8 @@ def test_a_launch_with_a_chosen_mapping_stores_it_and_the_summary_shows_it_by_ki
             view.QUESTION,
             _eval(template, mapping, eval_config_id=str(config.id)),
         ],
+        # The typed question's three and the eval's three.
+        answers=6,
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.data
@@ -495,6 +497,7 @@ def test_an_eval_chosen_by_name_alone_shows_no_config_id(
         run,
         requested=3,
         questions=[_eval(template)],
+        answers=3,
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.data
@@ -517,6 +520,7 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
         requested=3,
         launch_key=key,
         questions=[_eval(template)],
+        answers=3,
     )
     second = _launch(
         auth_client,
@@ -524,6 +528,7 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
         requested=3,
         launch_key=key,
         questions=[_eval(template, other)],
+        answers=3,
     )
     again = _launch(
         auth_client,
@@ -531,6 +536,7 @@ def test_the_same_launch_key_with_another_mapping_starts_no_second_ask_and_no_ch
         requested=3,
         launch_key=key,
         questions=[_eval(template)],
+        answers=3,
     )
 
     assert first.status_code == status.HTTP_201_CREATED, first.data
@@ -554,3 +560,131 @@ def test_a_voice_run_and_a_text_run_are_offered_their_own_sources(run):
 
     run.agent_definition.agent_type = AgentDefinition.AgentTypeChoices.TEXT
     assert run_modality(run) == "text"
+
+
+# --- the launch is held to the number of answers that was shown ------------------------
+
+
+def _spoken_on(*calls):
+    for call in calls:
+        _spoken(call)
+
+
+def _about(single, kind):
+    return [_eval(single, {"agent_prompt": kind})]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "typed_too", [False, True], ids=["alone", "with a typed question"]
+)
+def test_a_launch_of_a_question_priced_by_use_without_the_number_of_answers_is_refused_unspent(
+    auth_client, run, calls, single, gate_passes, by_use, queued, typed_too
+):
+    questions = _about(single, "agent_instructions")
+    if typed_too:
+        questions = [view.QUESTION, *questions]
+    before = _nothing_written()
+
+    response = _launch(auth_client, run, requested=3, questions=questions)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert response.data["code"] == "answers_required"
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_launch_with_the_number_of_answers_that_was_shown_starts(
+    auth_client, run, calls, single, gate_passes, by_use, queued
+):
+    questions = _about(single, "agent_instructions")
+    shown = _check(auth_client, run, questions=questions).data["answers"]
+
+    response = _launch(
+        auth_client, run, requested=3, answers=shown, questions=questions
+    )
+
+    assert shown == 3
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_mapping_that_reads_fewer_calls_than_the_one_checked_is_refused_unspent(
+    auth_client, run, calls, single, gate_passes, by_use, queued
+):
+    _spoken_on(calls[0])
+    checked = _check(auth_client, run, questions=_about(single, "agent_instructions"))
+    before = _nothing_written()
+
+    # The same number of calls and no estimate to differ: only the answers hold it.
+    response = _launch(
+        auth_client,
+        run,
+        requested=3,
+        answers=checked.data["answers"],
+        questions=_about(single, "transcript"),
+    )
+
+    assert checked.data["answers"] == 3
+    assert response.status_code == status.HTTP_409_CONFLICT, response.data
+    assert response.data["code"] == "answers_changed"
+    assert response.data["answers"] == 1
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("change", ["a call lost its turns", "a call gained turns"])
+def test_calls_that_became_readable_or_unreadable_since_the_check_refuse_the_launch(
+    auth_client, run, calls, single, gate_passes, by_use, queued, change
+):
+    from simulate.models.test_execution import CallTranscript
+
+    _spoken_on(calls[0], calls[1])
+    questions = _about(single, "transcript")
+    checked = _check(auth_client, run, questions=questions)
+    if change == "a call lost its turns":
+        CallTranscript.objects.filter(call_execution=calls[1]).delete()
+    else:
+        _spoken(calls[2])
+    before = _nothing_written()
+
+    response = _launch(
+        auth_client,
+        run,
+        requested=3,
+        answers=checked.data["answers"],
+        questions=questions,
+    )
+
+    assert checked.data["answers"] == 2
+    assert response.status_code == status.HTTP_409_CONFLICT, response.data
+    assert response.data["code"] == "answers_changed"
+    assert response.data["answers"] == (1 if change == "a call lost its turns" else 3)
+    assert _nothing_written() == before
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_launch_of_typed_questions_only_needs_no_number_of_answers(
+    auth_client, run, calls, gate_passes, queued
+):
+    response = _launch(auth_client, run, requested=3)
+
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    queued.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_a_number_of_answers_sent_with_typed_questions_only_is_held_too(
+    auth_client, run, calls, gate_passes, queued
+):
+    wrong = _launch(auth_client, run, requested=3, answers=2)
+    right = _launch(auth_client, run, requested=3, answers=3)
+
+    assert wrong.status_code == status.HTTP_409_CONFLICT, wrong.data
+    assert wrong.data["code"] == "answers_changed"
+    assert right.status_code == status.HTTP_201_CREATED, right.data
+    assert SimulateAsk.objects.count() == 1

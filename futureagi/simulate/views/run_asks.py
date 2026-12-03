@@ -91,6 +91,7 @@ _BAD_REQUEST = {
     "mapping_unknown_key",
     "mapping_missing_key",
     "mapping_kind_invalid",
+    "answers_required",
     "audio_unsupported",
     "empty",
     "bad_filter",

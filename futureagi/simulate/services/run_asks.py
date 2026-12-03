@@ -251,7 +251,8 @@ def launch_run_ask(
     asked_by: Any,
     launch_key: uuid.UUID | None = None,
 ) -> SimulateAsk:
-    """Launches what the person accepted (``requested``, ``credits_estimate``).
+    """Launches what the person accepted (``requested``, ``credits_estimate``, and
+    ``answers``, which is required when a question is priced by use).
 
     Raises ``LaunchKeyTaken`` when a launch under the same key saved first;
     nothing of this one was saved or queued."""
@@ -269,6 +270,12 @@ def launch_run_ask(
             workspace_id=selection.workspace_id,
             asked_by=asked_by,
             accepted_credits=accepted["credits_estimate"],
+            # A question priced by use has no estimate to hold the launch to, so the
+            # number of answers it would make is held instead.
+            accepted_answers=accepted.get("answers"),
+            answers_required=any(
+                definition.priced_by_use for definition in definitions
+            ),
             launch_key=launch_key,
         )
     except IntegrityError as error:

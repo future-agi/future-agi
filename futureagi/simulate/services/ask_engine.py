@@ -700,11 +700,15 @@ def launch_ask(
     workspace_id,
     asked_by,
     accepted_credits: float | None,
+    accepted_answers: int | None = None,
+    answers_required: bool = False,
     launch_key: uuid.UUID | None = None,
 ) -> SimulateAsk:
     """Launch an ask the person has seen and accepted. The check before launch and
-    its gate run again here; a cost that changed since it was shown is refused.
-    Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
+    its gate run again here; a cost that changed since it was shown is refused, and
+    so is a number of answers that is not the one shown (``accepted_answers``, which
+    ``answers_required`` makes mandatory: a question priced by use has no cost to hold
+    the launch to). Nothing is written or spent on a refusal. ``launch_key`` is kept on the ask,
     unique in the organisation, so a second launch under it fails to save
     (IntegrityError) before anything is queued."""
     definitions = list(definitions)
@@ -733,6 +737,20 @@ def launch_ask(
             if not question.priced_by_use
         ),
     )
+    if accepted_answers is None:
+        if answers_required:
+            raise LaunchRefused(
+                "answers_required",
+                "Say how many answers you accepted: check this ask again.",
+                answers=shown["answers"],
+            )
+    elif shown["answers"] != accepted_answers:
+        raise LaunchRefused(
+            "answers_changed",
+            "The number of answers this ask would make changed since it was shown. "
+            "Check it again.",
+            answers=shown["answers"],
+        )
     if shown["credits_estimate"] != accepted_credits:
         raise LaunchRefused(
             "cost_changed",

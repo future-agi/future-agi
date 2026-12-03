@@ -165,6 +165,10 @@ class AskAcceptedSerializer(serializers.Serializer):
 
     requested = serializers.IntegerField(min_value=1)
     credits_estimate = serializers.FloatField(allow_null=True)
+    # The check's ``answers``. Required when a question is priced by use (a
+    # configured eval): it has no estimate, so this number is what the launch is
+    # held to. A launch of typed questions only may leave it out.
+    answers = serializers.IntegerField(min_value=0, required=False)
 
 
 class AskLaunchRequestSerializer(AskCheckRequestSerializer):
