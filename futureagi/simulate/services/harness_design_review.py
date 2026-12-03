@@ -567,7 +567,7 @@ def open_review_after_reading(
         if waiting is None:
             return "closed"
         job, review = waiting
-        runtime = _side_row(review.get("agent_version_id"))
+        runtime = _side_row(review.get("agent_version_id"), job=job)
         contract = (
             stored_read_contract(runtime.agent_version_id)
             if runtime is not None
@@ -694,7 +694,7 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
             "description": "",
             "channel": "chat",
             **(view.get("brief") or {}),
-            "agent": _agent_label(review.get("agent_version_id")),
+            "agent": _agent_label(job, review.get("agent_version_id")),
         },
         "actors": view.get("actors") or [],
         "unsupported": [
@@ -708,14 +708,21 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     }
 
 
-def _agent_label(agent_version_id: str | None) -> dict[str, str] | None:
+def _agent_label(
+    job: HostedHarnessJob, agent_version_id: str | None
+) -> dict[str, str] | None:
     if not agent_version_id:
         return None
     from simulate.models import AgentVersion
+    from simulate.services.harness_versioning.read import in_workspace
 
     version = (
         AgentVersion.no_workspace_objects.select_related("agent_definition")
-        .filter(id=agent_version_id)
+        .filter(
+            in_workspace(job),
+            id=agent_version_id,
+            organization_id=job.organization_id,
+        )
         .first()
     )
     if version is None:
