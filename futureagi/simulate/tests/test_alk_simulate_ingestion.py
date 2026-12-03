@@ -2475,7 +2475,7 @@ class TestBuildRunnerJob:
         assert job["schema_version"] == "futureagi.runner-job.v1"
         assert job["mode"] == "chat"
         assert job["spec"]["environment"]["adapter"] == "chat"
-        # No provider server_url -> falls back to the configured callable target.
+        # No chat-endpoint source -> the configured callable target.
         assert job["spec"]["target"]["adapter"] == "callable"
         assert job["spec"]["target"]["config"]["target"] == "my_module:reply"
         assert len(job["spec"]["scenario"]["dataset"]) == 1
@@ -2488,6 +2488,40 @@ class TestBuildRunnerJob:
             "key": "INTERNAL_API_SECRET",
             "purpose": "internal_api_secret",
         }
+
+    def test_chat_job_ignores_voice_credential_rows(self, text_run_test, scenario):
+        from django.test import override_settings
+
+        from simulate.models.agent_definition import ProviderCredentials
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_test_execution,
+        )
+        from simulate.services.hosted_runner import build_start_runner_job
+
+        # A text agent holding a voice-provider row with an https:// URL and a
+        # stored key still gets the callable target and no target secret ref.
+        ProviderCredentials.objects.create(
+            agent_definition=text_run_test.agent_definition,
+            provider_type="livekit",
+            api_key="customer-voice-value",
+            server_url="https://voice.example.test",
+        )
+        te = create_alk_sim_test_execution(text_run_test)
+
+        with override_settings(
+            ALK_RUNNER_DEFAULT_CHAT_TARGET="my_module:reply",
+            ALK_RUNNER_API_URL="http://localhost:8000",
+        ):
+            job = build_start_runner_job(
+                test_execution_id=str(te.id),
+                run_test_id=str(text_run_test.id),
+                scenario_ids=[str(scenario.id)],
+                mode="chat",
+            )
+
+        target = job["spec"]["target"]
+        assert target["adapter"] == "callable"
+        assert target["secret_refs"] == {}
 
 
 @pytest.mark.integration
@@ -6381,6 +6415,262 @@ class TestVoiceSecretResolution:
         }
         resolved = asyncio.run(_resolve_voice_secret_env(job))
         assert resolved["VAPI_API_KEY"] == "plain-vapi-key"
+
+
+# ---------------------------------------------------------------------------
+# Hosted chat target key — the http target uses only the customer's own key
+# ---------------------------------------------------------------------------
+
+_CHAT_TARGET_URL = "https://chat.example.test/v1"
+
+
+def _chat_job(target_secret_refs):
+    return {
+        "mode": "chat",
+        "spec": {
+            "run_id": "run-x",
+            "target": {
+                "adapter": "http",
+                "config": {"url": _CHAT_TARGET_URL},
+                "secret_refs": target_secret_refs,
+            },
+        },
+        "sink": {"api_url": "http://localhost:8000"},
+        "metadata": {"run_id": "run-x"},
+    }
+
+
+def _run_chat_job(monkeypatch, tmp_path, job, exec_calls=None):
+    """Run a chat job through run_hosted_sdk_job with a stub child and return
+    the environment the child was started with."""
+    import asyncio
+
+    from simulate.temporal.activities import hosted_runner as hr
+    from simulate.temporal.types.hosted_runner import RunHostedJobInput
+
+    seen_env: dict[str, str] = {}
+
+    async def _fake_exec(*args, **kwargs):
+        if exec_calls is not None:
+            exec_calls.append(args)
+        seen_env.update(kwargs.get("env") or {})
+        return _FakeProc(
+            [
+                b'{"phase": "completed", "job_id": "job-x", '
+                b'"submission_status": "submitted"}'
+            ]
+        )
+
+    monkeypatch.setenv("ALK_RUNNER_RUN_ROOT", str(tmp_path))
+    monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(hr.activity, "heartbeat", lambda *a, **k: None)
+    inp = RunHostedJobInput(
+        job_id="job-x",
+        run_id="run-x",
+        mode="chat",
+        job_json=json.dumps(job),
+        run_seconds=None,
+    )
+    out = asyncio.run(hr.run_hosted_sdk_job(inp))
+    assert out.phase == "completed"
+    return seen_env
+
+
+def _build_http_target(monkeypatch, creds):
+    """Build the chat target as if a chat-endpoint source returned ``creds``."""
+    from simulate.services import hosted_runner
+
+    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    return hosted_runner._build_target(SimpleNamespace())
+
+
+class TestHostedChatTargetKey:
+    def test_voice_credential_rows_do_not_make_an_http_target(self, settings):
+        from simulate.services.hosted_runner import _build_target
+
+        settings.ALK_RUNNER_DEFAULT_CHAT_TARGET = "my_module:reply"
+        creds = SimpleNamespace(
+            id=uuid.uuid4(), server_url=_CHAT_TARGET_URL, api_key="enc::stored"
+        )
+        agent = SimpleNamespace(
+            credentials_legacy=creds,
+            active_version=SimpleNamespace(credentials=creds),
+        )
+
+        target = _build_target(agent)
+
+        assert target["adapter"] == "callable"
+        assert target["secret_refs"] == {}
+
+    def test_http_target_without_customer_key_has_no_secret_refs(self, monkeypatch):
+        creds = SimpleNamespace(
+            id=uuid.uuid4(), server_url=_CHAT_TARGET_URL, api_key=""
+        )
+
+        target = _build_http_target(monkeypatch, creds)
+
+        assert target["adapter"] == "http"
+        assert target["config"] == {"url": _CHAT_TARGET_URL}
+        assert target["secret_refs"] == {}
+
+    def test_http_target_with_customer_key_names_that_credential(self, monkeypatch):
+        creds = SimpleNamespace(
+            id=uuid.uuid4(), server_url=_CHAT_TARGET_URL, api_key="enc::stored"
+        )
+
+        target = _build_http_target(monkeypatch, creds)
+
+        assert target["adapter"] == "http"
+        assert target["secret_refs"] == {
+            "api_key": {
+                "key": "ALK_RUNNER_TARGET_API_KEY",
+                "manager": "provider_credentials",
+                "credential_id": str(creds.id),
+                "field": "api_key",
+                "purpose": "api_key",
+            }
+        }
+
+    def test_chat_run_without_customer_key_gets_no_worker_target_key(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+
+        seen_env = _run_chat_job(monkeypatch, tmp_path, _chat_job({}))
+
+        assert "ALK_RUNNER_TARGET_API_KEY" not in seen_env
+
+    def test_worker_runner_values_are_not_inherited(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+        monkeypatch.setenv("ALK_RUNNER_INTERNAL_SECRET", "worker-internal-value")
+        monkeypatch.setenv("FI_INTERNAL_SUBMIT_SECRET", "worker-submit-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert "ALK_RUNNER_TARGET_API_KEY" not in child_env
+        assert "ALK_RUNNER_INTERNAL_SECRET" not in child_env
+        assert "FI_INTERNAL_SUBMIT_SECRET" not in child_env
+
+    def test_sink_submit_secret_still_set_from_sink_ref(self, monkeypatch):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv("INTERNAL_API_SECRET", "sink-ref-value")
+        monkeypatch.setenv("FI_INTERNAL_SUBMIT_SECRET", "worker-submit-value")
+        job = _chat_job({})
+        job["sink"]["secret_refs"] = {
+            "internal_api_secret": {
+                "manager": "env",
+                "key": "INTERNAL_API_SECRET",
+                "purpose": "internal_api_secret",
+            }
+        }
+
+        child_env = _child_environment(job)
+
+        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
+        assert "INTERNAL_API_SECRET" not in child_env
+
+    @pytest.mark.parametrize("manager", ["env", "setting", None])
+    def test_target_ref_with_other_manager_is_refused(self, monkeypatch, manager):
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+        ref = {"key": "ALK_RUNNER_TARGET_API_KEY", "purpose": "api_key"}
+        if manager is not None:
+            ref["manager"] = manager
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _child_environment(_chat_job({"api_key": ref}))
+
+        assert excinfo.value.type == "target_secret_ref_refused"
+        assert excinfo.value.non_retryable
+        assert "worker-target-value" not in str(excinfo.value)
+
+    def test_env_target_ref_is_refused_before_the_child_starts(
+        self, monkeypatch, tmp_path
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+        ref = {
+            "manager": "env",
+            "key": "ALK_RUNNER_TARGET_API_KEY",
+            "purpose": "api_key",
+        }
+        exec_calls: list = []
+
+        with pytest.raises(ApplicationError) as excinfo:
+            _run_chat_job(
+                monkeypatch, tmp_path, _chat_job({"api_key": ref}), exec_calls
+            )
+
+        assert excinfo.value.type == "target_secret_ref_refused"
+        assert excinfo.value.non_retryable
+        assert exec_calls == []
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+class TestHostedChatTargetKeyResolution:
+    def _credentials(self, organization, workspace, api_key):
+        from simulate.models.agent_definition import ProviderCredentials
+
+        agent = AgentDefinition.objects.create(
+            agent_name="chat target",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            inbound=True,
+            description="d",
+            organization=organization,
+            workspace=workspace,
+        )
+        return ProviderCredentials.objects.create(
+            agent_definition=agent,
+            provider_type="vapi",
+            api_key=api_key,
+            server_url=_CHAT_TARGET_URL,
+        )
+
+    def test_child_gets_exactly_the_customer_key(
+        self, organization, workspace, monkeypatch, tmp_path
+    ):
+        creds = self._credentials(organization, workspace, "customer-chat-value")
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+        target = _build_http_target(monkeypatch, creds)
+        assert target["secret_refs"]["api_key"]["credential_id"] == str(creds.id)
+
+        seen_env = _run_chat_job(
+            monkeypatch, tmp_path, _chat_job(target["secret_refs"])
+        )
+
+        assert seen_env["ALK_RUNNER_TARGET_API_KEY"] == "customer-chat-value"
+
+    def test_missing_credential_row_fails_without_worker_value(self, monkeypatch):
+        import asyncio
+
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import (
+            _resolve_target_secret_env,
+        )
+
+        monkeypatch.setenv("ALK_RUNNER_TARGET_API_KEY", "worker-target-value")
+        ref = {
+            "key": "ALK_RUNNER_TARGET_API_KEY",
+            "manager": "provider_credentials",
+            "credential_id": str(uuid.uuid4()),
+            "field": "api_key",
+            "purpose": "api_key",
+        }
+
+        with pytest.raises(ApplicationError) as excinfo:
+            asyncio.run(_resolve_target_secret_env(_chat_job({"api_key": ref})))
+
+        assert excinfo.value.type == "provider_credentials_missing"
+        assert excinfo.value.non_retryable
 
 
 # ---------------------------------------------------------------------------

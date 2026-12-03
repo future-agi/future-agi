@@ -222,6 +222,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         python = os.getenv("ALK_RUNNER_PYTHON", "python")
         child_env = _child_environment(job)
         child_env.update(await _resolve_voice_secret_env(job))
+        child_env.update(await _resolve_target_secret_env(job))
         child_env["FI_RUN_ROOT"] = run_root
         last: dict[str, Any] = {"phase": "pending"}
         return_code = 1
@@ -405,6 +406,12 @@ _CHILD_ENV_DENY_EXACT = frozenset(
         "DJANGO_SECRET_KEY",
         "DATABASE_URL",
         "PGPASSWORD",
+        # Worker-side runner values. The child only ever receives a target key
+        # resolved from the customer's ProviderCredentials and a submit secret
+        # set from the sink ref, both overlaid after this filter.
+        "ALK_RUNNER_TARGET_API_KEY",
+        "ALK_RUNNER_INTERNAL_SECRET",
+        "FI_INTERNAL_SUBMIT_SECRET",
     }
 )
 _CHILD_ENV_DENY_PREFIXES = (
@@ -497,11 +504,10 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
         if dest and value:
             env[dest] = value
 
-    target = (job.get("spec") or {}).get("target") or {}
-    for ref in (target.get("secret_refs") or {}).values():
-        value = _resolve_secret(ref)
-        if value and ref.get("key"):
-            env[str(ref["key"])] = value
+    # Target refs are checked here, before any child is spawned, but resolved
+    # only by _resolve_target_secret_env (it reads the database, so it runs off
+    # the event loop); an accepted ref's name was already removed above.
+    _target_secret_refs(job)
 
     # The DID is allocated after the job is built, so it cannot ride the
     # normal metadata.secret_env path. The SDK's inbound originator reads this
@@ -512,6 +518,57 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     if inbound_did:
         env["LIVEKIT_INBOUND_DID"] = str(inbound_did)
     return env
+
+
+def _target_secret_refs(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The job target's secret refs, refusing any not backed by
+    provider_credentials.
+
+    A target key is always the customer's own credential for their endpoint.
+    A ref with any other manager (``env`` included) would resolve to a value
+    from the worker process instead, so it is refused outright rather than
+    skipped, and the worker environment is never read for it.
+    """
+    target = (job.get("spec") or {}).get("target") or {}
+    refs = list((target.get("secret_refs") or {}).values())
+    for ref in refs:
+        manager = ref.get("manager")
+        if manager != "provider_credentials":
+            raise ApplicationError(
+                f"target secret ref {ref.get('key')!r} uses manager "
+                f"{manager!r}; target secrets resolve only via "
+                "provider_credentials",
+                type="target_secret_ref_refused",
+                non_retryable=True,
+            )
+    return refs
+
+
+async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
+    """Resolve the job target's provider_credentials refs into child env vars.
+
+    Goes through ``_resolve_provider_credential``, so a missing credential row
+    or an empty stored key fails the job instead of falling back to any value
+    in the worker environment.
+    """
+    refs = _target_secret_refs(job)
+    if not refs:
+        return {}
+
+    def _resolve() -> dict[str, str]:
+        close_old_connections()
+        resolved: dict[str, str] = {}
+        cache: dict[str, Any] = {}
+        for ref in refs:
+            key = ref.get("key")
+            if not key:
+                continue
+            value = _resolve_provider_credential(ref, cache)
+            if value:
+                resolved[str(key)] = str(value)
+        return resolved
+
+    return await sync_to_async(_resolve, thread_sensitive=True)()
 
 
 def _resolve_secret(ref: dict[str, Any]) -> str | None:
