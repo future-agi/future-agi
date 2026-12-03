@@ -38,13 +38,8 @@ logger = structlog.get_logger(__name__)
 # scrubbed here too. Metadata is scrubbed here as well, although batch ingestion
 # stores it unscrubbed under ``metadata``.
 #
-# ``_CONVERSION_CONTENT_KEYS`` are keys conversion reads into the input and output
-# columns, ahead of or in place of ``input.value`` and ``output.value``. The batch
-# scrubber's key heuristic matches none of them. They are matched exactly, so
-# sibling keys are not caught.
-_CONVERSION_CONTENT_KEYS = frozenset(
-    {"fi.llm.input", "fi.llm.output", "raw.input", "raw.output"}
-)
+# The keys conversion reads into the input and output columns (``fi.llm.*``,
+# ``raw.*``) are content keys of the batch scrubber's own rule, so it scrubs them.
 _ADAPTER_CONTENT_KEY_PREFIXES = (
     "traceloop.entity.input",
     "traceloop.entity.output",
@@ -89,16 +84,14 @@ def _unscannable(view: dict, pii_settings: dict[str, bool]) -> bool:
 
 
 def _scrub_adapter_content(view: dict) -> None:
-    """Scrub the attributes named by ``_CONVERSION_CONTENT_KEYS`` and
-    ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
+    """Scrub the attributes named by ``_ADAPTER_CONTENT_KEY_PREFIXES``."""
     attributes = view["attributes"]
     if not isinstance(attributes, dict):
         return
     scrubbed = {}
     for key, value in attributes.items():
-        redact = isinstance(key, str) and (
-            key in _CONVERSION_CONTENT_KEYS
-            or key.startswith(_ADAPTER_CONTENT_KEY_PREFIXES)
+        redact = isinstance(key, str) and key.startswith(
+            _ADAPTER_CONTENT_KEY_PREFIXES
         )
         scrubbed[key] = scrub_pii_in_value(value, strict=True) if redact else value
     view["attributes"] = scrubbed
@@ -121,8 +114,8 @@ def scrub_pii_in_otel_spans(
 ) -> None:
     """Redact PII in place in the spans whose project enables PII redaction.
 
-    Applies the batch ingestion scrubber, and also scrubs the keys conversion
-    reads into the input and output columns (``_CONVERSION_CONTENT_KEYS``) and the
+    Applies the batch ingestion scrubber, whose content-key rule covers the keys
+    conversion reads into the input and output columns, and also scrubs the
     adapter attributes this path stores as sent (``_ADAPTER_CONTENT_KEY_PREFIXES``).
     Raises ``PIIScrubError`` when a span of such a project cannot be scrubbed, and
     ``ValueError`` when its resource attributes are not an object; the caller must
