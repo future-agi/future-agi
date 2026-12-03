@@ -652,7 +652,7 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     keys = ["ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS"]
     default = "empty"
     setups = ["S", "D", "H"]
-    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit #162, #172 and #173 together: without #173 the exporter never sends the agent's key."
+    text = "Sandbox snapshot names, comma-separated, that carry the SDK able to apply a run's observability export. Empty means no run exports. List a snapshot only once it carries agent-learning-kit 0.3.3 or later, which both applies the export and sends the agent's key with it: an older exporter never sends the agent's key."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS"]
@@ -767,6 +767,24 @@ the default backend ([Backend variants](/docs/self-hosting/images#backend-varian
     default = "`false`"
     setups = ["S", "D", "H"]
     text = "`true` starts a build from the reading stored on its agent version instead of reading the agent again. Turn it on after `HARNESS_AGENT_READING_ENABLED`, once the sandbox template carries an agent-learning-kit release that takes `--seed-contract`; a version with no stored reading is still read in the build."
+
+    [[part.section.row]]
+    keys = ["HARNESS_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` stops a build from a GitHub or upload agent at its design: the rules, use cases and tools it proposes wait on the environment page until someone edits and approves them, and nothing is built before that. Takes effect only while `HARNESS_SEED_CONTRACT_ENABLED` is `true`. Turn it on once the sandbox template carries an agent-learning-kit release that takes `design_edits`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_HOSTED_DESIGN_REVIEW_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` also stops builds from Vapi, Retell, LiveKit and phone agents at their design for review and approval. Takes effect only while `HARNESS_DESIGN_REVIEW_ENABLED` is `true`."
+
+    [[part.section.row]]
+    keys = ["HARNESS_EVAL_SUGGESTIONS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` offers the build's suggested evals for review, lets each be marked required, and and in a run with an eval marked required fails a call that passed the harness only when a required eval fails; other evals only score. A run with no eval marked required, such as every run made before the flag, keeps its grading. `false` attaches the chosen evals as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -1067,11 +1085,10 @@ These power Future AGI's own cloud service. Leave them empty when you self-host:
 empty means the feature is skipped and nothing is sent.
 '''
   after = '''
-Browser-side analytics (Mixpanel, PostHog, Sentry, ad pixels) are build-time
-settings of the UI image. The published images are built without them, so the
-UI sends nothing to those services. `VITE_MIXPANEL_SESSION_REPLAY_PERCENT` and
-`VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only matter in an image built with
-a Mixpanel token.
+Browser-side analytics (PostHog, Sentry, ad pixels) are build-time settings of
+the UI image. The published images are built without them, so the UI sends
+nothing to those services. `VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES` only
+matters in an image built with a PostHog key.
 '''
 
     [[part.section.row]]

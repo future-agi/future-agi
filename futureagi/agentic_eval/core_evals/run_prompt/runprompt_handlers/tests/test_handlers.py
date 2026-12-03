@@ -270,9 +270,11 @@ class TestPayloadBuilder:
         assert payload["api_key"] == "test-key"
         assert payload["custom_llm_provider"] == "anthropic"
 
-    def test_string_api_key_does_not_set_provider_for_openai(
+    def test_string_api_key_sets_provider_for_openai(
         self, mock_organization_id, simple_messages
     ):
+        # A string key is always pinned to its own provider, OpenAI included,
+        # so the model name cannot route it to another provider.
         from agentic_eval.core_evals.run_prompt.runprompt_handlers import (
             ModelHandlerContext,
         )
@@ -294,8 +296,9 @@ class TestPayloadBuilder:
             api_key="test-key",
         )
 
+        assert payload["model"] == "gpt-4o"
         assert payload["api_key"] == "test-key"
-        assert "custom_llm_provider" not in payload
+        assert payload["custom_llm_provider"] == "openai"
 
 
 # =============================================================================
