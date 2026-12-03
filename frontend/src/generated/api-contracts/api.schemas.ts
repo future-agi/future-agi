@@ -44722,7 +44722,7 @@ export const FetchGraphResponseApiResultMetricStatistic = {
 
 export type FetchGraphResponseApiResultDataItem = {
   timestamp: string;
-  value: number;
+  value: number | null;
   primary_traffic?: number;
   [key: string]: unknown;
 };
