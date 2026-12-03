@@ -65,11 +65,26 @@ Screenshot.propTypes = {
   levelKeepsNone: PropTypes.bool,
 };
 
-function BrowserBlocked({ data }) {
+/* A door trial keeps its browser's refusals on its record, on the agent's
+   entry: shown here too, since the World state tab may not be offered. */
+const recordRows = (trialState) =>
+  (trialState?.state_changes || [])
+    .filter((one) => one?.who === "agent")
+    .flatMap((one) =>
+      (one.blocked || []).filter((row) => row?.via === "browser"),
+    );
+
+function BrowserBlocked({ data, trialState }) {
   if (data.blocked_source === "unreadable")
     return <Typography sx={quiet}>{C.blockedUnreadable}</Typography>;
-  if (data.blocked_source !== "file" || !data.blocked?.length) return null;
-  const blocked = splitBlocked(data.blocked);
+  const fromFile = data.blocked_source === "file";
+  const rows = fromFile
+    ? data.blocked || []
+    : data.blocked_source === "record"
+      ? recordRows(trialState)
+      : [];
+  if (!rows.length) return null;
+  const blocked = splitBlocked(rows);
   return (
     <Stack spacing={0.5}>
       <Typography sx={{ ...quiet, fontWeight: 600 }}>
@@ -86,18 +101,25 @@ function BrowserBlocked({ data }) {
           tone="warning"
         />
       ))}
-      {data.blocked_truncated ? (
+      {fromFile && data.blocked_truncated ? (
         <Typography sx={quiet}>{C.blockedTruncated}</Typography>
       ) : null}
     </Stack>
   );
 }
-BrowserBlocked.propTypes = { data: PropTypes.object.isRequired };
+BrowserBlocked.propTypes = {
+  data: PropTypes.object.isRequired,
+  trialState: PropTypes.object,
+};
 
 /* What the trial's browser did, read from the trial's own stored file
    when this entry is opened. The server keeps it for the latest attempt
    only, so an earlier attempt asks nothing. */
-export default function TrialBrowserPanel({ callExecutionId, attempt = null }) {
+export default function TrialBrowserPanel({
+  callExecutionId,
+  attempt = null,
+  trialState = null,
+}) {
   const { data, isLoading, isError } = useCallBrowser(callExecutionId, {
     enabled: !attempt,
   });
@@ -140,11 +162,12 @@ export default function TrialBrowserPanel({ callExecutionId, attempt = null }) {
       {data.state === "listed" && data.more > 0 ? (
         <Typography sx={quiet}>{C.more(data.more)}</Typography>
       ) : null}
-      <BrowserBlocked data={data} />
+      <BrowserBlocked data={data} trialState={trialState} />
     </Stack>
   );
 }
 TrialBrowserPanel.propTypes = {
   callExecutionId: PropTypes.string.isRequired,
   attempt: PropTypes.string,
+  trialState: PropTypes.object,
 };

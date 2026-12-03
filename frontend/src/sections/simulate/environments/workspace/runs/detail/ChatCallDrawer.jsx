@@ -369,6 +369,7 @@ export default function ChatCallDrawer({
                 key={`${task.id}:${attempt ?? "latest"}`}
                 callExecutionId={task.id}
                 attempt={attempt}
+                trialState={trialState}
               />
             ) : showChanges && isLoading ? (
               // Loading, not "not recorded".

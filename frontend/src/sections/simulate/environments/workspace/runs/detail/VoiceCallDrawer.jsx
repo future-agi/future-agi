@@ -246,6 +246,7 @@ export default function VoiceCallDrawer({
                     key={`${task.id}:${attempt ?? "latest"}`}
                     callExecutionId={task.id}
                     attempt={attempt}
+                    trialState={trialState}
                   />
                 </>
               ),

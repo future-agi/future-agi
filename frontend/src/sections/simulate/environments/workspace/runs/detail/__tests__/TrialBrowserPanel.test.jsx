@@ -181,11 +181,50 @@ describe("TrialBrowserPanel", () => {
     expect(screen.getByText(C.blockedUnreadable)).toBeInTheDocument();
     unread.unmount();
 
-    // A door trial's lists are shown with its changes, never here.
+    // A door trial's lists come from its record: the agent's browser rows only.
     result = loaded(listed({ blocked_source: "record" }));
-    render(<TrialBrowserPanel callExecutionId="c1" />);
-    expect(screen.queryByTestId("blocked-page")).toBeNull();
+    const record = render(
+      <TrialBrowserPanel
+        callExecutionId="c1"
+        trialState={{
+          state_changes: [
+            {
+              who: "agent",
+              blocked: [
+                {
+                  host: "www.example.com",
+                  via: "browser",
+                  what: "navigation",
+                  count: 2,
+                },
+                { host: "api.example.com", method: "POST", count: 1 },
+              ],
+            },
+            {
+              who: "actor-1",
+              blocked: [
+                {
+                  host: "elsewhere.test",
+                  via: "browser",
+                  what: "navigation",
+                  count: 1,
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    expect(
+      screen.getAllByTestId("blocked-page").map((one) => one.textContent),
+    ).toEqual(["www.example.com ×2"]);
+    expect(screen.queryByTestId("blocked-call")).toBeNull();
     expect(screen.queryByText(C.blockedUnreadable)).toBeNull();
+    record.unmount();
+
+    // A record with no browser rows, or none read yet, shows no list.
+    render(<TrialBrowserPanel callExecutionId="c1" trialState={null} />);
+    expect(screen.queryByTestId("blocked-page")).toBeNull();
   });
 
   it("says when the browser could not be loaded, and says an earlier attempt's is not kept without asking", () => {

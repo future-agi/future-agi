@@ -76,7 +76,7 @@ def browser_evidence(call: CallExecution) -> BrowserEvidence:
     metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
     state = metadata.get(TRIAL_STATE_KEY)
     state = state if isinstance(state, Mapping) else {}
-    # A door trial's blocked lists are kept on its record and shown with its changes; never from both.
+    # A door trial's blocked lists are kept on its record; the Browser tab reads them from there, never from both.
     from_record = state.get("recorded") is not False
     # The kit says on the agent's entry when the browser's refusals could not be read: the record then holds none.
     unread = any(
