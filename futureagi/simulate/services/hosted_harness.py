@@ -394,6 +394,9 @@ RUN_DROPPED_METADATA = (
     "draft_validation",
     "evidence_adds",
     "observability_refusal",
+    # A Build from scratch environment with an agent connected: its runs launch its
+    # composition, never its builder.
+    "design",
 )
 
 

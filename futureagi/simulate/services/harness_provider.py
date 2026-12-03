@@ -1809,6 +1809,7 @@ class HostedHarnessProvider:
         from simulate.services.harness_releases import (
             adaptation_payload,
             check_agent_connection,
+            connect_target,
             connected_agent_connection,
             organization_agent_version,
             visible_suite,
@@ -1847,7 +1848,12 @@ class HostedHarnessProvider:
             agent_version = organization_agent_version(
                 organization, workspace, data["agent_version_id"], for_adaptation=True
             )
-            suite = visible_suite(organization, data["suite_id"])
+            target = None
+            if data.get("environment_id"):
+                target = self._job(request, data["environment_id"])
+                suite = connect_target(target, data.get("suite_id"))
+            else:
+                suite = visible_suite(organization, data["suite_id"])
             secret_values: dict[str, str] = dict(data.get("credential_values") or {})
             if agent:
                 # A given connection must reach the selected version's own provider agent:
@@ -1881,6 +1887,7 @@ class HostedHarnessProvider:
                 ),
                 mode=data.get("mode", "review"),
                 secret_values=secret_values,
+                target=target,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
