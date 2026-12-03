@@ -185,6 +185,21 @@ def get_combined_call_executions_and_snapshots_count_query(
     return count_query, params
 
 
+def _reversed_eval_ids(test_execution_id):
+    """Eval config ids whose stored score reads as 1 - raw, as in run results."""
+    from simulate.models import SimulateEvalConfig
+    from simulate.services.run_results_v3_scoring import resolve_eval_scoring_spec
+
+    configs = SimulateEvalConfig.objects.filter(
+        run_test__executions__id=test_execution_id
+    ).select_related("eval_template")
+    return [
+        str(config.id)
+        for config in configs
+        if resolve_eval_scoring_spec(config).reverse_output
+    ]
+
+
 def get_kpi_eval_metrics_query(test_execution_id):
     """
     Aggregate eval_outputs for a test execution using SQL jsonb_each.
@@ -206,7 +221,8 @@ def get_kpi_eval_metrics_query(test_execution_id):
             COALESCE(e.value->>'name', 'metric_' || e.key)    AS metric_name,
             e.value->>'output_type'                            AS output_type,
             e.value->'output'                                  AS output_raw,
-            e.value->>'output'                                 AS output_text
+            e.value->>'output'                                 AS output_text,
+            e.key = ANY(%s::text[])                            AS reverse_output
         FROM simulate_call_execution ce,
              jsonb_each(ce.eval_outputs) AS e(key, value)
         WHERE ce.test_execution_id = %s
@@ -232,7 +248,9 @@ def get_kpi_eval_metrics_query(test_execution_id):
           )
     ),
 
-    -- Pass/Fail and score: aggregate to a single avg per metric_name
+    -- Pass/Fail and score: aggregate to a single avg per metric_name.
+    -- A stored score is raw; an eval set to reverse its output counts 1 - raw.
+    -- A stored Pass/Fail verdict is already final.
     scalar_agg AS (
         SELECT
             metric_id,
@@ -243,7 +261,14 @@ def get_kpi_eval_metrics_query(test_execution_id):
                     WHEN output_type = 'Pass/Fail' AND output_text = 'Passed' THEN 100.0
                     WHEN output_type = 'Pass/Fail' AND output_text = 'Failed' THEN 0.0
                     WHEN output_type = 'score' AND jsonb_typeof(output_raw) IN ('number')
+                         AND reverse_output
+                         THEN (1 - (output_text)::numeric) * 100
+                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) IN ('number')
                          THEN (output_text)::numeric * 100
+                    WHEN output_type = 'score' AND jsonb_typeof(output_raw) = 'object'
+                         AND jsonb_typeof(output_raw->'score') = 'number'
+                         AND reverse_output
+                         THEN (1 - (output_raw->>'score')::numeric) * 100
                     WHEN output_type = 'score' AND jsonb_typeof(output_raw) = 'object'
                          AND jsonb_typeof(output_raw->'score') = 'number'
                          THEN (output_raw->>'score')::numeric * 100
@@ -344,7 +369,7 @@ def get_kpi_eval_metrics_query(test_execution_id):
     UNION ALL
     SELECT * FROM choice_errored_agg
     """
-    params = [str(test_execution_id)]
+    params = [_reversed_eval_ids(test_execution_id), str(test_execution_id)]
     return query, params
 
 
