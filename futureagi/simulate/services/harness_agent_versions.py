@@ -4114,6 +4114,12 @@ def _bind_source_agent(
     source = build_connect_source(payload, repository_id)
     if source is None or not reading_enabled():
         return None
+    connector = str((payload.get("agent") or {}).get("connector") or "")
+    if connector != "auto":
+        # The repository's connected agent is a text agent run by its code. A build
+        # that reaches its agent through a connector (LiveKit, a phone line) keeps an
+        # agent of its own, typed for that connector, as before.
+        return None
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
     connected = connect_checked_source(

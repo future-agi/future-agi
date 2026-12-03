@@ -1366,6 +1366,36 @@ class TestOneAgentPerRepository:
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
 
+    def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(
+        self, client, user, workspace, gates
+    ):
+        # The repository's connected agent is a text agent: a LiveKit build bound to
+        # it failed scenario provisioning ("modality does not match") on every attempt.
+        body = _repo(values=VALUES)
+        body["agent"] = {
+            "connector": "livekit",
+            "config": {
+                "agent_name": "lk-agent",
+                "target_system_prompt": "You are LiveKit support.",
+                "livekit_url": "wss://lk.example.test",
+            },
+            "secret_refs": {},
+        }
+        body["credential_values"] = {
+            **VALUES,
+            "LIVEKIT_API_KEY": "val-lk-key",
+            "LIVEKIT_API_SECRET": "val-lk-secret",
+        }
+
+        job = _job(_post(client, workspace, body))
+
+        definition = job.agent_version.agent_definition
+        assert definition.agent_type == "voice"
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
+            "environment"
+        )
+
     def test_a_repository_connected_on_the_agents_page_is_reused(
         self, client, user, workspace, gates
     ):
