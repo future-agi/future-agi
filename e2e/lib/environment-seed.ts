@@ -20,6 +20,12 @@ import { resolveBackendContainer } from './simulate-seed';
  * The sequence is the one `simulate/tests/test_harness_versioning_rollback.py::_built`
  * uses; a change to those services breaks this seeder loudly, at the call.
  *
+ * With `agentVersion`, the environment also saves a version of its agent, which Epoch needs to
+ * change it: one active `AgentVersion` of the agent its test runs (as
+ * `lib/harness_environment_seed.py` makes one), pinned as the environment's by the versioning
+ * backfill (`backfill_environment`), as a build pins it. A real save of a version queues a
+ * preflight in a sandbox, which this stack does not start.
+ *
  * Needs HARNESS_VERSIONING_ENABLED on the stack (both e2e overlays set it).
  */
 export interface EnvironmentSeed {
@@ -27,8 +33,13 @@ export interface EnvironmentSeed {
   name: string;
   scenarioNames: string[];
   scenarioKeys: string[];
+  /** The default environment version: the newest one. */
   environmentVersionId: string;
+  /** Every environment version, oldest first. */
+  environmentVersionIds: string[];
   suiteVersionId: string;
+  /** With `agentVersion`: the agent version Epoch changes. */
+  agentVersionId: string | null;
 }
 
 const SEED_SCRIPT = `
@@ -98,13 +109,13 @@ def payload():
     }
 
 
-def authoring():
+def authoring(rules):
     documents = [
         {"name": n, "scenario_key": key(n), "instruction": f"call about {n}", "tests": "t"}
         for n in SCENARIOS
     ]
     files = {
-        "contract.json": json.dumps({"agent": "support", "tools": []}),
+        "contract.json": json.dumps({"agent": "support", "tools": [], **({"hard_constraints": rules} if rules else {})}),
         "sub_goals.json": json.dumps(
             {"sub_goals": [{"name": "looks_up_order", "what": "looks up the order before answering"}]}
         ),
@@ -151,10 +162,32 @@ def main():
     environment.current_stage = "completed"
     environment.save(update_fields=["payload", "state", "current_stage", "updated_at"])
 
-    record_authoring(environment, authoring(), origin="authoring")
-    environment.refresh_from_db()
-    if environment.environment_version_id is None or environment.suite_version_id is None:
-        raise SystemExit("environment seed: record_authoring made no versions; is HARNESS_VERSIONING_ENABLED on?")
+    # A later version is a rebuild whose contract holds one more rule; the suite stays as it is.
+    environment_versions = []
+    for count in range(int(os.environ["SEED_ENVIRONMENT_VERSIONS"])):
+        rules = [f"rule added in v{number}" for number in range(2, count + 2)]
+        record_authoring(environment, authoring(rules), origin="authoring")
+        environment.refresh_from_db()
+        if environment.environment_version_id is None or environment.suite_version_id is None:
+            raise SystemExit("environment seed: record_authoring made no versions; is HARNESS_VERSIONING_ENABLED on?")
+        environment_versions.append(str(environment.environment_version_id))
+
+    agent_version_id = None
+    if os.environ.get("SEED_AGENT_VERSION") == "1":
+        from simulate.models import AgentVersion, RunTest
+        from simulate.services.harness_versioning.backfill import backfill_environment
+
+        definition_id = RunTest.objects.get(id=environment.run_test_id).agent_definition_id
+        AgentVersion.no_workspace_objects.create(
+            agent_definition_id=definition_id, organization=organization, workspace=workspace,
+            description="e2e environment seed", commit_message="e2e environment seed",
+            status=AgentVersion.StatusChoices.ACTIVE,
+        )
+        backfill_environment(environment.id)
+        environment.refresh_from_db()
+        if environment.agent_version_id is None:
+            raise SystemExit("environment seed: the backfill pinned no agent version")
+        agent_version_id = str(environment.agent_version_id)
 
     pinned = pinned_stage_outputs(environment.environment_version, environment.suite_version)
     for output in [*pinned.values(), {"kind": "environment", "title": "Execution environment", "data": {"a": 1}}]:
@@ -170,7 +203,9 @@ def main():
         "scenarioNames": list(SCENARIOS),
         "scenarioKeys": [key(n) for n in SCENARIOS],
         "environmentVersionId": str(environment.environment_version_id),
+        "environmentVersionIds": environment_versions,
         "suiteVersionId": str(environment.suite_version_id),
+        "agentVersionId": agent_version_id,
     }))
 
 
@@ -181,6 +216,10 @@ export function seedEnvironment(opts: {
   organizationId: string;
   workspaceId: string;
   name: string;
+  /** How many environment versions; each after the first adds the rule "rule added in v<n>". */
+  environmentVersions?: number;
+  /** Also save a version of the environment's agent, which Epoch changes. */
+  agentVersion?: boolean;
 }): EnvironmentSeed {
   const container = resolveBackendContainer();
   const suffix = `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
@@ -194,6 +233,8 @@ export function seedEnvironment(opts: {
       '-e', `SEED_WORKSPACE_ID=${opts.workspaceId}`,
       '-e', `SEED_SUFFIX=${suffix}`,
       '-e', `SEED_NAME=${opts.name}`,
+      '-e', `SEED_ENVIRONMENT_VERSIONS=${opts.environmentVersions ?? 1}`,
+      '-e', `SEED_AGENT_VERSION=${opts.agentVersion ? 1 : 0}`,
       container, 'sh', '-c',
       `cd /app/backend && PYTHONPATH=/app/backend python /tmp/env-seed-${suffix}.py`,
     ], { encoding: 'utf-8' });

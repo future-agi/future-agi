@@ -9,6 +9,7 @@ import {
 } from "react";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -23,7 +24,9 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import SideDrawer from "../components/SideDrawer";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
+import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import { useConnectAvailability } from "src/api/agents/agentConnect";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -40,8 +43,10 @@ import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
 import { SCRATCH_ITEM, worldItem, worldWayOf } from "./starts/startItems";
 
+const requiresReading = (item) =>
+  item?.id === "github" || item?.id === "upload";
+const WITHOUT_READING = CATALOG_ITEMS.filter((it) => !requiresReading(it));
 const DRAWER_WIDTH = 960;
-const SHOW_BUILD_FROM_SCRATCH = false;
 
 const CloseButton = forwardRef(function CloseButton(
   { label, onClick, disabled, icon = "solar:close-linear" },
@@ -106,6 +111,21 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
+  const {
+    data: connectAvailability,
+    isPending: availabilityPending,
+    isError: availabilityError,
+  } = useConnectAvailability();
+  const readingEnabled = connectAvailability?.readingEnabled === true;
+  const availableItems =
+    readingEnabled && !availabilityError ? CATALOG_ITEMS : WITHOUT_READING;
+  const availabilityNote = availabilityPending
+    ? "Checking whether agent reading is available for code connections…"
+    : availabilityError
+      ? "Code connections are unavailable because agent reading could not be verified."
+      : !readingEnabled
+        ? "Code connections are unavailable because agent reading is turned off."
+        : null;
   const {
     worlds,
     isLoading: worldsLoading,
@@ -227,6 +247,9 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
+    const item =
+      way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
+    if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way);
     if (worldWay) {
@@ -235,9 +258,19 @@ export default function BuildEnvironmentDrawer({
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
-    if (item) push({ kind: "setup", item });
-  }, [open, way, push, worlds, worldsLoaded, count, agentWay]);
+    if (!picked && (item === SCRATCH_ITEM || availableItems.includes(item)))
+      push({ kind: "setup", item });
+  }, [
+    open,
+    way,
+    push,
+    worlds,
+    worldsLoaded,
+    count,
+    agentWay,
+    availableItems,
+    availabilityPending,
+  ]);
 
   const setupWay = live.find((l) => l.kind === "setup")?.item?.id || "";
   const currentWay = setupWay || agentWay || "";
@@ -347,22 +380,19 @@ export default function BuildEnvironmentDrawer({
             Build environment
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-            Every environment belongs to one agent. Pick yours, or connect one,
-            then start from its own world or one of these.
+            Connect an agent or design an environment from scratch.
           </Typography>
         </Box>
-        {SHOW_BUILD_FROM_SCRATCH && (
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={() => pick(SCRATCH_ITEM)}
-            startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
-            sx={{ ...BTN_SX, flexShrink: 0 }}
-          >
-            Build from scratch
-          </Button>
-        )}
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          onClick={() => pick(SCRATCH_ITEM)}
+          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
+        >
+          Build from scratch
+        </Button>
         <CloseButton label="Close" onClick={closeAll} />
       </Stack>
     );
@@ -381,6 +411,9 @@ export default function BuildEnvironmentDrawer({
       />
     ) : (
       <DrawerCatalog
+        items={availableItems}
+        availabilityNote={availabilityNote}
+        covered={!!top}
         onPick={pick}
         onBrowseWorlds={() => setView("worlds")}
         resumeAgentId={
@@ -400,12 +433,19 @@ export default function BuildEnvironmentDrawer({
       return (
         <Box sx={{ pb: 4 }}>
           <ConnectSection
-            items={connectItemsFor(layer.modality)}
+            items={connectItemsFor(layer.modality, availableItems)}
+            availabilityNote={availabilityNote}
             head={false}
             onPick={pickToConnect(layer)}
+            uploadSlot={(slot) => (
+              <DrawerUploadZone {...slot} disabled={layer !== top} />
+            )}
           />
         </Box>
       );
+    }
+    if (layer.item.setup.uiOnly || layer.connect) {
+      return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
     const form = (
@@ -463,6 +503,7 @@ export default function BuildEnvironmentDrawer({
         >
           <Box
             aria-hidden={!!top || undefined}
+            inert={top ? "" : undefined}
             sx={{
               height: "100%",
               display: "flex",
@@ -484,6 +525,7 @@ export default function BuildEnvironmentDrawer({
             >
               <Box
                 aria-hidden={layer !== top || undefined}
+                inert={layer !== top ? "" : undefined}
                 sx={{
                   position: "absolute",
                   inset: 0,

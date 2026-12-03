@@ -480,6 +480,37 @@ membership models in particular, need the same review first.
   `bootstrap.propertyCatalog=false` and create them yourself). The bundled
   ClickHouse has only the `default` user, so `clickhouse.user` stays
   `default` with it.
+- The bundled stacks run the app and the collector as the `default` user
+  defined in the server's XML configuration. An external ClickHouse with a
+  narrower SQL user (`clickhouse.user`) must give it read access to the
+  system tables the app reads, for example:
+
+  ```sql
+  GRANT SELECT ON system.parts TO <user>;
+  GRANT SELECT ON system.query_log TO <user>;
+  GRANT SELECT ON system.processes TO <user>;
+  GRANT SELECT ON system.merges TO <user>;
+  GRANT SELECT ON system.mutations TO <user>;
+  GRANT SELECT ON system.clusters TO <user>;
+  GRANT SELECT ON system.grants TO <user>;
+  GRANT SELECT ON system.role_grants TO <user>;
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SELECT ON system.data_skipping_indices TO <user>;
+  ```
+
+  A span writer on a replicated cluster with the trajectory store on also
+  needs:
+
+  ```sql
+  GRANT SELECT(database, table, total_replicas, active_replicas) ON system.replicas TO <user>;
+  ```
+- Keep `access_control_improvements.select_from_system_db_requires_grant`
+  at its default, `true`. With it, system tables other than the few
+  ClickHouse always allows (such as `system.one` and `system.settings`),
+  including `system.query_log` and `system.processes`, need an explicit
+  grant; the SQL workbench's ClickHouse users must not read them. The bundled
+  ClickHouse sets this explicitly
+  ([`files/clickhouse/config.d/zz-access-control.xml`](files/clickhouse/config.d/zz-access-control.xml)).
 
 ### Redis
 
@@ -1285,9 +1316,11 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 - The code sandbox (`codeExecutor.enabled`) is the exception: nsjail needs a
   **privileged** container. Pod Security Admission `baseline` and
   `restricted` namespaces and some managed clusters refuse it. With the
-  sandbox off, custom code evals are refused; set `codeExecutor.localFallback`
-  to `true` only when everyone who can create evals is trusted: the code then
-  runs inside the worker pods.
+  sandbox off, code evals are refused, and that includes the built-in evals
+  that are defined as code (`is_json`, `equals`, `regex`, `bleu_score` and
+  the other deterministic ones). Set `codeExecutor.localFallback` to `true`
+  only when everyone who can create evals is trusted: the code then runs
+  inside the worker pods.
 - `networkPolicy.enabled` limits the datastores, gateway, serving and the
   sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
   reach the UI, API and collector, and blocks the sandbox from every private,
@@ -1337,7 +1370,7 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
 | API answers 400 Bad Request | `config.allowedHosts`: the Host header is not an allowed host |
 | The load balancer marks the API or collector unhealthy (`no healthy upstream`, 502, 503) | its own health checks, which skip the readiness probes: GKE `gatewayApi.gke.healthChecks`, EKS the `alb.ingress.kubernetes.io/healthcheck-*` Service annotations ([Gateway API](#gateway-api-recommended)) |
 | WebSockets drop, or long uploads fail after 15 to 60 s | [Timeouts and WebSockets](#timeouts-and-websockets) |
-| Custom code evals fail with "sandbox unavailable" | `codeExecutor` (see [Security](#security)) |
+| Code evals, including built-in function evals such as `is_json`, fail with "Code executor unavailable: the code-executor service could not be reached" | The workers cannot reach a code sandbox. With the defaults (`codeExecutor.enabled=false`, `codeExecutor.localFallback=false`) there is none, so every code eval is refused. Set `codeExecutor.enabled=true` (a privileged pod, see [Security](#security)); where the namespace refuses privileged pods and everyone who can create evals is trusted, set `codeExecutor.localFallback=true` instead. With the sandbox on, check `kubectl get pods` and the `code-executor` pod's logs |
 | The first-run setup screen marks a service down | `kubectl get pods`, then that service's logs |
 | Filters and widgets suggest no attributes, fi-collector logs `observed catalog replay failed` | the observed-attribute index and its `observed_catalog_writer` user (created by the bootstrap job unless `bootstrap.propertyCatalog=false`) |
 

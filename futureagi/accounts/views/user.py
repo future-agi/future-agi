@@ -1,13 +1,13 @@
 # views.py
 from datetime import datetime, timedelta
-from functools import lru_cache
 
 import structlog
+from django.conf import settings as django_settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.crypto import get_random_string
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -21,6 +21,7 @@ from accounts.authentication import (
     decrypt_message,
     generate_encrypted_message,
     get_client_ip,
+    login_service_unavailable_result,
 )
 from accounts.models import User
 from accounts.models.auth_token import (
@@ -68,16 +69,21 @@ from tracer.models.project import Project
 logger = structlog.get_logger(__name__)
 
 
-@lru_cache(maxsize=1)
-def _placeholder_login_hash():
-    # A usable hash: check_password returns early for an unusable one.
-    return make_password(get_random_string(32))
-
-
-def _check_unknown_account_password(password):
+def _hash_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
-    check would, so both cases do the same work."""
-    check_password(password, _placeholder_login_hash())
+    check would, so every case does the same work: one hash."""
+    make_password(password)
+
+
+def _local_host_request(request):
+    """A request to a local install (Host contains "localhost").
+
+    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
+    header cannot turn reCAPTCHA off there.
+    """
+    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
+        return False
+    return "localhost" in request.get_host()
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -123,11 +129,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            is_special_email = "futureagi" in email or "oodles" in email
-
-            if not (is_localhost or is_special_email):
-                if not verify_recaptcha(recaptcha_token):
+            if not _local_host_request(request):
+                if not verify_recaptcha(recaptcha_token, action="login"):
                     logger.error("recaptcha verification failed")
                     return self._gm.bad_request(
                         {
@@ -138,16 +141,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 else:
                     logger.debug("recaptcha verification passed")
             else:
-                logger.debug(
-                    "recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("login_recaptcha_skipped", reason="local_host")
 
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
                 user = User.objects.select_related("organization").get(email=email)
             except User.DoesNotExist:
-                _check_unknown_account_password(validated_data["password"])
+                _hash_unknown_account_password(validated_data["password"])
                 failed_attempts += 1
                 cache.set(
                     attempts_key, failed_attempts, settings.FAILED_ATTEMPTS_TIMEOUT
@@ -264,6 +265,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             from accounts.models.organization_membership import (
                 OrganizationMembership as _OrgMembership,
             )
+            from accounts.services.token_service import accept_pending_invites
+
+            # Signing in is the accept. Run it before the membership check so
+            # a user whose only membership is a pending invite gets into it.
+            accept_pending_invites(user)
 
             _first_active_membership = (
                 _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
@@ -396,11 +402,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             )
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                {
-                    "error": "Login temporarily unavailable",
-                    "error_code": "LOGIN_SERVICE_UNAVAILABLE",
-                    "message": get_error_message("LOGIN_SERVICE_UNAVAILABLE"),
-                },
+                login_service_unavailable_result(),
             )
 
         except Exception:
@@ -467,22 +469,20 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = "localhost" in request.get_host()
-            # Only allow localhost_bypass in DEBUG mode (security fix)
+            is_localhost = _local_host_request(request)
+            # Only allow localhost_bypass in DEBUG mode
             localhost_bypass = (
                 validated_data.get("localhost_bypass", False) and settings.DEBUG
             )
 
             if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token):
+                if not verify_recaptcha(recaptcha_token, action="refresh"):
                     logger.error("Refresh recaptcha verification failed")
                     return self._gm.bad_request("Verification failed.")
                 else:
                     logger.debug("Refresh recaptcha verification passed")
             else:
-                logger.debug(
-                    "Refresh recaptcha verification bypassed for localhost or special email"
-                )
+                logger.info("refresh_recaptcha_skipped", reason="local_host")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
@@ -496,53 +496,61 @@ class CustomTokenRefreshView(APIView):
                 logger.error(f"Token decryption failed: {str(e)}")
                 return self._gm.bad_request("Invalid token.")
 
-            if not AuthToken.objects.filter(
-                id=token_id, auth_type=AuthTokenType.REFRESH.value, is_active=True
-            ).exists():
-                return self._gm.bad_request("Invalid token.")
-
-            # Check if refresh token is older than 30 days
-
-            refresh_token_obj = AuthToken.objects.get(
-                id=token_id, auth_type=AuthTokenType.REFRESH.value
-            )
-            token_time = (
-                refresh_token_obj.created_at
-                if hasattr(refresh_token_obj, "created_at")
-                else refresh_token_obj.last_used_at
-            )
-            if not token_time:
-                return self._gm.bad_request("Invalid token.")
             token_cache_key = f"refresh_token_{token_id}"
-            if timezone.now() - token_time > timedelta(days=30):
-                # Deactivate the used refresh token (rotation)
-                AuthToken.objects.filter(
-                    id=token_id, auth_type=AuthTokenType.REFRESH.value
-                ).update(is_active=False)
-                cache.delete(token_cache_key)
-                return self._gm.bad_request(
-                    {"error": "Refresh token expired or invalid."}
+            # The refresh row stays locked until the new access row commits. A
+            # logout or password reset retiring it either runs first (and this
+            # refresh is refused) or waits for this commit; a password reset
+            # then also retires the new access row.
+            with transaction.atomic():
+                refresh_token_obj = (
+                    AuthToken.objects.select_for_update()
+                    .filter(
+                        id=token_id,
+                        auth_type=AuthTokenType.REFRESH.value,
+                        is_active=True,
+                    )
+                    .first()
                 )
+                if refresh_token_obj is None:
+                    return self._gm.bad_request("Invalid token.")
 
-            cached_token = cache.get(token_cache_key)
-            try:
-                user = cached_token.get("user") if cached_token else None
-            except AttributeError:
-                user = None
+                # Check if refresh token is older than 30 days
+                token_time = (
+                    refresh_token_obj.created_at
+                    if hasattr(refresh_token_obj, "created_at")
+                    else refresh_token_obj.last_used_at
+                )
+                if not token_time:
+                    return self._gm.bad_request("Invalid token.")
+                if timezone.now() - token_time > timedelta(days=30):
+                    # Deactivate the used refresh token (rotation)
+                    AuthToken.objects.filter(
+                        id=token_id, auth_type=AuthTokenType.REFRESH.value
+                    ).update(is_active=False)
+                    cache.delete(token_cache_key)
+                    return self._gm.bad_request(
+                        {"error": "Refresh token expired or invalid."}
+                    )
 
-            if not user:
-                user = User.objects.get(id=user_id)
+                cached_token = cache.get(token_cache_key)
+                try:
+                    user = cached_token.get("user") if cached_token else None
+                except AttributeError:
+                    user = None
 
-            if not user or not user.is_active:
-                return self._gm.bad_request("User is inactive or not found.")
+                if not user:
+                    user = User.objects.get(id=user_id)
 
-            # Create new access token
-            new_access_token = AuthToken.objects.create(
-                user=user,
-                auth_type=AuthTokenType.ACCESS.value,
-                last_used_at=timezone.now(),
-                is_active=True,
-            )
+                if not user or not user.is_active:
+                    return self._gm.bad_request("User is inactive or not found.")
+
+                # Create new access token
+                new_access_token = AuthToken.objects.create(
+                    user=user,
+                    auth_type=AuthTokenType.ACCESS.value,
+                    last_used_at=timezone.now(),
+                    is_active=True,
+                )
             new_access_token_encrypted = generate_encrypted_message(
                 {"user_id": str(user.id), "id": str(new_access_token.id)}
             )
@@ -596,6 +604,8 @@ def get_user_info(request):
         "onboarding", {}
     ).get("completed", False)
     data = user_serializer.data
+    if data["goals"] is None:
+        data["goals"] = []
     data["remember_me"] = remember_me
     data["get_started_completed"] = get_started_completed
     data["onboarding_completed"] = onboarding_completed

@@ -241,6 +241,32 @@ def _file_digests(environment: Mapping[str, bytes]) -> dict[str, str]:
     }
 
 
+def _source_documents(environment: Mapping[str, bytes]) -> dict[str, Any] | None:
+    manifest = _json(environment, "sources/manifest.json")
+    if not isinstance(manifest, dict):
+        return None
+    sources = [
+        {
+            "source_id": source["source_id"],
+            "purpose": source["purpose"],
+        }
+        for source in manifest.get("sources") or []
+        if isinstance(source, dict)
+        and isinstance(source.get("source_id"), str)
+        and isinstance(source.get("purpose"), str)
+    ]
+    return {
+        "schema_version": manifest.get("schema_version"),
+        "snapshot_digest": manifest.get("snapshot_digest"),
+        "source_count": len(sources),
+        "sources": sources,
+        "tested_agent_projection_sha256": manifest.get(
+            "tested_agent_projection_sha256"
+        ),
+        "validation_status": manifest.get("validation_status"),
+    }
+
+
 def _stage_outputs(pair_body: bytes) -> list[dict[str, Any]]:
     from simulate.services.hosted_harness_gateway import (
         authoring_stage_outputs_from_archive,
@@ -328,6 +354,9 @@ def prepare_pieces(
         ],
         "authoring_revisions": [authoring_revision],
     }
+    source_documents = _source_documents(split.environment)
+    if source_documents is not None:
+        environment_documents["sources"] = source_documents
     dropped = dropped_documents(split.suite)
     suite_documents_ = {
         "scenarios": scenarios,
@@ -433,6 +462,19 @@ def recorded_revisions(version: Any) -> list[str]:
         for one in (version.documents or {}).get("authoring_revisions") or []
         if one
     ]
+
+
+def _note_pair(pair: Any, *versions: Any) -> None:
+    """A pair composed from these versions stands for them too. A version recording
+    none is left alone: its first revision names the build that certified it. A
+    label the backfill found unverified is not recorded either."""
+    from simulate.services.harness_versioning.backfill import unverified_revisions
+
+    for version in versions:
+        if recorded_revisions(version) and pair.revision not in {
+            label for label, _key in unverified_revisions(version)
+        }:
+            note_revision(version, pair.revision)
 
 
 def note_revision(version: Any, revision: str) -> None:
@@ -1710,6 +1752,7 @@ def move_agent(
             pair,
             agent_version_id=version.id,
         )
+        _note_pair(pair, environment_version, suite_version)
         payload["metadata"] = metadata
         locked.payload = payload
         update_fields.append("payload")
@@ -1974,6 +2017,7 @@ def move_default(
     The pair's runnable archive is found before anything moves, and the whole move is
     one transaction.
     """
+    from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_versioning.drafts import require_no_rebuild
     from simulate.services.hosted_harness import not_pickable
 
@@ -1986,6 +2030,8 @@ def move_default(
         locked = lock_environment(environment)
         require_not_busy(locked, piece)
         require_no_rebuild(locked, piece=piece)
+        # Autosave moves defaults through set_defaults, not here.
+        fix_runs.require_no_active_fix(locked)
         versions = model.no_workspace_objects.filter(
             job=locked, id=version_id, status=VersionStatus.ACTIVE
         )
@@ -2034,6 +2080,7 @@ def move_default(
             pieces={piece},
             outgoing_agent_version_id=locked.agent_version_id,
         )
+        _note_pair(pair, environment_version, suite_version)
         if current is not None and current.includes_draft_edits:
             _offer_reapply(locked, piece, current)
     logger.info(

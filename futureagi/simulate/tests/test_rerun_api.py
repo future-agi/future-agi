@@ -212,6 +212,18 @@ def call_execution_te2(db, test_execution_2, scenario):
     )
 
 
+def customer_cost_breakdown(scale=1):
+    return {
+        "stt": {"duration": 60 * scale, "cost": 0.01 * scale},
+        "llm": {
+            "prompt_tokens": 100 * scale,
+            "completion_tokens": 50 * scale,
+            "cost": 0.03 * scale,
+        },
+        "tts": {"characters": 200 * scale, "cost": 0.05 * scale},
+    }
+
+
 def _actor_turn(call_execution):
     """One actor turn on the call: who spoke it is kept beside the transcript row."""
     from simulate.models import CallTranscriptActor
@@ -997,6 +1009,41 @@ class TestTestExecutionRerunView:
         test_execution_2.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.RUNNING
         assert test_execution_2.status == TestExecution.ExecutionStatus.RUNNING
+
+    @pytest.mark.requires_ee
+    @patch("simulate.temporal.client.rerun_call_executions")
+    def test_bulk_rerun_call_and_eval_snapshots_each_calls_customer_costs(
+        self,
+        mock_rerun,
+        auth_client,
+        run_test,
+        test_execution,
+        call_execution,
+        test_execution_2,
+        call_execution_te2,
+    ):
+        mock_rerun.return_value = {"workflow_id": "test-workflow-id", "merged": False}
+        calls = (call_execution, call_execution_te2)
+        for index, call in enumerate(calls, start=1):
+            call.customer_cost_cents = 9 * index
+            call.customer_cost_breakdown = customer_cost_breakdown(index)
+            call.save(update_fields=["customer_cost_cents", "customer_cost_breakdown"])
+
+        response = auth_client.post(
+            self.URL_TEMPLATE.format(run_test.id),
+            {"rerun_type": "call_and_eval", "select_all": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["overall_success_count"] == len(calls)
+        for index, call in enumerate(calls, start=1):
+            call.refresh_from_db()
+            assert call.customer_cost_cents is None
+            assert call.customer_cost_breakdown is None
+            snapshot = CallExecutionSnapshot.objects.get(call_execution=call)
+            assert snapshot.customer_cost_cents == 9 * index
+            assert snapshot.customer_cost_breakdown == customer_cost_breakdown(index)
 
     @pytest.mark.requires_ee
     @patch("simulate.temporal.client.rerun_call_executions")

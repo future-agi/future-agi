@@ -51,8 +51,17 @@ from tracer.utils.pii_scrubber import (
     redact,
 )
 
-# Sources one import may hold.
+# Sources an Error Feed issue's import or a transcript import may hold.
 MAX_SOURCES = 20
+# Sources one Observe or dataset import may hold: sessions, calls, traces or rows.
+MAX_IMPORT_SOURCES = 2000
+# The generated variants a ``variants`` import drafts of each source.
+VARIANTS = (1, 2)
+# Cases one import may hold: each source and, in a variants import, its variants.
+MAX_IMPORT_CASES = MAX_IMPORT_SOURCES * (1 + len(VARIANTS))
+# Cases one builder turn drafts, variants included: an import drafts in batches,
+# one batch at a time.
+DRAFT_BATCH = 20
 # Characters of conversation text and tool inputs and outputs one import
 # carries, shared equally by its sources. Redaction analyses every one of them
 # on each read: about 45 microseconds a character on the shared dev box
@@ -68,6 +77,7 @@ MAX_OPEN_IMPORTS = 50
 # (a blocked case). An import stays listed while it has one.
 OPEN_CASE_STATUSES = (
     EvidenceImportCase.Status.PENDING,
+    EvidenceImportCase.Status.QUEUED,
     EvidenceImportCase.Status.DRAFTED,
     EvidenceImportCase.Status.BLOCKED,
 )
@@ -92,6 +102,7 @@ TRANSCRIPT_STATE_MISSING = (
     "records to the scenario after drafting."
 )
 ROW_UNAVAILABLE = "The row or its dataset was deleted."
+READ_LATER = "Read when drafted."
 # A blocked case whose source a later import of the environment brought in again:
 # that import's case is the one to draft now.
 RETRIED_LATER = "Retried in a later import."
@@ -325,25 +336,33 @@ class OpenEvidenceImport:
     source_available: bool
     case_count: int
     added_count: int
+    drafted_count: int
+    queued_count: int
     status: OpenStatus
     created_at: datetime
     can_discard: bool
 
 
-def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImport]:
+def open_evidence_imports(
+    environment: HostedHarnessJob, *, readable: frozenset[str] | None = None
+) -> list[OpenEvidenceImport]:
     """The environment's imports a person can still finish, newest first: those
     with a case to draft, add or retry, or being drafted. An Error Feed issue's
     import is finished on its epoch's page, so it is not listed. Read from what the
-    import stores only: no source is read again and nothing is redacted."""
+    import stores only: no source is read again and nothing is redacted.
+    ``readable``: for a coding agent, as import_bundle; its counts and names leave out
+    the cases added as scenarios it cannot read."""
+    counted = _shown_cases(readable, "cases__")
     imports = (
         EvidenceImport.no_workspace_objects.filter(
             environment=environment, deleted=False, source_issue__isnull=True
         )
         .annotate(
-            case_count=Count("cases"),
+            case_count=Count("cases", filter=counted),
             open_count=Count("cases", filter=Q(cases__status__in=OPEN_CASE_STATUSES)),
             added_count=Count(
-                "cases", filter=Q(cases__status=EvidenceImportCase.Status.ADDED)
+                "cases",
+                filter=Q(cases__status=EvidenceImportCase.Status.ADDED) & counted,
             ),
             drafted_count=Count(
                 "cases", filter=Q(cases__status=EvidenceImportCase.Status.DRAFTED)
@@ -351,10 +370,13 @@ def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImp
             pending_count=Count(
                 "cases", filter=Q(cases__status=EvidenceImportCase.Status.PENDING)
             ),
+            queued_count=Count(
+                "cases", filter=Q(cases__status=EvidenceImportCase.Status.QUEUED)
+            ),
             # The first transcript's name, as the person gave it (redacted).
             transcript_name=Subquery(
                 EvidenceImportCase.no_workspace_objects.filter(
-                    evidence_import=OuterRef("pk")
+                    _shown_cases(readable), evidence_import=OuterRef("pk")
                 )
                 .order_by("position")
                 .annotate(given=KeyTextTransform("name", "transcript"))
@@ -375,6 +397,8 @@ def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImp
             source_available=source is None or not source.deleted,
             case_count=one.case_count,
             added_count=one.added_count,
+            drafted_count=one.drafted_count,
+            queued_count=one.queued_count,
             status=_open_status(one),
             created_at=one.created_at,
             can_discard=one.drafting_job_id is None,
@@ -383,8 +407,20 @@ def open_evidence_imports(environment: HostedHarnessJob) -> list[OpenEvidenceImp
     ]
 
 
+def _shown_cases(readable: frozenset[str] | None, prefix: str = "") -> Q:
+    """The cases a reader may read (import_bundle): every case, or for a coding agent
+    every case but those added as a scenario it cannot read (``readable``)."""
+    if readable is None:
+        return Q()
+    added = EvidenceImportCase.Status.ADDED
+    others = [one for one in EvidenceImportCase.Status if one != added]
+    return Q(**{f"{prefix}status__in": others}) | Q(
+        **{f"{prefix}status": added, f"{prefix}scenario_key__in": readable}
+    )
+
+
 def _open_status(evidence_import) -> OpenStatus:
-    if evidence_import.drafting_job_id is not None:
+    if evidence_import.drafting_job_id is not None or evidence_import.queued_count:
         return "drafting"
     # Listed, yet nothing to draft or add: only blocked cases are left.
     if not evidence_import.pending_count and not evidence_import.drafted_count:
@@ -410,21 +446,31 @@ def evidence_origins(environment: HostedHarnessJob, scenario_keys) -> list[FixEv
         duplicate_of__status=EvidenceImportCase.Status.ADDED,
         duplicate_of__scenario_key__in=list(scenario_keys),
     )
+    # A case a person merged into another counts as one more source of it.
+    merged = Q(
+        status=EvidenceImportCase.Status.MERGED,
+        merged_into__status=EvidenceImportCase.Status.ADDED,
+        merged_into__scenario_key__in=list(scenario_keys),
+    )
     cases = (
         EvidenceImportCase.no_workspace_objects.filter(
-            added | repeated,
+            added | repeated | merged,
             evidence_import__environment=environment,
             evidence_import__deleted=False,
         )
-        .select_related("evidence_import", "duplicate_of")
-        .order_by("evidence_import__created_at", "position")
+        .select_related("evidence_import", "duplicate_of", "merged_into")
+        .order_by("evidence_import__created_at", "position", "variant")
     )
     origins: dict[str, FixEvidence] = {}
     for case in cases:
-        original = case.duplicate_of
+        original = (
+            case.merged_into
+            if case.status == EvidenceImportCase.Status.MERGED
+            else case.duplicate_of
+        )
         scenario_key = (
             original.scenario_key
-            if case.status == EvidenceImportCase.Status.DUPLICATE and original
+            if case.status != EvidenceImportCase.Status.ADDED and original
             else case.scenario_key
         )
         origin = origins.setdefault(
@@ -487,6 +533,41 @@ def import_columns(evidence_import: EvidenceImport) -> DatasetColumns | None:
     return DatasetColumns.model_validate(evidence_import.dataset_columns)
 
 
+def evidence_parts(
+    evidence_import: EvidenceImport, evidence: SourceEvidence
+) -> dict[str, dict[str, str]]:
+    """What each part of a source held when it was read, as the review's
+    evidence table names it (``EvidenceImportCase.parts``)."""
+    if is_transcript(evidence_import):
+        tools, state = (
+            _tools_as("missing", TRANSCRIPT_NO_TOOLS),
+            TRANSCRIPT_STATE_MISSING,
+        )
+    elif is_dataset(evidence_import):
+        tools, state = _tools_as("missing", ROW_NO_TOOLS), ROW_STATE_MISSING
+    else:
+        tools, state = _tools(evidence), STATE_MISSING
+    parts = {
+        "transcript": _turns_part(evidence),
+        "tool_calls": tools.tool_calls,
+        "tool_inputs": tools.tool_inputs,
+        "tool_outputs": tools.tool_outputs,
+        "starting_state": EvidencePart(status="missing", reason=state),
+    }
+    return {
+        name: {"status": part.status, "reason": part.reason}
+        for name, part in parts.items()
+    }
+
+
+def share_ways(evidence_import: EvidenceImport) -> int:
+    """How many ways the import's budget is split for each source, whenever it
+    is read: among its sources, at most one batch of them. Fixed for the
+    import, so a source read again keeps the share its fingerprint was taken at."""
+    sources = sum(1 for case in evidence_import.cases.all() if case.variant == 0)
+    return max(1, min(sources, DRAFT_BATCH))
+
+
 def current_evidence(
     evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
 ) -> dict[str, SourceEvidence]:
@@ -498,10 +579,8 @@ def current_evidence(
             for case in cases
             if (found := _stored_evidence(case)) is not None
         }
-    source_ids = [case.source_id for case in cases]
-    # Each source keeps the share it was cut to when the import was made: the
-    # budget split among all the import's cases, not only those read now.
-    shared_by = len(evidence_import.cases.all())
+    source_ids = list(dict.fromkeys(case.source_id for case in cases))
+    shared_by = share_ways(evidence_import)
     if is_dataset(evidence_import):
         columns = import_columns(evidence_import)
         if evidence_import.dataset is None or columns is None:
@@ -652,7 +731,9 @@ def content_digest(evidence: SourceEvidence) -> str:
         for part in (call.error or "", call.input, call.output)
     ]
     expected = [] if evidence.expected is None else [evidence.expected]
-    texts = [" ".join(text.split()) for text in _redacted(turns + calls + expected)]
+    texts = [
+        " ".join(text.split()) for text in redacted_texts(turns + calls + expected)
+    ]
     said, done = texts[: len(turns)], texts[len(turns) : len(turns) + len(calls)]
     body = json.dumps(
         {
@@ -679,7 +760,7 @@ def _as_text(value: object) -> str:
     )
 
 
-def _redacted(texts: list[str]) -> list[str]:
+def redacted_texts(texts: list[str]) -> list[str]:
     """Each text with every value redaction finds replaced with its token."""
     if not texts:
         return []
@@ -690,16 +771,41 @@ def _redacted(texts: list[str]) -> list[str]:
 def import_bundle(
     evidence_import: EvidenceImport,
     evidence: dict[str, SourceEvidence] | None = None,
+    *,
+    readable: frozenset[str] | None = None,
 ) -> ImportBundle:
     """The import as the review shows it. ``evidence`` is what its sources hold
     now (``current_evidence``); it is read when not given. A case repeating another
-    of this import is left out: that one is proposed, and counts it as a source."""
+    of this import is left out: that one is proposed, and counts it as a source.
+    ``readable``: for a coding agent, the environment's cases it may read
+    (agent_fix_outside.cases_readable). A case added to the suite as any other
+    scenario is left out, and so is one repeating a case that was: it holds the same
+    evidence. A case not added yet is no scenario of the environment, so it stays."""
     every = list(evidence_import.cases.all())
     own = {case.id for case in every}
     cases = [case for case in every if case.duplicate_of_id not in own]
+    if readable is not None:
+        added = EvidenceImportCase.Status.ADDED
+        unreadable = {
+            case_id
+            for case_id, key in EvidenceImportCase.no_workspace_objects.filter(
+                id__in=[case.duplicate_of_id for case in cases if case.duplicate_of_id],
+                status=added,
+            ).values_list("id", "scenario_key")
+            if key not in readable
+        }
+        cases = [
+            case
+            for case in cases
+            if (case.status != added or case.scenario_key in readable)
+            and case.duplicate_of_id not in unreadable
+        ]
     also, repeated = _provenance(cases)
     if evidence is None:
-        evidence = current_evidence(evidence_import, cases)
+        # A source not read yet is read when its batch drafts, never here.
+        evidence = current_evidence(
+            evidence_import, [case for case in cases if case.parts is not None]
+        )
     # A source the import found nothing for stays unavailable: it was frozen so.
     current = {
         case.source_id: evidence.get(case.source_id)
@@ -950,12 +1056,16 @@ def _case(
     ``name`` what any other case is called (blank for an Observe source).
     ``also_from`` and ``duplicate_of`` are its other sources (``_provenance``)."""
     row = source_kind == EvidenceImport.SourceKind.DATASET
+    unread = case.parts is None and stored is None
     if evidence is None:
         # A drafted, blocked or added case keeps what became of it; only one
         # still waiting reads as unavailable. Its evidence is gone either way.
-        pending = case.status == EvidenceImportCase.Status.PENDING
+        # One not read yet is read when its batch drafts.
+        pending = not unread and case.status == EvidenceImportCase.Status.PENDING
         reason = (
-            case.reason
+            READ_LATER
+            if unread
+            else case.reason
             if case.status == EvidenceImportCase.Status.UNAVAILABLE
             else ROW_UNAVAILABLE
             if row
@@ -967,7 +1077,7 @@ def _case(
             name=name,
             status=EvidenceImportCase.Status.UNAVAILABLE if pending else case.status,
             reason=reason if pending or not case.reason else case.reason,
-            source_available=False,
+            source_available=unread,
             scenario_key=case.scenario_key,
             scenario_name=case.scenario_name,
             new_checks=_new_checks(case),
@@ -1330,7 +1440,7 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             (
                 "# The person says they come from production: each case is "
                 "regression evidence."
-                if evidence_import.declared_production
+                if is_production(evidence_import)
                 else "# The person did not say they come from production. Never "
                 "write a case as something a customer did."
             ),
@@ -1347,7 +1457,7 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             (
                 "# The person says they come from production: each case is "
                 "regression evidence."
-                if evidence_import.declared_production
+                if is_production(evidence_import)
                 else "# The person did not say they come from production. Never "
                 "write a case as something a customer did."
             ),
@@ -1356,6 +1466,8 @@ def _document_head(evidence_import: EvidenceImport, reason: str) -> list[str]:
             "assume about the starting state is synthetic and must be labelled so.",
             "# Labels are the row's label columns: input evidence. The expected "
             "outcome is the row's expected outcome column.",
+            "# Labels named Account, Persona or Record are the row's starting "
+            "facts: seed them as the scenario's records and caller, as written.",
         ]
     kind = evidence_import.source_kind
     return [

@@ -1,12 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
-import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { exactPath } from '../../lib/url';
-// The isolated E2E stack has no Enterprise license (fix_my_agent is
-// requires_license), no builder and no simulation runner, so it cannot hold a
-// finished run or an epoch. Stub only those responses here, as FEED-E2E-001
+// The isolated E2E stack has no builder and no simulation runner, so it cannot
+// hold a finished run or an epoch. Stub only those responses here, as FEED-E2E-001
 // does; the routing, the drawer, the launch form, the request it sends and the
 // epoch page are the product's own. The launch flag, the variation rows, the
 // sweep and the refusals behind this are covered by
@@ -200,13 +198,6 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   };
   let epoch: Json | null = null;
 
-  // The real capabilities, with only fix_my_agent switched on.
-  await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await fetchRoute(route);
-    const json = await response.json();
-    json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
-    await route.fulfill({ response, json });
-  });
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/calls/`), (route) =>
     route.fulfill({ json: runCalls(executionId, seen.connectedCalls) }),
   );
@@ -215,6 +206,20 @@ async function stubEpochApi(page: Page, executionId: string, fixId: string) {
   // a run the stack does not hold, and its error toast can cover the form's button.
   await page.route(endsWith(`/simulate/v3/test-executions/${executionId}/reliability/`), (route) =>
     route.fulfill({ json: { pass_hat_1: null, rows: [] } }),
+  );
+  // GET /simulate/test-executions/<id>/kpis/ (RunTestKPIsView kpi_data): the run
+  // page reads Debug failures' failing count from here. Unstubbed, it 404s for a
+  // run the stack does not hold, and its "Test execution not found." toast can
+  // cover the form's button. The same calls as above: six of them failing.
+  await page.route(endsWith(`/simulate/test-executions/${executionId}/kpis/`), (route) =>
+    route.fulfill({
+      json: {
+        agent_type: 'voice', total_calls: 15, completed_calls: 15, calls_attempted: 15,
+        connected_calls: seen.connectedCalls, debug_failures_connected_calls: seen.connectedCalls,
+        failing_calls: 6, calls_connected_percentage: (seen.connectedCalls / 15) * 100,
+        scenario_graphs: {},
+      },
+    }),
   );
   await page.route(endsWith(`/simulate/test-executions/${executionId}/debug-analysis/`), (route) => {
     if (route.request().method() === 'POST') {

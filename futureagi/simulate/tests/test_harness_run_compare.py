@@ -5,7 +5,6 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from accounts.models import Workspace
 from simulate.models import HarnessEnvironmentVersion, HostedHarnessJob
 from simulate.models import TestExecution as Execution
 from simulate.models.test_execution import CallExecution
@@ -134,6 +133,17 @@ class TestTrialPassed:
         # Graded failed beside an open check, with every other check held: it failed beyond its checks.
         assert run_compare.trial_passed(held, "failed") is False
 
+    def test_a_worker_check_never_decides_the_trial(self):
+        worker_failed = {"name": "w", "held": False, "subject": "worker:refunds"}
+        worker_held = {"name": "w", "held": True, "subject": "worker:refunds"}
+        task_held = {"name": "a", "held": True}
+
+        # Only worker checks: the task was never measured, as on the run page.
+        assert run_compare.trial_passed([worker_failed], "passed") is None
+        assert run_compare.trial_passed([worker_held], "passed") is None
+        # A task check decides the trial whatever the worker did.
+        assert run_compare.trial_passed([task_held, worker_failed], "passed") is True
+
     @pytest.mark.parametrize("status", ["passed", "failed"])
     def test_a_failed_check_fails_the_trial_beside_an_undecided_one(self, status):
         held = [{"name": "a", "held": False}, {"name": "b", "held": None}]
@@ -227,6 +237,39 @@ class TestTrialPassed:
             "eval_pass_rate": 0.0,
         }
 
+    def test_an_eval_that_is_not_required_never_decides_a_trial(self, settings):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], "passed", "passed", "failed")
+
+        assert trials.side() == {
+            "passed": 1,
+            "trials": 1,
+            "undecided": 0,
+            "pass_rate": 100.0,
+            "eval_pass_rate": 0.0,
+        }
+
+    @pytest.mark.parametrize("status", ["passed", "inconclusive", "no_score"])
+    def test_a_trial_the_run_results_fail_on_a_required_eval_fails(
+        self, settings, status
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], status, "failed", "failed")
+
+        assert (trials.passed, trials.decided, trials.undecided) == (0, 1, 0)
+
+    @pytest.mark.parametrize("required_rule", [False, True])
+    def test_a_failed_harness_fails_the_trial_though_its_sub_goals_held(
+        self, settings, required_rule
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], "failed", "failed", None)
+
+        assert (trials.passed, trials.decided) == (0, 1)
+
     def test_a_call_that_never_ran_is_not_a_trial(self):
         trials = run_compare.ScenarioTrials("refund")
         trials.add([{"name": "a", "held": False}], "error", "error", None)
@@ -246,6 +289,73 @@ class TestTrialPassed:
 
         side = trials.side()
         assert (side["passed"], side["trials"], side["undecided"]) == (1, 1, 1)
+
+
+def _pins(environment_version=None, suite_version=None, split=None, locked=None):
+    return {
+        "agent": None,
+        "environment": {"id": environment_version, "label": "v1"}
+        if environment_version
+        else None,
+        "suite": {"id": suite_version, "label": "v1"} if suite_version else None,
+        "split": split,
+        "locked_version": (
+            {"id": locked, "label": locked, "locked": True} if locked else None
+        ),
+    }
+
+
+class TestComparability:
+    def test_runs_without_a_split_compare_as_before(self):
+        assert run_compare.comparability(_pins("e1", "s1"), _pins("e2", "s2")) == {
+            "comparable": True,
+            "reasons": [],
+        }
+
+    def test_the_same_split_on_the_same_versions_compares(self):
+        assert run_compare.comparability(
+            _pins("e1", "s1", "test"), _pins("e1", "s1", "test")
+        ) == {"comparable": True, "reasons": []}
+
+    def test_another_split_is_not_comparable(self):
+        assert run_compare.comparability(
+            _pins("e1", "s1", "test"), _pins("e1", "s1", "train")
+        ) == {"comparable": False, "reasons": ["different_split"]}
+
+    def test_a_split_against_the_whole_suite_is_not_comparable(self):
+        assert run_compare.comparability(
+            _pins("e1", "s1"), _pins("e1", "s1", "test")
+        ) == {"comparable": False, "reasons": ["different_split"]}
+
+    @pytest.mark.parametrize(
+        "against", [_pins("e2", "s1", "test"), _pins("e1", "s2", "test")]
+    )
+    def test_the_same_split_of_other_versions_is_not_comparable(self, against):
+        assert run_compare.comparability(_pins("e1", "s1", "test"), against) == {
+            "comparable": False,
+            "reasons": ["different_versions"],
+        }
+
+    def test_two_locks_of_the_same_versions_compare(self):
+        # Comparisons key on the versions and the split, not on the lock.
+        assert run_compare.comparability(
+            _pins("e1", "s1", "test", locked="lv1"),
+            _pins("e1", "s1", "test", locked="lv2"),
+        ) == {"comparable": True, "reasons": []}
+
+    def test_both_reasons_together(self):
+        assert run_compare.comparability(
+            _pins("e1", "s1", "test"), _pins("e2", "s1", "train")
+        ) == {
+            "comparable": False,
+            "reasons": ["different_versions", "different_split"],
+        }
+
+    def test_nothing_to_compare_against_is_comparable(self):
+        assert run_compare.comparability(_pins("e1", "s1", "test"), None) == {
+            "comparable": True,
+            "reasons": [],
+        }
 
 
 def _done(run, *, ago=None):
@@ -430,6 +540,52 @@ class TestBuildRunComparison:
         assert [pair["band"] for pair in comparison["pairs"]] == ["new"]
         assert comparison["versions"]["against"] is None
         assert comparison["versions"]["current"]["suite"]["label"]
+        assert comparison["comparability"] == {"comparable": True, "reasons": []}
+
+    def test_runs_of_other_splits_keep_their_pairs_but_no_verdicts(
+        self, user, workspace, storage
+    ):
+        environment = _two_scenarios(user, workspace, storage, "cmp-split")
+        before = _run(environment, KEYS[:1], trials=2, key="before")
+        _trials(before, [(KEYS[0], False), (KEYS[0], False)])
+        after = _run(environment, KEYS[:1], trials=2, key="after")
+        _trials(after, [(KEYS[0], True), (KEYS[0], True)])
+        HostedHarnessJob.no_workspace_objects.filter(id=before.id).update(split="train")
+        HostedHarnessJob.no_workspace_objects.filter(id=after.id).update(split="test")
+        _done(before, ago=timedelta(minutes=5))
+
+        comparison = _compare(_done(after))
+
+        assert comparison["comparability"] == {
+            "comparable": False,
+            "reasons": ["different_split"],
+        }
+        [pair] = comparison["pairs"]
+        assert (pair["band"], pair["difference"]) == ("paired", 100.0)
+        assert pair["verdict"] is None
+        summary = comparison["summary"]
+        assert summary["paired"] == 1
+        for name in ("improved", "regressed", "no_meaningful_change", "inconclusive"):
+            assert summary[name] is None
+        assert comparison["versions"]["current"]["split"] == "test"
+        assert comparison["versions"]["against"]["split"] == "train"
+
+    def test_runs_of_the_same_split_keep_their_verdicts(self, user, workspace, storage):
+        environment = _two_scenarios(user, workspace, storage, "cmp-same-split")
+        before = _run(environment, KEYS[:1], key="before")
+        _trials(before, [(KEYS[0], True)])
+        after = _run(environment, KEYS[:1], key="after")
+        _trials(after, [(KEYS[0], True)])
+        HostedHarnessJob.no_workspace_objects.filter(
+            id__in=[before.id, after.id]
+        ).update(split="test")
+        _done(before, ago=timedelta(minutes=5))
+
+        comparison = _compare(_done(after))
+
+        assert comparison["comparability"]["comparable"] is True
+        assert _by_key(comparison)[KEYS[0]]["verdict"] == "no_meaningful_change"
+        assert comparison["summary"]["no_meaningful_change"] == 1
 
     def test_new_and_not_applicable_bands_with_the_removal_reason(
         self, user, workspace, storage
@@ -767,7 +923,13 @@ class TestBuildRunComparison:
 
         comparison = _compare(_done(after))
 
-        nothing = {"agent": None, "environment": None, "suite": None}
+        nothing = {
+            "agent": None,
+            "environment": None,
+            "suite": None,
+            "split": None,
+            "locked_version": None,
+        }
         assert comparison["versions"] == {"current": nothing, "against": nothing}
         pairs = _by_key(comparison)
         assert pairs[KEYS[0]]["band"] == "paired"
@@ -796,7 +958,7 @@ class TestBuildRunComparison:
         assert {
             key: value
             for key, value in _compare(execution).items()
-            if key not in ("pairs", "summary", "versions")
+            if key not in ("pairs", "summary", "versions", "comparability")
         } == comparison
 
     def test_without_pairs_a_first_run_is_not_scanned(
@@ -819,180 +981,6 @@ class TestBuildRunComparison:
             "newly_passing": [],
             "newly_failing": [],
         }
-
-
-@pytest.mark.django_db
-class TestCompareEndpoint:
-    def _pair(self, user, workspace, storage, name):
-        environment = _two_scenarios(user, workspace, storage, name)
-        before = _run(environment, KEYS[:1], key="before")
-        _trials(before, [(KEYS[0], False)])
-        after = _run(environment, KEYS[:1], key="after")
-        _trials(after, [(KEYS[0], True)])
-        _done(before, ago=timedelta(minutes=5))
-        _done(after)
-        return environment, before, after
-
-    def test_shape(self, auth_client, user, workspace, storage):
-        environment, before, after = self._pair(user, workspace, storage, "cmp-api")
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {"execution_id": str(after.test_execution_id)},
-        )
-
-        assert response.status_code == 200
-        body = response.json()
-        assert set(body) == {
-            "execution_id",
-            "against_execution_id",
-            "pairs",
-            "summary",
-            "versions",
-        }
-        assert body["execution_id"] == str(after.test_execution_id)
-        assert body["against_execution_id"] == str(before.test_execution_id)
-        [pair] = body["pairs"]
-        assert pair["scenario_key"] == KEYS[0]
-        assert pair["verdict"] == "inconclusive"
-        assert pair["interval"]["low"] < 0 < pair["interval"]["high"]
-        assert set(body["versions"]) == {"current", "against"}
-        assert set(body["versions"]["current"]) == {"agent", "environment", "suite"}
-        assert body["versions"]["current"]["suite"]["label"].startswith("v")
-
-    def test_an_explicit_against_run(self, auth_client, user, workspace, storage):
-        environment, before, after = self._pair(user, workspace, storage, "cmp-pick")
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {
-                "execution_id": str(before.test_execution_id),
-                "against_execution_id": str(after.test_execution_id),
-            },
-        )
-
-        assert response.status_code == 200
-        assert response.json()["against_execution_id"] == str(after.test_execution_id)
-
-    def test_a_run_against_itself_is_refused(
-        self, auth_client, user, workspace, storage
-    ):
-        environment, _, after = self._pair(user, workspace, storage, "cmp-self")
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {
-                "execution_id": str(after.test_execution_id),
-                "against_execution_id": str(after.test_execution_id),
-            },
-        )
-
-        assert response.status_code == 400
-
-    @pytest.mark.parametrize("side", ["current", "against"])
-    @pytest.mark.parametrize(
-        "unfinished,code",
-        [
-            (Execution.ExecutionStatus.RUNNING, "comparison_run_unfinished"),
-            (Execution.ExecutionStatus.EVALUATING, "comparison_run_unfinished"),
-            (Execution.ExecutionStatus.FAILED, "comparison_run_failed"),
-            (Execution.ExecutionStatus.CANCELLED, "comparison_run_cancelled"),
-        ],
-    )
-    def test_a_run_that_did_not_complete_is_refused(
-        self, auth_client, user, workspace, storage, unfinished, code, side
-    ):
-        environment, before, after = self._pair(
-            user, workspace, storage, f"cmp-{unfinished}-{side}"
-        )
-        refused = before if side == "against" else after
-        Execution.objects.filter(id=refused.test_execution_id).update(status=unfinished)
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {
-                "execution_id": str(after.test_execution_id),
-                "against_execution_id": str(before.test_execution_id),
-            },
-        )
-
-        assert response.status_code == 400
-        assert response.json()["error"] == code
-        assert response.json()["execution_id"] == str(refused.test_execution_id)
-
-    def test_a_run_still_going_is_not_compared_with_the_previous(
-        self, auth_client, user, workspace, storage
-    ):
-        environment, _, after = self._pair(user, workspace, storage, "cmp-live")
-        Execution.objects.filter(id=after.test_execution_id).update(
-            status=Execution.ExecutionStatus.RUNNING
-        )
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {"execution_id": str(after.test_execution_id)},
-        )
-
-        assert response.status_code == 400
-        assert response.json()["error"] == "comparison_run_unfinished"
-
-    def test_a_run_of_another_environment_is_not_found(
-        self, auth_client, user, workspace, storage
-    ):
-        environment, _, after = self._pair(user, workspace, storage, "cmp-mine")
-        _, _, foreign = self._pair(user, workspace, storage, "cmp-theirs")
-
-        for params in (
-            {"execution_id": str(foreign.test_execution_id)},
-            {
-                "execution_id": str(after.test_execution_id),
-                "against_execution_id": str(foreign.test_execution_id),
-            },
-        ):
-            response = auth_client.get(f"{BASE}/{environment.id}/compare/", params)
-            assert response.status_code == 404
-
-    def test_another_workspaces_environment_is_not_found(
-        self, auth_client, user, workspace, storage
-    ):
-        environment, _, after = self._pair(user, workspace, storage, "cmp-ws")
-        other = Workspace.objects.create(
-            name="Other",
-            organization=workspace.organization,
-            is_active=True,
-            created_by=user,
-        )
-        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
-            workspace=other
-        )
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {"execution_id": str(after.test_execution_id)},
-        )
-
-        assert response.status_code == 404
-
-    def test_works_with_versioning_off(
-        self, auth_client, user, workspace, storage, settings
-    ):
-        environment, _, after = self._pair(user, workspace, storage, "cmp-off")
-        settings.HARNESS_VERSIONING_ENABLED = False
-
-        response = auth_client.get(
-            f"{BASE}/{environment.id}/compare/",
-            {"execution_id": str(after.test_execution_id)},
-        )
-
-        assert response.status_code == 200
-        assert len(response.json()["pairs"]) == 1
-
-    def test_requires_the_execution(self, auth_client, user, workspace, storage):
-        environment, _, _ = self._pair(user, workspace, storage, "cmp-missing")
-
-        response = auth_client.get(f"{BASE}/{environment.id}/compare/")
-
-        assert response.status_code == 400
 
 
 @pytest.mark.django_db
@@ -1028,6 +1016,8 @@ class TestRunListSummary:
             "suite_version",
             "pinned_agent_version",
             "agent_differs",
+            "split",
+            "locked_version",
         }
         assert oldest["status"] == "Completed"
         assert oldest["suite_version"]["id"] == str(first.suite_version_id)

@@ -1,10 +1,12 @@
 import PropTypes from "prop-types";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
-import { Box, Typography } from "@mui/material";
+import { Link as RouterLink, useLocation } from "react-router-dom";
+import { Box, Link, Typography } from "@mui/material";
+import { codeSelectionError } from "src/api/simulate-environments/preflightPayload";
 import GitHubConnectFlow from "src/sections/agent-playground/connect/GitHubConnectFlow";
 import UploadConnectFlow from "src/sections/agent-playground/connect/UploadConnectFlow";
 import { shownEnvValues } from "src/sections/agent-playground/connect/connectDraft";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import usePanelBuild from "../../hooks/usePanelBuild";
 import { buildDraftKey, readBuildDraft, saveBuildDraft } from "../buildDraft";
 import { DEFAULT_SCENARIOS } from "../../panels/scenarioCountRules";
@@ -13,15 +15,22 @@ import CodeEnvValues from "./CodeEnvValues";
 import { Field, FormCard, MONO, ToggleRow } from "./formBits";
 import TextLink from "./shared/TextLink";
 
+const connectedAgentOf = (kind, picked) =>
+  kind === "github" ? picked?.connectedAgentId || null : null;
+
 const draftFor = (kind, picked, form) => {
+  const connected = !!connectedAgentOf(kind, picked);
   const shared = {
+    scannedEntry: picked.scannedEntry,
     displayName: form.name.trim(),
-    envValues: shownEnvValues(
-      { values: form.values, extra: form.extra },
-      picked.envNames || [],
-    ),
-    egress: form.egress.trim() || null,
-    secretFiles: form.secretFiles,
+    envValues: connected
+      ? {}
+      : shownEnvValues(
+          { values: form.values, extra: form.extra },
+          picked.envNames || [],
+        ),
+    egress: connected ? null : form.egress.trim() || null,
+    secretFiles: connected ? [] : form.secretFiles,
     scenarioCount: Number(form.scenarioCount) || undefined,
     observabilityEnabled: form.observabilityEnabled,
   };
@@ -107,6 +116,8 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
     );
   }
 
+  const selectionError = codeSelectionError(picked);
+  const connectedAgentId = connectedAgentOf(kind, picked);
   const set = (field) => (value) => {
     setForm((f) => ({
       ...f,
@@ -117,12 +128,16 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
 
   return (
     <FormCard
-      intro="We build the environment from this agent in our sandbox. Its agent is made with it, so there's nothing to wait for."
+      intro={
+        connectedAgentId
+          ? "This agent is connected already, so the environment is built from it in our sandbox."
+          : "We build the environment from this agent in our sandbox. Its agent is made with it, so there's nothing to wait for."
+      }
       build={build}
       scenarioCount={form.scenarioCount}
       onScenarioCount={set("scenarioCount")}
-      canRun={!!form.name.trim()}
-      blockedReason="Name the agent, then preflight checks it and its values."
+      canRun={!selectionError && !!form.name.trim()}
+      blockedReason={selectionError || "Name the agent, then preflight checks it and its values."}
       onRun={() => build.runPreflight(draftFor(kind, picked, form))}
       onBusyChange={onBusyChange}
     >
@@ -147,17 +162,33 @@ export default function ConnectCodeForm({ kind, item, onBusyChange }) {
         onChange={set("name")}
         placeholder="Support agent"
       />
-      <CodeEnvValues
-        names={picked.envNames || []}
-        values={form.values}
-        onValues={set("values")}
-        extra={form.extra}
-        onExtra={set("extra")}
-        egress={form.egress}
-        onEgress={set("egress")}
-        secretFiles={form.secretFiles}
-        onSecretFiles={set("secretFiles")}
-      />
+      {connectedAgentId ? (
+        <Typography
+          data-testid="connected-agent-keys"
+          sx={{ ...T12, color: "text.secondary" }}
+        >
+          {"It runs with the values and keys stored on "}
+          <Link
+            component={RouterLink}
+            to={`${CONNECTED_AGENTS_PATH}/${connectedAgentId}/overview`}
+          >
+            the connected agent
+          </Link>
+          {". Change them there."}
+        </Typography>
+      ) : (
+        <CodeEnvValues
+          names={picked.envNames || []}
+          values={form.values}
+          onValues={set("values")}
+          extra={form.extra}
+          onExtra={set("extra")}
+          egress={form.egress}
+          onEgress={set("egress")}
+          secretFiles={form.secretFiles}
+          onSecretFiles={set("secretFiles")}
+        />
+      )}
       <ToggleRow
         title="Enable observability"
         body={

@@ -58,10 +58,14 @@ def aggregate(execute, group=(SESSION, ALIAS)):
     return execute(*build_session_detail_aggregate_query(PROJECT, group))[0]
 
 
-def page(execute, *, limit=25, offset=0):
+def page(execute, *, limit=25, offset=0, total_traces=None):
     return execute(
         *build_session_detail_traces_query(
-            PROJECT, (SESSION, ALIAS), limit=limit, offset=offset
+            PROJECT,
+            (SESSION, ALIAS),
+            limit=limit,
+            offset=offset,
+            total_traces=total_traces,
         )
     )
 
@@ -164,6 +168,42 @@ def test_detail_tied_time_pagination_is_disjoint_and_deterministic(detail_engine
 
 
 @pytest.mark.integration
+def test_detail_page_two_hydrates_every_prefix_of_selected_trace(detail_engine):
+    execute, insert = detail_engine
+    insert(id="first", trace_id="first", start_time=START - timedelta(hours=2))
+    insert(id="root", trace_id="selected", input="prompt", output="answer", cost=2)
+    insert(
+        id="child",
+        trace_id="selected",
+        parent_span_id="root",
+        service_name="other-service",
+        observation_type="llm",
+        start_time=START - timedelta(hours=1),
+        cost=3,
+    )
+    insert(
+        id="later",
+        trace_id="selected",
+        parent_span_id="root",
+        start_time=START + timedelta(hours=1),
+        trace_session_id=ALIAS,
+        cost=4,
+    )
+    insert(id="last", trace_id="last", start_time=START + timedelta(minutes=1))
+
+    (row,) = page(execute, limit=1, offset=1)
+    # The aggregate is just a planning hint. Even if it undercounts, the
+    # single-pass query still orders and paginates the actual members.
+    assert page(execute, limit=1, offset=1, total_traces=1) == [row]
+    assert row["trace_id"] == "selected"
+    assert (row["input"], row["output"]) == ("prompt", "answer")
+    assert (row["total_cost"], row["total_tokens"]) == (9, 30)
+    assert row["trace_min_start_time"].startswith(
+        (START - timedelta(hours=1)).isoformat(sep=" ")
+    )
+
+
+@pytest.mark.integration
 def test_detail_without_root_uses_one_deterministic_child(detail_engine):
     execute, insert = detail_engine
     insert(id="b", parent_span_id="absent", input="b", output="out-b")
@@ -212,14 +252,17 @@ def test_detail_pagination_validation(limit, offset):
 
 @pytest.mark.unit
 def test_detail_queries_replay_full_keys_without_a_population_limit():
-    for sql, params in (
-        build_session_detail_aggregate_query(PROJECT, (SESSION, ALIAS, SESSION)),
-        build_session_detail_traces_query(
-            PROJECT, (SESSION, ALIAS), limit=26, offset=25
+    for (sql, params), reads in (
+        (build_session_detail_aggregate_query(PROJECT, (SESSION, ALIAS, SESSION)), 2),
+        (
+            build_session_detail_traces_query(
+                PROJECT, (SESSION, ALIAS), limit=26, offset=25
+            ),
+            3,
         ),
     ):
         assert params["session_group_ids"] == (SESSION, ALIAS)
-        assert sql.count("project_id = %(project_id)s") == 2
+        assert sql.count("project_id = %(project_id)s") == reads
         assert (
             "FROM spans FINAL" in sql
             and "toStartOfHour(start_time), trace_id, id" in sql
@@ -229,3 +272,47 @@ def test_detail_queries_replay_full_keys_without_a_population_limit():
         before_final_where = sql.split("WHERE trace_session_id IN")[0]
         assert "is_deleted = 0" not in before_final_where
         assert "LIMIT" not in before_final_where
+
+
+@pytest.mark.unit
+def test_detail_reads_messages_and_usage_only_for_page_trace_ids():
+    sql, _ = build_session_detail_traces_query(PROJECT, (SESSION,), limit=3, offset=2)
+    selector, hydration = sql.split("LIMIT %(limit)s OFFSET %(offset)s")
+    assert "ORDER BY min(start_time) ASC, trace_id ASC" in selector
+    assert "input, output" not in selector
+    assert "input, output" in hydration
+    assert "PREWHERE project_id = %(project_id)s" in hydration
+    assert "SELECT arrayJoin(trace_prefixes) FROM page_traces" in hydration
+    assert (
+        "WHERE trace_session_id IN %(session_group_ids)s AND is_deleted = 0"
+        in hydration
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("total_traces", "limit", "offset", "final_reads"),
+    [(6, 11, 0, 1), (64, 11, 10, 1), (65, 11, 60, 2), (80, 101, 0, 1)],
+)
+def test_session_page_limits_final_reads(total_traces, limit, offset, final_reads):
+    sql, params = build_session_detail_traces_query(
+        PROJECT, (SESSION,), limit=limit, offset=offset, total_traces=total_traces
+    )
+    assert sql.count("FROM spans FINAL") == final_reads
+    assert sql.count("LIMIT %(limit)s OFFSET %(offset)s") == 1
+    assert (params["limit"], params["offset"]) == (limit, offset)
+
+
+@pytest.mark.integration
+def test_page_rechecks_session_membership_within_selected_trace(detail_engine):
+    execute, insert = detail_engine
+    insert(id="member", trace_id="shared", input="member", cost=1)
+    insert(
+        id="foreign",
+        trace_id="shared",
+        input="other",
+        cost=100,
+        trace_session_id=OTHER_SESSION,
+    )
+    row = page(execute, limit=1)[0]
+    assert (row["trace_id"], row["input"], row["total_cost"]) == ("shared", "member", 1)

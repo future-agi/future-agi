@@ -1,5 +1,6 @@
+import { soleScannedEntry } from "src/api/simulate-environments/preflightPayload";
 import PropTypes from "prop-types";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSnackbar } from "notistack";
 import { Box, Button, Stack, Typography } from "@mui/material";
@@ -63,6 +64,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
   const startScan = useStartScan();
   const scan = useAgentScan(scanId);
   const connect = useConnectAgent();
+  const connecting = useRef(false);
   const check = useConnectPreflight();
 
   useEffect(() => {
@@ -127,10 +129,13 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
   useEffect(() => {
     resetCheck();
   }, [checkedInputs, resetCheck]);
+  const scannedEntry = soleScannedEntry(scan.data, manual ? null : picked, "archive");
   const checkSource = () => ({
     kind: "upload",
     folderName: folder?.name || "",
     entry: chosenEntry,
+    ...(chosenEntry ? { scannedEntry } : {}),
+    standalone: !onComplete,
     archive_artifact_id: folder?.sourceId,
     displayName: name.trim(),
     envValues: shownEnvValues(credentials, envNames),
@@ -142,6 +147,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
         source,
         folderName: folder?.name || "",
         entry: chosenEntry,
+        ...(manual ? {} : { scannedEntry }),
         envNames,
         name: defaultName(manual ? null : picked, folder),
       });
@@ -154,7 +160,9 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
     setStage("details");
   };
 
-  const connectAgent = () =>
+  const connectAgent = () => {
+    if (connecting.current) return;
+    connecting.current = true;
     connect.mutate(
       {
         ...source,
@@ -174,8 +182,12 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
           navigate(`${CONNECTED_AGENTS_PATH}/${data.agent_id}/overview`);
         },
         onError: (e) => enqueueSnackbar(errorMessage(e), { variant: "error" }),
+        onSettled: () => {
+          connecting.current = false;
+        },
       },
     );
+  };
 
   const folderLine = (
     <Typography
@@ -259,6 +271,7 @@ export default function UploadConnectFlow({ onComplete, draftKey }) {
             }}
             manualLabel={WHOLE_UPLOAD}
             failedManualLabel={WHOLE_UPLOAD}
+            rootLabel="the whole folder"
           />
         )}
       </>
