@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 VERSION = 1
@@ -75,7 +76,8 @@ UPDATE_CI_PATHS = (
 )
 
 
-def glob_match(pattern, path):
+@cache
+def glob_regex(pattern):
     """A GitHub path filter pattern against a path: ** crosses directories, * does not."""
     out = ""
     at = 0
@@ -88,7 +90,75 @@ def glob_match(pattern, path):
             out, at = out + "[^/]*", at + 1
         else:
             out, at = out + re.escape(pattern[at]), at + 1
-    return re.fullmatch(out, path, re.DOTALL) is not None
+    return re.compile(out, re.DOTALL)
+
+
+def glob_match(pattern, path):
+    return glob_regex(pattern).fullmatch(path) is not None
+
+
+# The entitled stack is independent of the ordinary E2E matrix and its labels.
+# Source publication and re-evaluation: the driver also imports project, span
+# and eval models; both grouping publication and the evaluator record issue events.
+ERROR_FEED_SOURCE = """
+futureagi/tracer/apps.py futureagi/tracer/urls.py futureagi/tracer/views/feed/**
+futureagi/tracer/**/*feed* futureagi/tracer/services/feed_alerts/**
+futureagi/tracer/services/grouping/** futureagi/tracer/**/*grouping* futureagi/tracer/**/*cluster*
+futureagi/tracer/**/*investigation* futureagi/tracer/**/*scan* futureagi/tracer/**/*error_analysis*
+futureagi/tracer/models/project.py futureagi/tracer/models/observation_span.py
+futureagi/tracer/models/custom_eval_config.py futureagi/tracer/models/instant_eval.py
+futureagi/tracer/models/observability_provider.py futureagi/model_hub/models/evals_metric.py
+futureagi/tracer/queries/__init__.py futureagi/tracer/utils/semantic_conventions.py
+futureagi/tracer/services/clickhouse/** futureagi/tracer/migrations/** futureagi/tracer/ee_boundary.py
+futureagi/agentic_eval/core/database/ch_vector.py futureagi/agentic_eval/core/embeddings/embedding_manager.py
+futureagi/integrations/models/** futureagi/integrations/services/credentials.py futureagi/integrations/services/slack_service.py
+futureagi/tfc/temporal/**
+""".split()
+
+# Workspace policy reads, revision conflicts and actor provisioning use common
+# request/role resolution, account creation, login, invitations and API keys.
+ERROR_FEED_ACTORS = """
+futureagi/accounts/authentication.py futureagi/accounts/urls.py futureagi/accounts/utils.py
+futureagi/accounts/management/commands/create_user.py futureagi/accounts/apps.py
+futureagi/accounts/models/** futureagi/accounts/migrations/** futureagi/accounts/signals/**
+futureagi/accounts/services/default_workspace.py futureagi/accounts/services/workspace*.py
+futureagi/accounts/services/organization_access.py futureagi/accounts/services/member_role_service.py
+futureagi/accounts/services/token_service.py futureagi/accounts/services/simulate_access.py
+futureagi/accounts/templates/** futureagi/accounts/serializers/**
+futureagi/accounts/views/user.py futureagi/accounts/views/keys.py futureagi/accounts/views/signup.py
+futureagi/accounts/views/workspace.py futureagi/accounts/views/rbac_views.py
+futureagi/tfc/constants/** futureagi/tfc/permissions/** futureagi/tfc/middleware/**
+futureagi/tfc/utils/api_contracts.py futureagi/tfc/utils/api_serializers.py futureagi/tfc/utils/api_errors.py
+futureagi/tfc/utils/general_methods.py futureagi/tfc/utils/error_codes.py futureagi/tfc/utils/base_model.py
+futureagi/tfc/utils/email.py futureagi/tfc/utils/audit.py futureagi/tfc/urls.py futureagi/tfc/ee_loader.py futureagi/tfc/ee_gating.py
+futureagi/tfc/settings/** futureagi/tfc/capabilities/** futureagi/tfc/management/commands/bootstrap_install.py
+futureagi/tracer/views/_license.py futureagi/tfc/licensing/types.py futureagi/ee/licensing/** futureagi/ee/usage/**
+""".split()
+
+# The settings and conflict dialogs run inside the scoped UI and its project picker.
+ERROR_FEED_PATHS = ERROR_FEED_SOURCE + ERROR_FEED_ACTORS + """
+frontend/src/pages/dashboard/error-feed/** frontend/src/api/errorFeed/**
+frontend/src/components/ComplexFilter/numeric-input.ts
+frontend/src/routes/** frontend/src/components/capability-gate/** frontend/src/hooks/useCapabilities.*
+frontend/src/components/custom-dialog/** frontend/src/components/FormTextField/** frontend/src/api/contracts/api-surface*
+frontend/src/contexts/OrganizationContext.* frontend/src/contexts/WorkspaceContext.* frontend/src/auth/context/jwt/**
+frontend/src/components/tooltip/** frontend/src/components/iconify/** frontend/src/utils/axios.js
+frontend/src/components/page-header/** frontend/src/components/svg-color/** frontend/src/components/snackbar/**
+frontend/src/api/project/observe-project-list.js frontend/src/utils/queryReadState.* frontend/src/config/runtime_limits.js
+futureagi/tracer/views/project.py futureagi/tracer/queries/projects.py futureagi/tracer/serializers/project.py
+fi-collector/** agentcc-gateway/** futureagi/code-executor/**
+futureagi/Dockerfile* futureagi/.dockerignore futureagi/docker/** futureagi/bin/**
+futureagi/entrypoint.sh futureagi/requirements.txt futureagi/uv.lock futureagi/pyproject.toml
+futureagi/.ci/lock_wheels.py futureagi/.ci/clickhouse-storage-policy.xml
+futureagi/scripts/property_catalog_oss/** futureagi/config/peerdb/** deploy/clickhouse/**
+frontend/Dockerfile* frontend/.dockerignore frontend/*.sh frontend/*.conf
+frontend/vite.config.js frontend/package.json frontend/yarn.lock
+bin/e2e bin/lib/build-local.sh docker-compose.distributed.yml scripts/reclaim-runner-disk.sh
+e2e/flows/error-feed/** e2e/harness/**/*.spec.ts e2e/error-feed-cases.json
+e2e/lib/** e2e/drivers/** e2e/scripts/*error-feed* e2e/stack/**
+e2e/package.json e2e/yarn.lock e2e/playwright.config.ts e2e/tsconfig.json
+.github/scripts/ci_scope.py .github/workflows/e2e-ci.yml
+""".split()
 
 
 def update_ci_relevant(paths):
@@ -312,6 +382,12 @@ def plan(event, tested, base, head, mode, standalone=False):
             paths
         )
     flags.update(
+        error_feed_needed=paths is None
+        or any(
+            glob_match(pattern, path.decode("utf-8", "surrogateescape"))
+            for path in paths
+            for pattern in ERROR_FEED_PATHS
+        ),
         update_safety=paths is None or bool(paths),
         executor_base=candidate and (paths is None or bool(paths & PIN_INPUTS)),
         tooling=tooling,
