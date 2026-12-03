@@ -37,6 +37,7 @@ from accounts.models.auth_token import (
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.default_workspace import get_or_create_default_workspace
 from accounts.services.workspace_membership import create_workspace_membership
 from tfc.constants.levels import Level
@@ -434,21 +435,14 @@ class APIKeyAuthentication(BaseAuthentication):
             if not org_api_key.enabled:
                 raise AuthenticationFailed("API key is disabled")
 
-            # Get or create a system user for this organization
-            if org_api_key.type == "system":
-                user = (
-                    User.objects.select_related("organization")
-                    .filter(organization=org_api_key.organization)
-                    .order_by("created_at")
-                    .first()
-                )
-            elif org_api_key.type == "coding_agent":
-                # Its user is null, so an older build refuses it; its minter acts.
-                user = org_api_key.minted_by
-            else:
-                user = org_api_key.user
+            # A system key acts as its organization's earliest linked user and is
+            # refused if that user is deactivated or not an active member; it never
+            # acts as a later user. A coding agent key's user is null, so an older
+            # build refuses it; its minter acts. A key whose user is missing or
+            # deactivated is refused like a wrong key pair.
+            user = api_key_user(org_api_key, minter_acts=True)
             if user is None:
-                raise AuthenticationFailed("No user found for API key")
+                raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             # Store the API key info in request for workspace context
             request.org_api_key = org_api_key
@@ -929,19 +923,11 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
             refuse_coding_agent_request(request, org_api_key)
 
-        # Resolve user (same logic as parent class)
-        if org_api_key.type == "system":
-            user = (
-                User.objects.select_related("organization")
-                .filter(organization=org_api_key.organization)
-                .order_by("created_at")
-                .first()
-            )
-        else:
-            user = org_api_key.user
-
-        if not user:
-            raise AuthenticationFailed("No user found for API key")
+        # Same resolution as the parent class, except a coding agent key, whose
+        # user is null, is never accepted here.
+        user = api_key_user(org_api_key)
+        if user is None:
+            raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
         request.org_api_key = org_api_key
         self._bind_user_context(user)

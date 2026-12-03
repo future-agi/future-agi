@@ -27,6 +27,16 @@ class TestExecutionState:
     launched_calls: int
     analyzing_calls: int = 0  # Calls that have entered ANALYZING state
 
+    # Workspace of the run (from setup). Setup is skipped on resume, so the
+    # checkpoint must carry it for children started after continue-as-new.
+    workspace_id: str | None = None
+
+    # Call ids whose call-exec child has not been started yet. A started child
+    # stays PENDING in the DB until it gets a slot, so the DB cannot tell
+    # which calls still need a start. None means a checkpoint written before
+    # this field existed; the workflow then falls back to the DB lookup.
+    pending_call_ids: list[str] | None = None
+
 
 @dataclass
 class TestExecutionInput:

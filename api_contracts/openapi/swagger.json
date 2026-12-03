@@ -23529,6 +23529,23 @@
                         "items": {
                             "type": "string"
                         }
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "1-based page number. The URL also accepts `last`.",
+                        "required": false,
+                        "type": "integer",
+                        "default": 1,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {
@@ -77739,7 +77756,7 @@
                     {
                         "name": "Idempotency-Key",
                         "in": "header",
-                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
                         "required": true,
                         "type": "string"
                     }
@@ -79332,7 +79349,7 @@
                     {
                         "name": "Idempotency-Key",
                         "in": "header",
-                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
                         "required": true,
                         "type": "string"
                     }
@@ -213531,6 +213548,10 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "failed_before_generation": {
+                    "title": "Failed before generation",
+                    "type": "boolean"
                 }
             },
             "x-nullable": true
@@ -230283,7 +230304,8 @@
                                         "type": "string"
                                     },
                                     "value": {
-                                        "type": "number"
+                                        "type": "number",
+                                        "x-nullable": true
                                     },
                                     "primary_traffic": {
                                         "type": "number"
@@ -230602,7 +230624,8 @@
                                                     "type": "string"
                                                 },
                                                 "value": {
-                                                    "type": "number"
+                                                    "type": "number",
+                                                    "x-nullable": true
                                                 },
                                                 "primary_traffic": {
                                                     "type": "number"

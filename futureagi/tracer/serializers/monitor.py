@@ -703,16 +703,19 @@ class FetchGraphSerializer(StrictInputSerializer):
     )
 
 
-_FETCH_GRAPH_POINT_SCHEMA = {
-    "type": "object",
-    "required": ["timestamp", "value"],
-    "properties": {
-        "timestamp": {"type": "string"},
-        "value": {"type": "number"},
-        "primary_traffic": {"type": "number"},
-    },
-    "additionalProperties": True,
-}
+def _fetch_graph_point_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["timestamp", "value"],
+        "properties": {
+            "timestamp": {"type": "string"},
+            "value": {"type": "number", **({"x-nullable": True} if nullable else {})},
+            "primary_traffic": {"type": "number"},
+        },
+        "additionalProperties": True,
+    }
+
+
 _FETCH_GRAPH_METADATA_PROPERTIES = {
     "query_complete": {"type": "boolean"},
     "query_status": {
@@ -731,19 +734,27 @@ _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA = {
     "type": "string",
     "enum": list(OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES),
 }
-_FETCH_GRAPH_SERIES_SCHEMA = {
-    "type": "object",
-    "required": ["data", "query_complete", "query_status", "query_sampled"],
-    "properties": {
-        "metric_name": {"type": "string"},
-        "id": {"type": "string"},
-        "name": {"type": "string"},
-        # System-metric series only; latency is always "mean".
-        "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
-        "data": {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA},
-        **_FETCH_GRAPH_METADATA_PROPERTIES,
-    },
-}
+
+
+def _fetch_graph_series_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["data", "query_complete", "query_status", "query_sampled"],
+        "properties": {
+            "metric_name": {"type": "string"},
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            # System-metric series only; latency is always "mean".
+            "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
+            "data": {
+                "type": "array",
+                "items": _fetch_graph_point_schema(nullable=nullable),
+            },
+            **_FETCH_GRAPH_METADATA_PROPERTIES,
+        },
+    }
+
+
 _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     "type": "object",
     "required": [
@@ -757,7 +768,7 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     ],
     "properties": {
         **{
-            metric: {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA}
+            metric: {"type": "array", "items": _fetch_graph_point_schema()}
             for metric in ("latency", "tokens", "cost", "traffic")
         },
         "system_metric_statistics": {
@@ -768,9 +779,11 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     },
     "additionalProperties": True,
 }
+# A populated evaluation bucket can have traffic but no resolved verdict.
+_FETCH_NULLABLE_SERIES_SCHEMA = _fetch_graph_series_schema(nullable=True)
 _FETCH_EVAL_GRAPH_SERIES_SCHEMA = {
     "type": "array",
-    "items": _FETCH_GRAPH_SERIES_SCHEMA,
+    "items": _FETCH_NULLABLE_SERIES_SCHEMA,
 }
 
 
@@ -779,13 +792,13 @@ class FetchGraphResultField(serializers.JSONField):
 
     class Meta:
         swagger_schema_fields = {
-            **_FETCH_GRAPH_SERIES_SCHEMA,
+            **_FETCH_NULLABLE_SERIES_SCHEMA,
             "description": (
                 "A single system-metric series, an all-system-metrics bundle, "
                 "or an array of evaluation series."
             ),
             "x-one-of": [
-                _FETCH_GRAPH_SERIES_SCHEMA,
+                _fetch_graph_series_schema(),
                 _FETCH_ALL_SYSTEM_METRICS_SCHEMA,
                 _FETCH_EVAL_GRAPH_SERIES_SCHEMA,
             ],
