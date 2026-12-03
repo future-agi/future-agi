@@ -26,6 +26,7 @@ from tracer.tests.run_insight_support import (  # noqa: E402, F401
     say,
 )
 from tracer.tests.test_insights_api import insight_enabled  # noqa: E402, F401
+from tracer.tests.test_insights_billing import billing_config  # noqa: E402, F401
 from tracer.tests.test_insights_pipeline import (  # noqa: E402
     FakeModel,
     fake_embeddings,
@@ -140,7 +141,9 @@ class TestBuiltInEngine:
         # The unit text is what the engine reads: User and Assistant lines.
         sample = InsightUnit.objects.filter(run=run).first()
         assert sample.content.startswith("User: help unit=")
-        assert sample.content.splitlines()[1] == "Assistant: Let me look into that."
+        assert [x for x in sample.content.splitlines() if x][1] == (
+            "Assistant: Let me look into that."
+        )
         assert sample.metrics["calls"] == 1
 
         served = auth_client.get(at(execution, f"runs/{run.id}/"))
@@ -194,8 +197,8 @@ class TestBuiltInEngine:
 
         seen = []
 
-        def load(unit, project_id, unit_ids, **options):
-            seen.append((unit, options))
+        def load(unit, project_id, unit_ids, since, until, **options):
+            seen.append((unit, {"since": since, "until": until, **options}))
             return {}
 
         monkeypatch.setattr(pipeline, "load_units", load)
@@ -253,6 +256,7 @@ class TestBuiltInEngine:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("billing_config")
 class TestEstimateAndBilling:
     @pytest.fixture(autouse=True)
     def on_cloud(self, monkeypatch):

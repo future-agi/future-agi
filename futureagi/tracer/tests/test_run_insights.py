@@ -94,7 +94,9 @@ class TestLaunch:
     ):
         calls_of(execution, 3)
         calls_of(execution, 2, status=CallExecution.CallStatus.PENDING)
-        gone = CallExecution.objects.filter(test_execution=execution).first()
+        gone = CallExecution.objects.filter(
+            test_execution=execution, status=CallExecution.CallStatus.COMPLETED
+        ).first()
         CallExecution.objects.filter(id=gone.id).update(deleted=True)
         result = made(launch(auth_client, execution))
         report = InsightRun.objects.get(id=result["run_id"])
@@ -261,18 +263,21 @@ class TestSeparation:
 
     def test_another_organisations_run_is_not_found(self, auth_client, execution):
         other = Organization.objects.create(name="Other organisation")
-        from accounts.models.workspace import Workspace
-
-        elsewhere = Workspace.objects.create(
-            name="Other", organization=other, is_default=True, is_active=True
-        )
         from accounts.models.user import User
+        from accounts.models.workspace import Workspace
 
         owner = User.objects.create_user(
             email=f"o-{uuid.uuid4().hex[:8]}@futureagi.com",
             password="x",
             name="Owner",
             organization=other,
+        )
+        elsewhere = Workspace.objects.create(
+            name="Other",
+            organization=other,
+            is_default=True,
+            is_active=True,
+            created_by=owner,
         )
         theirs = make_execution(other, elsewhere, owner, name="Theirs")
         calls_of(theirs, 2)
@@ -337,8 +342,13 @@ class TestSeparation:
                     "project_id": str(observe_project.id),
                     "question": "Why?",
                     "name": "x",
+                    "unit_id": "u",
+                    "media": "m1",
                 }
-                if method == "get":
+                if route.endswith("/stop/"):
+                    # This route takes no body.
+                    response = auth_client.post(path)
+                elif method == "get":
                     response = auth_client.get(path, payload)
                 else:
                     response = getattr(auth_client, method)(

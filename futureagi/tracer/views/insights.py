@@ -614,10 +614,13 @@ def _run_summary(run) -> dict:
     }
 
 
-def _config_item(config, *, with_runs=False) -> dict:
+def _config_item(config, *, with_runs=False, runs_of=None) -> dict:
+    """A saved report as the list shows it. ``runs_of``: the reports that may
+    be shown for it (a simulation run leaves out those that read a deleted
+    call); Observe shows all of the config's."""
+    shown = config.runs.filter(deleted=False) if runs_of is None else runs_of
     runs = list(
-        config.runs.filter(deleted=False)
-        .annotate(
+        shown.annotate(
             skipped_count=Count("units", filter=Q(units__status="skipped")),
             read_count=Count(
                 "units", filter=Q(units__status="done", units__included=True)
@@ -627,8 +630,7 @@ def _config_item(config, *, with_runs=False) -> dict:
                 "units", filter=Q(units__status="done", units__included=False)
             ),
             failed_count=Count("units", filter=Q(units__status="failed")),
-        )
-        .order_by("-created_at")
+        ).order_by("-created_at")
     )
     item = {
         "id": config.id,
