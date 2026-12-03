@@ -1,8 +1,11 @@
 import json
 
 import pytest
+from django.test import override_settings
+from django.urls import path, re_path
 
 from mcp_server.generated_registry import (
+    GeneratedTool,
     GeneratedToolRegistry,
     GeneratedToolRegistryError,
 )
@@ -191,3 +194,55 @@ def test_registry_rejects_incorrect_manifest_count(tmp_path):
 
     with pytest.raises(GeneratedToolRegistryError, match="declares 1 tools"):
         GeneratedToolRegistry.from_manifest(path)
+
+
+CLOUD_ONLY_TOOLS = {"get_usage_overview"}
+
+
+def test_every_catalog_tool_route_is_mounted():
+    registry = GeneratedToolRegistry.from_manifest()
+
+    unmounted = {tool.name for tool in registry.list_all() if not tool.is_available()}
+
+    assert unmounted <= CLOUD_ONLY_TOOLS
+
+
+urlpatterns = [
+    re_path(r"^things/(?P<kind>alpha|beta)/(?P<number>[0-9]+)/$", lambda r: None),
+    path("items/<slug:key>/<uuid:item_id>/", lambda r: None),
+]
+
+
+def _tool(route):
+    return GeneratedTool(
+        name="probe",
+        description="",
+        group="context",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string"},
+                "number": {"type": "integer"},
+                "key": {"type": "string"},
+                "item_id": {"type": "string"},
+            },
+        },
+        annotations={},
+        request={"method": "GET", "path": route},
+        response={},
+        source={},
+    )
+
+
+@pytest.mark.parametrize(
+    "route,mounted",
+    [
+        ("/things/{kind}/{number}/", True),
+        ("/items/{key}/{item_id}/", True),
+        ("/things/{kind}/", False),
+        ("/items/{key}/", False),
+    ],
+)
+def test_availability_follows_route_shape_not_param_values(route, mounted):
+    with override_settings(ROOT_URLCONF=__name__):
+        assert _tool(route).is_available() is mounted
