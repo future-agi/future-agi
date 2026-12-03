@@ -247,6 +247,36 @@ def test_scores_for_a_shared_trace_id_stay_in_the_callers_project(
     )
 
 
+def test_scores_for_a_named_analysis_use_its_own_project(
+    tool_context, monkeypatch, stub_followups
+):
+    """With the trace id in two of the caller's projects, the named analysis
+    decides the project even when the other project's root starts first."""
+    named_project = make_project(tool_context, name="Named Project")
+    earlier_project = make_project(tool_context, name="Earlier Project")
+    trace = make_trace(tool_context, project=named_project)
+    trace_id = str(trace.id)
+    named = make_trace_error_analysis(tool_context, trace=trace)
+    reader = install_reader(monkeypatch, earlier_project, trace_id)
+
+    def roots(trace_ids, project_ids=None):
+        for project in (earlier_project, named_project):
+            if not project_ids or str(project.pk) in project_ids:
+                return {trace_id: ("shared-span", str(project.pk))}
+        return {}
+
+    reader.root_ids_by_trace_ids.side_effect = roots
+    params = score_params(trace_id) | {"analysis_id": str(named.pk)}
+
+    result = run_tool("submit_trace_scores", params, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["analysis_id"] == str(named.pk)
+    assert not TraceErrorAnalysis.objects.filter(project=earlier_project).exists()
+    named.refresh_from_db()
+    assert named.insights == "Requesting project only"
+
+
 def test_finding_for_a_shared_trace_id_leaves_the_other_analysis_alone(
     tool_context, collision
 ):

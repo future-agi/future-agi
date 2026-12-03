@@ -109,11 +109,28 @@ class SubmitTraceScoresTool(BaseTool):
         ]
         if not scoped_project_ids:
             return ToolResult.not_found("Trace", str(params.trace_id))
+        # A named analysis in scope decides the project when that project
+        # holds the trace; otherwise the earliest in-scope root does.
+        analysis = None
+        if params.analysis_id:
+            analysis = TraceErrorAnalysis.objects.filter(
+                id=params.analysis_id,
+                trace_id=params.trace_id,
+                project_id__in=scoped_project_ids,
+            ).first()
         with get_reader() as reader:
-            roots = reader.root_ids_by_trace_ids(
-                [str(params.trace_id)], project_ids=scoped_project_ids
-            )
-        root = roots.get(str(params.trace_id))
+            root = None
+            if analysis is not None:
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=[str(analysis.project_id)]
+                )
+                root = roots.get(str(params.trace_id))
+            if root is None:
+                analysis = None
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=scoped_project_ids
+                )
+                root = roots.get(str(params.trace_id))
         project_id = root[1] if root else None
         project = (
             Project.objects.filter(
@@ -125,17 +142,8 @@ class SubmitTraceScoresTool(BaseTool):
         if project is None:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
-        # Find the analysis record
-        analysis = None
-        if params.analysis_id:
-            try:
-                analysis = TraceErrorAnalysis.objects.get(
-                    id=params.analysis_id,
-                    trace_id=params.trace_id,
-                    project=project,
-                )
-            except TraceErrorAnalysis.DoesNotExist:
-                analysis = None
+        if analysis is not None and analysis.project_id != project.id:
+            analysis = None
 
         # Fallback: get the most recent analysis for this trace in its project
         if analysis is None:
