@@ -215,6 +215,7 @@ test(
     ]).map(one => [one.id, 'completed', one.outcome]));
     expect(before.run).toEqual([{ id: runId, status: 'completed' }]);
     expect(await resultsOfRun()).toEqual([]);
+    { const { writeFileSync } = await import('node:fs'); const { tmpdir } = await import('node:os'); const { resolveBackendContainer, runSeedScript } = await import('../../lib/simulate-seed'); const script = `${tmpdir()}/perturb-4-${suffix}.py`; writeFileSync(script, ['import json, os', 'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "tfc.settings.settings")', 'import django', 'django.setup()', 'from simulate.models.test_execution import CallExecution', 'n = CallExecution.objects.filter(id=os.environ["P_CALL"]).update(eval_outputs={"e2e_seed_check": {"output_bool": True}})', 'print(json.dumps({"updated": n}))'].join('\n')); expect(runSeedScript(resolveBackendContainer(), script, `perturb-4-${suffix}.py`, { P_CALL: a })).toEqual({ updated: 1 }); }
 
     // Step 4.
     await test.step('open the run and its Evaluate tab', async () => {
