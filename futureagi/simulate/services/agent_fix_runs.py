@@ -42,7 +42,6 @@ from simulate.selectors.agent_fix import (
     recent_lost_models,
     scenario_results,
     source_run_usage,
-    split_held_back,
     variations_blocker,
     was_the_retry,
     written_variations,
@@ -57,6 +56,7 @@ from simulate.services.harness_usage import (
 )
 from simulate.services.harness_versioning.locked_versions import (
     run_locked_version,
+    run_test_keys,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -73,9 +73,9 @@ logger = structlog.get_logger(__name__)
 
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
-    """The run's scenarios in its locked version's test split; none off one."""
-    locked_version = run_locked_version(source_run)
-    return locked_version.test_keys if locked_version else frozenset()
+    """The run's scenarios in its locked version's test split, or off one, those an
+    earlier lock tested."""
+    return run_test_keys(source_run, run_locked_version(source_run))
 
 
 def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
@@ -152,8 +152,10 @@ def launch_fix_run(
             status_code=400,
         )
     locked_version = run_locked_version(source_run)
-    # A must-pass case steers the search, so a test-split one would teach the fix.
-    if locked_version and set(protected_scenario_keys) & locked_version.test_keys:
+    tested = run_test_keys(source_run, locked_version)
+    # A must-pass case steers the search, so a test-split one would teach the fix. Off a
+    # locked version, a case an earlier lock tested is still a test case.
+    if set(protected_scenario_keys) & tested:
         raise HostedHarnessError(
             "fix_protected_in_test",
             "Cases in the test split can't be must-pass: the Epoch would learn from"
@@ -171,12 +173,11 @@ def launch_fix_run(
             status_code=422,
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
-    if locked_version is None:
-        held_back = split_held_back(str(source_run.id), by_scenario)
-    else:
-        held_back = held_back_keys(source_run, by_scenario, locked_version)
-        if len(held_back) == failing_cases:
-            raise all_in_test_split(failing_cases)
+    held_back = held_back_keys(source_run, by_scenario, locked_version)
+    # Refused when every failing case is a test case, not by the count held back: off a
+    # lock, split_held_back's sample is no test split.
+    if all(key in tested for key, names in by_scenario.items() if names):
+        raise all_in_test_split(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
     if failing_cases < fewest_failing_cases():

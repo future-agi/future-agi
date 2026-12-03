@@ -1,6 +1,7 @@
 import pytest
 
 from accounts.models import Organization
+from accounts.tests.test_rbac_regressions import _viewer_client
 from simulate.models import (
     HarnessEnvironmentVersion,
     HarnessSuiteMember,
@@ -49,6 +50,21 @@ def _post(auth_client, environment_id, **body):
 
 
 class TestApi:
+    def test_viewer_can_read_selected_readiness_but_cannot_run(
+        self, user, organization, workspace, storage
+    ):
+        environment = _ten_certified(user, workspace, storage, "viewer-selection")
+        viewer = _viewer_client(organization, workspace)
+        selection = {"scenario_ids": [LOOKUP_KEYS[0]], "trials": 1}
+
+        report = _post(viewer, environment.id, **selection)
+        assert report.status_code == 200, report.content
+        assert report.json()["selection"]["excluded"]["count"] == 9
+
+        run = viewer.post(f"{BASE}/{environment.id}/run/", selection, format="json")
+        assert run.status_code == 403, run.content
+        assert run.json()["code"] == "viewer_read_only"
+
     def test_post_selection_matches_get(self, user, workspace, storage, auth_client):
         environment = _ten_certified(user, workspace, storage, "as-api-post")
         _built(environment, contract=PRODUCTION_ONLY)

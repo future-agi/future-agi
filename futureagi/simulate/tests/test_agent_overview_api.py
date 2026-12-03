@@ -653,6 +653,10 @@ def test_runs_list_environment_and_simulate_runs_newest_first(
         "trials_inconclusive": 0,
         "trials_excluded_not_comparable": 0,
         "trial_pass_rate": None,
+        # Its pass rate as the run's own page and compare read it: no call passed or failed yet.
+        "graded_passed": 0,
+        "graded_measured": 0,
+        "graded_pass_rate": None,
         "started_at": None,
         "completed_at": None,
     }
@@ -798,6 +802,8 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
     )
     assert (last_run["outcome_passed"], last_run["outcome_failed"]) == (1, 1)
     assert (last_run["trial_pass_rate"], last_run["trials_evaluated"]) == (50.0, 2)
+    # The pass rate the agent's pages show: the run page's, over the calls that passed or failed.
+    assert (last_run["graded_pass_rate"], last_run["graded_measured"]) == (50.0, 2)
     assert rows[str(untested.id)]["last_run"] is None
     everything = auth_client.get(ENVIRONMENTS, **headers).json()["results"]
     assert {row["id"] for row in everything} == {
@@ -806,6 +812,42 @@ def test_environments_filter_by_agent_and_carry_their_last_run(
         str(other.id),
     }
     assert all("last_run" in row for row in everything)
+
+
+def _tested_environment(agent, minutes):
+    """An environment whose last run made one call, as the list's last-run column reads it."""
+    environment = _environment(agent, minutes)
+    execution = _execution(environment.run_test, minutes + 10)
+    rerun = _job(
+        environment.run_test,
+        minutes=minutes + 10,
+        environment=environment,
+        execution=execution,
+    )
+    _receipts(rerun, "passed")
+    return environment
+
+
+@pytest.mark.django_db
+def test_the_environments_list_reads_last_runs_in_the_same_queries_however_many_rows(
+    auth_client, organization, workspace
+):
+    agent = _agent(organization, workspace, "Northwind")
+    headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+    for minutes in (1, 2):
+        _tested_environment(agent, minutes * 100)
+    with CaptureQueriesContext(connection) as two:
+        auth_client.get(ENVIRONMENTS, **headers)
+    for minutes in range(3, 9):
+        _tested_environment(agent, minutes * 100)
+
+    with CaptureQueriesContext(connection) as eight:
+        response = auth_client.get(ENVIRONMENTS, **headers)
+
+    rows = response.json()["results"]
+    assert len(rows) == 8
+    assert all(row["last_run"]["trials_passed"] == 1 for row in rows)
+    assert len(eight.captured_queries) == len(two.captured_queries)
 
 
 def _graded_environment(agent, minutes, eval_outputs):
@@ -1273,7 +1315,10 @@ def test_run_summaries_read_every_environment_s_scenarios_in_one_query(
         response = auth_client.get(url, {"limit": 3})
 
     assert len(response.json()["results"]) == 3
-    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 1
+    # The environments' scenarios are read once, and the runs' graded summary
+    # (one aggregate query for the whole page) names the table in a subquery:
+    # neither grows with the page.
+    assert len(_scenario_reads(one_page)) == len(_scenario_reads(three_pages)) == 2
 
 
 @pytest.mark.django_db

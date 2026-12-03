@@ -392,6 +392,94 @@ def redacted_tail(value, secret_values=(), *, limit=8192):
     return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
 
 
+# Fixed subcommand words the harness runs. Failed-command diagnostics name only
+# these (for example `docker inspect`), never the argv, which can carry secrets.
+COMMAND_OPERATIONS = frozenset((
+    'build', 'buildx', 'compose', 'config', 'cp', 'create', 'down', 'exec', 'image',
+    'info', 'inspect', 'kill', 'load', 'logs', 'ls', 'network', 'ps', 'pull', 'push',
+    'restart', 'rm', 'rmi', 'run', 'save', 'setup', 'start', 'stop', 'tag', 'up',
+    'volume', 'wait'))
+# Group words whose real operation is a later word (`docker image inspect`,
+# `docker compose --project-name ... up`).
+COMMAND_GROUPS = frozenset(('buildx', 'compose', 'image', 'network', 'volume'))
+TAIL_EXECUTABLES = frozenset(('docker', 'docker-compose'))
+# Operations whose stderr is the product's own output rather than docker's.
+APP_OUTPUT_OPERATIONS = frozenset(('exec', 'run'))
+FAILED_COMMAND_TAIL_BYTES = 4096
+FAILED_COMMAND_TAIL_LINES = 20
+FAILED_COMMANDS_KEPT = 64
+# Lines that look like an env assignment (`FOO_TOKEN=...`) or a URL carrying
+# a user name or password (`https://user:pass@host`).
+ENV_ASSIGNMENT = re.compile(r'[A-Z_][A-Z0-9_]{2,}=')
+URL_USERINFO = re.compile(r'[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+(:[^/\s@]*)?@')
+
+
+def command_operation(args):
+    """The first fixed subcommand word, plus the next fixed one after a group word."""
+    # Only docker tools: bin/update keeps its own output in the private log.
+    if not args or Path(str(args[0])).name not in TAIL_EXECUTABLES:
+        return None
+    words = [str(arg) for arg in args[1:] if str(arg) in COMMAND_OPERATIONS]
+    if not words:
+        return None
+    if words[0] in COMMAND_GROUPS and len(words) > 1:
+        return words[0] + ' ' + words[1]
+    return words[0]
+
+
+def tail_operation(args):
+    """The operation of a failed command whose stderr tail may be published, or None.
+
+    Only docker tools with a fixed operation qualify, and never exec or run,
+    whose stderr is the product's own output.
+    """
+    operation = command_operation(args)
+    if operation is None or operation.split()[-1] in APP_OUTPUT_OPERATIONS:
+        return None
+    return operation
+
+
+def drop_credential_lines(lines):
+    """Remove whole lines that look like they carry a credential.
+
+    redacted_tail masks only the patterns it knows, so a line it half-masked
+    can still leak the rest of a value. Dropping the whole line is safer than
+    masking part of it: an env assignment or a URL with a user name or
+    password is never needed to explain why a command failed.
+    """
+    return [line for line in lines
+            if not ENV_ASSIGNMENT.search(line) and not URL_USERINFO.search(line)]
+
+
+def failed_command_tail(path, secret_values=()):
+    """The redacted end of a failed command's stderr, or None if unreadable.
+
+    Keeps at most the last 20 lines and 4 KiB. Redact and filter a wider
+    window first, then cut, so the cut cannot split a value the filters would
+    otherwise have matched.
+    """
+    try:
+        with open(path, 'rb') as source:
+            start = max(0, os.fstat(source.fileno()).st_size - 32768)
+            source.seek(start)
+            raw = source.read(32768)
+    except OSError:
+        return None
+    text = redacted_tail(raw, secret_values, limit=32768)
+    # Split on '\n' only, so a stray '\r' cannot split a name from its value.
+    lines = text.split('\n')
+    if start > 0 or len(text) >= 32768:
+        # The window began mid-line, or redacted_tail lengthened the text and
+        # cut its front, so the first line may be the back half of a value
+        # whose name was cut off. Neither filter can see it.
+        lines = lines[1:]
+    if lines and lines[-1] == '':
+        lines.pop()  # the final newline, not a 21st line
+    lines = drop_credential_lines(lines)[-FAILED_COMMAND_TAIL_LINES:]
+    kept = ''.join(line + '\n' for line in lines).encode('utf-8')
+    return kept[-FAILED_COMMAND_TAIL_BYTES:].decode('utf-8', 'ignore')
+
+
 def _leaf_identities(paths):
     result = []
     for path in paths:
@@ -944,7 +1032,9 @@ class ProductHarness:
         # Never inherit an operator's provider keys, Compose overlays or profiles.
         self.env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ}
         self.env["DOCKER_CONTEXT"] = CONTEXT
-        self.sequence = max((int(p.stem.split("-")[1]) for p in self.evidence.glob("command-*.json")), default=0)
+        # Numbered command records only; command-diagnostics.json shares the prefix.
+        records = self.evidence.glob("command-[0-9]*.json")
+        self.sequence = max((int(p.stem.split("-")[1]) for p in records), default=0)
         self.model: Optional[dict] = None
         self.ports: dict = {}
 
@@ -1090,6 +1180,7 @@ print(json.dumps({'planned':planned,'applied':applied,'pending':[n for n in plan
         if not any(parse_image_ref(ref).name == expected.name and parse_image_ref(ref).digest == target['digest']
                    for ref in image.get('RepoDigests', [])):
             raise AssertionError('installed app is not the signed target image')
+        self.verify_collector_identity(manifest, services['app'], 'forward')
         if (receipt.get('kind') != 'apply' or receipt.get('status') != 'succeeded'
                 or receipt.get('target_version') != manifest['version']
                 or receipt.get('manifest_hash') != manifest_hash(manifest)
@@ -1207,6 +1298,43 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             raise AssertionError('fault boundary is not the exact pending target')
         return ledger['run_id']
 
+    def verify_collector_identity(self, manifest, container, leg):
+        """Prove the running app holds the fi-collector binary built for the target.
+
+        Only the upgrade acceptance builds images (acceptance.py build_pr); other
+        runs have no built binary to compare. For the built target a missing
+        hash fails, so a passing run always carries this record.
+        """
+        path = os.environ.get('FAGI_UPDATE_ACCEPTANCE_INPUTS')
+        if not path:
+            return None
+        inputs = json.loads(Path(path).read_bytes())
+        if inputs.get('mode') != 'upgrade' or manifest['version'] != inputs['versions'][-1]:
+            return None
+        built = inputs.get('collector_binary')
+        built = built.get('sha256') if isinstance(built, dict) and built.get('version') == manifest['version'] else None
+        binary = '/usr/local/bin/fi-collector'
+        try:
+            result = self.docker('exec', container['Id'], 'sha256sum', binary, timeout=120, check=False)
+        except subprocess.TimeoutExpired:
+            result = None
+        fields = (result.stdout.decode('utf-8', 'replace').split()
+                  if result is not None and not result.returncode else [])
+        running = fields[0] if len(fields) == 2 and fields[1] == binary else None
+        valid = [isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) is not None
+                 for value in (built, running)]
+        value = dict(schema_version=1, leg=leg, version=manifest['version'], container_id=container['Id'],
+                     image_id=container['Image'], path=binary, built_binary_sha256=built,
+                     running_binary_sha256=running, match=all(valid) and built == running)
+        self.record('collector-identity-{}.json'.format(leg), value)
+        print('fi-collector identity ({}): built={} app_image={} running={} match={}'.format(
+            leg, built, container['Image'], running, value['match']), file=sys.stderr, flush=True)
+        if not all(valid):
+            raise AssertionError('fi-collector binary identity is incomplete')
+        if not value['match']:
+            raise AssertionError('running fi-collector binary differs from the built image')
+        return value
+
     def fail_after_migrations(self, manifest, *, timeout=5400):
         """Induce a real outage on the exact B app after bootstrap, not a tick.
 
@@ -1233,6 +1361,8 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                     if status == 200:
                         migrations = self.migration_inventory()
                         if migrations['planned'] and not migrations['pending']:
+                            # The Id/Image comparison below binds this to the stopped container.
+                            self.verify_collector_identity(manifest, app[0], 'restore')
                             run_id = self.pending_forward_attempt(manifest)
                             candidate_only = self.create_candidate_only_witness()
                             if self.pending_forward_attempt(manifest) != run_id:
@@ -1275,17 +1405,79 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
             def limiter():
                 resource.setrlimit(resource.RLIMIT_FSIZE, (max_output_bytes, max_output_bytes))
 
-        with (self.evidence / (name + ".stderr")).open("wb") as err:
-            result = subprocess.run(args, cwd=str(self.source), env=self.env,
-                                    input=input, stdout=output or subprocess.PIPE,
-                                    stderr=err, timeout=timeout, preexec_fn=limiter)
+        stderr = self.evidence / (name + ".stderr")
+        try:
+            with stderr.open("wb") as err:
+                result = subprocess.run(args, cwd=str(self.source), env=self.env,
+                                        input=input, stdout=output or subprocess.PIPE,
+                                        stderr=err, timeout=timeout, preexec_fn=limiter)
+        except subprocess.TimeoutExpired as exc:
+            entry = self.record_failed_command(name, args, "timed_out", None, started,
+                                               stderr)
+            # The original names the full argv, which can carry a password, and the
+            # test log is uploaded: re-raise naming only the executable and operation.
+            described = " ".join(filter(None, (entry["executable"],
+                                               entry.get("operation"))))
+            raise subprocess.TimeoutExpired([described], exc.timeout) from None
         if output is None:
             (self.evidence / (name + ".stdout")).write_bytes(result.stdout)
         self.record(name + ".json", dict(args=args, seconds=time.monotonic() - started,
                                          returncode=result.returncode))
-        if check and result.returncode:
-            raise RuntimeError(name + " failed; see private command logs")
+        if result.returncode:
+            entry = self.record_failed_command(name, args, "failed", result.returncode,
+                                               started, stderr)
+            if check:
+                # Same redacted, bounded tail as the artifact, so the test
+                # failure text says why without the private logs. A command
+                # whose operation is not on the closed list shows no tail.
+                described = entry["executable"]
+                if "stderr_tail" not in entry:
+                    if "operation" in entry:
+                        described += " " + entry["operation"]
+                    raise RuntimeError("{} failed ({}, exit {}); stderr tail withheld"
+                                       " (not a tool-only operation)".format(
+                                           name, described, result.returncode))
+                raise RuntimeError(
+                    "{} failed ({} {}, exit {}); stderr tail:\n{}".format(
+                        name, described, entry["operation"], result.returncode,
+                        entry["stderr_tail"] or "(unavailable)"))
         return result
+
+    def record_failed_command(self, name, args, outcome, returncode, started, stderr):
+        """Add a failed or timed-out command to the uploaded command-diagnostics.json.
+
+        The command-NNNN.* files stay private. This summary names only the
+        executable and fixed operation, never the argv. It keeps a redacted
+        stderr tail only when the operation is on the closed list and is not
+        exec or run (the product's own output); otherwise the stderr_tail key
+        is left out. A null stderr_tail means the stderr
+        file could not be read. Only the most recent failures are kept, so
+        polling loops cannot grow it without bound.
+        """
+        entry = dict(name=name, executable=Path(str(args[0])).name, outcome=outcome,
+                     seconds=round(time.monotonic() - started, 3))
+        operation = command_operation(args)
+        if operation is not None:
+            entry["operation"] = operation
+            # exec and run print the product's own output, not docker's: no tail.
+            if tail_operation(args) is not None:
+                entry["stderr_tail"] = failed_command_tail(stderr, self._secret_values)
+        if returncode is not None:
+            entry["exit_code"] = returncode
+        path = self.evidence / "command-diagnostics.json"
+        try:
+            commands = json.loads(path.read_bytes())["commands"]
+            if not isinstance(commands, list):
+                commands = []
+        except (OSError, ValueError, KeyError, TypeError):
+            commands = []
+        commands = [*commands, entry][-FAILED_COMMANDS_KEPT:]
+        try:
+            self.record("command-diagnostics.json", dict(
+                schema_version=1, qualification_evidence=False, commands=commands))
+        except OSError:
+            pass  # evidence I/O must not hide the command's own failure
+        return entry
 
     def docker(self, *args, **kwargs):
         return self.command(["docker", "--context", CONTEXT, *args], **kwargs)

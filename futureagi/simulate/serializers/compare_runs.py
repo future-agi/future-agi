@@ -10,6 +10,7 @@ from uuid import UUID
 
 from rest_framework import serializers
 
+from simulate.services import run_compare
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_results_v3 import OUTCOME_LABELS
 from simulate.services.run_results_v3_queries import GROUP_FIELDS
@@ -77,7 +78,9 @@ class HarnessCompareRunComparabilitySerializer(serializers.Serializer):
         "version or split."
     )
     reasons = serializers.ListField(
-        child=serializers.ChoiceField(choices=("different_versions", "different_split"))
+        child=serializers.ChoiceField(
+            choices=(run_compare.DIFFERENT_VERSIONS, run_compare.DIFFERENT_SPLIT)
+        )
     )
 
 
@@ -115,7 +118,10 @@ class HarnessCompareChangeSerializer(serializers.Serializer):
     """A value's change against the baseline call's, at the precision shown."""
 
     up = serializers.BooleanField()
-    better = serializers.BooleanField()
+    better = serializers.BooleanField(
+        allow_null=True,
+        help_text="Null when the run isn't comparable with the baseline: the change shows, better or worse doesn't.",
+    )
     change = serializers.FloatField(
         help_text="The absolute change: ms, a tenth of CSAT, points of a score."
     )

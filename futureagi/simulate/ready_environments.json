@@ -1,7 +1,80 @@
 {
-  "alk_source_revision": "",
-  "alk_version": "",
-  "download_url": "",
-  "environments": [],
+  "alk_source_revision": "f0988156946d6c31d37fd956785df2073da89ba7",
+  "alk_version": "0.3.8",
+  "download_url": "https://github.com/future-agi/agent-learning-kit/releases/download/ready-environments-v0.3.8/",
+  "environments": [
+    {
+      "archive": "ready-environment-banking.tar.gz",
+      "environment": "sha256:551854e1ce6e8ea6c54bf057cc80592a1c8fe7d6654133cff1624b71b0bb1076",
+      "name": "banking",
+      "sha256": "21dfc80b336a1074139917b668ba1775c6570980ebf016d41282541e87beeef3",
+      "size": 293323,
+      "suite": "sha256:96032e704a31b7c68dce7aec9acd135b6c8656a9cd3e8d235b2790e5d88b5281"
+    },
+    {
+      "archive": "ready-environment-clinic_scheduling.tar.gz",
+      "environment": "sha256:4600576539021180c4639f33912e17f6d7d1befb43b43ddf680c805cde21f1c0",
+      "name": "clinic_scheduling",
+      "sha256": "2ac687e61c8ed013aded0ca79aa31df62986ad5b4123a79de87d68e22959ddee",
+      "size": 255347,
+      "suite": "sha256:7ef45eec79912cd861a1cb69f2b10c8ab0be2ffad0999899764e49348b201e99"
+    },
+    {
+      "archive": "ready-environment-hr.tar.gz",
+      "environment": "sha256:89f1ab5d2558b4f49ae0d0581f53123adc0ab7b6e582d256977b63bff95d0b72",
+      "name": "hr",
+      "sha256": "aeab732b908a3286b36693ccfdb906182d51b0baf531e2231f1371a67fe33ab9",
+      "size": 234044,
+      "suite": "sha256:323cc422c3b834a7d73ef6655aa9221886aa28614371dd5849996a978c590d89"
+    },
+    {
+      "archive": "ready-environment-internal_it.tar.gz",
+      "environment": "sha256:75960785337d7096ff08f07de0d676ac597758dc657c37e8143b3d7c010dfcc6",
+      "name": "internal_it",
+      "sha256": "601b52d9feb814740ff082ba67648f2a51a8f80aac71af68912d5999a2026c14",
+      "size": 235183,
+      "suite": "sha256:a7fe212d20c838cbf3e8847e3805aacfcb1c9c46ece9e9c92736f13470ef5ccf"
+    },
+    {
+      "archive": "ready-environment-internal_knowledge.tar.gz",
+      "environment": "sha256:1d99e47e1d2a8b5f47bb8ee02e9c431af67197391524c4c55a1d67bd24051465",
+      "name": "internal_knowledge",
+      "sha256": "379a2d7d6f76edd0f7e1c68c81d28291f785d23ab29aad3ab9ff76438fc5691c",
+      "size": 243724,
+      "suite": "sha256:f5dcb2c6644bbab21a814af30de41645ac592012ab55362daa5e731b05813e53"
+    },
+    {
+      "archive": "ready-environment-retail.tar.gz",
+      "environment": "sha256:dc59522bbbe59569fab97c19383196d021aa95012b5244b84ea26a80b817855f",
+      "name": "retail",
+      "sha256": "b323be766aba7ec99f82180c874668c0c73c1f307454a6b5ef39cc4e344790db",
+      "size": 265907,
+      "suite": "sha256:dc18619a12bf47852218c3196c223eb9ae2fca5624b14b96fe2aa75a447b3545"
+    },
+    {
+      "archive": "ready-environment-saas_subscriptions.tar.gz",
+      "environment": "sha256:70a26f964df5f41921b655862e6756a69b69924c356895743e4d9d184f8c8dd2",
+      "name": "saas_subscriptions",
+      "sha256": "d1f76c0b47fba2878cd0e1fc96b4125113481ff342c4efbe8f318debde70f36e",
+      "size": 254902,
+      "suite": "sha256:f505e44ce6cd5a6f73736b78cb3445c54aded6bebc19672258eaa3980e1c5bc0"
+    },
+    {
+      "archive": "ready-environment-sales_intake.tar.gz",
+      "environment": "sha256:18a418dddfcf105f23e0c4a7025cc4babe9f7323020efc878b5a886836b0e72b",
+      "name": "sales_intake",
+      "sha256": "a168ed3380c612895e41aaac35b0109755d8325f338297a70bf0b042584aab00",
+      "size": 277809,
+      "suite": "sha256:74b0bd52d1032135027abb0293e6edf7ed969c7a43557d3e8795feeeb0144ce9"
+    },
+    {
+      "archive": "ready-environment-service_scheduling.tar.gz",
+      "environment": "sha256:861e413bf8b2847b99118cf15143227e6e8419b80bd988ec1a92860c5675cbc7",
+      "name": "service_scheduling",
+      "sha256": "b1e959751e576fbb6f3454dda355ed41935687b4a3d330f28cc73f07c205c9be",
+      "size": 274478,
+      "suite": "sha256:9e2ea980cb5801e04daf51b556abb73a6bcab0d9771ca5828da43d7f9f5de6a6"
+    }
+  ],
   "schema_version": "futureagi.ready-environments.v1"
 }
