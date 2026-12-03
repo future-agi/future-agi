@@ -187,6 +187,13 @@ export const GROUPINGS = [
   { id: "", label: "No grouping", icon: "solar:list-linear" },
 ];
 
+// Only on runs whose calls have planned actors, as the Actor filter is.
+export const ACTOR_GROUPING = {
+  id: "actor",
+  label: "Actor",
+  icon: "solar:users-group-rounded-linear",
+};
+
 export const STATUS_CHIPS = [
   { id: "all", label: "All", role: null },
   { id: "queued", label: "Queued", role: null },

@@ -25,9 +25,9 @@ import {
 } from "./traceTable.constants";
 
 // Group-by axis picker.
-export function TraceGroupByPicker({ value, onChange }) {
+export function TraceGroupByPicker({ value, onChange, options = GROUPINGS }) {
   const [anchor, setAnchor] = useState(null);
-  const current = GROUPINGS.find((g) => g.id === value) || GROUPINGS[0];
+  const current = options.find((g) => g.id === value) || options[0];
   return (
     <>
       <CustomTooltip
@@ -76,7 +76,7 @@ export function TraceGroupByPicker({ value, onChange }) {
         </Button>
       </CustomTooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {GROUPINGS.map((g) => (
+        {options.map((g) => (
           <MenuItem
             key={g.id}
             selected={g.id === value}
@@ -99,6 +99,7 @@ export function TraceGroupByPicker({ value, onChange }) {
 TraceGroupByPicker.propTypes = {
   value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired,
+  options: PropTypes.array,
 };
 
 // The theme's icon slot (36px wide plus a 16px margin) leaves each label far

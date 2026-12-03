@@ -545,6 +545,31 @@ describe("useRunCalls", () => {
     ]);
   });
 
+  // Actor groups come back keyed by the actor; the Actor filter's facet names them.
+  it("names actor groups as the Actor filter does", async () => {
+    const [group] = payload().groups;
+    axios.get.mockResolvedValue({
+      data: {
+        ...payload(),
+        facets: { actor: [{ value: "act_1", label: "Rowan", count: 1 }] },
+        groups: [
+          { ...group, key: "act_1", label: "act_1" },
+          { ...group, key: "none", label: "none" },
+        ],
+      },
+    });
+    const { result } = renderHook(
+      () => useRunCalls("ex-actor", { groupBy: "actor", unit: "scenario" }),
+      { wrapper: makeWrapper() },
+    );
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.groups.map((g) => g.label)).toEqual([
+      "Rowan",
+      "Simulated user only",
+    ]);
+  });
+
   it("carries the server's status counts for the status chips", async () => {
     axios.get.mockResolvedValue({
       data: { ...payload(), status_counts: { passed: 2, failed: 1 } },

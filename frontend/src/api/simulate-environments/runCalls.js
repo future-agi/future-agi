@@ -452,8 +452,17 @@ export function useRunCalls(executionId, opts = {}) {
       const evalColumns = data.evaluation_columns ?? [];
       const rows = (data.results ?? []).map((r) => mapCallRow(r, evalColumns));
       const rowsById = new Map(rows.map((row) => [row.id, row]));
+      // An actor group is named by the actor's key; the Actor filter's
+      // facet carries its name, and "none" is a call with no actor.
+      const actorNames = new Map([
+        ["none", "Simulated user only"],
+        ...(data.facets?.actor ?? []).map((one) => [one.value, one.label]),
+      ]);
       const serverGroups = (data.groups ?? []).map((group) => ({
         ...mapGroupAggregates(group),
+        ...(listOpts.groupBy === "actor" && actorNames.has(group.key)
+          ? { label: actorNames.get(group.key) }
+          : {}),
         rows: (group.result_ids ?? [])
           .map((id) => rowsById.get(id))
           .filter(Boolean),
@@ -467,7 +476,7 @@ export function useRunCalls(executionId, opts = {}) {
         summary: data.summary ?? null,
         totalPages: data.total_pages ?? 1,
       };
-    }, [data]);
+    }, [data, listOpts.groupBy]);
   const statusCounts = useMemo(() => data?.status_counts ?? {}, [data]);
   // Scenarios by result for the chips; null while the server counts calls.
   const scenarioStatusCounts = data?.scenario_status_counts ?? null;

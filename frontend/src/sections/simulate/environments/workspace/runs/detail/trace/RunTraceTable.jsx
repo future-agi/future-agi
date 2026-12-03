@@ -48,6 +48,7 @@ import {
 } from "./traceFilters";
 import {
   CLOSED_GROUP_VIEW,
+  ACTOR_GROUPING,
   GROUPINGS,
   SCENARIO_CHIPS,
   VOICE_ONLY_COLUMNS,
@@ -402,6 +403,14 @@ export default function RunTraceTable({
     task: taskFacet,
     actor: actorFacet,
   } = facets;
+  // Actor sits before Status and No grouping, as in the Filter panel's order.
+  const groupings = useMemo(
+    () =>
+      actorFacet?.length
+        ? [...GROUPINGS.slice(0, -2), ACTOR_GROUPING, ...GROUPINGS.slice(-2)]
+        : GROUPINGS,
+    [actorFacet],
+  );
   const filterFields = useMemo(
     () =>
       buildTraceFilterFields(
@@ -477,6 +486,7 @@ export default function RunTraceTable({
     >
       <TraceGroupByPicker
         value={groupBy}
+        options={groupings}
         onChange={(value) => {
           setGroupBy(value);
           // The open call's group has to open again under the new axis.
@@ -725,7 +735,7 @@ export default function RunTraceTable({
                 expandedForRef={expandedForRef}
                 firstColumnLabel={
                   groupBy
-                    ? GROUPINGS.find((g) => g.id === groupBy)?.label
+                    ? groupings.find((g) => g.id === groupBy)?.label
                     : undefined
                 }
                 onOpen={onOpenCall}
