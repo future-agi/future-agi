@@ -5,10 +5,12 @@ import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
   lockedParitySummaryOf,
-  splitsSummaryOf,
+  splitCountsOf,
   subsetNoticeOf,
+  verificationModeLabelOf,
 } from "../../benchmarks/benchmarkCopy";
 import GraderDeterminismCallout from "../../benchmarks/GraderDeterminismCallout";
+import VerificationModeValue from "../../benchmarks/VerificationModeValue";
 
 function ReleaseFactRow({ label, children }) {
   return (
@@ -61,6 +63,19 @@ export default function BenchmarkReleaseCard({ release }) {
     subsetLabel: release.subsetLabel,
   });
   const isTestOnly = release.testOnly || !release.rlAllowed;
+  const splitCounts = splitCountsOf(release.splits);
+  const verificationLabel = verificationModeLabelOf(
+    release.parity?.verificationMode,
+  );
+  const verificationRuntime =
+    release.worldRuntime ?? release.parity?.worldRuntime ?? null;
+
+  const tasksSummary = subsetLine
+    ? null
+    : splitCounts ||
+      (release.upstreamTotalTasks != null
+        ? `${release.upstreamTotalTasks} tasks`
+        : null);
 
   return (
     <SectionCard
@@ -114,7 +129,7 @@ export default function BenchmarkReleaseCard({ release }) {
           <ReleaseFactRow label="License">{release.license}</ReleaseFactRow>
         )}
 
-        {subsetLine && (
+        {subsetLine ? (
           <ReleaseFactRow label="Tasks">
             <Alert
               severity="warning"
@@ -124,6 +139,10 @@ export default function BenchmarkReleaseCard({ release }) {
               {subsetLine}
             </Alert>
           </ReleaseFactRow>
+        ) : (
+          tasksSummary && (
+            <ReleaseFactRow label="Tasks">{tasksSummary}</ReleaseFactRow>
+          )
         )}
 
         {release.parity && (
@@ -134,6 +153,15 @@ export default function BenchmarkReleaseCard({ release }) {
             >
               {lockedParitySummaryOf(release.parity)}
             </Box>
+          </ReleaseFactRow>
+        )}
+
+        {verificationLabel && (
+          <ReleaseFactRow label="Verification">
+            <VerificationModeValue
+              verificationMode={release.parity?.verificationMode}
+              worldRuntime={verificationRuntime}
+            />
           </ReleaseFactRow>
         )}
 
@@ -163,7 +191,7 @@ export default function BenchmarkReleaseCard({ release }) {
               flexWrap="wrap"
               useFlexGap
             >
-              <span>{splitsSummaryOf(release.splits, false)}</span>
+              {!tasksSummary && splitCounts && <span>{splitCounts}</span>}
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                 {release.rlMessage || "Train split available for RL training."}
               </Typography>
@@ -178,10 +206,16 @@ export default function BenchmarkReleaseCard({ release }) {
 BenchmarkReleaseCard.propTypes = {
   release: PropTypes.shape({
     isLocked: PropTypes.bool,
+    source: PropTypes.string,
+    sourceMode: PropTypes.string,
+    worldRuntime: PropTypes.string,
+    benchmarkId: PropTypes.string,
     benchmarkName: PropTypes.string,
     releaseId: PropTypes.string,
     upstream: PropTypes.string,
+    upstreamUrl: PropTypes.string,
     upstreamRevision: PropTypes.string,
+    graderKind: PropTypes.string,
     graderLabel: PropTypes.string,
     determinism: PropTypes.string,
     deterministicChecks: PropTypes.arrayOf(PropTypes.string),
@@ -193,13 +227,28 @@ BenchmarkReleaseCard.propTypes = {
     license: PropTypes.string,
     isSubset: PropTypes.bool,
     subsetLabel: PropTypes.string,
+    upstreamTotalTasks: PropTypes.number,
     splits: PropTypes.shape({
       train: PropTypes.number,
+      validation: PropTypes.number,
       test: PropTypes.number,
     }),
     testOnly: PropTypes.bool,
     rlAllowed: PropTypes.bool,
     rlMessage: PropTypes.string,
-    parity: PropTypes.object,
+    frozenSummary: PropTypes.string,
+    parity: PropTypes.shape({
+      matched: PropTypes.number,
+      total: PropTypes.number,
+      isMatched: PropTypes.bool,
+      knownFailures: PropTypes.number,
+      knownFailureTask: PropTypes.string,
+      knownFailureMatched: PropTypes.bool,
+      referenceAgent: PropTypes.string,
+      verificationMode: PropTypes.string,
+      sourceMode: PropTypes.string,
+      worldRuntime: PropTypes.string,
+      fixtureDigest: PropTypes.string,
+    }),
   }),
 };

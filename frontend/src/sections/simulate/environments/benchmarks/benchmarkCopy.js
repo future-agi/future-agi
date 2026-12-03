@@ -73,14 +73,81 @@ export function lockedParitySummaryOf(parity) {
   return `Matched · ${matched} of ${total}, including ${knownLabel}`;
 }
 
+const VERIFICATION_MODE_LABELS = {
+  live_upstream_world_replay: "Live upstream world replay",
+  pinned_reference_replay: "Pinned reference replay",
+};
+
+const SOURCE_MODE_LABELS = {
+  upstream_checkout: "Upstream checkout",
+  pinned_archive: "Pinned archive",
+  bundled_fixtures: "Pinned reference fixtures",
+};
+
+const WORLD_RUNTIME_LABELS = {
+  tau_bench_world: "τ-bench world",
+  tau2_bench_world: "τ²-bench world",
+};
+
+// Maps known verification modes to canonical copy and formats unknown non-empty
+// snake_case values into sentence case so novel backend modes remain visible.
+export function verificationModeLabelOf(mode) {
+  if (!mode) return null;
+  if (VERIFICATION_MODE_LABELS[mode]) {
+    return VERIFICATION_MODE_LABELS[mode];
+  }
+  const normalized = String(mode).replace(/_/g, " ").trim();
+  return normalized
+    ? `${normalized.charAt(0).toUpperCase()}${normalized.slice(1)}`
+    : null;
+}
+
+// Maps known source modes to canonical copy; intentionally returns null for
+// unrecognized values so internal source identifiers stay hidden.
+export function sourceModeLabelOf(mode) {
+  if (!mode) return null;
+  return SOURCE_MODE_LABELS[mode] || null;
+}
+
+// Maps known world runtime keys to human-readable labels; returns null for
+// empty or unknown runtimes so callers can choose whether to fall back.
+export function worldRuntimeLabelOf(runtime) {
+  if (!runtime) return null;
+  return WORLD_RUNTIME_LABELS[runtime] || null;
+}
+
+export function splitCountsOf(splits) {
+  if (!splits || typeof splits !== "object") return null;
+  const train = Number.isFinite(splits.train) ? splits.train : 0;
+  const validation = Number.isFinite(splits.validation) ? splits.validation : 0;
+  const hasTest = Number.isFinite(splits.test);
+  if (train > 0) {
+    const testCount = hasTest ? splits.test : 0;
+    if (validation > 0) {
+      return `Train ${train} · Validation ${validation} · Test ${testCount}`;
+    }
+    return `Train ${train} · Test ${testCount}`;
+  }
+  if (validation > 0) {
+    return hasTest
+      ? `${validation} validation · ${splits.test} test`
+      : `${validation} validation`;
+  }
+  if (hasTest) {
+    return `${splits.test} test`;
+  }
+  return null;
+}
+
 export function splitsSummaryOf(splits, testOnly) {
-  if (testOnly || !splits || (splits.train ?? 0) === 0) {
-    const testCount = splits?.test;
-    return testCount != null
-      ? `${BENCHMARK_COPY.testOnlyLabel} (${testCount} test)`
+  const counts = splitCountsOf(splits);
+  const train = Number.isFinite(splits?.train) ? splits.train : 0;
+  if (testOnly || !splits || train === 0) {
+    return counts
+      ? `${BENCHMARK_COPY.testOnlyLabel} (${counts})`
       : BENCHMARK_COPY.testOnlyLabel;
   }
-  return `Train ${splits.train} · Test ${splits.test}`;
+  return counts || BENCHMARK_COPY.testOnlyLabel;
 }
 
 export function frozenSummaryOf(release) {

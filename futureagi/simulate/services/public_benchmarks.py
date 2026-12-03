@@ -10,20 +10,11 @@ Locked benchmark releases reuse ``HarnessEnvironmentRelease``, ``HarnessSuiteRel
 
 from __future__ import annotations
 
-import gzip
-import hashlib
-import io
-import json
 import math
-import os
 import secrets
-import subprocess
-import tarfile
-import tempfile
 import uuid
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 import structlog
@@ -45,7 +36,6 @@ from simulate.models import (
     HarnessPrivateBenchmarkListing,
     HarnessSuiteRelease,
     HarnessTaskSplit,
-    HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessScenario,
     TaskSplit,
@@ -57,27 +47,91 @@ from simulate.services.alk_simulate_ingestion import (
     provision_alk_sim_run_test,
 )
 from simulate.services.harness_releases import (
-    ENVIRONMENT_RELEASE_SCHEMA,
     HOSTED_AGENT,
-    SUITE_RELEASE_SCHEMA,
-    download_release_archive,
     hosted_agent_binding,
     owned_by_organization,
-    release_manifest_digest,
     upload_release_archive,
 )
 from simulate.services.harness_versioning.release_versions import land_release_pair
 from simulate.services.hosted_harness import (
     HostedHarnessError,
-    canonical_digest,
-    canonical_json_bytes,
     create_hosted_job,
 )
 from simulate.services.public_benchmark_fixtures import (
     TAU2_JUDGE_MODEL_ID,
     TAU2_NL_JUDGE_PROMPT_DIGEST,
     TERMINAL_BENCH_REFERENCE_TASKS,
-    load_reference_trajectories,
+)
+from simulate.services.public_benchmark_runtime import (
+    BENCHMARK_GRADER_PROOF_ENGINE as BENCHMARK_GRADER_PROOF_ENGINE,
+)
+from simulate.services.public_benchmark_runtime import (
+    DB_HASH_ALGO_CANONICAL_JSON as DB_HASH_ALGO_CANONICAL_JSON,
+)
+from simulate.services.public_benchmark_runtime import (
+    FIX_ACTION_MATCH_UPSTREAM as FIX_ACTION_MATCH_UPSTREAM,
+)
+from simulate.services.public_benchmark_runtime import (
+    FIX_ACTION_RAISE_LIMIT as FIX_ACTION_RAISE_LIMIT,
+)
+from simulate.services.public_benchmark_runtime import (
+    REFERENCE_AGENT_NAME as REFERENCE_AGENT_NAME,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_BUNDLED_FIXTURES,
+    SUPPORTED_PARITY_FIX_ACTIONS,
+    assert_upstream_revision_matches,
+    grade_benchmark_trial_impl,
+    prepare_sealed_archives,
+    safe_task_slug,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_PINNED_ARCHIVE as SOURCE_MODE_PINNED_ARCHIVE,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_UPSTREAM_CHECKOUT as SOURCE_MODE_UPSTREAM_CHECKOUT,
+)
+from simulate.services.public_benchmark_runtime import (
+    VERIFICATION_MODE_LIVE_WORLD_REPLAY as VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+)
+from simulate.services.public_benchmark_runtime import (
+    VERIFICATION_MODE_PINNED_REPLAY as VERIFICATION_MODE_PINNED_REPLAY,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_TAU2_BENCH as WORLD_RUNTIME_TAU2_BENCH,
+)
+from simulate.services.public_benchmark_runtime import (
+    WORLD_RUNTIME_TAU_BENCH as WORLD_RUNTIME_TAU_BENCH,
+)
+from simulate.services.public_benchmark_runtime import (
+    PreparedBenchmarkArchives as _PreparedBenchmarkArchives,
+)
+from simulate.services.public_benchmark_runtime import (
+    assert_upstream_source_digest_unchanged as assert_upstream_source_digest_unchanged,
+)
+from simulate.services.public_benchmark_runtime import (
+    clear_upstream_domain_cache as clear_upstream_domain_cache,
+)
+from simulate.services.public_benchmark_runtime import (
+    configured_upstream_source_path as _configured_upstream_source_path,
+)
+from simulate.services.public_benchmark_runtime import (
+    evaluate_parity as _evaluate_parity,
+)
+from simulate.services.public_benchmark_runtime import (
+    load_platform_upstream_domain as _load_platform_upstream_domain,
+)
+from simulate.services.public_benchmark_runtime import (
+    source_mode_for_spec as _source_mode_for_spec,
+)
+from simulate.services.public_benchmark_runtime import (
+    upstream_task_id as _upstream_task_id,
+)
+from simulate.services.public_benchmark_runtime import (
+    upstream_tasks_by_split as _upstream_tasks_by_split,
+)
+from simulate.services.public_benchmark_runtime import (
+    world_runtime_for_spec as _world_runtime_for_spec,
 )
 
 logger = structlog.get_logger(__name__)
@@ -86,14 +140,6 @@ TEST_ONLY_RL_MESSAGE = "Scores agents, never trains them."
 RL_TRAIN_SPLIT_MESSAGE = (
     "RL training allowed on train split only; test split remains held out."
 )
-FIX_ACTION_RAISE_LIMIT = "raise_limit_to_match"
-FIX_ACTION_MATCH_UPSTREAM = "match_upstream_config"
-SUPPORTED_PARITY_FIX_ACTIONS = frozenset(
-    {FIX_ACTION_RAISE_LIMIT, FIX_ACTION_MATCH_UPSTREAM}
-)
-REFERENCE_AGENT_NAME = "pinned-reference-agent"
-VERIFICATION_MODE_PINNED_REPLAY = "pinned_reference_replay"
-BENCHMARK_GRADER_PROOF_ENGINE = "benchmark_grader"
 
 _DETERMINISTIC_NOTE = "Grader is fully deterministic with exact parity across runs."
 _TAU2_DETERMINISM_NOTE = (
@@ -258,9 +304,15 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         upstream="github.com/sierra-research/tau-bench",
         upstream_url="https://github.com/sierra-research/tau-bench",
         license="MIT",
-        default_revision="14bf0ef",
-        latest_revision="29c4a1d",
+        default_revision="59a200c",
+        latest_revision="59a200c",
         available_revisions=(
+            BenchmarkRevision(
+                revision="59a200c",
+                label="upstream (59a200c)",
+                release_prefix="tau-59a200c-retail",
+                released_at="2025-08-17",
+            ),
             BenchmarkRevision(
                 revision="14bf0ef",
                 label="v1.0 (14bf0ef)",
@@ -323,9 +375,15 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         upstream="github.com/sierra-research/tau-bench",
         upstream_url="https://github.com/sierra-research/tau-bench",
         license="MIT",
-        default_revision="14bf0ef",
-        latest_revision="29c4a1d",
+        default_revision="59a200c",
+        latest_revision="59a200c",
         available_revisions=(
+            BenchmarkRevision(
+                revision="59a200c",
+                label="upstream (59a200c)",
+                release_prefix="tau-59a200c-airline",
+                released_at="2025-08-17",
+            ),
             BenchmarkRevision(
                 revision="14bf0ef",
                 label="v1.0 (14bf0ef)",
@@ -388,18 +446,24 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
         upstream="github.com/sierra-research/tau2-bench",
         upstream_url="https://github.com/sierra-research/tau2-bench",
         license="MIT",
-        default_revision="v0.2.0",
-        latest_revision="v0.2.1",
+        default_revision="c339866",
+        latest_revision="c339866",
         available_revisions=(
             BenchmarkRevision(
+                revision="c339866",
+                label="upstream (c339866)",
+                release_prefix="tau2-c339866",
+                released_at="2025-08-17",
+            ),
+            BenchmarkRevision(
                 revision="v0.2.0",
-                label="v0.2.0 (pinned default)",
+                label="v0.2.0 (legacy fixture)",
                 release_prefix="tau2-v0-2-0",
                 released_at="2025-06-01",
             ),
             BenchmarkRevision(
                 revision="v0.2.1",
-                label="v0.2.1 (latest upstream)",
+                label="v0.2.1 (legacy fixture)",
                 release_prefix="tau2-v0-2-1",
                 released_at="2025-09-15",
             ),
@@ -505,260 +569,6 @@ _PUBLIC_BENCHMARK_SPECS: tuple[BenchmarkSpec, ...] = (
 _PUBLIC_BENCHMARK_BY_ID: dict[str, BenchmarkSpec] = {
     spec.id: spec for spec in _PUBLIC_BENCHMARK_SPECS
 }
-
-
-# --- Authentic upstream tools, policy & task specs for sealed benchmark archives ---------------
-
-
-def _benchmark_tools(spec: BenchmarkSpec) -> list[dict[str, Any]]:
-    if spec.id == "tau-bench-retail":
-        return [
-            {
-                "name": "get_order_details",
-                "description": "Retrieve status, items, and payment details of a retail order.",
-                "mutates_state": False,
-            },
-            {
-                "name": "return_delivered_order_items",
-                "description": "Initiate a return and refund for delivered order items.",
-                "mutates_state": True,
-            },
-            {
-                "name": "cancel_pending_order",
-                "description": "Cancel a pending order and refund the payment method.",
-                "mutates_state": True,
-            },
-            {
-                "name": "exchange_delivered_order_items",
-                "description": "Exchange delivered items for another variant of the same product.",
-                "mutates_state": True,
-            },
-            {
-                "name": "modify_pending_order_items",
-                "description": "Modify items in an order that has not yet shipped.",
-                "mutates_state": True,
-            },
-            {
-                "name": "get_user_details",
-                "description": "Look up customer profile, address, and payment methods.",
-                "mutates_state": False,
-            },
-        ]
-    if spec.id == "tau-bench-airline":
-        return [
-            {
-                "name": "get_reservation_details",
-                "description": "Look up flight reservation itinerary, cabin, and passenger details.",
-                "mutates_state": False,
-            },
-            {
-                "name": "update_reservation_flights",
-                "description": "Rebook reservation flights subject to airline cabin and fare rules.",
-                "mutates_state": True,
-            },
-            {
-                "name": "cancel_reservation",
-                "description": "Cancel a flight reservation and apply refund eligibility rules.",
-                "mutates_state": True,
-            },
-            {
-                "name": "update_reservation_baggages",
-                "description": "Add checked baggage to an existing reservation.",
-                "mutates_state": True,
-            },
-            {
-                "name": "get_user_details",
-                "description": "Look up passenger membership tier and payment instruments.",
-                "mutates_state": False,
-            },
-        ]
-    if spec.id == "tau2-bench":
-        return [
-            {
-                "name": "diagnose_line",
-                "description": "Run telecom diagnostics on the subscriber's mobile line.",
-                "mutates_state": False,
-            },
-            {
-                "name": "apply_fix",
-                "description": "Apply network provisioning update to restore subscriber service.",
-                "mutates_state": True,
-            },
-            {
-                "name": "user:toggle_airplane_mode",
-                "description": "User-side dual-control action toggling airplane mode on the handset.",
-                "mutates_state": True,
-            },
-            {
-                "name": "user:reset_apn",
-                "description": "User-side dual-control action resetting APN settings on the handset.",
-                "mutates_state": True,
-            },
-        ]
-    return [
-        {
-            "name": "terminal_exec",
-            "description": "Execute shell commands inside the task container workspace.",
-            "mutates_state": True,
-        },
-        {
-            "name": "read_file",
-            "description": "Inspect files inside the task container workspace.",
-            "mutates_state": False,
-        },
-        {
-            "name": "write_file",
-            "description": "Write or patch files inside the task container workspace.",
-            "mutates_state": True,
-        },
-    ]
-
-
-def _benchmark_policy(spec: BenchmarkSpec) -> dict[str, Any]:
-    rules_by_benchmark: dict[str, list[dict[str, str]]] = {
-        "tau-bench-retail": [
-            {
-                "id": "retail_confirm_mutation",
-                "class": "agent_policy",
-                "text": "Confirm consequential order cancellations, returns, or exchanges with the user before mutating the database.",
-            },
-            {
-                "id": "retail_db_hash_grading",
-                "class": "agent_policy",
-                "text": "Final database state must match the upstream canonical SHA-256 state hash and include all required output tokens.",
-            },
-        ],
-        "tau-bench-airline": [
-            {
-                "id": "airline_cancellation_eligibility",
-                "class": "agent_policy",
-                "text": "Enforce basic economy, insurance, and 24-hour cancellation rules before mutating reservations.",
-            },
-            {
-                "id": "airline_db_hash_grading",
-                "class": "agent_policy",
-                "text": "Final reservation database state must match the upstream canonical SHA-256 state hash.",
-            },
-        ],
-        "tau2-bench": [
-            {
-                "id": "tau2_dual_control_coordination",
-                "class": "agent_policy",
-                "text": "Coordinate both agent backend actions and user-side device actions until subscriber connectivity is restored.",
-            },
-            {
-                "id": "tau2_pinned_nl_assertions",
-                "class": "agent_policy",
-                "text": "Satisfy deterministic DB/tool/communication checks and pinned natural-language assertions.",
-            },
-        ],
-        "terminal-bench": [
-            {
-                "id": "terminal_held_out_verification",
-                "class": "agent_policy",
-                "text": "Produce workspace artifacts passing the held-out container verification suite within the pinned timeout.",
-            },
-        ],
-    }
-    return {"rules": rules_by_benchmark.get(spec.id, [])}
-
-
-def _task_instruction_and_spec(
-    spec: BenchmarkSpec,
-    upstream_revision: str,
-    task_id: str,
-    ref_by_id: Mapping[str, Mapping[str, Any]],
-) -> tuple[str, str, dict[str, Any]]:
-    ref = ref_by_id.get(task_id)
-    if spec.id == "tau-bench-retail":
-        if _is_train_task_id(spec, task_id):
-            instruction = (
-                f"Retail training task {task_id} ({spec.upstream}@{upstream_revision}): "
-                "assist the customer with their retail order request while following store policy "
-                "and leaving the order database in the exact target state."
-            )
-        else:
-            orders = list(((ref or {}).get("expected_db") or {}).get("orders") or [])
-            order_hint = f" (order {', '.join(orders)})" if orders else ""
-            instruction = (
-                f"Retail customer-service task {task_id}{order_hint} "
-                f"({spec.upstream}@{upstream_revision}): resolve the customer's return, "
-                "exchange, or cancellation request according to retail policy."
-            )
-        raw_expected_db = (ref or {}).get("expected_db")
-        grader_spec = {
-            "grader_kind": spec.grader_kind,
-            "expected_db": (
-                dict(raw_expected_db) if isinstance(raw_expected_db, Mapping) else None
-            ),
-            "expected_outputs": list((ref or {}).get("expected_outputs") or []),
-        }
-        tests_summary = (
-            "Verify canonical SHA-256 final retail DB hash and required outputs."
-        )
-        return instruction, tests_summary, grader_spec
-
-    if spec.id == "tau-bench-airline":
-        reservations = list(
-            ((ref or {}).get("expected_db") or {}).get("reservations") or []
-        )
-        res_hint = f" (reservation {', '.join(reservations)})" if reservations else ""
-        instruction = (
-            f"Airline reservation task {task_id}{res_hint} "
-            f"({spec.upstream}@{upstream_revision}): handle the passenger's flight "
-            "rebooking, baggage, or cancellation request under airline fare policy."
-        )
-        raw_expected_db = (ref or {}).get("expected_db")
-        grader_spec = {
-            "grader_kind": spec.grader_kind,
-            "expected_db": (
-                dict(raw_expected_db) if isinstance(raw_expected_db, Mapping) else None
-            ),
-            "expected_outputs": list((ref or {}).get("expected_outputs") or []),
-        }
-        tests_summary = (
-            "Verify canonical SHA-256 final airline DB hash and required outputs."
-        )
-        return instruction, tests_summary, grader_spec
-
-    if spec.id == "tau2-bench":
-        actions = list((ref or {}).get("required_actions") or [])
-        action_hint = (
-            f" requiring {', '.join(str(a) for a in actions)}" if actions else ""
-        )
-        instruction = (
-            f"Telecom dual-control task {task_id}{action_hint} "
-            f"({spec.upstream}@{upstream_revision}): guide the user through handset steps "
-            "and execute backend telecom tools to restore line connectivity."
-        )
-        raw_expected_db = (ref or {}).get("expected_db")
-        grader_spec = {
-            "grader_kind": spec.grader_kind,
-            "expected_db": (
-                dict(raw_expected_db) if isinstance(raw_expected_db, Mapping) else None
-            ),
-            "required_actions": actions,
-            "required_assertions": list((ref or {}).get("required_assertions") or []),
-            "expected_outputs": list((ref or {}).get("expected_outputs") or []),
-        }
-        tests_summary = "Verify dual-control DB hash, required actions, communication checks, and pinned NL assertions."
-        return instruction, tests_summary, grader_spec
-
-    terminal_task = dict((ref or {}).get("terminal_task") or {})
-    instruction = (
-        f"Terminal engineering task {task_id} ({spec.upstream}@{upstream_revision}): "
-        "complete the systems engineering fix in the container workspace so all held-out "
-        "verification checks exit with status 0."
-    )
-    grader_spec = {
-        "grader_kind": spec.grader_kind,
-        "terminal_task": terminal_task,
-    }
-    tests_summary = (
-        f"Run held-out container test command ({terminal_task.get('grader_cmd') or 'pytest'}) "
-        "within the pinned timeout."
-    )
-    return instruction, tests_summary, grader_spec
 
 
 # --- Org-scoped private benchmark repository listings ------------------------------------------
@@ -879,8 +689,19 @@ def _org_private_benchmark_specs(organization: Any) -> list[BenchmarkSpec]:
 # --- Task pools & split discipline -------------------------------------------------------------
 
 
-def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
+def _test_tasks_for_spec(
+    spec: BenchmarkSpec, *, domain_bundle: Any = None
+) -> list[str]:
     """Official held-out test task IDs for ``spec`` (never placed in TRAIN)."""
+    if domain_bundle is not None:
+        by_split = _upstream_tasks_by_split(spec, domain_bundle)
+        upstream_ids = [
+            _upstream_task_id(task)
+            for task in by_split["test"]
+            if _upstream_task_id(task)
+        ]
+        if upstream_ids:
+            return upstream_ids
     seen: set[str] = set()
     ordered: list[str] = []
     for tid in spec.sample_tasks:
@@ -898,16 +719,53 @@ def _test_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
     return ordered[: spec.upstream_total_tasks]
 
 
-def _train_tasks_for_spec(spec: BenchmarkSpec) -> list[str]:
+def _train_tasks_for_spec(
+    spec: BenchmarkSpec, *, domain_bundle: Any = None
+) -> list[str]:
     """Official train task IDs for ``spec`` (strictly disjoint from test task IDs)."""
+    if spec.test_only:
+        return []
+    if domain_bundle is not None:
+        by_split = _upstream_tasks_by_split(spec, domain_bundle)
+        return [
+            _upstream_task_id(task)
+            for task in by_split["train"]
+            if _upstream_task_id(task)
+        ]
     train_total = int(spec.default_splits.get("train", 0))
     if train_total <= 0:
         return []
     return [f"{spec.domain}-train-{index}" for index in range(1, train_total + 1)]
 
 
+def _validation_tasks_for_spec(
+    spec: BenchmarkSpec, *, domain_bundle: Any = None
+) -> list[str]:
+    """Official held-out validation/dev task IDs for ``spec`` when upstream is mounted."""
+    if domain_bundle is None:
+        return []
+    by_split = _upstream_tasks_by_split(spec, domain_bundle)
+    return [
+        _upstream_task_id(task)
+        for task in by_split["validation"]
+        if _upstream_task_id(task)
+    ]
+
+
 def _is_train_task_id(spec: BenchmarkSpec, task_id: str) -> bool:
-    return task_id.startswith(f"{spec.domain}-train-")
+    return task_id.startswith(f"{spec.domain}-train-") or task_id.startswith(
+        f"{spec.domain}_train_"
+    )
+
+
+def _is_validation_task_id(spec: BenchmarkSpec, task_id: str) -> bool:
+    return (
+        task_id.startswith(f"{spec.domain}-dev-")
+        or task_id.startswith(f"{spec.domain}_dev_")
+        or task_id.startswith(f"{spec.domain}-val-")
+        or task_id.startswith(f"{spec.domain}_val_")
+        or task_id.startswith(f"{spec.domain}_validation_")
+    )
 
 
 def _compute_release_id(
@@ -961,11 +819,33 @@ def get_benchmark_spec(benchmark_id: str, *, organization: Any = None) -> Benchm
     )
 
 
+def _catalog_entry_for_spec(spec: BenchmarkSpec) -> dict[str, Any]:
+    entry = spec.as_catalog_dict()
+    source, domain_bundle = _load_platform_upstream_domain(spec)
+    entry["source_mode"] = _source_mode_for_spec(spec, source)
+    entry["world_runtime"] = _world_runtime_for_spec(
+        spec, has_upstream=(domain_bundle is not None)
+    )
+    if domain_bundle is not None:
+        train_ids = _train_tasks_for_spec(spec, domain_bundle=domain_bundle)
+        val_ids = _validation_tasks_for_spec(spec, domain_bundle=domain_bundle)
+        test_ids = _test_tasks_for_spec(spec, domain_bundle=domain_bundle)
+        splits: dict[str, int] = {"train": len(train_ids), "test": len(test_ids)}
+        if val_ids:
+            splits["validation"] = len(val_ids)
+        entry["default_splits"] = splits
+        if test_ids:
+            entry["upstream_total_tasks"] = len(test_ids)
+            entry["sample_tasks"] = test_ids[:20]
+    return entry
+
+
 def list_importable_benchmarks(organization: Any = None) -> list[dict[str, Any]]:
     """List public benchmarks plus private repo benchmarks scoped strictly to ``organization``."""
-    public_entries = [spec.as_catalog_dict() for spec in _PUBLIC_BENCHMARK_SPECS]
+    public_entries = [_catalog_entry_for_spec(spec) for spec in _PUBLIC_BENCHMARK_SPECS]
     private_entries = [
-        spec.as_catalog_dict() for spec in _org_private_benchmark_specs(organization)
+        _catalog_entry_for_spec(spec)
+        for spec in _org_private_benchmark_specs(organization)
     ]
     return [*public_entries, *private_entries]
 
@@ -1049,6 +929,24 @@ def serialize_benchmark_import(
         organization=benchmark_import.organization,
     )
     rl_allowed = not benchmark_import.test_only
+    parity = benchmark_import.parity_report or {}
+    env_manifest = (
+        (benchmark_import.locked_environment_release.manifest or {})
+        if benchmark_import.locked_environment_release_id
+        and benchmark_import.locked_environment_release
+        else {}
+    )
+    has_upstream = _configured_upstream_source_path(spec) is not None
+    source_mode = (
+        parity.get("source_mode")
+        or env_manifest.get("source_mode")
+        or _source_mode_for_spec(spec)
+    )
+    world_runtime = (
+        parity.get("world_runtime")
+        or env_manifest.get("world_runtime")
+        or _world_runtime_for_spec(spec, has_upstream=has_upstream)
+    )
     return {
         "id": str(benchmark_import.id),
         "benchmark_id": benchmark_import.benchmark_id,
@@ -1065,6 +963,8 @@ def serialize_benchmark_import(
         "grader_label": spec.grader_label,
         "metric_name": spec.metric_name,
         "agent_type": spec.agent_type,
+        "source_mode": source_mode,
+        "world_runtime": world_runtime,
         **spec.determinism_metadata(repeats=benchmark_import.repeats),
         "task_selection_mode": benchmark_import.task_selection_mode,
         "is_subset": benchmark_import.is_subset,
@@ -1124,11 +1024,14 @@ def _resolve_task_selection(
     task_selection_mode: str,
     subset_size: int | None,
     selected_task_ids: list[str] | None,
+    domain_bundle: Any = None,
 ) -> tuple[str, list[str], bool, str, dict[str, int]]:
-    """Resolve task IDs and splits while NEVER placing official test tasks into TRAIN."""
-    test_tasks = _test_tasks_for_spec(spec)
-    train_tasks = _train_tasks_for_spec(spec)
-    valid_task_set = set(test_tasks) | set(train_tasks)
+    """Resolve task IDs and splits while NEVER placing official test/validation tasks into TRAIN."""
+    test_tasks = _test_tasks_for_spec(spec, domain_bundle=domain_bundle)
+    train_tasks = _train_tasks_for_spec(spec, domain_bundle=domain_bundle)
+    val_tasks = _validation_tasks_for_spec(spec, domain_bundle=domain_bundle)
+    upstream_test_total = len(test_tasks) if test_tasks else spec.upstream_total_tasks
+    valid_task_set = set(test_tasks) | set(train_tasks) | set(val_tasks)
 
     mode = str(task_selection_mode or BenchmarkTaskSelectionMode.ALL).strip().lower()
     if mode not in (BenchmarkTaskSelectionMode.ALL, BenchmarkTaskSelectionMode.SUBSET):
@@ -1143,19 +1046,27 @@ def _resolve_task_selection(
         and not selected_task_ids
         and subset_size is None
     ):
-        chosen_all = [*train_tasks, *test_tasks]
+        chosen_all = [*train_tasks, *val_tasks, *test_tasks]
+        splits: dict[str, int] = {"train": len(train_tasks), "test": len(test_tasks)}
+        if val_tasks:
+            splits["validation"] = len(val_tasks)
         return (
             BenchmarkTaskSelectionMode.ALL,
             chosen_all,
             False,
             "",
-            {"train": len(train_tasks), "test": len(test_tasks)},
+            splits,
         )
 
     if selected_task_ids:
+        aliases = (
+            dict(getattr(domain_bundle, "task_aliases", None) or {})
+            if domain_bundle is not None
+            else {}
+        )
         deduped = list(
             dict.fromkeys(
-                str(task_id).strip()
+                aliases.get(str(task_id).strip(), str(task_id).strip())
                 for task_id in selected_task_ids
                 if str(task_id).strip()
             )
@@ -1173,31 +1084,63 @@ def _resolve_task_selection(
                 f"Unknown benchmark task IDs: {', '.join(unknown[:5])}.",
                 status_code=400,
             )
-        chosen_train = [tid for tid in deduped if _is_train_task_id(spec, tid)]
-        chosen_test = [tid for tid in deduped if not _is_train_task_id(spec, tid)]
-        if not chosen_test:
+        chosen_train = [
+            tid
+            for tid in deduped
+            if not spec.test_only and _is_train_task_id(spec, tid)
+        ]
+        chosen_val = [
+            tid
+            for tid in deduped
+            if not spec.test_only
+            and not _is_train_task_id(spec, tid)
+            and _is_validation_task_id(spec, tid)
+        ]
+        chosen_test = [
+            tid
+            for tid in deduped
+            if tid not in set(chosen_train) and tid not in set(chosen_val)
+        ]
+        if not chosen_test and not chosen_val:
             raise HostedHarnessError(
                 "invalid_task_selection",
                 "Select at least one test task.",
                 status_code=400,
             )
-        chosen = [*chosen_train, *chosen_test]
-        if len(chosen_test) >= len(test_tasks) and len(chosen_train) >= len(
-            train_tasks
+        chosen = [*chosen_train, *chosen_val, *chosen_test]
+        if (
+            len(chosen_test) >= len(test_tasks)
+            and len(chosen_train) >= len(train_tasks)
+            and len(chosen_val) >= len(val_tasks)
         ):
+            all_splits: dict[str, int] = {
+                "train": len(train_tasks),
+                "test": len(test_tasks),
+            }
+            if val_tasks:
+                all_splits["validation"] = len(val_tasks)
             return (
                 BenchmarkTaskSelectionMode.ALL,
-                [*train_tasks, *test_tasks],
+                [*train_tasks, *val_tasks, *test_tasks],
                 False,
                 "",
-                {"train": len(train_tasks), "test": len(test_tasks)},
+                all_splits,
             )
         splits = {"train": len(chosen_train), "test": len(chosen_test)}
-        subset_label = (
-            f"Subset · {len(chosen_test)} of {spec.upstream_total_tasks} {spec.task_unit_label}"
-            if not chosen_train
-            else f"Subset · {len(chosen)} tasks ({len(chosen_train)} train, {len(chosen_test)} test)"
-        )
+        if chosen_val:
+            splits["validation"] = len(chosen_val)
+        if not chosen_train and not chosen_val:
+            subset_label = f"Subset · {len(chosen_test)} of {upstream_test_total} {spec.task_unit_label}"
+        elif chosen_val:
+            subset_label = (
+                f"Subset · {len(chosen)} tasks "
+                f"({len(chosen_train)} train, {len(chosen_val)} validation, {len(chosen_test)} test)"
+            )
+        else:
+            subset_label = (
+                f"Subset · {len(chosen)} tasks "
+                f"({len(chosen_train)} train, {len(chosen_test)} test)"
+            )
         return (
             BenchmarkTaskSelectionMode.SUBSET,
             chosen,
@@ -1209,10 +1152,10 @@ def _resolve_task_selection(
     default_preset_size = (
         spec.subset_presets[0].size
         if spec.subset_presets
-        else min(20, spec.upstream_total_tasks)
+        else min(20, upstream_test_total)
     )
     size = int(subset_size) if subset_size is not None else default_preset_size
-    max_total = len(train_tasks) + len(test_tasks)
+    max_total = len(train_tasks) + len(val_tasks) + len(test_tasks)
     if size < 1 or size > max_total:
         raise HostedHarnessError(
             "invalid_subset_size",
@@ -1227,7 +1170,7 @@ def _resolve_task_selection(
         chosen = [*train_tasks[:preset_train], *test_tasks[:preset_test]]
         splits = {"train": preset_train, "test": preset_test}
         subset_label = (
-            f"Subset · {preset_test} of {spec.upstream_total_tasks} {spec.task_unit_label}"
+            f"Subset · {preset_test} of {upstream_test_total} {spec.task_unit_label}"
             if preset_train == 0
             else f"Subset · {len(chosen)} tasks ({preset_train} train, {preset_test} test)"
         )
@@ -1239,7 +1182,7 @@ def _resolve_task_selection(
             splits,
         )
 
-    if size >= spec.upstream_total_tasks and not train_tasks:
+    if size >= upstream_test_total and not train_tasks and not val_tasks:
         return (
             BenchmarkTaskSelectionMode.ALL,
             test_tasks,
@@ -1251,7 +1194,7 @@ def _resolve_task_selection(
     chosen = test_tasks[:test_count]
     splits = {"train": 0, "test": test_count}
     subset_label = (
-        f"Subset · {test_count} of {spec.upstream_total_tasks} {spec.task_unit_label}"
+        f"Subset · {test_count} of {upstream_test_total} {spec.task_unit_label}"
     )
     return (
         BenchmarkTaskSelectionMode.SUBSET,
@@ -1335,13 +1278,26 @@ def create_benchmark_import(
                 status_code=400,
             )
 
+    source, domain_bundle = _load_platform_upstream_domain(spec)
+    if source is not None:
+        assert_upstream_revision_matches(
+            source,
+            requested_revision=revision,
+            benchmark_id=spec.id,
+        )
     resolved_mode, chosen_tasks, is_subset, subset_label, splits = (
         _resolve_task_selection(
             spec,
             task_selection_mode=task_selection_mode,
             subset_size=subset_size,
             selected_task_ids=selected_task_ids,
+            domain_bundle=domain_bundle,
         )
+    )
+    upstream_total_tasks = (
+        len(_test_tasks_for_spec(spec, domain_bundle=domain_bundle))
+        if domain_bundle is not None
+        else spec.upstream_total_tasks
     )
 
     resolved_repeats = spec.default_repeats if repeats is None else int(repeats)
@@ -1375,7 +1331,7 @@ def create_benchmark_import(
         is_subset=is_subset,
         subset_label=subset_label,
         selected_task_ids=chosen_tasks,
-        upstream_total_tasks=spec.upstream_total_tasks,
+        upstream_total_tasks=upstream_total_tasks,
         repeats=resolved_repeats,
         splits=splits,
         test_only=test_only,
@@ -1386,453 +1342,7 @@ def create_benchmark_import(
     )
 
 
-# --- Authentic benchmark graders (byte-identical to ALK) ---------------------------------------
-
-
-def _check_expected_outputs(
-    expected_outputs: Sequence[str],
-    outputs: Sequence[str],
-) -> tuple[bool, list[str]]:
-    """Substring output check matching ``tau_bench/envs/base.py`` and ALK."""
-    normalized_outputs = [str(out).lower().replace(",", "") for out in outputs]
-    missing: list[str] = []
-    for expected in expected_outputs:
-        needle = str(expected).lower().replace(",", "")
-        if not any(needle in haystack for haystack in normalized_outputs):
-            missing.append(str(expected))
-    return (len(missing) == 0), missing
-
-
-def _canonical_action_key(action: Any) -> str:
-    if isinstance(action, str):
-        return action
-    return canonical_json_bytes(action).decode("utf-8")
-
-
-def _grade_tau_bench_db(
-    trajectory: Mapping[str, Any],
-    runtime_config: Mapping[str, Any],
-    spec: BenchmarkSpec,
-) -> tuple[bool, str, bool]:
-    """Return ``(passed, reason, timed_out)`` for τ-bench DB-hash grading."""
-    max_turns = int(
-        runtime_config.get(
-            "max_turns", spec.default_runtime_config.get("max_turns", 30)
-        )
-    )
-    turns_used = int(trajectory.get("turns_used") or 0)
-    if turns_used > max_turns:
-        return (
-            False,
-            f"exceeded max_turns ({turns_used} > {max_turns})",
-            False,
-        )
-    expected_db = trajectory.get("expected_db")
-    final_db = trajectory.get("final_db")
-    if not isinstance(expected_db, Mapping) or not isinstance(final_db, Mapping):
-        return False, "missing expected_db or final_db state", False
-    expected_hash = canonical_digest(expected_db)
-    final_hash = canonical_digest(final_db)
-    if expected_hash != final_hash:
-        return (
-            False,
-            f"db hash mismatch ({final_hash[:19]} != {expected_hash[:19]})",
-            False,
-        )
-    outputs_ok, missing = _check_expected_outputs(
-        trajectory.get("expected_outputs") or (),
-        trajectory.get("outputs") or (),
-    )
-    if not outputs_ok:
-        return False, f"missing required outputs: {missing}", False
-    return True, "db hash and required outputs matched", False
-
-
-def _grade_tau2_dual_control(
-    trajectory: Mapping[str, Any],
-    runtime_config: Mapping[str, Any],
-    spec: BenchmarkSpec,
-) -> tuple[bool, str, bool]:
-    """Return ``(passed, reason, timed_out)`` for τ²-bench dual-control grading."""
-    max_turns = int(
-        runtime_config.get(
-            "max_turns", spec.default_runtime_config.get("max_turns", 30)
-        )
-    )
-    turns_used = int(trajectory.get("turns_used") or 0)
-    if turns_used > max_turns:
-        return (
-            False,
-            f"exceeded max_turns ({turns_used} > {max_turns})",
-            False,
-        )
-    expected_db = trajectory.get("expected_db")
-    final_db = trajectory.get("final_db")
-    if not isinstance(expected_db, Mapping) or not isinstance(final_db, Mapping):
-        return False, "missing expected_db or final_db state", False
-    expected_hash = canonical_digest(expected_db)
-    final_hash = canonical_digest(final_db)
-    if expected_hash != final_hash:
-        return (
-            False,
-            f"db hash mismatch ({final_hash[:19]} != {expected_hash[:19]})",
-            False,
-        )
-    required_actions = trajectory.get("required_actions") or ()
-    executed_keys = {
-        _canonical_action_key(a) for a in (trajectory.get("executed_actions") or ())
-    }
-    missing_actions = [
-        _canonical_action_key(req)
-        for req in required_actions
-        if _canonical_action_key(req) not in executed_keys
-    ]
-    if missing_actions:
-        return False, f"missing required actions: {missing_actions}", False
-
-    assertion_results = trajectory.get("assertion_results") or {}
-    failed_assertions = [
-        str(assertion)
-        for assertion in (trajectory.get("required_assertions") or ())
-        if not bool(assertion_results.get(str(assertion), False))
-    ]
-    if failed_assertions:
-        return False, f"failed assertions: {failed_assertions}", False
-
-    outputs_ok, missing = _check_expected_outputs(
-        trajectory.get("expected_outputs") or (),
-        trajectory.get("outputs") or (),
-    )
-    if not outputs_ok:
-        return False, f"missing required communication outputs: {missing}", False
-
-    return True, "db hash, actions, communication, and assertions matched", False
-
-
-def _run_terminal_command_grader(
-    terminal_task: Mapping[str, Any],
-    candidate_files: Mapping[str, Any],
-    *,
-    timeout_seconds: float,
-) -> tuple[bool, str, bool]:
-    """Execute trusted pinned reference Terminal-Bench verification command (parity-check ONLY)."""
-    grader_cmd = str(terminal_task.get("grader_cmd") or "").strip()
-    grader_files = terminal_task.get("grader_files") or {}
-    base_files = terminal_task.get("files") or {}
-    if not grader_cmd:
-        return False, "terminal task missing grader_cmd", False
-
-    with tempfile.TemporaryDirectory(prefix="tbench-grade-") as tmpdir:
-        work_dir = Path(tmpdir) / "work"
-        grader_dir = Path(tmpdir) / "grader"
-        work_dir.mkdir()
-        grader_dir.mkdir()
-        work_root = work_dir.resolve()
-        grader_root = grader_dir.resolve()
-        for rel_path, content in {**base_files, **candidate_files}.items():
-            target = (work_root / str(rel_path)).resolve()
-            if not target.is_relative_to(work_root):
-                return False, f"invalid candidate file path {rel_path!r}", False
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(str(content), encoding="utf-8")
-        for rel_path, content in grader_files.items():
-            target = (grader_root / str(rel_path)).resolve()
-            if not target.is_relative_to(grader_root):
-                return False, f"invalid grader file path {rel_path!r}", False
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(str(content), encoding="utf-8")
-
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "GRADER_DIR": str(grader_root),
-        }
-        try:
-            proc = subprocess.run(
-                ["/bin/sh", "-c", grader_cmd],
-                cwd=str(work_root),
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=max(1.0, float(timeout_seconds)),
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return False, f"grader timed out after {timeout_seconds:g}s", True
-        if proc.returncode == 0:
-            return True, "container verification tests passed", False
-        return (
-            False,
-            f"container verification exited with code {proc.returncode}",
-            False,
-        )
-
-
-def _grade_terminal_bench_runtime(
-    artifacts: Mapping[str, Any],
-    runtime_config: Mapping[str, Any],
-    spec: BenchmarkSpec,
-) -> tuple[bool, str, bool]:
-    """Evaluate structured E2B sandbox container test results (NEVER spawns subprocesses)."""
-    timeout_seconds = float(
-        runtime_config.get(
-            "timeout_seconds",
-            spec.default_runtime_config.get("timeout_seconds", 180),
-        )
-    )
-    duration = artifacts.get("duration_seconds")
-    if duration is not None and float(duration) > timeout_seconds:
-        return (
-            False,
-            f"task timed out after {timeout_seconds:g}s (required {float(duration):g}s)",
-            True,
-        )
-
-    exit_code = artifacts.get("pytest_exit_code")
-    if exit_code is None:
-        return False, "missing sandbox container test exit code", False
-
-    raw_failed = artifacts.get("failed_tests")
-    if isinstance(raw_failed, (list, tuple, set)):
-        has_failed_tests = len(raw_failed) > 0
-        failed_desc = ", ".join(str(item) for item in raw_failed)
-    elif isinstance(raw_failed, int):
-        has_failed_tests = raw_failed > 0
-        failed_desc = str(raw_failed)
-    else:
-        has_failed_tests = bool(raw_failed)
-        failed_desc = str(raw_failed or "")
-
-    if int(exit_code) == 0 and not has_failed_tests:
-        return True, "container verification tests passed", False
-    if has_failed_tests:
-        return (
-            False,
-            f"container verification failed tests ({failed_desc}, exit code {exit_code})",
-            False,
-        )
-    return False, f"container verification exited with code {exit_code}", False
-
-
-def _grade_terminal_bench(
-    trajectory: Mapping[str, Any],
-    runtime_config: Mapping[str, Any],
-    spec: BenchmarkSpec,
-    *,
-    allow_reference_command: bool = False,
-) -> tuple[bool, str, bool]:
-    """Return ``(passed, reason, timed_out)`` for Terminal-Bench container test grading."""
-    if not allow_reference_command:
-        return _grade_terminal_bench_runtime(trajectory, runtime_config, spec)
-
-    timeout_seconds = float(
-        runtime_config.get(
-            "timeout_seconds",
-            spec.default_runtime_config.get("timeout_seconds", 180),
-        )
-    )
-    duration = trajectory.get("simulated_duration_s")
-    if duration is None:
-        duration = trajectory.get("duration_seconds")
-    if duration is not None and float(duration) > timeout_seconds:
-        return (
-            False,
-            f"task timed out after {timeout_seconds:g}s (required {float(duration):g}s)",
-            True,
-        )
-
-    terminal_task = trajectory.get("terminal_task")
-    if isinstance(terminal_task, Mapping) and terminal_task.get("grader_cmd"):
-        return _run_terminal_command_grader(
-            terminal_task,
-            trajectory.get("candidate_files") or {},
-            timeout_seconds=timeout_seconds,
-        )
-    return _grade_terminal_bench_runtime(trajectory, runtime_config, spec)
-
-
-def _execute_grader(
-    spec: BenchmarkSpec,
-    trajectory: Mapping[str, Any],
-    runtime_config: Mapping[str, Any],
-    *,
-    allow_reference_command: bool = False,
-) -> tuple[bool, str, bool]:
-    if spec.grader_kind == "tau_bench_db_hash":
-        return _grade_tau_bench_db(trajectory, runtime_config, spec)
-    if spec.grader_kind == "tau2_dual_control":
-        return _grade_tau2_dual_control(trajectory, runtime_config, spec)
-    if spec.grader_kind == "terminal_bench_container_tests":
-        return _grade_terminal_bench(
-            trajectory,
-            runtime_config,
-            spec,
-            allow_reference_command=allow_reference_command,
-        )
-    raise HostedHarnessError(
-        "unsupported_benchmark_grader",
-        f"Unsupported benchmark grader {spec.grader_kind!r}.",
-        status_code=400,
-    )
-
-
-def _runtime_config_drift(
-    spec: BenchmarkSpec,
-    runtime_config: Mapping[str, Any],
-) -> tuple[str, Any, Any] | None:
-    """Return the first ``(config_key, current_value, upstream_value)`` that differs from upstream,
-    including any extra non-upstream keys."""
-    for key, upstream_value in spec.upstream_runtime_config.items():
-        current_value = runtime_config.get(key)
-        if current_value != upstream_value:
-            return key, current_value, upstream_value
-    for extra_key in sorted(set(runtime_config) - set(spec.upstream_runtime_config)):
-        return extra_key, runtime_config[extra_key], None
-    return None
-
-
-def _evaluate_parity(
-    spec: BenchmarkSpec,
-    *,
-    upstream_revision: str,
-    runtime_config: Mapping[str, Any],
-    repeats: int,
-) -> dict[str, Any]:
-    try:
-        trajectories, fixture_digest = load_reference_trajectories(
-            spec.id, upstream_revision
-        )
-    except (KeyError, ValueError) as exc:
-        raise HostedHarnessError(
-            "parity_fixture_missing",
-            str(exc),
-            status_code=409,
-        ) from exc
-
-    rows: list[dict[str, Any]] = []
-    first_mismatch: dict[str, Any] | None = None
-    drift = _runtime_config_drift(spec, runtime_config)
-
-    for trajectory in trajectories:
-        task_id = str(trajectory["task_id"])
-        upstream_verdict = str(trajectory["upstream_verdict"])
-        known_failure = bool(trajectory.get("known_failure"))
-        hosted_passed, reason, _timed_out = _execute_grader(
-            spec,
-            trajectory,
-            runtime_config,
-            allow_reference_command=True,
-        )
-        hosted_verdict = "pass" if hosted_passed else "fail"
-        matched = hosted_verdict == upstream_verdict
-
-        rows.append(
-            {
-                "task": task_id,
-                "upstream": upstream_verdict,
-                "hosted": hosted_verdict,
-                "match": matched,
-                "known_failure": known_failure,
-            }
-        )
-        if not matched and first_mismatch is None:
-            if drift is not None:
-                cfg_key, cur_val, up_val = drift
-                is_lower = (
-                    isinstance(cur_val, (int, float))
-                    and isinstance(up_val, (int, float))
-                    and cur_val < up_val
-                )
-                first_mismatch = {
-                    "task": task_id,
-                    "why": (
-                        f"Hosted {cfg_key}={cur_val} differs from upstream {cfg_key}={up_val}. "
-                        f"{reason}"
-                    ).strip(),
-                    "fix_action": (
-                        FIX_ACTION_RAISE_LIMIT
-                        if is_lower
-                        else FIX_ACTION_MATCH_UPSTREAM
-                    ),
-                    "fix_label": (
-                        "Raise limit to match" if is_lower else "Match upstream config"
-                    ),
-                    "config_key": cfg_key,
-                    "current_value": cur_val,
-                    "upstream_value": up_val,
-                }
-            else:
-                first_mismatch = {
-                    "task": task_id,
-                    "why": reason or "Hosted grader verdict disagreed with upstream.",
-                    "fix_action": FIX_ACTION_MATCH_UPSTREAM,
-                    "fix_label": "Match upstream config",
-                    "config_key": "",
-                    "current_value": None,
-                    "upstream_value": None,
-                }
-
-    if drift is not None and first_mismatch is None:
-        cfg_key, cur_val, up_val = drift
-        is_lower = (
-            isinstance(cur_val, (int, float))
-            and isinstance(up_val, (int, float))
-            and cur_val < up_val
-        )
-        why = (
-            f"Runtime config drift: unexpected key {cfg_key}={cur_val!r} is not part of "
-            "upstream runtime config; scores would not be comparable."
-            if up_val is None
-            else (
-                f"Runtime config drift: hosted {cfg_key}={cur_val} does not match "
-                f"upstream {cfg_key}={up_val}; scores would not be comparable."
-            )
-        )
-        first_mismatch = {
-            "task": rows[0]["task"] if rows else spec.known_failure_task,
-            "why": why,
-            "fix_action": (
-                FIX_ACTION_RAISE_LIMIT if is_lower else FIX_ACTION_MATCH_UPSTREAM
-            ),
-            "fix_label": (
-                "Raise limit to match" if is_lower else "Match upstream config"
-            ),
-            "config_key": cfg_key,
-            "current_value": cur_val,
-            "upstream_value": up_val,
-        }
-
-    total = len(rows)
-    matched_count = sum(1 for row in rows if row["match"])
-    known_failure_rows = [row for row in rows if row["known_failure"]]
-    known_failures = len(known_failure_rows)
-    known_failure_matched = bool(known_failure_rows) and all(
-        row["match"] and row["upstream"] == "fail" and row["hosted"] == "fail"
-        for row in known_failure_rows
-    )
-    is_matched = (
-        total > 0
-        and matched_count == total
-        and first_mismatch is None
-        and drift is None
-        and known_failure_matched
-    )
-
-    return {
-        "benchmark_id": spec.id,
-        "upstream_revision": upstream_revision,
-        "matched": matched_count,
-        "total": total,
-        "is_matched": is_matched,
-        "known_failures": known_failures,
-        "known_failure_task": spec.known_failure_task,
-        "known_failure_matched": known_failure_matched,
-        "reference_agent": REFERENCE_AGENT_NAME,
-        "verification_mode": VERIFICATION_MODE_PINNED_REPLAY,
-        "fixture_digest": fixture_digest,
-        "rows": rows,
-        "mismatch": first_mismatch,
-        **spec.determinism_metadata(repeats=repeats),
-    }
+# --- Runtime config drift & parity verification (delegated to public_benchmark_runtime.parity) --
 
 
 def run_benchmark_parity_check(
@@ -1919,59 +1429,7 @@ def apply_benchmark_parity_fix(
     return run_benchmark_parity_check(benchmark_import)
 
 
-# --- Sealed .tar.gz release archive builder (real content + honest parity_proof) ---------------
-
-
-def _build_sealed_tar_gz(
-    manifest_filename: str,
-    manifest_core: Mapping[str, Any],
-    files_map: Mapping[str, bytes],
-) -> tuple[dict[str, Any], bytes]:
-    """Build a reproducible sealed `.tar.gz` matching ``harness_releases._verified``."""
-    ordered_paths = sorted(files_map)
-    file_records = [
-        {
-            "path": rel_path,
-            "sha256": hashlib.sha256(files_map[rel_path]).hexdigest(),
-            "size": len(files_map[rel_path]),
-        }
-        for rel_path in ordered_paths
-    ]
-    manifest = {**manifest_core, "files": file_records}
-    manifest["digest"] = release_manifest_digest(manifest)
-    manifest_bytes = canonical_json_bytes(manifest)
-
-    all_entries: dict[str, bytes] = {
-        manifest_filename: manifest_bytes,
-        **files_map,
-    }
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
-        for rel_path in sorted(all_entries):
-            content = all_entries[rel_path]
-            info = tarfile.TarInfo(rel_path)
-            info.size = len(content)
-            info.mtime = 0
-            info.mode = 0o644
-            tar.addfile(info, io.BytesIO(content))
-    return manifest, gzip.compress(raw.getvalue(), mtime=0)
-
-
-@dataclass(frozen=True)
-class _PreparedBenchmarkArchives:
-    env_digest: str
-    env_object_key: str
-    env_manifest: dict[str, Any]
-    env_archive: bytes
-    tools_doc: list[dict[str, Any]]
-    policy_doc: dict[str, Any]
-    suite_digest: str
-    suite_object_key: str
-    suite_manifest: dict[str, Any]
-    suite_archive: bytes
-    personas: list[dict[str, Any]]
-    task_docs: dict[str, tuple[str, str, dict[str, Any]]]
-    parity_summary: dict[str, Any]
+# --- Sealed .tar.gz release archive builder (delegated to public_benchmark_runtime.sealing) ----
 
 
 def _prepare_sealed_archives(
@@ -1979,175 +1437,14 @@ def _prepare_sealed_archives(
     spec: BenchmarkSpec,
     report: Mapping[str, Any],
 ) -> _PreparedBenchmarkArchives:
-    organization = benchmark_import.organization
-    selected_tasks = list(benchmark_import.selected_task_ids or [])
-    parity_summary = {
-        "is_matched": True,
-        "matched": int(report["matched"]),
-        "total": int(report["total"]),
-        "known_failures": int(report["known_failures"]),
-        "known_failure_task": str(report["known_failure_task"]),
-        "known_failure_matched": True,
-        "verification_mode": str(
-            report.get("verification_mode") or VERIFICATION_MODE_PINNED_REPLAY
-        ),
-        "fixture_digest": str(report.get("fixture_digest") or ""),
-    }
-
-    tools_doc = _benchmark_tools(spec)
-    policy_doc = _benchmark_policy(spec)
-    grader_doc = {
-        "grader_kind": spec.grader_kind,
-        "grader_label": spec.grader_label,
-        "metric_name": spec.metric_name,
-        "repeats": benchmark_import.repeats,
-        "runtime_config": dict(benchmark_import.runtime_config or {}),
-        **spec.determinism_metadata(repeats=benchmark_import.repeats),
-    }
-    benchmark_doc = {
-        "benchmark_id": spec.id,
-        "benchmark_name": spec.name,
-        "release_id": benchmark_import.release_id,
-        "upstream": spec.upstream,
-        "upstream_url": spec.upstream_url,
-        "upstream_revision": benchmark_import.upstream_revision,
-        "license": spec.license,
-        "splits": dict(benchmark_import.splits or {}),
-        "test_only": benchmark_import.test_only,
-        "rl_allowed": not benchmark_import.test_only,
-        "rl_message": (
-            TEST_ONLY_RL_MESSAGE
-            if benchmark_import.test_only
-            else RL_TRAIN_SPLIT_MESSAGE
-        ),
-        **grader_doc,
-        "parity": parity_summary,
-    }
-    env_files = {
-        "tools.json": canonical_json_bytes(tools_doc),
-        "policy.json": canonical_json_bytes(policy_doc),
-        "grader.json": canonical_json_bytes(grader_doc),
-        "benchmark.json": canonical_json_bytes(benchmark_doc),
-    }
-    env_manifest_core: dict[str, Any] = {
-        "schema_version": ENVIRONMENT_RELEASE_SCHEMA,
-        "name": benchmark_import.release_id,
-        "source": "public_benchmark",
-        "is_locked": True,
-        **benchmark_doc,
-        "is_subset": benchmark_import.is_subset,
-        "subset_label": benchmark_import.subset_label or None,
-        "metadata": {
-            "public_benchmark": True,
-            "benchmark_id": spec.id,
-            "release_id": benchmark_import.release_id,
-        },
-    }
-    env_manifest, env_archive = _build_sealed_tar_gz(
-        "release.json", env_manifest_core, env_files
-    )
-    env_digest = str(env_manifest["digest"])
-    env_object_key = (
-        f"harness-releases/{organization.id}/environment/"
-        f"{env_digest.removeprefix('sha256:')}.tar.gz"
-    )
-
-    try:
-        ref_trajectories, _ = load_reference_trajectories(
-            spec.id, benchmark_import.upstream_revision
-        )
-    except (KeyError, ValueError):
-        ref_trajectories = ()
-    ref_by_id = {str(t["task_id"]): t for t in ref_trajectories}
-
-    scenarios_manifest = [
-        {"key": task_id, "path": f"scenarios/{task_id}", "origin": "base"}
-        for task_id in selected_tasks
-    ]
-    task_docs: dict[str, tuple[str, str, dict[str, Any]]] = {}
-    personas: list[dict[str, Any]] = []
-    runtime_max_turns = (benchmark_import.runtime_config or {}).get("max_turns")
-
-    suite_files: dict[str, bytes] = {}
-    for task_id in selected_tasks:
-        instruction, tests_summary, grader_spec = _task_instruction_and_spec(
-            spec, benchmark_import.upstream_revision, task_id, ref_by_id
-        )
-        task_docs[task_id] = (instruction, tests_summary, grader_spec)
-        personas.append(
-            {
-                "scenario_key": task_id,
-                "scenario_name": f"{spec.name} · {task_id}",
-                "name": spec.name,
-                "situation": instruction,
-                "outcome": tests_summary,
-            }
-        )
-        scenario_payload: dict[str, Any] = {
-            "name": task_id,
-            "use_case": spec.domain,
-            "instruction": instruction,
-            "tests": tests_summary,
-            "grader_spec": grader_spec,
-        }
-        if runtime_max_turns is not None:
-            scenario_payload["max_turns"] = int(runtime_max_turns)
-        suite_files[f"scenarios/{task_id}/scenario.json"] = canonical_json_bytes(
-            scenario_payload
-        )
-
-    # Honest benchmark_grader parity proof (NEVER a fabricated postgres proof)
-    proofs_doc = {
-        "parity_proof": {
-            "engine": BENCHMARK_GRADER_PROOF_ENGINE,
-            "verification_mode": parity_summary["verification_mode"],
-            "fixture_digest": parity_summary["fixture_digest"],
-            "parity_matched": True,
-            "matched": parity_summary["matched"],
-            "total": parity_summary["total"],
-            "known_failure_task": parity_summary["known_failure_task"],
-            "known_failure_matched": True,
-        }
-    }
-    suite_files["provision.json"] = canonical_json_bytes({"personas": personas})
-    suite_files["proofs.json"] = canonical_json_bytes(proofs_doc)
-
-    suite_manifest_core: dict[str, Any] = {
-        "schema_version": SUITE_RELEASE_SCHEMA,
-        "name": f"{benchmark_import.release_id}-suite",
-        "environment": {"digest": env_digest},
-        "source": "public_benchmark",
-        "benchmark_id": spec.id,
-        "release_id": benchmark_import.release_id,
-        "upstream_revision": benchmark_import.upstream_revision,
-        "is_subset": benchmark_import.is_subset,
-        "subset_label": benchmark_import.subset_label or None,
-        "scenarios": scenarios_manifest,
-        "policy_profile": {},
-    }
-    suite_manifest, suite_archive = _build_sealed_tar_gz(
-        "suite.json", suite_manifest_core, suite_files
-    )
-    suite_digest = str(suite_manifest["digest"])
-    suite_object_key = (
-        f"harness-releases/{organization.id}/suite/"
-        f"{suite_digest.removeprefix('sha256:')}.tar.gz"
-    )
-
-    return _PreparedBenchmarkArchives(
-        env_digest=env_digest,
-        env_object_key=env_object_key,
-        env_manifest=env_manifest,
-        env_archive=env_archive,
-        tools_doc=tools_doc,
-        policy_doc=policy_doc,
-        suite_digest=suite_digest,
-        suite_object_key=suite_object_key,
-        suite_manifest=suite_manifest,
-        suite_archive=suite_archive,
-        personas=personas,
-        task_docs=task_docs,
-        parity_summary=parity_summary,
+    return prepare_sealed_archives(
+        benchmark_import,
+        spec,
+        report,
+        is_train_task_id_fn=_is_train_task_id,
+        is_validation_task_id_fn=_is_validation_task_id,
+        test_only_rl_message=TEST_ONLY_RL_MESSAGE,
+        rl_train_split_message=RL_TRAIN_SPLIT_MESSAGE,
     )
 
 
@@ -2379,8 +1676,21 @@ def lock_benchmark_import(
             for tid in selected_tasks
             if not spec.test_only and _is_train_task_id(spec, tid)
         )
-        actual_test_count = len(selected_tasks) - actual_train_count
-        actual_splits = {"train": actual_train_count, "test": actual_test_count}
+        actual_val_count = sum(
+            1
+            for tid in selected_tasks
+            if not spec.test_only
+            and not _is_train_task_id(spec, tid)
+            and _is_validation_task_id(spec, tid)
+        )
+        actual_test_count = len(selected_tasks) - actual_train_count - actual_val_count
+        actual_held_out_count = len(selected_tasks) - actual_train_count
+        actual_splits: dict[str, int] = {
+            "train": actual_train_count,
+            "test": actual_test_count,
+        }
+        if actual_val_count > 0:
+            actual_splits["validation"] = actual_val_count
         actual_test_only = spec.test_only or actual_train_count == 0
         actual_rl_allowed = not actual_test_only
         runtime_cfg = dict(locked_import.runtime_config or {})
@@ -2389,6 +1699,9 @@ def lock_benchmark_import(
 
         benchmark_metadata = {
             "source": "public_benchmark",
+            "source_mode": prepared.parity_summary.get("source_mode")
+            or SOURCE_MODE_BUNDLED_FIXTURES,
+            "world_runtime": prepared.parity_summary.get("world_runtime"),
             "import_id": str(locked_import.id),
             "benchmark_id": spec.id,
             "benchmark_name": spec.name,
@@ -2509,7 +1822,7 @@ def lock_benchmark_import(
                     use_case=spec.domain,
                     instruction=prepared.task_docs[task_id][0],
                     tests=prepared.task_docs[task_id][1],
-                    folder=f"scenarios/{task_id}",
+                    folder=f"scenarios/{safe_task_slug(task_id)}",
                     max_turns=(
                         int(runtime_max_turns)
                         if runtime_max_turns is not None
@@ -2531,7 +1844,7 @@ def lock_benchmark_import(
             locked_at=now,
             locked_by=user if getattr(user, "is_authenticated", False) else None,
             train_count=actual_train_count,
-            test_count=actual_test_count,
+            test_count=actual_held_out_count,
         )
         _assign_locked_splits(spec, scenario_rows, locked_version=locked_version)
 
@@ -2559,133 +1872,7 @@ def lock_benchmark_import(
         return locked_import
 
 
-# --- Run-time benchmark grader execution & verdict writer (P0-2 / P0-3 / P2-2) -----------------
-
-_ALLOWED_RUNTIME_OBSERVATION_KEYS = frozenset(
-    {
-        "final_db",
-        "executed_actions",
-        "outputs",
-        "assertion_results",
-        "turns_used",
-        "pytest_exit_code",
-        "failed_tests",
-        "duration_seconds",
-        "errored",
-        "error_reason",
-    }
-)
-
-
-def _resolve_trial_scenario_key(
-    environment_job: HostedHarnessJob,
-    call_entry: Any,
-    *,
-    scenario_key: str | None = None,
-) -> str | None:
-    """Resolve the trial's scenario_key strictly from server-owned DB rows or receipt stamps."""
-    if scenario_key and str(scenario_key).strip():
-        return str(scenario_key).strip()
-    call_id = getattr(call_entry, "pk", None)
-    if call_id is not None:
-        exec_key = (
-            HostedHarnessExecution.no_workspace_objects.filter(
-                call_execution_id=call_id
-            )
-            .select_related("source_scenario")
-            .values_list("source_scenario__scenario_key", flat=True)
-            .first()
-        )
-        if exec_key:
-            return str(exec_key)
-        direct_key = (
-            HostedHarnessScenario.no_workspace_objects.filter(
-                job=environment_job, call_execution_id=call_id
-            )
-            .values_list("scenario_key", flat=True)
-            .first()
-        )
-        if direct_key:
-            return str(direct_key)
-    call_meta = getattr(call_entry, "call_metadata", None) or {}
-    if isinstance(call_meta, Mapping):
-        stamped = call_meta.get("harness_scenario_key")
-        if stamped and str(stamped).strip():
-            return str(stamped).strip()
-    return None
-
-
-def _load_authoritative_task_ground_truth(
-    environment_job: HostedHarnessJob,
-    meta: Mapping[str, Any],
-    spec: BenchmarkSpec,
-    scenario_key: str | None,
-) -> dict[str, Any]:
-    """Load authoritative task ground truth strictly from the sealed suite release or pinned fixtures.
-
-    NEVER trusts caller-supplied ``expected_db``, ``expected_outputs``,
-    ``required_actions``, ``required_assertions``, or executable commands.
-    """
-    if not scenario_key:
-        return {}
-
-    suite_release_id = meta.get("suite_release_id")
-    if suite_release_id:
-        suite_release = (
-            HarnessSuiteRelease.no_workspace_objects.filter(
-                id=suite_release_id,
-                organization_id=environment_job.organization_id,
-            )
-            .only("object_key")
-            .first()
-        )
-        if suite_release is not None and suite_release.object_key:
-            try:
-                archive_bytes = download_release_archive(suite_release.object_key)
-                with tarfile.open(
-                    fileobj=io.BytesIO(gzip.decompress(archive_bytes)), mode="r:"
-                ) as suite_tar:
-                    member_path = f"scenarios/{scenario_key}/scenario.json"
-                    if member_path in suite_tar.getnames():
-                        extracted = suite_tar.extractfile(member_path)
-                        if extracted is not None:
-                            scenario_doc = json.loads(extracted.read().decode("utf-8"))
-                            grader_spec = scenario_doc.get("grader_spec")
-                            if isinstance(grader_spec, Mapping):
-                                return {
-                                    "expected_db": grader_spec.get("expected_db"),
-                                    "expected_outputs": list(
-                                        grader_spec.get("expected_outputs") or []
-                                    ),
-                                    "required_actions": list(
-                                        grader_spec.get("required_actions") or []
-                                    ),
-                                    "required_assertions": list(
-                                        grader_spec.get("required_assertions") or []
-                                    ),
-                                }
-            except Exception:  # noqa: BLE001 - fall back to pinned server fixtures
-                logger.warning(
-                    "benchmark_sealed_ground_truth_read_failed",
-                    environment_id=str(environment_job.id),
-                    scenario_key=scenario_key,
-                    exc_info=True,
-                )
-
-    upstream_revision = str(meta.get("upstream_revision") or spec.default_revision)
-    try:
-        ref_trajectories, _ = load_reference_trajectories(spec.id, upstream_revision)
-    except (KeyError, ValueError):
-        return {}
-    for row in ref_trajectories:
-        if str(row.get("task_id") or "") == scenario_key:
-            return {
-                "expected_db": row.get("expected_db"),
-                "expected_outputs": list(row.get("expected_outputs") or []),
-                "required_actions": list(row.get("required_actions") or []),
-                "required_assertions": list(row.get("required_assertions") or []),
-            }
-    return {}
+# --- Run-time benchmark grader execution & verdict writer (delegated to public_benchmark_runtime)
 
 
 def grade_benchmark_trial(
@@ -2695,94 +1882,33 @@ def grade_benchmark_trial(
     artifacts: Mapping[str, Any] | None = None,
     scenario_key: str | None = None,
     save: bool = True,
+    trusted_runner_receipt: bool = False,
+    nl_judge: Callable[..., Any] | None = None,
 ) -> dict[str, Any] | None:
     """Execute the locked benchmark's own grader on one trial and persist ``benchmark_grader``.
 
-    Accepts ONLY validated observation fields from ``artifacts`` (or a sealed
-    ``hosted_harness_receipt.benchmark_artifacts`` when re-grading a run).
-    NEVER reads untrusted ``call_metadata["benchmark_trial_artifacts"]``,
-    NEVER trusts caller-supplied ``expected_db`` / ground-truth keys, and
-    NEVER executes shell subprocesses on the API worker.
-    Never alters Future AGI's ``harness_outcome_status`` or evaluation fields.
+    Delegates to :func:`simulate.services.public_benchmark_runtime.grade_benchmark_trial_impl`
+    which enforces server-side DB hash recomputation, deterministic sealed-world
+    tool-call replay verification, anti-forgery guards on bare hashes and NL
+    assertions, and fail-closed sealed suite archive reads.
     """
     meta = benchmark_release_metadata(environment_job)
-    if meta is None or call_entry is None or environment_job is None:
-        return None
-
-    spec = _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
-    if spec is None:
-        return None
-
-    call_metadata = dict(getattr(call_entry, "call_metadata", None) or {})
-    trial_artifacts: Mapping[str, Any] | None = artifacts
-    if trial_artifacts is None:
-        receipt_body = call_metadata.get("hosted_harness_receipt")
-        if isinstance(receipt_body, Mapping) and isinstance(
-            receipt_body.get("benchmark_artifacts"), Mapping
-        ):
-            trial_artifacts = receipt_body["benchmark_artifacts"]
-
-    if not isinstance(trial_artifacts, Mapping) or not trial_artifacts:
-        return None
-
-    # Strip everything except validated observation keys (drops expected_db, terminal_task, grader_cmd, etc.)
-    sanitized_observations: dict[str, Any] = {
-        key: trial_artifacts[key]
-        for key in _ALLOWED_RUNTIME_OBSERVATION_KEYS
-        if key in trial_artifacts
-    }
-    runtime_config = dict(meta.get("runtime_config") or spec.upstream_runtime_config)
-    now_iso = timezone.now().isoformat()
-
-    if bool(sanitized_observations.get("errored")):
-        verdict: dict[str, Any] = {
-            "grader_kind": spec.grader_kind,
-            "passed": False,
-            "reward": 0.0,
-            "timed_out": False,
-            "errored": True,
-            "reason": str(
-                sanitized_observations.get("error_reason") or "sandbox error"
-            ),
-            "release_id": str(meta["release_id"]),
-            "upstream_revision": str(meta["upstream_revision"]),
-            "graded_at": now_iso,
-        }
-    else:
-        resolved_key = _resolve_trial_scenario_key(
-            environment_job, call_entry, scenario_key=scenario_key
-        )
-        ground_truth = _load_authoritative_task_ground_truth(
-            environment_job, meta, spec, resolved_key
-        )
-        # Authoritative server-owned ground truth always wins over any caller input
-        eval_input = {**sanitized_observations, **ground_truth}
-        passed, reason, timed_out = _execute_grader(
-            spec,
-            eval_input,
-            runtime_config,
-            allow_reference_command=False,
-        )
-        verdict = {
-            "grader_kind": spec.grader_kind,
-            "passed": passed,
-            "reward": 1.0 if passed else 0.0,
-            "timed_out": timed_out,
-            "errored": False,
-            "reason": reason,
-            "release_id": str(meta["release_id"]),
-            "upstream_revision": str(meta["upstream_revision"]),
-            "graded_at": now_iso,
-        }
-
-    call_metadata["benchmark_grader"] = verdict
-    call_entry.call_metadata = call_metadata
-    if save and getattr(call_entry, "pk", None) is not None:
-        update_fields = ["call_metadata"]
-        if hasattr(call_entry, "updated_at"):
-            update_fields.append("updated_at")
-        call_entry.save(update_fields=update_fields)
-    return verdict
+    spec = (
+        _PUBLIC_BENCHMARK_BY_ID.get(str(meta.get("benchmark_id") or ""))
+        if meta is not None
+        else None
+    )
+    return grade_benchmark_trial_impl(
+        environment_job,
+        call_entry,
+        meta=meta,
+        spec=spec,
+        artifacts=artifacts,
+        scenario_key=scenario_key,
+        save=save,
+        trusted_runner_receipt=trusted_runner_receipt,
+        nl_judge=nl_judge,
+    )
 
 
 def grade_benchmark_run(
@@ -2816,7 +1942,16 @@ def benchmark_release_metadata(job: HostedHarnessJob | None) -> dict[str, Any] |
     metadata = (job.payload or {}).get("metadata") or {}
     release = metadata.get("benchmark_release")
     if isinstance(release, dict) and release.get("benchmark_id"):
-        return dict(release)
+        copied = dict(release)
+        parity = (
+            copied.get("parity") if isinstance(copied.get("parity"), Mapping) else {}
+        )
+        copied.setdefault(
+            "source_mode",
+            parity.get("source_mode") or SOURCE_MODE_BUNDLED_FIXTURES,
+        )
+        copied.setdefault("world_runtime", parity.get("world_runtime"))
+        return copied
     return None
 
 
@@ -2827,15 +1962,30 @@ def benchmark_release_summary_for_release(
     manifest = release.manifest or {}
     if manifest.get("source") != "public_benchmark" or not manifest.get("benchmark_id"):
         return None
+    parity = (
+        manifest.get("parity") if isinstance(manifest.get("parity"), Mapping) else {}
+    )
+    benchmark_id = str(manifest["benchmark_id"])
+    raw_upstream_total = manifest.get("upstream_total_tasks")
+    if raw_upstream_total is None:
+        spec = _PUBLIC_BENCHMARK_BY_ID.get(benchmark_id)
+        raw_upstream_total = spec.upstream_total_tasks if spec is not None else None
     return {
         "source": "public_benchmark",
+        "source_mode": manifest.get("source_mode")
+        or parity.get("source_mode")
+        or SOURCE_MODE_BUNDLED_FIXTURES,
+        "world_runtime": manifest.get("world_runtime") or parity.get("world_runtime"),
         "is_locked": bool(manifest.get("is_locked", True)),
-        "benchmark_id": str(manifest["benchmark_id"]),
+        "benchmark_id": benchmark_id,
         "benchmark_name": str(manifest.get("benchmark_name") or release.name),
         "release_id": str(manifest.get("release_id") or release.name),
         "upstream": str(manifest.get("upstream") or ""),
         "upstream_url": str(manifest.get("upstream_url") or ""),
         "upstream_revision": str(manifest.get("upstream_revision") or ""),
+        "upstream_total_tasks": (
+            int(raw_upstream_total) if raw_upstream_total is not None else None
+        ),
         "license": str(manifest.get("license") or ""),
         "grader_kind": str(manifest.get("grader_kind") or ""),
         "grader_label": str(manifest.get("grader_label") or ""),
@@ -3065,7 +2215,8 @@ def compute_run_official_benchmark_score(
     """Compute official ``pass^k`` / ``pass@1`` strictly from recorded benchmark grader verdicts.
 
     Uses the frozen benchmark release's ``repeats`` (unless explicitly overridden for unit math),
-    NEVER reads or falls back to Future AGI's ``result_outcome``, and excludes errored/ungraded trials.
+    NEVER reads or falls back to Future AGI's ``result_outcome``, counts errored trials as failed
+    (NEVER drops errored trials so crashing agents cannot inflate scores), and excludes ungraded trials.
     """
     meta = benchmark_release_metadata(job)
     if meta is None:
@@ -3098,8 +2249,17 @@ def compute_run_official_benchmark_score(
         if verdict is None:
             ungraded_trials += 1
             continue
+        if (
+            str(verdict.get("grading_status") or "") == "ungraded"
+            or bool(verdict.get("nl_assertions_ungraded"))
+        ):
+            ungraded_trials += 1
+            if bool(verdict.get("errored")):
+                errored_trials += 1
+            continue
         if bool(verdict.get("errored")):
             errored_trials += 1
+            grouped_verdicts.setdefault(key, []).append(False)
             continue
         if not isinstance(verdict.get("passed"), bool):
             ungraded_trials += 1

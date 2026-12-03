@@ -979,14 +979,19 @@ def ingest_alk_sim_result(
     if harness_run is not None:
         benchmark_env = harness_run.environment or harness_run
         if is_public_benchmark_environment(benchmark_env):
+            benchmark_artifacts = (
+                payload.get("benchmark_artifacts")
+                if isinstance(payload.get("benchmark_artifacts"), dict)
+                else (
+                    payload.get("benchmark_trial_artifacts")
+                    if isinstance(payload.get("benchmark_trial_artifacts"), dict)
+                    else None
+                )
+            )
             grade_benchmark_trial(
                 benchmark_env,
                 call_execution,
-                artifacts=(
-                    payload.get("benchmark_artifacts")
-                    if isinstance(payload.get("benchmark_artifacts"), dict)
-                    else None
-                ),
+                artifacts=benchmark_artifacts,
             )
 
     eval_dispatched = False

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "src/utils/test-utils";
 import ImportBenchmarkDialog from "../ImportBenchmarkDialog";
+import ParityCheckStep from "../ParityCheckStep";
 
 const navigate = vi.fn();
 const axiosGet = vi.fn();
@@ -644,6 +645,11 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       await screen.findByRole("radio", { name: "Select τ²-bench" }),
     );
     await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Step 2: test-only benchmark renders "Test-only" once (chip) alongside pure split count.
+    expect(screen.getAllByText(/Test-only/)).toHaveLength(1);
+    expect(screen.getByText(/114 test/)).toBeInTheDocument();
+
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
 
     // Step 3 Check displays both deterministic_checks and llm_judged_checks from API.
@@ -669,12 +675,249 @@ describe("ImportBenchmarkDialog (4-step T26 flow)", () => {
       ),
     ).toBeInTheDocument();
 
-    // Step 4 Lock also displays the same callout + consistent repeats metric ("4 (pass^4)").
+    // Step 4 Lock also displays the same callout + consistent repeats metric ("4 (pass^4)")
+    // and renders "Test-only" exactly once alongside pure split count ("114 test").
     await user.click(screen.getByRole("button", { name: "Continue to lock" }));
     const lockCallout = await screen.findByTestId("grader-determinism-callout");
     expect(
       within(lockCallout).getByText("Pinned non-deterministic grader"),
     ).toBeInTheDocument();
     expect(screen.getByText("4 (pass^4)")).toBeInTheDocument();
+    expect(screen.getAllByText(/Test-only/)).toHaveLength(1);
+    expect(screen.getByText("114 test")).toBeInTheDocument();
+  });
+
+  it("renders Live upstream world replay, source_mode, and validation split counts across Steps 1–4 for live upstream benchmarks", async () => {
+    const user = userEvent.setup();
+    const retailCatalogEntry = {
+      id: "tau-bench-retail",
+      name: "τ-bench Retail",
+      family: "tau_bench",
+      domain: "Retail Support",
+      modality: "text",
+      agent_type: "chat",
+      description: "Live upstream τ-bench retail environment.",
+      summary: "Live upstream τ-bench retail environment.",
+      upstream: "sierra-research/tau-bench",
+      upstream_url: "https://github.com/sierra-research/tau-bench",
+      license: "MIT",
+      source_mode: "upstream_checkout",
+      world_runtime: "tau_bench_world",
+      default_revision: "v0.1.0",
+      latest_revision: "v0.1.0",
+      available_revisions: [
+        {
+          revision: "v0.1.0",
+          label: "v0.1.0 (default)",
+          release_prefix: "taubench-retail-0.1.0",
+          released_at: "2026-11-01",
+        },
+      ],
+      grader_kind: "tau_bench_db_hash",
+      grader_label: "τ-bench DB-hash verifier",
+      metric_name: "pass^k",
+      default_repeats: 4,
+      upstream_total_tasks: 115,
+      default_splits: { train: 500, validation: 20, test: 115 },
+      test_only: false,
+      rl_allowed: true,
+      rl_message: "Train split available for RL training.",
+      access_status: "available",
+      access_label: "Public",
+      access_note: "",
+      default_runtime_config: { max_turns: 30, timeout_seconds: 300 },
+      upstream_runtime_config: { max_turns: 30, timeout_seconds: 300 },
+      known_failure_task: "retail-017",
+      sample_tasks: ["retail-001", "retail-017"],
+      subset_presets: [],
+      determinism: "deterministic",
+      deterministic_checks: ["database_state_hash"],
+      llm_judged_checks: [],
+      determinism_note: "",
+      non_deterministic_pinning: null,
+    };
+
+    const retailImport = {
+      id: "imp-retail",
+      benchmark_id: "tau-bench-retail",
+      benchmark_name: "τ-bench Retail",
+      upstream: "sierra-research/tau-bench",
+      upstream_url: "https://github.com/sierra-research/tau-bench",
+      upstream_revision: "v0.1.0",
+      license: "MIT",
+      source_mode: "upstream_checkout",
+      world_runtime: "tau_bench_world",
+      grader_kind: "tau_bench_db_hash",
+      grader_label: "τ-bench DB-hash verifier",
+      metric_name: "pass^k",
+      repeats: 4,
+      status: "parity_passed",
+      release_id: "taubench-retail-0.1.0",
+      name: "τ-bench Retail",
+      task_selection_mode: "all",
+      is_subset: false,
+      subset_label: null,
+      selected_task_ids: [],
+      selected_task_count: 115,
+      upstream_total_tasks: 115,
+      splits: { train: 500, validation: 20, test: 115 },
+      test_only: false,
+      rl_allowed: true,
+      rl_message: "Train split available for RL training.",
+      runtime_config: { max_turns: 30, timeout_seconds: 300 },
+      parity_matched: true,
+      determinism: "deterministic",
+      deterministic_checks: ["database_state_hash"],
+      llm_judged_checks: [],
+      determinism_note: "",
+      non_deterministic_pinning: null,
+      parity: {
+        ...PARITY_PASSED.parity,
+        verification_mode: "live_upstream_world_replay",
+        source_mode: "upstream_checkout",
+        world_runtime: "tau_bench_world",
+      },
+      locked_release: null,
+      environment_id: null,
+      supersedes_environment_id: null,
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: [retailCatalogEntry] } });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    axiosPost.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/imports/") {
+        return Promise.resolve({
+          data: { ...retailImport, parity: null, parity_matched: false },
+        });
+      }
+      if (
+        url ===
+        "/simulate/api/harness-benchmarks/imports/imp-retail/parity-check/"
+      ) {
+        return Promise.resolve({ data: retailImport });
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    renderDialog();
+
+    // Step 1: real splits including Validation 20 and source_mode label.
+    expect(await screen.findByText("τ-bench Retail")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Train 500 · Validation 20 · Test 115/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Upstream checkout/)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("radio", { name: "Select τ-bench Retail" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+
+    // Step 2: header metadata shows Splits & Source; All tasks radio label stays clean.
+    expect(
+      screen.getByRole("radio", { name: "All tasks (115 tasks)" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Upstream checkout/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Train 500 · Validation 20 · Test 115/),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Continue to check" }));
+
+    // Step 3: Verification FactRow surfaces Live upstream world replay + human-readable world runtime.
+    expect(
+      await screen.findByText("Live upstream world replay"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
+      "title",
+      "tau_bench_world",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Continue to lock" }));
+
+    // Step 4: Lock summary surfaces full splits including Validation 20 and Verification mode.
+    expect(
+      await screen.findByText("Train 500 · Validation 20 · Test 115"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
+    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
+      "title",
+      "tau_bench_world",
+    );
+  });
+
+  it("renders Pinned reference replay and honest loading copy on ParityCheckStep", () => {
+    const { rerender } = render(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-live",
+          sourceMode: "upstream_checkout",
+          parity: null,
+        }}
+        checking
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText("Running live upstream world parity check…"),
+    ).toBeInTheDocument();
+
+    rerender(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-pinned",
+          sourceMode: "bundled_fixtures",
+          parity: null,
+        }}
+        checking
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Running pinned reference check against upstream grader…",
+      ),
+    ).toBeInTheDocument();
+
+    rerender(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-pinned",
+          benchmarkName: "Terminal-Bench",
+          upstream: "laude-institute/terminal-bench",
+          upstreamRevision: "v0.2.1",
+          graderLabel: "Terminal-Bench pytest harness",
+          upstreamTotalTasks: 80,
+          sourceMode: "bundled_fixtures",
+          parity: {
+            matched: 20,
+            total: 20,
+            isMatched: true,
+            knownFailures: 1,
+            referenceAgent: "gpt-4o-ref",
+            verificationMode: "pinned_reference_replay",
+            worldRuntime: null,
+            rows: [],
+            mismatch: null,
+          },
+        }}
+        checking={false}
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Pinned reference replay")).toBeInTheDocument();
   });
 });

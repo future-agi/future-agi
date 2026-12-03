@@ -13,7 +13,11 @@ import {
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { BENCHMARK_COPY, splitsSummaryOf } from "./benchmarkCopy";
+import {
+  BENCHMARK_COPY,
+  sourceModeLabelOf,
+  splitsSummaryOf,
+} from "./benchmarkCopy";
 
 /**
  * Step 1 (Screen 2): Choose a public benchmark from the live catalog.
@@ -97,6 +101,7 @@ export default function ChooseStep({
               entry.defaultSplits,
               entry.testOnly,
             );
+            const sourceLabel = sourceModeLabelOf(entry.sourceMode);
             const radioId = `benchmark-choice-${entry.id}`;
 
             return (
@@ -249,6 +254,19 @@ export default function ChooseStep({
                         </Box>{" "}
                         {splitsLine}
                       </Typography>
+                      {sourceLabel && (
+                        <Typography
+                          sx={{ typography: "s3", color: "text.tertiary" }}
+                        >
+                          <Box
+                            component="span"
+                            sx={{ color: "text.secondary", fontWeight: 500 }}
+                          >
+                            Source:
+                          </Box>{" "}
+                          {sourceLabel}
+                        </Typography>
+                      )}
                     </Stack>
 
                     {needsAccess && entry.accessNote && (

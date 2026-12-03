@@ -19,6 +19,8 @@ import Iconify from "src/components/iconify";
 import {
   BENCHMARK_COPY,
   metricLabelForRepeats,
+  sourceModeLabelOf,
+  splitCountsOf,
   subsetNoticeOf,
 } from "./benchmarkCopy";
 
@@ -41,7 +43,13 @@ export default function VersionTasksStep({
   const revisions = benchmark.availableRevisions || [];
   const presets = benchmark.subsetPresets || [];
   const sampleTasks = benchmark.sampleTasks || [];
-  const maxSubset = Math.max(1, (benchmark.upstreamTotalTasks || 2) - 1);
+  const totalTasks = benchmark.upstreamTotalTasks ?? 0;
+  const taskUnit = totalTasks === 1 ? "task" : "tasks";
+  const maxSubset = Math.max(1, (totalTasks || 2) - 1);
+  const sourceLabel = sourceModeLabelOf(benchmark.sourceMode);
+  const defaultSplitsLine = benchmark.defaultSplits
+    ? splitCountsOf(benchmark.defaultSplits)
+    : null;
 
   const repeatChoices = Array.from(
     new Set([1, 3, 5, benchmark.defaultRepeats || 1, repeats || 1]),
@@ -106,6 +114,38 @@ export default function VersionTasksStep({
         >
           {`${benchmark.upstream} · ${benchmark.graderLabel}`}
         </Typography>
+        {(defaultSplitsLine || sourceLabel) && (
+          <Stack
+            direction="row"
+            flexWrap="wrap"
+            useFlexGap
+            spacing={2}
+            sx={{ mt: 0.75 }}
+          >
+            {defaultSplitsLine && (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                <Box
+                  component="span"
+                  sx={{ color: "text.secondary", fontWeight: 500 }}
+                >
+                  Splits:
+                </Box>{" "}
+                {defaultSplitsLine}
+              </Typography>
+            )}
+            {sourceLabel && (
+              <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                <Box
+                  component="span"
+                  sx={{ color: "text.secondary", fontWeight: 500 }}
+                >
+                  Source:
+                </Box>{" "}
+                {sourceLabel}
+              </Typography>
+            )}
+          </Stack>
+        )}
       </Box>
 
       {isUpstreamUpdate && (
@@ -192,7 +232,7 @@ export default function VersionTasksStep({
             control={<Radio size="small" />}
             label={
               <Typography sx={{ typography: "s2" }}>
-                {`All tasks (${benchmark.upstreamTotalTasks} tasks)`}
+                {`All tasks (${totalTasks} ${taskUnit})`}
               </Typography>
             }
           />

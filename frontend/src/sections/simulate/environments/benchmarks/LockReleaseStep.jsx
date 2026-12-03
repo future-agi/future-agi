@@ -4,10 +4,12 @@ import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
   lockedParitySummaryOf,
-  splitsSummaryOf,
+  splitCountsOf,
   subsetNoticeOf,
+  verificationModeLabelOf,
 } from "./benchmarkCopy";
 import GraderDeterminismCallout from "./GraderDeterminismCallout";
+import VerificationModeValue from "./VerificationModeValue";
 
 function SpecRow({ label, children }) {
   return (
@@ -64,6 +66,10 @@ export default function LockReleaseStep({
   });
 
   const isTestOnly = Boolean(importDetail?.testOnly);
+  const splitCounts = splitCountsOf(importDetail?.splits);
+  const verificationLabel = verificationModeLabelOf(
+    importDetail?.parity?.verificationMode,
+  );
 
   return (
     <Stack spacing={2}>
@@ -126,7 +132,17 @@ export default function LockReleaseStep({
                 </Typography>
               </Stack>
             ) : (
-              <span>{splitsSummaryOf(importDetail?.splits, isTestOnly)}</span>
+              <span>
+                {splitCounts ||
+                  (importDetail?.upstreamTotalTasks != null
+                    ? `${importDetail.upstreamTotalTasks} tasks`
+                    : "")}
+              </span>
+            )}
+            {!subsetLine && isTestOnly && splitCounts && (
+              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+                {splitCounts}
+              </Typography>
             )}
             {subsetLine && (
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
@@ -152,6 +168,19 @@ export default function LockReleaseStep({
             {lockedParitySummaryOf(importDetail?.parity)}
           </Box>
         </SpecRow>
+
+        {verificationLabel && (
+          <SpecRow label="Verification">
+            <VerificationModeValue
+              verificationMode={importDetail?.parity?.verificationMode}
+              worldRuntime={
+                importDetail?.parity?.worldRuntime ??
+                importDetail?.worldRuntime ??
+                null
+              }
+            />
+          </SpecRow>
+        )}
       </Box>
 
       <GraderDeterminismCallout

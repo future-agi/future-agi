@@ -79,11 +79,23 @@ TERMINAL_BENCH_REFERENCE_TASKS: tuple[str, ...] = (
 )
 
 
+_REVISION_FIXTURE_ALIASES: dict[tuple[str, str], str] = {
+    ("tau-bench-retail", "59a200c"): "14bf0ef",
+    ("tau-bench-airline", "59a200c"): "14bf0ef",
+    ("tau2-bench", "c339866"): "v0.2.0",
+}
+
+
 def load_reference_trajectories(
     benchmark_id: str, upstream_revision: str
 ) -> tuple[tuple[dict[str, Any], ...], str]:
     """Load pinned reference trajectories for ``(benchmark_id, upstream_revision)`` and SHA-256 digest."""
     fixture_path = _FIXTURES_DIR / f"{benchmark_id}__{upstream_revision}.json"
+    aliased_rev: str | None = None
+    if not fixture_path.is_file():
+        aliased_rev = _REVISION_FIXTURE_ALIASES.get((benchmark_id, upstream_revision))
+        if aliased_rev is not None:
+            fixture_path = _FIXTURES_DIR / f"{benchmark_id}__{aliased_rev}.json"
     if not fixture_path.is_file():
         raise KeyError(
             f"No pinned reference trajectory fixture for {benchmark_id}@{upstream_revision}"
@@ -97,7 +109,10 @@ def load_reference_trajectories(
             f"Fixture {fixture_path.name} benchmark_id {payload.get('benchmark_id')!r} "
             f"does not match {benchmark_id!r}"
         )
-    if payload.get("upstream_revision") != upstream_revision:
+    expected_revs = {upstream_revision}
+    if aliased_rev is not None:
+        expected_revs.add(aliased_rev)
+    if payload.get("upstream_revision") not in expected_revs:
         raise ValueError(
             f"Fixture {fixture_path.name} upstream_revision "
             f"{payload.get('upstream_revision')!r} does not match {upstream_revision!r}"

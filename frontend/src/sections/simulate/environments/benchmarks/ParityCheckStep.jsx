@@ -12,8 +12,10 @@ import {
   BENCHMARK_COPY,
   paritySummaryOf,
   subsetNoticeOf,
+  verificationModeLabelOf,
 } from "./benchmarkCopy";
 import GraderDeterminismCallout from "./GraderDeterminismCallout";
+import VerificationModeValue from "./VerificationModeValue";
 
 const RESULT_LABEL = { pass: "Pass", fail: "Fail" };
 
@@ -65,6 +67,10 @@ export default function ParityCheckStep({
   onRerunCheck,
   onApplyFix,
 }) {
+  const sourceMode = importDetail?.sourceMode || benchmark?.sourceMode || null;
+  const isLiveUpstreamSource =
+    sourceMode === "upstream_checkout" || sourceMode === "pinned_archive";
+
   if (checking && !importDetail?.parity) {
     return (
       <Stack
@@ -75,7 +81,9 @@ export default function ParityCheckStep({
       >
         <CircularProgress size={24} aria-label="Running score parity check" />
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          Running pinned reference check against upstream grader…
+          {isLiveUpstreamSource
+            ? "Running live upstream world parity check…"
+            : "Running pinned reference check against upstream grader…"}
         </Typography>
       </Stack>
     );
@@ -85,6 +93,7 @@ export default function ParityCheckStep({
   const isMatched = Boolean(parity?.isMatched);
   const mismatch = parity?.mismatch || null;
   const rows = parity?.rows || [];
+  const verificationLabel = verificationModeLabelOf(parity?.verificationMode);
 
   const subsetLine = subsetNoticeOf({
     isSubset: Boolean(importDetail?.isSubset),
@@ -147,6 +156,16 @@ export default function ParityCheckStep({
             "Not checked yet"
           )}
         </FactRow>
+        {verificationLabel && (
+          <FactRow label="Verification">
+            <VerificationModeValue
+              verificationMode={parity?.verificationMode}
+              worldRuntime={
+                parity?.worldRuntime ?? importDetail?.worldRuntime ?? null
+              }
+            />
+          </FactRow>
+        )}
       </Box>
 
       <GraderDeterminismCallout

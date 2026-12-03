@@ -17,6 +17,7 @@ import RunDetail from "../../workspace/runs/detail/RunDetail";
 import RunDialog from "../../workspace/run/RunDialog";
 import SelectionBar from "../../workspace/scenarios/SelectionBar";
 import SettingsPanel from "../../workspace/settings/SettingsPanel";
+import VerificationModeValue from "../VerificationModeValue";
 
 const axiosGet = vi.fn();
 const useHarnessRunReportMock = vi.fn();
@@ -736,5 +737,135 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
       screen.getByText("Locked public benchmark releases cannot be renamed."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
+  });
+
+  it("BenchmarkReleaseCard surfaces Live upstream world replay, world_runtime, and real splits including Validation 20", () => {
+    const retailRelease = benchmarkReleaseFromApi({
+      ...RAW_TERMINAL_BENCH_RELEASE,
+      benchmark_id: "tau-bench-retail",
+      benchmark_name: "τ-bench Retail",
+      release_id: "taubench-retail-0.1.0",
+      upstream: "sierra-research/tau-bench",
+      upstream_revision: "v0.1.0",
+      source_mode: "upstream_checkout",
+      world_runtime: "tau_bench_world",
+      grader_kind: "tau_bench_db_hash",
+      grader_label: "τ-bench DB-hash verifier",
+      metric_name: "pass^k",
+      repeats: 4,
+      license: "MIT",
+      is_subset: false,
+      subset_label: null,
+      upstream_total_tasks: 115,
+      splits: { train: 500, validation: 20, test: 115 },
+      test_only: false,
+      rl_allowed: true,
+      rl_message: "Train split available for RL training.",
+      parity: {
+        is_matched: true,
+        matched: 20,
+        total: 20,
+        known_failures: 1,
+        known_failure_task: "retail-017",
+        known_failure_matched: true,
+        verification_mode: "live_upstream_world_replay",
+        source_mode: "upstream_checkout",
+        world_runtime: "tau_bench_world",
+      },
+    });
+
+    wrap(<BenchmarkReleaseCard release={retailRelease} />);
+
+    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
+    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
+      "title",
+      "tau_bench_world",
+    );
+    expect(
+      screen.getByText("Train 500 · Validation 20 · Test 115"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Train split available for RL training."),
+    ).toBeInTheDocument();
+  });
+
+  it("BenchmarkReleaseCard surfaces Pinned reference replay when verification_mode is pinned_reference_replay", () => {
+    const pinnedRelease = benchmarkReleaseFromApi({
+      ...RAW_TERMINAL_BENCH_RELEASE,
+      parity: {
+        ...RAW_TERMINAL_BENCH_RELEASE.parity,
+        verification_mode: "pinned_reference_replay",
+        source_mode: "bundled_fixtures",
+        world_runtime: null,
+      },
+    });
+
+    wrap(<BenchmarkReleaseCard release={pinnedRelease} />);
+
+    expect(screen.getByText("Pinned reference replay")).toBeInTheDocument();
+  });
+
+  it("BenchmarkReleaseCard renders Test-only exactly once with pure test split count for non-subset test-only releases", () => {
+    wrap(<BenchmarkReleaseCard release={TAU2_RELEASE} />);
+
+    expect(screen.getAllByText(/Test-only/)).toHaveLength(1);
+    expect(screen.getByText("114 test")).toBeInTheDocument();
+  });
+
+  it("BenchmarkReleaseCard treats empty splits {} as null and falls back to upstreamTotalTasks without showing fake 0 test", () => {
+    const emptySplitsRelease = benchmarkReleaseFromApi({
+      ...RAW_TERMINAL_BENCH_RELEASE,
+      is_subset: false,
+      subset_label: null,
+      upstream_total_tasks: 80,
+      splits: {},
+    });
+
+    expect(emptySplitsRelease.splits).toBeNull();
+
+    wrap(<BenchmarkReleaseCard release={emptySplitsRelease} />);
+
+    expect(screen.getByText("80 tasks")).toBeInTheDocument();
+    expect(screen.queryByText(/0 test/)).toBeNull();
+  });
+
+  it("VerificationModeValue renders human-readable runtime labels with raw ID title tooltip", () => {
+    const { rerender, container } = render(
+      <VerificationModeValue
+        verificationMode="live_upstream_world_replay"
+        worldRuntime="tau_bench_world"
+      />,
+    );
+
+    expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
+    expect(screen.getByText(/τ-bench world/)).toHaveAttribute(
+      "title",
+      "tau_bench_world",
+    );
+
+    rerender(
+      <VerificationModeValue
+        verificationMode="live_upstream_world_replay"
+        worldRuntime="tau2_bench_world"
+      />,
+    );
+    expect(screen.getByText(/τ²-bench world/)).toHaveAttribute(
+      "title",
+      "tau2_bench_world",
+    );
+
+    rerender(
+      <VerificationModeValue
+        verificationMode="live_upstream_world_replay"
+        worldRuntime="custom_world_v1"
+      />,
+    );
+    expect(screen.getByText(/custom_world_v1/)).toHaveAttribute(
+      "title",
+      "custom_world_v1",
+    );
+
+    rerender(<VerificationModeValue verificationMode={null} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

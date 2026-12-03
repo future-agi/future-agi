@@ -61973,6 +61973,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
           "x-nullable": true,
         },
+        benchmark_trial_artifacts: {
+          $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
+          "x-nullable": true,
+        },
       },
     },
     ALKSimulateResultResponse: {
@@ -84174,10 +84178,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
         splits: {
-          type: "object",
-          additionalProperties: {
-            type: "integer",
-          },
+          $ref: "#/definitions/HarnessBenchmarkSplits",
         },
         test_only: {
           type: "boolean",
@@ -84228,6 +84229,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         created_at: {
+          type: "string",
+          "x-nullable": true,
+        },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
           type: "string",
           "x-nullable": true,
         },
@@ -87289,7 +87298,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
-          enum: ["passed", "failed", "errored", "skipped"],
+          enum: [
+            "passed",
+            "failed",
+            "errored",
+            "skipped",
+            "completed",
+            "pending_grade",
+            "pending_grading",
+          ],
         },
         sub_goals: {
           type: "array",
@@ -87320,6 +87337,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
         benchmark_artifacts: {
+          $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
+          "x-nullable": true,
+        },
+        benchmark_trial_artifacts: {
           $ref: "#/definitions/HarnessBenchmarkTrialArtifacts",
           "x-nullable": true,
         },
@@ -118495,11 +118516,40 @@ export const OPENAPI_CONTRACT = Object.freeze({
         final_db: {
           type: "object",
         },
+        final_db_hash: {
+          type: "string",
+          maxLength: 128,
+        },
+        final_user_db: {
+          type: "object",
+          "x-nullable": true,
+        },
+        user_db_hash: {
+          type: "string",
+          maxLength: 128,
+          "x-nullable": true,
+        },
+        db_hash_algorithm: {
+          type: "string",
+          maxLength: 64,
+        },
         executed_actions: {
           type: "array",
           items: {
             type: "string",
           },
+        },
+        actions_taken: {
+          type: "array",
+          items: {},
+        },
+        user_actions_taken: {
+          type: "array",
+          items: {},
+        },
+        tool_calls: {
+          type: "array",
+          items: {},
         },
         outputs: {
           type: "array",
@@ -118513,10 +118563,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
             type: "boolean",
           },
         },
+        env_assertion_results: {
+          type: "object",
+          additionalProperties: {
+            type: "boolean",
+          },
+        },
+        env_assertion_checks: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
+        nl_assertions_ungraded: {
+          type: "boolean",
+        },
+        grading_status: {
+          type: "string",
+          maxLength: 32,
+        },
         turns_used: {
           type: "integer",
           minimum: 0,
           maximum: 10000,
+        },
+        turns: {
+          type: "integer",
+          minimum: 0,
+          maximum: 10000,
+        },
+        max_turns: {
+          type: "integer",
+          minimum: 1,
+          maximum: 10000,
+          "x-nullable": true,
+        },
+        terminated: {
+          type: "boolean",
+        },
+        task_id: {
+          type: "string",
+          maxLength: 255,
+        },
+        domain: {
+          type: "string",
+          maxLength: 64,
+        },
+        world_runtime: {
+          type: "string",
+          maxLength: 64,
+          "x-nullable": true,
+        },
+        upstream_revision: {
+          type: "string",
+          maxLength: 128,
         },
         pytest_exit_code: {
           type: "integer",
@@ -134566,10 +134666,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
         default_splits: {
-          type: "object",
-          additionalProperties: {
-            type: "integer",
-          },
+          $ref: "#/definitions/HarnessBenchmarkSplits",
         },
         test_only: {
           type: "boolean",
@@ -134636,6 +134733,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/HarnessBenchmarkNonDeterministicPinning",
           "x-nullable": true,
         },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     HarnessBenchmarkLockedReleaseRef: {
@@ -134682,7 +134787,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "repeats",
       ],
       properties: {
+        component: {
+          type: "string",
+        },
         judge_model_id: {
+          type: "string",
+        },
+        judge_model_pin: {
           type: "string",
         },
         temperature: {
@@ -134786,6 +134897,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           $ref: "#/definitions/HarnessBenchmarkNonDeterministicPinning",
           "x-nullable": true,
         },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
+          "x-nullable": true,
+        },
       },
     },
     HarnessBenchmarkRuntimeConfig: {
@@ -134804,6 +134923,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         sandbox: {
           type: "string",
           enum: ["subprocess", "docker"],
+        },
+      },
+    },
+    HarnessBenchmarkSplits: {
+      type: "object",
+      properties: {
+        train: {
+          type: "integer",
+          minimum: 0,
+        },
+        test: {
+          type: "integer",
+          minimum: 0,
+        },
+        validation: {
+          type: "integer",
+          minimum: 0,
         },
       },
     },
@@ -136848,10 +136984,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         splits: {
-          type: "object",
-          additionalProperties: {
-            type: "integer",
-          },
+          $ref: "#/definitions/HarnessBenchmarkSplits",
         },
         test_only: {
           type: "boolean",
@@ -136925,6 +137058,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         frozen_summary: {
           type: "string",
+        },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
+          "x-nullable": true,
         },
       },
     },
@@ -170791,10 +170932,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
         },
         splits: {
-          type: "object",
-          additionalProperties: {
-            type: "integer",
-          },
+          $ref: "#/definitions/HarnessBenchmarkSplits",
         },
       },
     },
@@ -171876,6 +172014,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         fixture_digest: {
           type: "string",
+        },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
+          "x-nullable": true,
         },
       },
     },
@@ -173510,6 +173656,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         upstream_revision: {
           type: "string",
         },
+        upstream_total_tasks: {
+          type: "integer",
+          "x-nullable": true,
+        },
         license: {
           type: "string",
         },
@@ -173533,10 +173683,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
           "x-nullable": true,
         },
         splits: {
-          type: "object",
-          additionalProperties: {
-            type: "integer",
-          },
+          $ref: "#/definitions/HarnessBenchmarkSplits",
         },
         test_only: {
           type: "boolean",
@@ -173561,6 +173708,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         parity: {
           $ref: "#/definitions/HarnessBenchmarkParitySummary",
+          "x-nullable": true,
+        },
+        source_mode: {
+          type: "string",
+          "x-nullable": true,
+        },
+        world_runtime: {
+          type: "string",
           "x-nullable": true,
         },
       },

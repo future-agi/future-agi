@@ -1,6 +1,23 @@
 // Canonical API adapters for Public Benchmarks (T26).
 // Kept pure & dependency-free so every API module can import them without cycles.
 
+const splitsFromApi = (raw) => {
+  if (!raw || typeof raw !== "object") return null;
+  const hasNumericCount =
+    Number.isFinite(raw.train) ||
+    Number.isFinite(raw.test) ||
+    Number.isFinite(raw.validation);
+  if (!hasNumericCount) return null;
+  const normalized = {
+    train: Number.isFinite(raw.train) ? raw.train : 0,
+    test: Number.isFinite(raw.test) ? raw.test : 0,
+  };
+  if (Number.isFinite(raw.validation)) {
+    normalized.validation = raw.validation;
+  }
+  return normalized;
+};
+
 export const nonDeterministicPinningFromApi = (raw) => {
   if (!raw || typeof raw !== "object") return null;
   return {
@@ -23,6 +40,8 @@ export const parityFromApi = (raw) => {
     knownFailureMatched: Boolean(raw.known_failure_matched),
     referenceAgent: raw.reference_agent || null,
     verificationMode: raw.verification_mode || null,
+    sourceMode: raw.source_mode || null,
+    worldRuntime: raw.world_runtime || null,
     fixtureDigest: raw.fixture_digest || null,
     rows: (Array.isArray(raw.rows) ? raw.rows : []).map((row) => ({
       task: row.task,
@@ -59,6 +78,8 @@ export const benchmarkCatalogEntryFromApi = (raw) => {
     upstream: raw.upstream || null,
     upstreamUrl: raw.upstream_url || null,
     license: raw.license || null,
+    sourceMode: raw.source_mode || null,
+    worldRuntime: raw.world_runtime || null,
     defaultRevision: raw.default_revision || null,
     latestRevision: raw.latest_revision || null,
     availableRevisions: (Array.isArray(raw.available_revisions)
@@ -75,12 +96,7 @@ export const benchmarkCatalogEntryFromApi = (raw) => {
     metricName: raw.metric_name || null,
     defaultRepeats: raw.default_repeats ?? 1,
     upstreamTotalTasks: raw.upstream_total_tasks ?? 0,
-    defaultSplits: raw.default_splits
-      ? {
-          train: raw.default_splits.train ?? 0,
-          test: raw.default_splits.test ?? 0,
-        }
-      : null,
+    defaultSplits: splitsFromApi(raw.default_splits),
     testOnly: Boolean(raw.test_only),
     rlAllowed: Boolean(raw.rl_allowed),
     rlMessage: raw.rl_message || null,
@@ -98,12 +114,7 @@ export const benchmarkCatalogEntryFromApi = (raw) => {
       id: preset.id,
       label: preset.label,
       size: preset.size,
-      splits: preset.splits
-        ? {
-            train: preset.splits.train ?? 0,
-            test: preset.splits.test ?? 0,
-          }
-        : null,
+      splits: splitsFromApi(preset.splits),
     })),
     determinism: raw.determinism || null,
     deterministicChecks: Array.isArray(raw.deterministic_checks)
@@ -129,6 +140,8 @@ export const benchmarkImportFromApi = (raw) => {
     upstreamUrl: raw.upstream_url || null,
     upstreamRevision: raw.upstream_revision || null,
     license: raw.license || null,
+    sourceMode: raw.source_mode || null,
+    worldRuntime: raw.world_runtime || null,
     graderKind: raw.grader_kind || null,
     graderLabel: raw.grader_label || null,
     metricName: raw.metric_name || null,
@@ -144,9 +157,7 @@ export const benchmarkImportFromApi = (raw) => {
       : [],
     selectedTaskCount: raw.selected_task_count ?? 0,
     upstreamTotalTasks: raw.upstream_total_tasks ?? 0,
-    splits: raw.splits
-      ? { train: raw.splits.train ?? 0, test: raw.splits.test ?? 0 }
-      : null,
+    splits: splitsFromApi(raw.splits),
     testOnly: Boolean(raw.test_only),
     rlAllowed: Boolean(raw.rl_allowed),
     rlMessage: raw.rl_message || null,
@@ -175,6 +186,8 @@ export const benchmarkReleaseFromApi = (raw) => {
   return {
     isLocked: Boolean(raw.is_locked),
     source: raw.source || null,
+    sourceMode: raw.source_mode || null,
+    worldRuntime: raw.world_runtime || null,
     benchmarkId: raw.benchmark_id || null,
     benchmarkName: raw.benchmark_name || null,
     releaseId: raw.release_id || null,
@@ -199,9 +212,8 @@ export const benchmarkReleaseFromApi = (raw) => {
     license: raw.license || null,
     isSubset: Boolean(raw.is_subset),
     subsetLabel: raw.subset_label || null,
-    splits: raw.splits
-      ? { train: raw.splits.train ?? 0, test: raw.splits.test ?? 0 }
-      : null,
+    upstreamTotalTasks: raw.upstream_total_tasks ?? null,
+    splits: splitsFromApi(raw.splits),
     testOnly: Boolean(raw.test_only),
     rlAllowed: Boolean(raw.rl_allowed),
     rlMessage: raw.rl_message || null,

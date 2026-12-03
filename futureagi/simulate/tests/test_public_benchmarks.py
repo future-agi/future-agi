@@ -6,9 +6,12 @@ import gzip
 import io
 import json
 import math
+import os
 import tarfile
 import uuid
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -40,6 +43,9 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import HashKind
 from simulate.serializers.alk_simulate_ingestion import ALKSimulateResultSerializer
+from simulate.serializers.harness_benchmark import (
+    HarnessBenchmarkTrialArtifactsSerializer,
+)
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.serializers.hosted_harness import HarnessResultReceiptSerializer
 from simulate.services import alk_simulate_ingestion
@@ -58,10 +64,20 @@ from simulate.services.hosted_harness_ingestion import _apply_receipt_to_call
 from simulate.services.public_benchmark_fixtures import (
     TAU2_JUDGE_MODEL_ID,
     TAU2_NL_JUDGE_PROMPT_DIGEST,
+    load_reference_trajectories,
+)
+from simulate.services.public_benchmark_runtime import (
+    VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+    assert_upstream_revision_matches,
+    assert_upstream_source_digest_unchanged,
+    check_expected_outputs,
+    grade_tau2_dual_control,
+    safe_task_slug,
 )
 from simulate.services.public_benchmarks import (
     assert_benchmark_rl_allowed,
     compute_run_official_benchmark_score,
+    get_benchmark_spec,
     grade_benchmark_trial,
     register_org_private_benchmark_listing,
     superseded_latest_environment_ids,
@@ -164,16 +180,21 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
         assert retail["agent_type"] == "tool_agent"
         assert retail["upstream"] == "github.com/sierra-research/tau-bench"
         assert retail["license"] == "MIT"
-        assert retail["default_revision"] == "14bf0ef"
-        assert retail["latest_revision"] == "29c4a1d"
+        assert retail["default_revision"] == "59a200c"
+        assert retail["latest_revision"] == "59a200c"
         assert [r["revision"] for r in retail["available_revisions"]] == [
+            "59a200c",
             "14bf0ef",
             "29c4a1d",
         ]
-        assert retail["available_revisions"][0]["release_prefix"] == "tau-1.0-retail"
-        assert retail["available_revisions"][0]["released_at"] == "2025-02-10"
-        assert retail["available_revisions"][1]["release_prefix"] == "tau-1.1-retail"
-        assert retail["available_revisions"][1]["released_at"] == "2025-06-18"
+        assert (
+            retail["available_revisions"][0]["release_prefix"] == "tau-59a200c-retail"
+        )
+        assert retail["available_revisions"][0]["released_at"] == "2025-08-17"
+        assert retail["available_revisions"][1]["release_prefix"] == "tau-1.0-retail"
+        assert retail["available_revisions"][1]["released_at"] == "2025-02-10"
+        assert retail["available_revisions"][2]["release_prefix"] == "tau-1.1-retail"
+        assert retail["available_revisions"][2]["released_at"] == "2025-06-18"
         assert retail["default_runtime_config"] == {
             "max_turns": 30,
             "timeout_seconds": 120,
@@ -476,6 +497,7 @@ class TestFourStepBenchmarkFlowAndRunnableSealing:
         assert gallery_br is not None
         assert gallery_br["benchmark_id"] == "terminal-bench"
         assert gallery_br["release_id"] == "tbench-v0-2-1-20"
+        assert gallery_br["upstream_total_tasks"] == 80
         assert gallery_br["is_locked"] is True
         assert gallery_br["test_only"] is True
         assert gallery_br["rl_allowed"] is False
@@ -1237,7 +1259,8 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
             id=retail_locked["environment_id"]
         )
 
-        # Exact Sierra pass^2: n=4, c=3 -> C(3,2)/C(4,2) = 3/6 = 0.5; errored trial excluded!
+        # Exact Sierra pass^2: errored trial counts as FAILED (NEVER dropped to inflate score!)
+        # 3 passed + 1 failed + 1 errored -> n=5, c=3 -> C(3,2)/C(5,2) = 3/10 = 0.3
         pass_k = compute_run_official_benchmark_score(
             retail_job,
             None,
@@ -1286,9 +1309,56 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
             repeats=2,
         )
         assert pass_k is not None
-        assert pass_k["score"] == round(math.comb(3, 2) / math.comb(4, 2), 6)
+        assert pass_k["score"] == round(math.comb(3, 2) / math.comb(5, 2), 6)
         assert pass_k["errored_trials"] == 1
         assert pass_k["grading_status"] == "partial"
+
+        # Anti-gaming (P1-B): a task whose trials ALL error scores 0.0 (never omitted to inflate pass^k!)
+        anti_gaming = compute_run_official_benchmark_score(
+            retail_job,
+            None,
+            [
+                {
+                    "scenario_key": "retail-1",
+                    "benchmark_grader": {
+                        "grader_kind": "tau_bench_db_hash",
+                        "passed": True,
+                        "errored": False,
+                    },
+                },
+                {
+                    "scenario_key": "retail-1",
+                    "benchmark_grader": {
+                        "grader_kind": "tau_bench_db_hash",
+                        "passed": True,
+                        "errored": False,
+                    },
+                },
+                {
+                    "scenario_key": "retail-2",
+                    "benchmark_grader": {
+                        "grader_kind": "tau_bench_db_hash",
+                        "passed": False,
+                        "errored": True,
+                    },
+                },
+                {
+                    "scenario_key": "retail-2",
+                    "benchmark_grader": {
+                        "grader_kind": "tau_bench_db_hash",
+                        "passed": False,
+                        "errored": True,
+                    },
+                },
+            ],
+            repeats=2,
+        )
+        assert anti_gaming is not None
+        assert anti_gaming["graded_tasks"] == 2
+        assert anti_gaming["passed"] == 1
+        assert anti_gaming["errored_trials"] == 2
+        assert anti_gaming["score"] == 0.5
+        assert anti_gaming["grading_status"] == "partial"
 
         # Ungraded calls (no benchmark_grader) NEVER fall back to Future AGI result_outcome
         ungraded = compute_run_official_benchmark_score(
@@ -1436,3 +1506,1379 @@ class TestTenancyAndRBAC:
             ).status_code
             == 403
         )
+
+
+def _resolve_local_tau_bench_checkout() -> Path | None:
+    for candidate in (
+        os.environ.get("HARNESS_TAU_BENCH_PATH"),
+        os.environ.get("ALK_TAU_BENCH_PATH"),
+    ):
+        if candidate and Path(candidate).exists():
+            return Path(candidate)
+    return None
+
+
+def _resolve_local_tau2_bench_checkout() -> Path | None:
+    for candidate in (
+        os.environ.get("HARNESS_TAU2_BENCH_PATH"),
+        os.environ.get("ALK_TAU2_BENCH_PATH"),
+    ):
+        if candidate and Path(candidate).exists():
+            return Path(candidate)
+    return None
+
+
+class TestPhaseAExecutableTauWorldsAndAntiForgery:
+    def test_serializer_accepts_phase_a_observations_and_rejects_ground_truth_forgery(
+        self,
+    ):
+        valid = HarnessBenchmarkTrialArtifactsSerializer(
+            data={
+                "final_db_hash": "a" * 64,
+                "user_db_hash": "b" * 64,
+                "db_hash_algorithm": "tau_bench_consistent_hash",
+                "user_actions_taken": [
+                    {"name": "toggle_airplane_mode", "arguments": {}}
+                ],
+                "tool_calls": [{"name": "cancel_pending_order", "arguments": {}}],
+                "env_assertion_results": {"assistant:assert_connected#0": True},
+                "env_assertion_checks": [
+                    {
+                        "key": "assistant:assert_connected#0",
+                        "env_type": "assistant",
+                        "func_name": "assert_connected",
+                        "met": True,
+                    }
+                ],
+                "nl_assertions_ungraded": False,
+                "turns": 4,
+                "turns_used": 4,
+                "task_id": "retail_test_0",
+                "upstream_revision": "59a200c",
+                "outputs": ["refund processed"],
+            }
+        )
+        assert valid.is_valid(), valid.errors
+
+        for forbidden_payload in (
+            {"expected_db_hash": "a" * 64, "final_db_hash": "a" * 64},
+            {"expected_user_db_hash": "b" * 64, "user_db_hash": "b" * 64},
+            {"expected_db": {"orders": {}}, "final_db": {"orders": {}}},
+            {"expected_outputs": ["ok"], "outputs": ["ok"]},
+            {"required_actions": ["cancel_pending_order"]},
+            {"required_assertions": ["User confirmed"]},
+            {"env_assertions": [{"func_name": "check"}]},
+            {"grader_cmd": "exit 0"},
+        ):
+            bad = HarnessBenchmarkTrialArtifactsSerializer(data=forbidden_payload)
+            assert not bad.is_valid(), f"should reject {forbidden_payload!r}"
+
+        sdk_valid = ALKSimulateResultSerializer(
+            data={
+                "status": "completed",
+                "benchmark_trial_artifacts": {
+                    "final_db_hash": "a" * 64,
+                    "turns_used": 3,
+                    "outputs": ["done"],
+                },
+            }
+        )
+        assert sdk_valid.is_valid(), sdk_valid.errors
+
+        sdk_forged = ALKSimulateResultSerializer(
+            data={
+                "status": "completed",
+                "benchmark_trial_artifacts": {
+                    "expected_db_hash": "a" * 64,
+                    "final_db_hash": "a" * 64,
+                },
+            }
+        )
+        assert not sdk_forged.is_valid()
+        assert "benchmark_trial_artifacts" in sdk_forged.errors
+
+    def test_grade_benchmark_trial_anti_forgery_and_zero_leak_scenario_archive(
+        self, auth_client, release_archives, monkeypatch
+    ):
+        retail_locked = _import_and_lock(
+            auth_client,
+            benchmark_id="tau-bench-retail",
+            task_selection_mode="subset",
+            selected_task_ids=["retail-1"],
+            repeats=1,
+        )
+        retail_job = HostedHarnessJob.no_workspace_objects.get(
+            id=retail_locked["environment_id"]
+        )
+        env_release = HarnessEnvironmentRelease.no_workspace_objects.get(
+            id=retail_locked["locked_environment_release_id"]
+        )
+        suite_release = HarnessSuiteRelease.no_workspace_objects.get(
+            id=retail_locked["locked_suite_release_id"]
+        )
+
+        # Environment archive contains agent-visible scenarios/ and NEVER user_simulator/ or verifier/
+        with tarfile.open(
+            fileobj=io.BytesIO(
+                gzip.decompress(release_archives[env_release.object_key])
+            ),
+            mode="r:",
+        ) as env_tar:
+            env_names = set(env_tar.getnames())
+            assert {
+                "scenarios/retail-1/scenario.json",
+                "scenarios/index.json",
+            } <= env_names
+            assert not any(
+                n.startswith("user_simulator/") or n.startswith("verifier/")
+                for n in env_names
+            )
+
+        # Sealed suite archive stores held-out ground truth in verifier/scenarios/<slug>.json,
+        # user-simulator script in user_simulator/scenarios/<slug>.json, and NEVER leaks either into scenario.json.
+        with tarfile.open(
+            fileobj=io.BytesIO(
+                gzip.decompress(release_archives[suite_release.object_key])
+            ),
+            mode="r:",
+        ) as suite_tar:
+            suite_names = set(suite_tar.getnames())
+            assert {
+                "scenarios/retail-1/scenario.json",
+                "scenarios/index.json",
+                "user_simulator/index.json",
+                "user_simulator/scenarios/retail-1.json",
+                "verifier/scenarios/retail-1.json",
+                "verifier/index.json",
+            } <= suite_names
+            scenario_doc = json.loads(
+                suite_tar.extractfile("scenarios/retail-1/scenario.json").read()
+            )
+            for forbidden_key in (
+                "instruction",
+                "persona",
+                "ticket",
+                "grader_spec",
+                "expected_db",
+                "expected_db_hash",
+                "expected_user_db_hash",
+                "gold_actions",
+                "expected_outputs",
+                "env_assertions",
+            ):
+                assert forbidden_key not in scenario_doc
+            user_sim_doc = json.loads(
+                suite_tar.extractfile("user_simulator/scenarios/retail-1.json").read()
+            )
+            assert user_sim_doc["task_id"] == "retail-1"
+            assert user_sim_doc["instruction"]
+            verifier_doc = json.loads(
+                suite_tar.extractfile("verifier/scenarios/retail-1.json").read()
+            )
+            assert verifier_doc["task_id"] == "retail-1"
+            assert verifier_doc["expected_db"] is not None
+
+        first_scenario = HostedHarnessScenario.no_workspace_objects.filter(
+            job=retail_job
+        ).first()
+        assert first_scenario is not None
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=retail_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=first_scenario.scenario_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={"harness_outcome_status": "passed"},
+        )
+
+        # 1. Caller supplies forged expected_db_hash == caller's WRONG final_db_hash -> rejected
+        wrong_hash = "f" * 64
+        verdict = grade_benchmark_trial(
+            retail_job,
+            call,
+            scenario_key="retail-1",
+            artifacts={
+                "expected_db_hash": wrong_hash,
+                "final_db_hash": wrong_hash,
+                "final_db": {"orders": {"#W100": {"status": "forged"}}},
+                "turns_used": 2,
+            },
+        )
+        assert verdict is not None
+        assert verdict["passed"] is False
+        assert verdict["reward"] == 0.0
+
+        # 2. Caller supplies genuine expected_db as final_db BUT forged mismatched final_db_hash -> rejected!
+        ref_rows, _ = load_reference_trajectories("tau-bench-retail", "14bf0ef")
+        ref_r1 = next(row for row in ref_rows if row["task_id"] == "retail-1")
+        mismatch_verdict = grade_benchmark_trial(
+            retail_job,
+            call,
+            scenario_key="retail-1",
+            artifacts={
+                "final_db": ref_r1["expected_db"],
+                "final_db_hash": "0" * 64,
+                "outputs": list(ref_r1.get("expected_outputs") or []),
+                "turns_used": 2,
+            },
+        )
+        assert mismatch_verdict is not None
+        assert mismatch_verdict["passed"] is False
+        assert "final_db_hash mismatch against final_db" in mismatch_verdict["reason"]
+
+        # 3. Fail closed (503 retryable) when sealed suite archive cannot be read (NEVER falls back!)
+        monkeypatch.setattr(
+            releases,
+            "_download",
+            lambda _key: (_ for _ in ()).throw(RuntimeError("storage unavailable")),
+        )
+        with pytest.raises(HostedHarnessError) as read_exc:
+            grade_benchmark_trial(
+                retail_job,
+                call,
+                scenario_key="retail-1",
+                artifacts={"final_db": ref_r1["expected_db"], "turns_used": 2},
+            )
+        assert read_exc.value.code == "benchmark_suite_read_failed"
+        assert read_exc.value.status_code == 503
+        assert read_exc.value.retryable is True
+
+    def test_tau2_nl_assertions_ungraded_and_caller_assertion_forgery_rejected(
+        self, auth_client
+    ):
+        tau2_locked = _import_and_lock(
+            auth_client,
+            benchmark_id="tau2-bench",
+            task_selection_mode="subset",
+            selected_task_ids=["telecom-1"],
+            repeats=1,
+        )
+        tau2_job = HostedHarnessJob.no_workspace_objects.get(
+            id=tau2_locked["environment_id"]
+        )
+        first_scenario = HostedHarnessScenario.no_workspace_objects.filter(
+            job=tau2_job
+        ).first()
+        assert first_scenario is not None
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=tau2_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=first_scenario.scenario_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        ref_rows, _ = load_reference_trajectories("tau2-bench", "v0.2.0")
+        ref_t1 = next(row for row in ref_rows if row["task_id"] == "telecom-1")
+        required_assertions = list(ref_t1.get("required_assertions") or [])
+        assert required_assertions
+
+        # 1. Explicit nl_assertions_ungraded=True fails honestly
+        ungraded_verdict = grade_benchmark_trial(
+            tau2_job,
+            call,
+            scenario_key="telecom-1",
+            artifacts={
+                "final_db": ref_t1["expected_db"],
+                "executed_actions": list(ref_t1.get("required_actions") or []),
+                "outputs": list(ref_t1.get("expected_outputs") or []),
+                "turns": 4,
+                "nl_assertions_ungraded": True,
+            },
+        )
+        assert ungraded_verdict is not None
+        assert ungraded_verdict["passed"] is False
+        assert (
+            ungraded_verdict["reason"]
+            == "nl_assertions_ungraded: pinned LLM judge not configured"
+        )
+        assert ungraded_verdict["nl_assertions_ungraded"] is True
+        assert ungraded_verdict["grading_status"] == "ungraded"
+
+        # 2. Caller-forged assertion_results={a: True} MUST NOT pass without a Platform-side nl_judge!
+        forged_nl_verdict = grade_benchmark_trial(
+            tau2_job,
+            call,
+            scenario_key="telecom-1",
+            artifacts={
+                "final_db": ref_t1["expected_db"],
+                "executed_actions": list(ref_t1.get("required_actions") or []),
+                "outputs": list(ref_t1.get("expected_outputs") or []),
+                "assertion_results": dict.fromkeys(required_assertions, True),
+                "turns": 4,
+            },
+        )
+        assert forged_nl_verdict is not None
+        assert forged_nl_verdict["passed"] is False
+        assert (
+            forged_nl_verdict["reason"]
+            == "nl_assertions_ungraded: pinned LLM judge not configured"
+        )
+        assert forged_nl_verdict["nl_assertions_ungraded"] is True
+        assert forged_nl_verdict["grading_status"] == "ungraded"
+
+        # 3. With a Platform-side server nl_judge callable, trial passes honestly
+        judged_verdict = grade_benchmark_trial(
+            tau2_job,
+            call,
+            scenario_key="telecom-1",
+            artifacts={
+                "final_db": ref_t1["expected_db"],
+                "executed_actions": list(ref_t1.get("required_actions") or []),
+                "outputs": list(ref_t1.get("expected_outputs") or []),
+                "turns": 4,
+            },
+            nl_judge=lambda nl_assertions, **_kw: dict.fromkeys(nl_assertions, True),
+        )
+        assert judged_verdict is not None
+        assert judged_verdict["passed"] is True
+
+    def test_live_upstream_tau_bench_parity_two_archive_boot_and_bare_hash_anti_forgery(
+        self, auth_client, release_archives, settings, tmp_path
+    ):
+        tau_bench_path = _resolve_local_tau_bench_checkout()
+        if tau_bench_path is None:
+            pytest.skip(
+                "Set HARNESS_TAU_BENCH_PATH or ALK_TAU_BENCH_PATH to run live upstream tau-bench tests"
+            )
+        tau_world_runner = pytest.importorskip("fi.alk.bench.tau_world_runner")
+        TauBenchWorldRunner = tau_world_runner.TauBenchWorldRunner
+
+        settings.HARNESS_TAU_BENCH_PATH = str(tau_bench_path)
+
+        # Catalog exposes live source_mode, world_runtime, and exact retail splits (500 train, 20 val, 115 test)
+        catalog = auth_client.get(BENCHMARKS_URL)
+        assert catalog.status_code == 200, catalog.content
+        by_id = {entry["id"]: entry for entry in catalog.json()["results"]}
+        retail_entry = by_id["tau-bench-retail"]
+        assert retail_entry["source_mode"] == "upstream_checkout"
+        assert retail_entry["world_runtime"] == "tau_bench_world"
+        assert retail_entry["default_splits"]["train"] == 500
+        assert retail_entry["default_splits"]["validation"] == 20
+        assert retail_entry["default_splits"]["test"] == 115
+
+        # Create import pinned to real upstream commit 59a200c with artificially low max_turns=1
+        created = auth_client.post(
+            IMPORTS_URL,
+            {
+                "benchmark_id": "tau-bench-retail",
+                "upstream_revision": "59a200c",
+                "task_selection_mode": "subset",
+                "selected_task_ids": ["retail_test_0", "retail_test_1"],
+                "repeats": 1,
+                "runtime_config": {"max_turns": 1},
+            },
+            format="json",
+        )
+        assert created.status_code == 201, created.content
+        import_id = created.json()["id"]
+
+        # Step 3a: Live-world parity check detects genuine max_turns mismatch
+        parity_fail = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-check/", {}, format="json"
+        )
+        assert parity_fail.status_code == 200, parity_fail.content
+        fail_body = parity_fail.json()
+        assert fail_body["status"] == "parity_failed"
+        fail_parity = fail_body["parity"]
+        assert fail_parity["verification_mode"] == "live_upstream_world_replay"
+        assert fail_parity["source_mode"] == "upstream_checkout"
+        assert fail_parity["world_runtime"] == "tau_bench_world"
+        assert fail_parity["is_matched"] is False
+        assert fail_parity["known_failures"] >= 1
+        assert fail_parity["known_failure_matched"] is True
+        assert fail_parity["mismatch"]["config_key"] == "max_turns"
+        assert fail_parity["mismatch"]["fix_action"] == "raise_limit_to_match"
+        assert fail_parity["mismatch"]["fix_label"] == "Raise limit to match"
+
+        # Step 3b: Raise limit to match -> live-world parity matches 100%
+        fixed = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/parity-fix/",
+            {"action": "raise_limit_to_match"},
+            format="json",
+        )
+        assert fixed.status_code == 200, fixed.content
+        fixed_body = fixed.json()
+        assert fixed_body["status"] == "parity_passed"
+        assert fixed_body["parity"]["verification_mode"] == "live_upstream_world_replay"
+        assert fixed_body["parity"]["is_matched"] is True
+        assert fixed_body["parity"]["matched"] == fixed_body["parity"]["total"]
+        assert fixed_body["parity"]["mismatch"] is None
+
+        # Step 4: Lock executable release archives in MinIO
+        locked_resp = auth_client.post(
+            f"{IMPORTS_URL}{import_id}/lock/", {}, format="json"
+        )
+        assert locked_resp.status_code == 201, locked_resp.content
+        locked = locked_resp.json()
+        env_release = HarnessEnvironmentRelease.no_workspace_objects.get(
+            id=locked["locked_environment_release_id"]
+        )
+        suite_release = HarnessSuiteRelease.no_workspace_objects.get(
+            id=locked["locked_suite_release_id"]
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+
+        env_tar_bytes = release_archives[env_release.object_key]
+        suite_tar_bytes = release_archives[suite_release.object_key]
+
+        with tarfile.open(
+            fileobj=io.BytesIO(gzip.decompress(env_tar_bytes)), mode="r:"
+        ) as env_tar:
+            env_names = set(env_tar.getnames())
+            assert {
+                "release.json",
+                "world/wiki.md",
+                "world/rules.json",
+                "world/tools_schema.json",
+                "world/world_config.json",
+                "world/initial_db/orders.json",
+                "world/tools/cancel_pending_order.py",
+                "scenarios/index.json",
+                "scenarios/retail_test_0/scenario.json",
+            } <= env_names
+            assert not any(
+                n.startswith("user_simulator/") or n.startswith("verifier/")
+                for n in env_names
+            )
+            env_manifest = json.loads(env_tar.extractfile("release.json").read())
+            assert env_manifest["world_runtime"] == "tau_bench_world"
+            assert env_manifest["source_mode"] == "upstream_checkout"
+
+        with tarfile.open(
+            fileobj=io.BytesIO(gzip.decompress(suite_tar_bytes)), mode="r:"
+        ) as suite_tar:
+            suite_names = set(suite_tar.getnames())
+            assert {
+                "scenarios/retail_test_0/scenario.json",
+                "scenarios/index.json",
+                "user_simulator/index.json",
+                "user_simulator/scenarios/retail_test_0.json",
+                "verifier/scenarios/retail_test_0.json",
+                "verifier/index.json",
+            } <= suite_names
+            scenario_doc = json.loads(
+                suite_tar.extractfile("scenarios/retail_test_0/scenario.json").read()
+            )
+            for forbidden_secret in (
+                "instruction",
+                "persona",
+                "ticket",
+                "expected_db",
+                "expected_db_hash",
+                "gold_actions",
+                "expected_outputs",
+                "env_assertions",
+                "grader_spec",
+            ):
+                assert forbidden_secret not in scenario_doc
+            verifier_doc = json.loads(
+                suite_tar.extractfile("verifier/scenarios/retail_test_0.json").read()
+            )
+            assert verifier_doc["db_hash_algorithm"] == "tau_bench_consistent_hash"
+            assert len(verifier_doc["expected_db_hash"]) == 64
+
+        # Boot real TauBenchWorldRunner directly from MinIO <digest>.tar.gz filenames WITHOUT renaming!
+        # First verify standalone boot from environment archive ALONE (P0-2), then two-archive boot.
+        env_archive_path = tmp_path / Path(env_release.object_key).name
+        suite_archive_path = tmp_path / Path(suite_release.object_key).name
+        env_archive_path.write_bytes(env_tar_bytes)
+        suite_archive_path.write_bytes(suite_tar_bytes)
+        standalone_runner = TauBenchWorldRunner.from_sealed_release(env_archive_path)
+        try:
+            obs = standalone_runner.reset("retail_test_0")
+            assert obs["task_id"] == "retail_test_0"
+        finally:
+            standalone_runner.close()
+
+        runner = TauBenchWorldRunner.from_sealed_release(
+            env_archive_path, suite_path=suite_archive_path
+        )
+        try:
+            runner.reset("retail_test_0")
+            for action in verifier_doc["gold_actions"]:
+                name = str(action.get("name") or "")
+                if name == "respond":
+                    runner.step_respond(
+                        str((action.get("kwargs") or {}).get("content", ""))
+                    )
+                else:
+                    runner.call_tool(name, dict(action.get("kwargs") or {}))
+            for expected_out in verifier_doc.get("expected_outputs") or ():
+                runner.record_agent_message(str(expected_out))
+            trial_artifacts = runner.finalize()
+        finally:
+            runner.close()
+
+        validated_artifacts = HarnessBenchmarkTrialArtifactsSerializer(
+            data=trial_artifacts
+        )
+        assert validated_artifacts.is_valid(), validated_artifacts.errors
+
+        first_scenario = HostedHarnessScenario.no_workspace_objects.get(
+            job=env_job, scenario_key="retail_test_0"
+        )
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=env_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=first_scenario.scenario_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key="retail_test_0",
+            artifacts=validated_artifacts.validated_data,
+        )
+        assert verdict is not None
+        assert verdict["passed"] is True
+        assert verdict["reward"] == 1.0
+
+        official = compute_run_official_benchmark_score(
+            env_job,
+            None,
+            [{"scenario_key": "retail_test_0", "call_metadata": call.call_metadata}],
+        )
+        assert official is not None
+        assert official["score"] == 1.0
+        assert official["passed"] == 1
+        assert official["grading_status"] == "graded"
+
+        # Anti-forgery 1: untrusted submission omitting tool_calls on executable world
+        # (even with genuine final_db!) MUST FAIL CLOSED — cannot bypass server replay!
+        omitted_calls_verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key="retail_test_0",
+            artifacts={
+                "final_db": trial_artifacts["final_db"],
+                "final_db_hash": verifier_doc["expected_db_hash"],
+                "outputs": list(verifier_doc.get("expected_outputs") or ()),
+                "turns_used": 2,
+            },
+            trusted_runner_receipt=False,
+        )
+        assert omitted_calls_verdict is not None
+        assert omitted_calls_verdict["passed"] is False
+        assert (
+            "requires tool_calls for server-side replay verification"
+            in omitted_calls_verdict["reason"]
+        )
+
+        # Anti-forgery 2: bare forged final_db_hash == authoritative expected_db_hash
+        # WITHOUT final_db or server tool-call replay MUST BE REJECTED even on trusted receipt!
+        bare_hash_verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key="retail_test_0",
+            artifacts={
+                "final_db_hash": verifier_doc["expected_db_hash"],
+                "outputs": list(verifier_doc.get("expected_outputs") or ()),
+                "turns_used": 2,
+            },
+            trusted_runner_receipt=True,
+        )
+        assert bare_hash_verdict is not None
+        assert bare_hash_verdict["passed"] is False
+        assert "unverified bare final_db_hash rejected" in bare_hash_verdict["reason"]
+
+        # Anti-forgery 3: mismatched final_db vs final_db_hash MUST BE REJECTED!
+        mismatched_verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key="retail_test_0",
+            artifacts={
+                "final_db": trial_artifacts["final_db"],
+                "final_db_hash": "0" * 64,
+                "tool_calls": trial_artifacts["tool_calls"],
+                "outputs": list(verifier_doc.get("expected_outputs") or ()),
+                "turns_used": 2,
+            },
+        )
+        assert mismatched_verdict is not None
+        assert mismatched_verdict["passed"] is False
+        assert (
+            "final_db_hash mismatch against server tool-call replay"
+            in mismatched_verdict["reason"]
+        )
+
+    def test_tau2_reward_basis_gating_compare_args_and_env_assertion_anti_forgery(self):
+        tau2_spec = get_benchmark_spec("tau2-bench")
+        runtime_cfg = {"max_turns": 30}
+
+        # 1. Telecom-style task with reward_basis=["ENV_ASSERTION"] does NOT enforce DB or ACTION
+        env_only_trajectory = {
+            "reward_basis": ["ENV_ASSERTION"],
+            "expected_db_hash": "a" * 64,
+            "required_actions": [
+                {"name": "never_called_action", "requestor": "assistant"}
+            ],
+            "env_assertions": [
+                {"env_type": "assistant", "func_name": "assert_connected"}
+            ],
+            "env_assertion_results": {"assistant:assert_connected#0": True},
+            "turns_used": 2,
+        }
+        # Anti-forgery (P0-4): caller-supplied env_assertion_results rejected without server replay
+        unverified_ok, unverified_reason, _ = grade_tau2_dual_control(
+            env_only_trajectory,
+            runtime_cfg,
+            tau2_spec,
+            trust_caller_env_assertions=False,
+        )
+        assert unverified_ok is False
+        assert "unverified caller env_assertion_results rejected" in unverified_reason
+
+        # Verified by server replay -> passes even with no final_db / no required_actions
+        verified_ok, _, _ = grade_tau2_dual_control(
+            env_only_trajectory,
+            runtime_cfg,
+            tau2_spec,
+            trust_caller_env_assertions=True,
+        )
+        assert verified_ok is True
+
+        # 2. Exact upstream tau2@c339866 Action.compare_with_tool_call (P1-7):
+        # - matches on name + compare_args ONLY (no requestor check, does not filter errored calls)
+        # - compare_args=None compares ONLY keys present in tool_call["arguments"].keys()
+        wrong_arg_trajectory = {
+            "reward_basis": ["ACTION"],
+            "required_actions": [
+                {
+                    "name": "set_apn",
+                    "requestor": "user",
+                    "arguments": {"apn": "fast.t-mobile.com", "note": "ignored"},
+                    "compare_args": ["apn"],
+                }
+            ],
+            "tool_calls": [
+                {
+                    "name": "set_apn",
+                    "requestor": "user",
+                    "arguments": {"apn": "wrong.apn.example"},
+                    "error": False,
+                },
+            ],
+            "turns_used": 2,
+        }
+        wrong_arg_ok, wrong_arg_reason, _ = grade_tau2_dual_control(
+            wrong_arg_trajectory, runtime_cfg, tau2_spec
+        )
+        assert wrong_arg_ok is False
+        assert "missing required actions" in wrong_arg_reason
+
+        # Matches upstream even if requestor differs or error=True when name + compare_args match
+        upstream_exact_trajectory = {
+            "reward_basis": ["ACTION"],
+            "required_actions": [
+                {
+                    "name": "set_apn",
+                    "requestor": "user",
+                    "arguments": {"apn": "fast.t-mobile.com", "extra_req_only": "x"},
+                    "compare_args": None,
+                }
+            ],
+            "tool_calls": [
+                {
+                    "name": "set_apn",
+                    "requestor": "assistant",
+                    "arguments": {"apn": "fast.t-mobile.com"},
+                    "error": True,
+                }
+            ],
+            "turns_used": 2,
+        }
+        exact_ok, _, _ = grade_tau2_dual_control(
+            upstream_exact_trajectory, runtime_cfg, tau2_spec
+        )
+        assert exact_ok is True
+
+        # 3. Upstream comma handling (P1-7): strips commas from haystack only, never from needle
+        ok_haystack, _ = check_expected_outputs(["1000"], ["Total is 1,000 dollars"])
+        assert ok_haystack is True
+        ok_needle, _ = check_expected_outputs(["1,000"], ["Total is 1,000 dollars"])
+        assert ok_needle is False
+
+    def test_cross_repo_alk_outbound_pending_grading_receipt_passes_platform_serializer(
+        self,
+    ):
+        outbound = pytest.importorskip("fi.alk.harness.outbound")
+        receipt = outbound.build_result_receipt(
+            job_id=str(uuid.uuid4()),
+            attempt_id=str(uuid.uuid4()),
+            attempt_number=1,
+            scenario_key="retail_test_0#1",
+            scenario_id=str(uuid.uuid4()),
+            scenario_attempt=1,
+            world_index=0,
+            status=outbound.ScenarioStatus.PENDING_GRADING,
+            sub_goals=[],
+            evaluations=[],
+            call=None,
+            failure=None,
+            benchmark_artifacts={
+                "task_id": "retail_test_0",
+                "final_db_hash": "a" * 64,
+                "db_hash_algorithm": "tau_bench_consistent_hash",
+                "tool_calls": [{"name": "get_order_details", "arguments": {}}],
+                "outputs": ["done"],
+                "turns_used": 2,
+            },
+        )
+        serializer = HarnessResultReceiptSerializer(data=receipt)
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["status"] == "pending_grading"
+
+    def test_executable_world_untrusted_submission_without_tool_calls_fails_closed(
+        self, auth_client
+    ):
+        tau2_locked = _import_and_lock(
+            auth_client,
+            benchmark_id="tau2-bench",
+            task_selection_mode="subset",
+            selected_task_ids=["telecom-1"],
+            repeats=1,
+        )
+        tau2_job = HostedHarnessJob.no_workspace_objects.get(
+            id=tau2_locked["environment_id"]
+        )
+        # Simulate an executable tau2_bench_world release metadata on the job
+        payload = dict(tau2_job.payload)
+        payload["metadata"] = {
+            **payload["metadata"],
+            "benchmark_release": {
+                **payload["metadata"]["benchmark_release"],
+                "world_runtime": "tau2_bench_world",
+            },
+        }
+        tau2_job.payload = payload
+        tau2_job.save(update_fields=["payload"])
+
+        first_scenario = HostedHarnessScenario.no_workspace_objects.filter(
+            job=tau2_job
+        ).first()
+        assert first_scenario is not None
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=tau2_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=first_scenario.scenario_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        ref_rows, _ = load_reference_trajectories("tau2-bench", "v0.2.0")
+        ref_t1 = next(row for row in ref_rows if row["task_id"] == "telecom-1")
+        verdict = grade_benchmark_trial(
+            tau2_job,
+            call,
+            scenario_key="telecom-1",
+            artifacts={
+                "final_db": ref_t1["expected_db"],
+                "env_assertion_results": {"assistant:check#0": True},
+                "outputs": list(ref_t1.get("expected_outputs") or []),
+                "turns_used": 2,
+            },
+            trusted_runner_receipt=False,
+        )
+        assert verdict is not None
+        assert verdict["passed"] is False
+        assert (
+            "requires tool_calls for server-side replay verification"
+            in verdict["reason"]
+        )
+
+    def test_neutral_receipt_status_and_error_reason_ingestion(
+        self, auth_client, organization, workspace
+    ):
+        locked = _import_and_lock(
+            auth_client,
+            benchmark_id="terminal-bench",
+            task_selection_mode="subset",
+            subset_size=20,
+            apply_fix="raise_limit_to_match",
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        scenario = HostedHarnessScenario.no_workspace_objects.filter(
+            job=env_job
+        ).first()
+        assert scenario is not None
+
+        # 1. Neutral pre-grade receipt statuses are accepted by wire serializer (P1-1)
+        for neutral_status in ("completed", "pending_grade", "pending_grading"):
+            valid_neutral = HarnessResultReceiptSerializer(
+                data={
+                    "schema_version": "futureagi.harness-result.v1",
+                    "job_id": str(env_job.id),
+                    "attempt_id": str(uuid.uuid4()),
+                    "attempt_number": 1,
+                    "scenario_key": f"{scenario.scenario_key}#1",
+                    "scenario_id": str(scenario.scenario_id),
+                    "scenario_attempt": 1,
+                    "world_index": 0,
+                    "status": neutral_status,
+                    "sub_goals": [],
+                    "evaluations": [],
+                    "call": None,
+                    "failure": None,
+                    "benchmark_artifacts": {
+                        "pytest_exit_code": 0,
+                        "failed_tests": [],
+                        "duration_seconds": 10.0,
+                    },
+                    "digest": "sha256:" + "a" * 64,
+                }
+            )
+            assert valid_neutral.is_valid(), valid_neutral.errors
+
+        # 2. _apply_receipt_to_call replaces neutral status with authoritative benchmark verdict
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=env_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=scenario.scenario_id,
+            status=CallExecution.CallStatus.PENDING,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        execution = HostedHarnessExecution.no_workspace_objects.create(
+            job=env_job,
+            source_scenario=scenario,
+            execution_key=f"{scenario.scenario_key}#1",
+            trial_index=1,
+            call_execution=call,
+        )
+        _apply_receipt_to_call(
+            execution,
+            {
+                "status": "pending_grading",
+                "evaluations": [],
+                "benchmark_artifacts": {
+                    "pytest_exit_code": 1,
+                    "failed_tests": ["test_broken"],
+                    "duration_seconds": 5.0,
+                },
+            },
+        )
+        call.refresh_from_db()
+        assert call.call_metadata["benchmark_grader"]["passed"] is False
+        assert call.call_metadata["harness_outcome_status"] == "failed"
+
+        # 3. Non-empty error_reason causes clean failure verdict even when errored=False (P1-2)
+        err_verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key=scenario.scenario_key,
+            artifacts={"error_reason": "tool runtime crashed", "turns_used": 1},
+        )
+        assert err_verdict is not None
+        assert err_verdict["passed"] is False
+        assert err_verdict["errored"] is True
+        assert err_verdict["reason"] == "tool runtime crashed"
+
+    def test_revision_pinning_source_digest_drift_and_safe_slug(self):
+        class _FakeSource:
+            def __init__(self, rev: str, digest: str) -> None:
+                self.upstream_revision = rev
+                self.source_digest = digest
+
+        # P1-6: unpinned "local-checkout" and mismatched commit fail closed with 409
+        with pytest.raises(HostedHarnessError) as unpinned_exc:
+            assert_upstream_revision_matches(
+                _FakeSource("local-checkout", "sha256:abc"),
+                requested_revision="59a200c",
+                benchmark_id="tau-bench-retail",
+            )
+        assert unpinned_exc.value.status_code == 409
+        assert unpinned_exc.value.code == "upstream_revision_unpinned"
+
+        with pytest.raises(HostedHarnessError) as mismatch_exc:
+            assert_upstream_revision_matches(
+                _FakeSource("1111111111111111111111111111111111111111", "sha256:abc"),
+                requested_revision="59a200c",
+                benchmark_id="tau-bench-retail",
+            )
+        assert mismatch_exc.value.status_code == 409
+        assert mismatch_exc.value.code == "upstream_revision_mismatch"
+
+        # Matching commit prefix succeeds
+        assert_upstream_revision_matches(
+            _FakeSource("59a200c6d575d595120f1cb70fea53cef0632f6b", "sha256:abc"),
+            requested_revision="59a200c",
+            benchmark_id="tau-bench-retail",
+        )
+
+        # P2-5: source_digest drift between parity and lock fails closed with 409
+        with pytest.raises(HostedHarnessError) as digest_exc:
+            assert_upstream_source_digest_unchanged(
+                _FakeSource("59a200c", "sha256:newdigest"),
+                {
+                    "verification_mode": VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+                    "fixture_digest": "sha256:olddigest",
+                },
+                benchmark_id="tau-bench-retail",
+            )
+        assert digest_exc.value.status_code == 409
+        assert digest_exc.value.code == "upstream_source_digest_mismatch"
+
+        # P2-9: telecom task IDs with brackets/pipes/long lengths become safe bounded slugs
+        raw_telecom_id = (
+            "[mobile_data_issue]user_abroad_roaming_disabled|check_apn|reset_sim_"
+            + ("x" * 180)
+        )
+        slug = safe_task_slug(raw_telecom_id)
+        assert "[" not in slug and "]" not in slug and "|" not in slug
+        assert len(slug) <= 64
+
+    def test_real_tau2_runner_finalize_output_passes_serializer_and_grader(
+        self, auth_client, release_archives, settings, tmp_path
+    ):
+        tau2_path = _resolve_local_tau2_bench_checkout()
+        if tau2_path is None:
+            pytest.skip(
+                "Set HARNESS_TAU2_BENCH_PATH or ALK_TAU2_BENCH_PATH to run live upstream tau2 tests"
+            )
+        upstream_tau = pytest.importorskip("fi.alk.bench.upstream_tau")
+        tau_world_runner = pytest.importorskip("fi.alk.bench.tau_world_runner")
+
+        settings.HARNESS_TAU2_BENCH_PATH = str(tau2_path)
+        source = upstream_tau.resolve_upstream_tau_source(
+            "tau2-bench", upstream_source_path=str(tau2_path)
+        )
+        assert source is not None
+        bundle = upstream_tau.load_upstream_tau2_domain(source, domain="telecom")
+        task = bundle.tasks_by_id[bundle.base_task_ids[0]]
+
+        # Lock a 1-task tau2 release pinned to c339866 and verify world_init.json in env archive
+        locked = _import_and_lock(
+            auth_client,
+            benchmark_id="tau2-bench",
+            upstream_revision="c339866",
+            task_selection_mode="subset",
+            selected_task_ids=[task.task_id],
+            repeats=1,
+        )
+        env_release = HarnessEnvironmentRelease.no_workspace_objects.get(
+            id=locked["locked_environment_release_id"]
+        )
+        suite_release = HarnessSuiteRelease.no_workspace_objects.get(
+            id=locked["locked_suite_release_id"]
+        )
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=locked["environment_id"])
+        slug = safe_task_slug(task.task_id)
+
+        with tarfile.open(
+            fileobj=io.BytesIO(
+                gzip.decompress(release_archives[env_release.object_key])
+            ),
+            mode="r:",
+        ) as env_tar:
+            env_names = set(env_tar.getnames())
+            assert f"scenarios/{slug}/scenario.json" in env_names
+            assert "scenarios/index.json" in env_names
+            if task.initial_state is not None:
+                assert f"scenarios/{slug}/world_init.json" in env_names
+            # Ensure Platform did NOT mutate world/* after ALK's world/manifest_checksums.json
+            if "world/manifest_checksums.json" in env_names:
+                checksums = json.loads(
+                    env_tar.extractfile("world/manifest_checksums.json").read()
+                )
+                world_files = {
+                    n
+                    for n in env_names
+                    if n.startswith("world/") and n != "world/manifest_checksums.json"
+                }
+                assert world_files == set(checksums.keys())
+
+        # Boot Tau2BenchWorldRunner directly from MinIO <digest>.tar.gz archives, run finalize(),
+        # validate via HarnessBenchmarkTrialArtifactsSerializer, and grade via grade_benchmark_trial!
+        env_archive_path = tmp_path / Path(env_release.object_key).name
+        suite_archive_path = tmp_path / Path(suite_release.object_key).name
+        env_archive_path.write_bytes(release_archives[env_release.object_key])
+        suite_archive_path.write_bytes(release_archives[suite_release.object_key])
+        runner = tau_world_runner.Tau2BenchWorldRunner.from_sealed_release(
+            env_archive_path, suite_path=suite_archive_path
+        )
+        try:
+            runner.reset(task.task_id)
+            artifacts = runner.finalize()
+        finally:
+            runner.close()
+
+        serializer = HarnessBenchmarkTrialArtifactsSerializer(data=artifacts)
+        assert serializer.is_valid(), serializer.errors
+        assert isinstance(serializer.validated_data.get("env_assertion_results"), dict)
+        assert isinstance(serializer.validated_data.get("env_assertion_checks"), list)
+
+        scenario = HostedHarnessScenario.no_workspace_objects.get(
+            job=env_job, scenario_key=task.task_id
+        )
+        test_exec = TestExecution.no_workspace_objects.create(
+            run_test=env_job.run_test,
+            status="completed",
+            total_scenarios=1,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=test_exec,
+            scenario_id=scenario.scenario_id,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            call_metadata={},
+        )
+        verdict = grade_benchmark_trial(
+            env_job,
+            call,
+            scenario_key=task.task_id,
+            artifacts=serializer.validated_data,
+        )
+        assert verdict is not None
+        assert verdict["grader_kind"] == "tau2_dual_control"
+        assert verdict["errored"] is False
+
+    def test_blank_output_accepted_by_trial_artifacts_serializer(self):
+        """P2: Blank agent messages (e.g. '') are accepted by HarnessBenchmarkTrialArtifactsSerializer."""
+        serializer = HarnessBenchmarkTrialArtifactsSerializer(
+            data={
+                "task_id": "retail_test_0",
+                "outputs": ["", "Order cancelled."],
+                "turns_used": 1,
+                "tool_calls": [],
+            }
+        )
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["outputs"] == ["", "Order cancelled."]
+
+    def test_replay_infra_unavailable_marks_errored_ungraded_and_excludes_from_score(
+        self,
+        organization,
+        monkeypatch,
+    ):
+        """P0-C: Unavailable replay infra marks errored/ungraded and routes to ungraded_trials (never 0.0)."""
+        from simulate.services.hosted_harness_ingestion import (
+            _authoritative_benchmark_status,
+        )
+        from simulate.services.public_benchmark_runtime import grading as grading_mod
+
+        monkeypatch.setattr(grading_mod, "_resolve_alk_runner_python", lambda: None)
+        real_import = __import__
+
+        def _block_alk_import(name, *args, **kwargs):
+            if name == "fi.alk.bench.tau_world_runner":
+                raise ImportError("fi.alk not installed in web backend")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.__import__", _block_alk_import)
+
+        class _FakeJob:
+            id = uuid.uuid4()
+            organization_id = organization.id
+
+        class _FakeCall:
+            pk = None
+            call_metadata: dict[str, Any] = {}
+
+        spec = get_benchmark_spec("tau-bench-retail")
+        verdict = grading_mod.grade_benchmark_trial_impl(
+            _FakeJob(),
+            _FakeCall(),
+            meta={
+                "benchmark_id": "tau-bench-retail",
+                "release_id": "tau-retail-live",
+                "upstream_revision": "59a200c",
+                "world_runtime": "tau_bench_world",
+                "runtime_config": {"max_turns": 30},
+            },
+            spec=spec,
+            scenario_key="retail_test_0",
+            artifacts={"tool_calls": [], "turns_used": 1, "outputs": [""]},
+            save=False,
+            trusted_runner_receipt=False,
+        )
+        assert verdict is not None
+        assert verdict["errored"] is True
+        assert verdict["grading_status"] == "ungraded"
+        assert _authoritative_benchmark_status(verdict) == "errored"
+        assert (
+            _authoritative_benchmark_status(
+                {
+                    "passed": False,
+                    "errored": False,
+                    "nl_assertions_ungraded": True,
+                    "grading_status": "ungraded",
+                }
+            )
+            == "errored"
+        )
+
+        fake_env_job = type(
+            "_EnvJob",
+            (),
+            {
+                "payload": {
+                    "metadata": {
+                        "benchmark_release": {
+                            "benchmark_id": "tau-bench-retail",
+                            "benchmark_name": "τ-bench · Retail",
+                            "release_id": "tau-retail-live",
+                            "upstream_revision": "59a200c",
+                            "grader_kind": "tau_bench_db_hash",
+                            "grader_label": "τ-bench DB-hash grader",
+                            "metric_name": "pass@1",
+                            "repeats": 1,
+                        }
+                    }
+                }
+            },
+        )()
+        score_infra = compute_run_official_benchmark_score(
+            fake_env_job,
+            None,
+            call_rows=[
+                {
+                    "scenario_key": "retail_test_0",
+                    "call_metadata": {"benchmark_grader": verdict},
+                }
+            ],
+        )
+        assert score_infra is not None
+        assert score_infra["score"] is None
+        assert score_infra["grading_status"] == "ungraded"
+        assert score_infra["ungraded_trials"] == 1
+        assert score_infra["graded_tasks"] == 0
+
+    def test_alk_subprocess_replay_uses_isolated_python_and_minimal_env(
+        self,
+        monkeypatch,
+    ):
+        """P2: _run_replay_via_alk_subprocess invokes [alk_python, '-I', '-c', ...] with minimal env."""
+        from simulate.services.public_benchmark_runtime import grading as grading_mod
+
+        captured_cmd: dict[str, Any] = {}
+
+        def _fake_subproc_run(cmd, **kwargs):
+            captured_cmd["cmd"] = cmd
+            captured_cmd["env"] = kwargs.get("env")
+            return type(
+                "_Proc",
+                (),
+                {
+                    "returncode": 0,
+                    "stdout": json.dumps({"final_db_hash": "a" * 64}),
+                    "stderr": "",
+                },
+            )()
+
+        monkeypatch.setattr(grading_mod.subprocess, "run", _fake_subproc_run)
+        replayed = grading_mod._run_replay_via_alk_subprocess(
+            alk_python="/opt/alk-venv/bin/python",
+            env_path=Path("/tmp/env.tar.gz"),
+            suite_path=Path("/tmp/suite.tar.gz"),
+            world_runtime="tau_bench_world",
+            scenario_key="retail_test_0",
+            tool_calls=[],
+            outputs=[],
+        )
+        assert captured_cmd["cmd"][:3] == ["/opt/alk-venv/bin/python", "-I", "-c"]
+        assert set(captured_cmd["env"].keys()) == {"PATH", "HOME"}
+        assert replayed["final_db_hash"] == "a" * 64
+
+    def test_r2_dirty_tree_unresolved_tasks_ground_truth_wrap_and_no_regrade_trust_upgrade(
+        self,
+        organization,
+        monkeypatch,
+    ):
+        """Regression tests for R2 P1-C (dirty tree + pinned defaults), P2-1, P2-5, and P2-12."""
+        from simulate.services.public_benchmark_runtime import (
+            grading as grading_mod,
+        )
+        from simulate.services.public_benchmark_runtime import (
+            sealing as sealing_mod,
+        )
+        from simulate.services.public_benchmark_runtime import (
+            upstream_bridge as bridge_mod,
+        )
+
+        # 1. P1-C: Default revisions are pinned upstream commits AND bundled fixtures resolve both
+        assert get_benchmark_spec("tau-bench-retail").default_revision == "59a200c"
+        assert get_benchmark_spec("tau-bench-airline").default_revision == "59a200c"
+        assert get_benchmark_spec("tau2-bench").default_revision == "c339866"
+        for bench_id, rev in (
+            ("tau-bench-retail", "59a200c"),
+            ("tau-bench-retail", "14bf0ef"),
+            ("tau-bench-airline", "59a200c"),
+            ("tau2-bench", "c339866"),
+            ("tau2-bench", "v0.2.0"),
+        ):
+            rows, digest = load_reference_trajectories(bench_id, rev)
+            assert len(rows) > 0
+            assert digest.startswith("sha256:")
+
+        # 2. P1-C: Dirty upstream checkout fails closed with 409 upstream_benchmark_source_dirty
+        class _DirtySource:
+            upstream_revision = "59a200c6d575d595120f1cb70fea53cef0632f6b"
+            source_digest = "sha256:abc"
+            is_dirty = True
+
+        with pytest.raises(HostedHarnessError) as dirty_exc:
+            assert_upstream_revision_matches(
+                _DirtySource(),
+                requested_revision="59a200c",
+                benchmark_id="tau-bench-retail",
+            )
+        assert dirty_exc.value.status_code == 409
+        assert dirty_exc.value.code == "upstream_benchmark_source_dirty"
+
+        # 3. P2-1: Sealing an upstream domain with unresolved selected_task_ids fails loud (409)
+        class _CleanSource:
+            upstream_revision = "59a200c6d575d595120f1cb70fea53cef0632f6b"
+            source_digest = "sha256:clean"
+            source_mode = "upstream_checkout"
+            is_dirty = False
+
+        class _FakeTask:
+            task_id = "retail_test_0"
+            split = "test"
+            user_id = "u_1"
+
+        class _FakeBundle:
+            tasks = [_FakeTask()]
+            task_aliases: dict[str, str] = {}
+
+        class _FakeImport:
+            id = uuid.uuid4()
+            organization = organization
+            upstream_revision = "59a200c"
+            release_id = "tau-59a200c-retail-1"
+            selected_task_ids = ["nonexistent_task_id"]
+            runtime_config = {"max_turns": 30}
+            repeats = 1
+            splits = {"train": 0, "test": 1}
+            test_only = True
+            is_subset = True
+            subset_label = "Subset"
+            upstream_total_tasks = 115
+
+        monkeypatch.setattr(
+            sealing_mod,
+            "load_platform_upstream_domain",
+            lambda _spec: (_CleanSource(), _FakeBundle()),
+        )
+        with pytest.raises(HostedHarnessError) as unresolved_exc:
+            sealing_mod.prepare_sealed_archives(
+                _FakeImport(),
+                get_benchmark_spec("tau-bench-retail"),
+                {
+                    "verification_mode": VERIFICATION_MODE_LIVE_WORLD_REPLAY,
+                    "fixture_digest": "sha256:clean",
+                    "matched": 1,
+                    "total": 1,
+                    "known_failures": 1,
+                    "known_failure_task": "retail_test_0",
+                },
+                is_train_task_id_fn=lambda _s, _tid: False,
+                is_validation_task_id_fn=lambda _s, _tid: False,
+                test_only_rl_message="test only",
+                rl_train_split_message="rl ok",
+            )
+        assert unresolved_exc.value.status_code == 409
+        assert unresolved_exc.value.code == "unresolved_benchmark_tasks"
+        assert "nonexistent_task_id" in unresolved_exc.value.message
+
+        # 4. P2-12: build_upstream_verifier_doc wraps expected_ground_truth error in 409 HostedHarnessError
+        class _BrokenRunner:
+            def expected_ground_truth(self, _task_id: str) -> dict[str, Any]:
+                raise RuntimeError("boom in upstream gold replay")
+
+        with pytest.raises(HostedHarnessError) as gt_exc:
+            bridge_mod.build_upstream_verifier_doc(
+                get_benchmark_spec("tau2-bench"),
+                "telecom-0",
+                _FakeTask(),
+                _FakeBundle(),
+                None,
+                tau2_runner=_BrokenRunner(),
+            )
+        assert gt_exc.value.status_code == 409
+        assert gt_exc.value.code == "benchmark_ground_truth_failed"
+
+        # 5. P2-5: Re-reading artifacts from call_metadata['hosted_harness_receipt'] NEVER upgrades trust!
+        observed_trusted_flags: list[bool] = []
+
+        def _spy_replay(
+            _job,
+            _meta,
+            _key,
+            _obs,
+            *,
+            db_hash_algorithm=None,
+            trusted_runner_receipt=False,
+        ):
+            del db_hash_algorithm
+            observed_trusted_flags.append(bool(trusted_runner_receipt))
+            return False, "replay required", False, False
+
+        monkeypatch.setattr(
+            grading_mod,
+            "verify_observations_via_sealed_world_replay",
+            _spy_replay,
+        )
+        monkeypatch.setattr(
+            grading_mod,
+            "load_authoritative_task_ground_truth",
+            lambda *_a, **_kw: {"expected_db_hash": "a" * 64},
+        )
+
+        class _RegradeJob:
+            id = uuid.uuid4()
+            organization_id = organization.id
+
+        class _RegradeCall:
+            pk = None
+            call_metadata = {
+                "hosted_harness_receipt": {
+                    "benchmark_artifacts": {
+                        "final_db_hash": "a" * 64,
+                        "turns_used": 1,
+                    }
+                }
+            }
+
+        regrade_verdict = grading_mod.grade_benchmark_trial_impl(
+            _RegradeJob(),
+            _RegradeCall(),
+            meta={
+                "benchmark_id": "tau-bench-retail",
+                "release_id": "tau-59a200c-retail",
+                "upstream_revision": "59a200c",
+                "world_runtime": "tau_bench_world",
+                "runtime_config": {"max_turns": 30},
+            },
+            spec=get_benchmark_spec("tau-bench-retail"),
+            scenario_key="retail_test_0",
+            artifacts=None,
+            save=False,
+            trusted_runner_receipt=False,
+        )
+        assert regrade_verdict is not None
+        assert regrade_verdict["passed"] is False
+        assert observed_trusted_flags == [False]
