@@ -213241,6 +213241,10 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "failed_before_generation": {
+                    "title": "Failed before generation",
+                    "type": "boolean"
                 }
             },
             "x-nullable": true
@@ -229292,7 +229296,8 @@
                                         "type": "string"
                                     },
                                     "value": {
-                                        "type": "number"
+                                        "type": "number",
+                                        "x-nullable": true
                                     },
                                     "primary_traffic": {
                                         "type": "number"
@@ -229611,7 +229616,8 @@
                                                     "type": "string"
                                                 },
                                                 "value": {
-                                                    "type": "number"
+                                                    "type": "number",
+                                                    "x-nullable": true
                                                 },
                                                 "primary_traffic": {
                                                     "type": "number"
