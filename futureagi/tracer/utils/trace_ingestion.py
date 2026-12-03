@@ -755,9 +755,26 @@ def _bulk_update_traces(
 
 def _record_inline_omega_roots(spans: list[ObservationSpan], organization_id: str):
     """Admit PG-ingested ended roots into the same investigation ledger as Kafka."""
-    roots = [
-        span for span in spans if not span.parent_span_id and span.end_time is not None
-    ]
+    from tracer.services.simulation_visibility import is_marked_span_attributes
+
+    roots = []
+    skipped_simulated = 0
+    for span in spans:
+        if span.parent_span_id or span.end_time is None:
+            continue
+        if is_marked_span_attributes(
+            getattr(span, "span_attributes", None),
+            getattr(span, "resource_attributes", None),
+        ):
+            skipped_simulated += 1
+            continue
+        roots.append(span)
+    if skipped_simulated:
+        logger.debug(
+            "inline_omega_roots_skipped_simulated",
+            organization_id=organization_id,
+            count=skipped_simulated,
+        )
     if not roots:
         return
     projects = {
