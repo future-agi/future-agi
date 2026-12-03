@@ -435,9 +435,10 @@ class APIKeyAuthentication(BaseAuthentication):
             if not org_api_key.enabled:
                 raise AuthenticationFailed("API key is disabled")
 
-            # A system key acts as the earliest active member linked to its
-            # organization. A coding agent key's user is null, so an older build
-            # refuses it; its minter acts. A key whose user is missing or
+            # A system key acts as its organization's earliest linked user and is
+            # refused if that user is deactivated or not an active member; it never
+            # acts as a later user. A coding agent key's user is null, so an older
+            # build refuses it; its minter acts. A key whose user is missing or
             # deactivated is refused like a wrong key pair.
             user = api_key_user(org_api_key, minter_acts=True)
             if user is None:

@@ -125,71 +125,100 @@ def _member_elsewhere(organization: Organization) -> User:
     return user
 
 
+def _later_members(organization: Organization) -> None:
+    """Active members who joined after the earliest user, an Owner among them.
+
+    A refused case adds them so that a rule moving past the earliest user
+    would act as one of them instead of refusing the key.
+    """
+    add_user(organization, level=Level.OWNER, days_old=2)
+    add_user(organization, level=Level.MEMBER, days_old=1)
+
+
 def _earliest_member(organization: Organization) -> tuple[User, User | None]:
     admin = add_user(organization, level=Level.ADMIN, days_old=3)
     add_user(organization, level=Level.OWNER, days_old=2)
     return admin, admin
 
 
-def _skips_inactive_user(organization: Organization) -> tuple[User, User | None]:
-    # The next earliest member acts, although a later owner exists.
-    first = add_user(organization, level=Level.OWNER, active=False, days_old=3)
-    member = add_user(organization, level=Level.MEMBER, days_old=2)
-    add_user(organization, level=Level.OWNER, days_old=1)
-    return first, member
-
-
-def _skips_owner_linked_elsewhere(
+def _ignores_owner_linked_elsewhere(
     organization: Organization,
 ) -> tuple[User, User | None]:
+    # An earlier Owner of the organization whose own organization is another
+    # one is never the user the key acts as.
     first = _owner_elsewhere(organization)
     member = add_user(organization, level=Level.MEMBER, days_old=1)
     return first, member
 
 
-def _skips_inactive_membership(
+def _refused_inactive_user(organization: Organization) -> tuple[User, User | None]:
+    # A deactivated earliest Member, with a later Owner.
+    first = add_user(organization, level=Level.MEMBER, active=False, days_old=3)
+    _later_members(organization)
+    return first, None
+
+
+def _refused_inactive_membership(
     organization: Organization,
 ) -> tuple[User, User | None]:
     first = add_user(
-        organization, level=Level.OWNER, membership_active=False, days_old=3
+        organization, level=Level.MEMBER, membership_active=False, days_old=3
     )
-    member = add_user(organization, level=Level.MEMBER, days_old=1)
-    return first, member
-
-
-def _skips_membership_elsewhere(
-    organization: Organization,
-) -> tuple[User, User | None]:
-    first = _member_elsewhere(organization)
-    member = add_user(organization, level=Level.MEMBER, days_old=1)
-    return first, member
-
-
-def _refused_without_active_member(
-    organization: Organization,
-) -> tuple[User, User | None]:
-    first = add_user(organization, level=Level.OWNER, active=False, days_old=6)
-    add_user(organization, level=Level.OWNER, membership_active=False, days_old=5)
-    _owner_elsewhere(organization)
-    _member_elsewhere(organization)
-    # A pre-membership account: the legacy link and owner role, no row.
-    add_user(organization, level=None, days_old=3)
-    soft_deleted = add_user(organization, level=Level.OWNER, days_old=2)
-    OrganizationMembership.no_workspace_objects.filter(
-        user=soft_deleted, organization=organization
-    ).update(deleted=True, deleted_at=timezone.now())
+    _later_members(organization)
     return first, None
+
+
+def _refused_deleted_membership(
+    organization: Organization,
+) -> tuple[User, User | None]:
+    # no_workspace_objects already leaves out deleted rows, so this case also
+    # passes without the explicit deleted=False filter; it keeps the rule if that
+    # manager changes.
+    first = add_user(organization, level=Level.MEMBER, days_old=3)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=first, organization=organization
+    ).update(deleted=True, deleted_at=timezone.now())
+    _later_members(organization)
+    return first, None
+
+
+def _refused_without_membership(
+    organization: Organization,
+) -> tuple[User, User | None]:
+    # A pre-membership account: the legacy link and owner role, no row.
+    first = add_user(organization, level=None, days_old=3)
+    _later_members(organization)
+    return first, None
+
+
+def _refused_membership_elsewhere(
+    organization: Organization,
+) -> tuple[User, User | None]:
+    # The earliest linked user's only active membership is in another
+    # organization.
+    first = _member_elsewhere(organization)
+    _later_members(organization)
+    return first, None
+
+
+def _refused_without_linked_user(
+    organization: Organization,
+) -> tuple[User, User | None]:
+    # The only member's own organization is another one.
+    return _owner_elsewhere(organization), None
 
 
 # Each case builds an organization's users and returns the user to create the
 # key's workspace and the user the system key should act as (``None``: refused).
 SYSTEM_KEY_CASES: dict[str, Callable[[Organization], tuple[User, User | None]]] = {
     "earliest_member": _earliest_member,
-    "skips_inactive_user": _skips_inactive_user,
-    "skips_owner_linked_elsewhere": _skips_owner_linked_elsewhere,
-    "skips_inactive_membership": _skips_inactive_membership,
-    "skips_membership_elsewhere": _skips_membership_elsewhere,
-    "refused_without_active_member": _refused_without_active_member,
+    "ignores_owner_linked_elsewhere": _ignores_owner_linked_elsewhere,
+    "refused_inactive_user": _refused_inactive_user,
+    "refused_inactive_membership": _refused_inactive_membership,
+    "refused_deleted_membership": _refused_deleted_membership,
+    "refused_without_membership": _refused_without_membership,
+    "refused_membership_elsewhere": _refused_membership_elsewhere,
+    "refused_without_linked_user": _refused_without_linked_user,
 }
 
 

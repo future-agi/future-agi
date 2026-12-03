@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from django.db.models import Exists, OuterRef
-
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 
@@ -15,26 +13,28 @@ INVALID_API_KEY_MESSAGE = "Invalid API key or secret key"
 def system_key_user(org_api_key: OrgApiKey) -> User | None:
     """The user a system key acts as, or ``None`` to refuse the key.
 
-    The earliest created user (``created_at``, then ``pk``) whose account is
-    active, whose own organization is the key's organization, and who holds an
-    active membership in it. This is the user the key acted as before, less
-    users that are deactivated or no longer members; the role is not checked.
+    The earliest created user (``created_at``, then ``pk``) whose own
+    organization is the key's organization, whatever that user's state: the
+    user the key acted as before. The key is refused unless that user's
+    account is active and they hold an active membership of the organization.
+    It never acts as a later user instead; the role is not checked.
     """
     organization_id = org_api_key.organization_id
-    active_membership = OrganizationMembership.no_workspace_objects.filter(
-        user_id=OuterRef("pk"),
-        organization_id=organization_id,
-        is_active=True,
-        deleted=False,
-    )
     user: User | None = (
         User.objects.select_related("organization")
-        .filter(organization_id=organization_id, is_active=True)
-        .filter(Exists(active_membership))
+        .filter(organization_id=organization_id)
         .order_by("created_at", "pk")
         .first()
     )
-    return user
+    if user is None or not user.is_active:
+        return None
+    is_member = OrganizationMembership.no_workspace_objects.filter(
+        user_id=user.pk,
+        organization_id=organization_id,
+        is_active=True,
+        deleted=False,
+    ).exists()
+    return user if is_member else None
 
 
 def api_key_user(org_api_key: OrgApiKey, *, minter_acts: bool = False) -> User | None:

@@ -131,9 +131,10 @@ def _authenticate_and_set_context(
         )
         return None
 
-    # A system key acts as the earliest active member linked to its
-    # organization; any other key acts as its own user. A missing or deactivated
-    # user is refused like a wrong key pair.
+    # A system key acts as its organization's earliest linked user and is refused
+    # if that user is deactivated or not an active member; it never acts as a later
+    # user. Any other key acts as its own user. A missing or deactivated user is
+    # refused like a wrong key pair.
     user = api_key_user(org_api_key)
     if user is None:
         logger.warning(

@@ -7,10 +7,14 @@ import pytest
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.tests._api_key_tenant import (
     SYSTEM_KEY_CASES,
+    add_user,
+    make_key,
+    make_organization,
     system_key_tenant,
     user_key_tenant,
 )
@@ -111,15 +115,30 @@ def test_system_key_authenticates_as_its_user(authenticate, case):
     assert second == expected
 
 
-def test_system_key_may_act_as_a_lower_role_than_a_later_owner():
-    # The earliest user is a deactivated owner; the next earliest active member
-    # acts, at Member level, although an active owner joined later.
-    key, expected = system_key_tenant("skips_inactive_user")
+@each_path
+@pytest.mark.parametrize("user_deactivated", [True, False])
+def test_system_key_is_refused_not_moved_to_a_later_owner(
+    authenticate, user_deactivated
+):
+    # The earliest linked user is a Member; an Admin deactivates them, which
+    # ends their membership and, without another organization, their account.
+    organization = make_organization()
+    earliest = add_user(organization, level=Level.MEMBER, days_old=3)
+    owner = add_user(organization, level=Level.OWNER, days_old=2)
+    admin = add_user(organization, level=Level.ADMIN, days_old=1)
+    key = make_key(organization, admin, key_type="system")
+    assert api_key_user(key) == earliest
 
-    authenticated, _ = _header_auth(key)
+    OrganizationMembership.no_workspace_objects.filter(
+        user=earliest, organization=organization
+    ).update(is_active=False)
+    if user_deactivated:
+        User.objects.filter(pk=earliest.pk).update(is_active=False)
 
-    assert authenticated == expected
-    assert authenticated.get_membership_level(key.organization) == Level.MEMBER
+    assert owner.get_membership_level(organization) == Level.OWNER
+    assert api_key_user(key) is None
+    with pytest.raises(AuthenticationFailed, match=REFUSED):
+        authenticate(key)
 
 
 @pytest.mark.parametrize("active", [True, False])
