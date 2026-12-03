@@ -1362,6 +1362,14 @@ class TestExecutionStatusView(APIView):
             )
 
 
+# A run in one of these has finished; stopping it leaves its outcome as it is.
+FINISHED_RUN_STATUSES = (
+    TestExecution.ExecutionStatus.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED,
+)
+
+
 class TestExecutionCancelView(APIView):
     """
     API View to cancel a test execution
@@ -1429,8 +1437,22 @@ class TestExecutionCancelView(APIView):
                     "Grading can't be stopped. It finishes on its own.",
                 )
 
+            # A finished run keeps its outcome: stopping it would turn Completed or
+            # Failed into Cancelled. One conditional UPDATE, so a run that finishes
+            # at the same moment is not overwritten either.
+            stopping = (
+                TestExecution.no_workspace_objects.filter(id=test_execution.id)
+                .exclude(status__in=FINISHED_RUN_STATUSES)
+                .update(
+                    status=TestExecution.ExecutionStatus.CANCELLING,
+                    updated_at=timezone.now(),
+                )
+            )
+            if not stopping:
+                return self.gm.custom_error_response(
+                    status.HTTP_409_CONFLICT, "This run has already finished."
+                )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
-            test_execution.save()
 
             # Check if Temporal test execution is enabled
             if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
@@ -5863,6 +5885,10 @@ class RunTestExecutionsView(APIView):
                 execution_ids, organization_id=user_organization.id
             )
             trials = trial_passes(result_page or [])
+            # The pass rate the run's own page and compare show, so the list reads the same number.
+            from simulate.services.run_results_v3_page import graded_passes
+
+            graded = graded_passes(list(result_page or []))
             agent_turn_counts = {}
             chat_duration_map = {}
             if execution_ids:
@@ -6091,6 +6117,7 @@ class RunTestExecutionsView(APIView):
                             },
                         ),
                         **trials[test_execution.id],
+                        **graded[test_execution.id],
                         **_version_labels(version_labels, test_execution.id),
                         "stop": stops.get(str(test_execution.id)),
                     }

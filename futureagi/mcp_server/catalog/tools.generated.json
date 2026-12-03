@@ -9256,6 +9256,11 @@
           "agent_id": {
             "type": "string"
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "observability_enabled": {
             "title": "Observability enabled",
             "type": "boolean"
@@ -9542,6 +9547,7 @@
           ],
           "query": [],
           "body": [
+            "source_version_id",
             "observability_enabled",
             "production_project_id",
             "agent_name",
@@ -9781,6 +9787,11 @@
             "maximum": 25,
             "minimum": 1
           },
+          "source_version_id": {
+            "title": "Source version id",
+            "type": "string",
+            "format": "uuid"
+          },
           "commit_message": {
             "title": "Commit message",
             "type": "string",
@@ -9832,6 +9843,7 @@
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "source_version_id",
             "commit_message",
             "observability_enabled"
           ]
@@ -18623,7 +18635,6 @@
               "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$",
               "minLength": 1
             },
-            "default": [],
             "maxItems": 20
           },
           "acknowledge_warnings": {

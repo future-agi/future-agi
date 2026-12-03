@@ -390,6 +390,8 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
             # Called whatever the export did; nothing stored depends on it.
             pass
 
+    # The baseline project does not redact; the real lookup would need a database.
+    patch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     patch.setattr(tracer.selectors, "get_agent_api_key", _no_key)
     patch.setattr(vapi, "convert_audio_url_to_s3_sync", _leave_url)
     patch.setattr(
@@ -397,8 +399,10 @@ def _run_top_span(patch: pytest.MonkeyPatch, call: dict) -> tuple[dict, Any]:
         "fetch_and_parse_call_logs",
         classmethod(lambda cls, **_kwargs: None),
     )
-    # The real lookup reads or creates the organisation's system key in Postgres.
+    # The real lookups read or create the organisation's keys in Postgres. The
+    # project names a workspace, so its workspace key is the one looked up.
     patch.setattr(collector_ingest, "resolve_system_emit_credentials", _system_key)
+    patch.setattr(collector_ingest, "resolve_workspace_emit_credentials", _system_key)
     patch.setattr(sim_emit, "export_sim_spans", _keep_dict)
     patch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
     patch.setattr(
