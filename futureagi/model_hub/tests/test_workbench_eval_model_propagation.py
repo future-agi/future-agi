@@ -2,8 +2,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from accounts.models import Organization
 from evaluations.engine.instance import resolve_binding_model
-from model_hub.models.choices import OwnerChoices
+from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptEvalConfig, PromptTemplate
 from model_hub.utils.eval_list import _RUN_CONFIG_DEFAULTS, build_run_config_view
@@ -347,3 +349,123 @@ def test_update_evaluation_configs_persists_error_localizer_from_fe(
     )
     row = read_response.json()["result"]["evaluation_configs"][0]
     assert row["run_config"]["error_localizer_enabled"] is True
+
+
+def _system_eval_and_prompt(user, workspace, name):
+    template = EvalTemplate.objects.create(
+        name=name,
+        description="",
+        owner=OwnerChoices.SYSTEM.value,
+        organization=None,
+        workspace=None,
+        eval_type="llm",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+        eval_tags=["llm"],
+    )
+    prompt_template = PromptTemplate.objects.create(
+        name="Workbench Prompt",
+        organization=user.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    return template, prompt_template
+
+
+def _knowledge_base(organization, workspace=None, name="Workbench KB"):
+    return KnowledgeBaseFile.objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+        created_by="Test User",
+    )
+
+
+def _other_org_knowledge_base():
+    other_org = Organization.objects.create(name="Other Workbench Organization")
+    return _knowledge_base(other_org, name="Other Workbench KB")
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_refuses_kb_from_other_organization(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-kb-other-create"
+    )
+    other_kb = _other_org_knowledge_base()
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_other_kb",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "kb_id": str(other_kb.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    assert not PromptEvalConfig.objects.filter(prompt_template=prompt_template).exists()
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_keeps_own_kb_when_other_org_kb_sent(
+    auth_client, user, workspace
+):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-kb-other-update"
+    )
+    own_kb = _knowledge_base(user.organization, workspace=workspace)
+    other_kb = _other_org_knowledge_base()
+    existing = PromptEvalConfig.objects.create(
+        name="eval_with_kb",
+        eval_template=template,
+        prompt_template=prompt_template,
+        mapping={"output": "model_output"},
+        config={},
+        kb=own_kb,
+    )
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_kb",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "kb_id": str(other_kb.id),
+            "user_eval_id": str(existing.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 400, response.content
+    existing.refresh_from_db()
+    assert existing.kb_id == own_kb.id
+
+
+@pytest.mark.django_db
+def test_update_evaluation_configs_attaches_own_kb(auth_client, user, workspace):
+    template, prompt_template = _system_eval_and_prompt(
+        user, workspace, "workbench-fixture-kb-own"
+    )
+    own_kb = _knowledge_base(user.organization, workspace=workspace)
+
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{prompt_template.id}/update-evaluation-configs/",
+        data={
+            "id": str(template.id),
+            "name": "eval_with_own_kb",
+            "mapping": {"output": "model_output"},
+            "config": {},
+            "kb_id": str(own_kb.id),
+        },
+        format="json",
+    )
+
+    assert response.status_code == 200, response.content
+    saved = PromptEvalConfig.objects.get(prompt_template=prompt_template, deleted=False)
+    assert saved.kb_id == own_kb.id
