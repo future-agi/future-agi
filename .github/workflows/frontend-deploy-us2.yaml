@@ -1,16 +1,37 @@
-# Manual trigger only, for the GCP us2 stack. Pick any branch to build:
-# main -> production-flavored build, anything else -> dev-flavored build.
-# Either way the result ships to the us2 bucket behind app-us2.futureagi.com.
+# For the GCP US stack. Started by hand, or by the deployment repo's
+# deploy-production run once US's backend runs a release (it passes that
+# release's tag as `branch`, a request id to find this run, and the public URL
+# to read back). main or a release tag (vX.Y.Z) -> production-flavored build;
+# anything else -> dev-flavored build. The result ships to the US bucket.
 name: Deploy Frontend to US2 (GCP)
+run-name: "Deploy Frontend to US2 (GCP): ${{ inputs.branch }}${{ inputs.request_id && format(' [{0}]', inputs.request_id) || '' }}"
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: "Branch to build and deploy"
+        description: "Branch, or release tag (vX.Y.Z), to build and deploy"
         required: true
         default: "main"
         type: string
+      request_id:
+        description: "Set by the deployment pipeline to find this run; leave empty"
+        required: false
+        default: ""
+        type: string
+      public_url:
+        description: "Public frontend URL to read back after the upload (https://<host>); empty skips the readback"
+        required: false
+        default: ""
+        type: string
+
+# One US frontend publish at a time; a second waits instead of interleaving uploads.
+concurrency:
+  group: frontend-deploy-us
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy-us2:
@@ -35,26 +56,32 @@ jobs:
       - name: Install dependencies
         run: yarn
 
-      # GitHub expressions compare strings case-insensitively. Check both refs
-      # in the shell for GA only. The global build flavor still follows the
-      # selected branch, even when main is built from a non-main dispatch.
-      - name: Select app analytics configuration
-        id: app_ga
+      # GitHub expressions compare strings case-insensitively, so refs are
+      # checked in the shell. main and release tags build the production
+      # flavor; GA is on only for those, and only when this workflow file
+      # itself runs from main.
+      - name: Select build flavor and app analytics configuration
+        id: flavor
         env:
-          BUILD_BRANCH: ${{ inputs.branch }}
+          BUILD_REF: ${{ inputs.branch }}
         run: |
-          enabled=false
-          if [ "$GITHUB_REF" = 'refs/heads/main' ] && [ "$BUILD_BRANCH" = 'main' ]; then
-            enabled=true
+          flavor=dev
+          if [[ "$BUILD_REF" == main || "$BUILD_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            flavor=production
           fi
-          printf 'enabled=%s\n' "$enabled" >> "$GITHUB_OUTPUT"
+          ga=false
+          if [[ "$GITHUB_REF" == refs/heads/main && "$flavor" == production ]]; then
+            ga=true
+          fi
+          printf 'flavor=%s\nga=%s\n' "$flavor" "$ga" >> "$GITHUB_OUTPUT"
 
       - name: Create .env file from secrets
         env:
-          APP_GA_ID: ${{ steps.app_ga.outputs.enabled == 'true' && secrets.PROD_VITE_APP_GA_ID || '' }}
+          APP_GA_ID: ${{ steps.flavor.outputs.ga == 'true' && secrets.PROD_VITE_APP_GA_ID || '' }}
+          BUILD_FLAVOR: ${{ steps.flavor.outputs.flavor }}
         run: |
           cat <<EOF > .env
-          VITE_ENVIRONMENT=${{ inputs.branch == 'main' && 'production' || 'dev' }}
+          VITE_ENVIRONMENT=${BUILD_FLAVOR}
           VITE_OBSERVE_LIST_DEFAULT_PAGE_SIZE=25
           VITE_INTERACTIVE_REQUEST_TIMEOUT_MS=60000
           VITE_ANALYTICS_REQUEST_TIMEOUT_MS=60000
@@ -67,7 +94,6 @@ jobs:
           VITE_HELP_LINK=${{ secrets.PROD_VITE_HELP_LINK }}
           VITE_GOOGLE_SITE_KEY=${{ secrets.PROD_VITE_GOOGLE_SITE_KEY }}
           VITE_GA_ID=${APP_GA_ID}
-          VITE_MIXPANEL_TOKEN=${{ secrets.PROD_VITE_MIXPANEL_TOKEN }}
           VITE_STRIPE_PUBLIC_KEY=${{ secrets.PROD_VITE_STRIPE_PUBLIC_KEY }}
           VITE_AG_GRID_LICENSE_KEY=${{ secrets.PROD_VITE_AG_GRID_LICENSE_KEY }}
           VITE_SENTRY_DSN=${{ secrets.PROD_VITE_SENTRY_DSN }}
@@ -77,6 +103,21 @@ jobs:
 
       - name: Build project
         run: yarn build
+
+      # The entry bundle this build references; the readback compares the live
+      # index.html against it. release.json is public: tag, commit, bundle and
+      # run id only.
+      - name: Record the release
+        id: release
+        env:
+          BUILD_REF: ${{ inputs.branch }}
+        run: |
+          bundle="$(grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' dist/index.html | head -1)"
+          [[ -n "$bundle" ]] || { echo "::error::dist/index.html names no /assets/index-*.js bundle"; exit 1; }
+          sha="$(git rev-parse HEAD)"
+          jq -n --arg tag "$BUILD_REF" --arg sha "$sha" --arg bundle "$bundle" --arg run "$GITHUB_RUN_ID" \
+            '{tag: $tag, sha: $sha, index_bundle: $bundle, run_id: $run}' > "$RUNNER_TEMP/release.json"
+          printf 'bundle=%s\nsha=%s\n' "$bundle" "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -88,22 +129,56 @@ jobs:
         with:
           project_id: ${{ secrets.GCP_PROJECT_ID }}
 
-      # Hashed assets (Vite content-hashed filenames in /assets/) — safe
-      # to cache forever. -d cleans up hashes from previous deploys.
+      # Hashed assets (Vite content-hashed filenames in /assets/) are safe to
+      # cache forever. No -d: the previous release's chunks stay, so sessions
+      # opened on it (and a rollback to it) do not 404 while this one rolls out.
       - name: Upload hashed assets with long-lived immutable cache
         run: |
           gsutil -m -h "Cache-Control:public, max-age=31536000, immutable" \
-            rsync -R -d dist/assets/ gs://futureagi-frontend-us/assets/
+            rsync -R dist/assets/ gs://futureagi-frontend-us/assets/
 
-      # Non-hashed root files (index.html, config.js, favicons) must NOT
-      # be cached. -x "^assets/" excludes hashed assets from this pass.
+      # Non-hashed root files (index.html, config.js, favicons) must NOT be
+      # cached. -x excludes the hashed assets and release.json from this pass.
       - name: Upload root files with no-cache
         run: |
           gsutil -m -h "Cache-Control:no-cache, must-revalidate" \
-            rsync -R -d -x "^assets/" dist/ gs://futureagi-frontend-us
+            rsync -R -d -x '^(assets/|release\.json$)' dist/ gs://futureagi-frontend-us
+
+      - name: Publish release.json
+        run: |
+          gsutil -h "Cache-Control:no-cache, must-revalidate" -h "Content-Type:application/json" \
+            cp "$RUNNER_TEMP/release.json" gs://futureagi-frontend-us/release.json
 
       - name: Invalidate Cloud CDN cache
         run: |
           gcloud compute url-maps invalidate-cdn-cache futureagi-frontend-us-url-map \
             --path "/*" \
             --project=${{ secrets.GCP_PROJECT_ID }}
+
+      # The live site must serve this build: its index.html names this run's
+      # entry bundle and its release.json names this commit. Fails the run if
+      # either never matches.
+      - name: Read back the live release
+        if: inputs.public_url != ''
+        env:
+          PUBLIC_URL: ${{ inputs.public_url }}
+          BUNDLE: ${{ steps.release.outputs.bundle }}
+          SHA: ${{ steps.release.outputs.sha }}
+          BUILD_REF: ${{ inputs.branch }}
+        run: |
+          [[ "$PUBLIC_URL" =~ ^https://[a-z0-9.-]+\.futureagi\.com$ ]] || { echo "::error::public_url must be https://<host>.futureagi.com"; exit 1; }
+          for attempt in $(seq 1 30); do
+            live_bundle="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "$PUBLIC_URL/?release_check=$GITHUB_RUN_ID-$attempt" \
+              | grep -oE '/assets/index-[A-Za-z0-9_-]+\.js' | head -1 || true)"
+            live_sha="$(curl -fsS --max-time 15 -H 'Cache-Control: no-cache' "$PUBLIC_URL/release.json?release_check=$GITHUB_RUN_ID-$attempt" \
+              | jq -r '.sha // empty' 2>/dev/null || true)"
+            if [[ "$live_bundle" == "$BUNDLE" && "$live_sha" == "$SHA" ]]; then
+              echo "Live: $live_bundle at $live_sha"
+              printf '### US frontend\n- ref `%s`, commit `%s`\n- live bundle `%s` (read back)\n' \
+                "$BUILD_REF" "$SHA" "$live_bundle" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The live site does not serve this build after 5 minutes (bundle ${live_bundle:-none}, commit ${live_sha:-none})"
+          exit 1

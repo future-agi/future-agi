@@ -45,8 +45,9 @@ def required_tool(registry: GeneratedToolRegistry, name: str) -> GeneratedTool:
 
 def test_skills_registry_count_and_default_group():
     registry = GeneratedToolRegistry.from_manifest()
-    # dev's 136 generated tools plus the 13 Skills tools.
-    assert registry.count() == 149
+    # dev's 136 generated tools, the 13 Skills tools, the 33 simulation tools
+    # submit_epoch_attempt, and create_environment_build.
+    assert registry.count() == 184
     assert {tool.name for tool in registry.list_by_groups(["skills"])} == SKILLS
     assert len(SKILL_READS) == 10 and len(SKILL_WRITES) == 3
     assert "skills" in TOOL_GROUPS and "skills" in DEFAULT_TOOL_GROUPS
@@ -63,6 +64,9 @@ def test_skills_registry_count_and_default_group():
             "maximum"
         ]
         == 100
+    )
+    assert {"frontmatter_key", "frontmatter_op", "frontmatter_value"} <= set(
+        required_tool(registry, "list_skills").request["parameters"]["query"]
     )
     manifest_tool = required_tool(registry, "get_skill")
     assert manifest_tool.input_schema["properties"]["file_limit"]["maximum"] == 25

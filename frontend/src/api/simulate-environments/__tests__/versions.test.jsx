@@ -68,6 +68,7 @@ const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
 const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { sourceSummaryKey } = await import("../sourceImports");
 
 let client;
 const wrapper = ({ children }) => (
@@ -154,7 +155,7 @@ describe("versionFromApi / toVersions", () => {
       requiredVariableNames: null,
       activationOutcome: null,
       requestedHere: false,
-      pickable: false,
+      pickable: null,
       discardable: false,
       savedWithoutCheck: false,
     });
@@ -608,6 +609,7 @@ describe("useMoveDefault", () => {
     harnessEnvironmentKey("env-1"),
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
+    sourceSummaryKey("env-1"),
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -802,6 +804,19 @@ describe("canMakeDefault", () => {
   it("offers an agent version only when the server says it can be picked", () => {
     expect(canMakeDefault("agent", version())).toBe(false);
     expect(canMakeDefault("agent", version({ pickable: false }))).toBe(false);
+  });
+
+  it("offers no roll back of a version the server says can't be picked", () => {
+    // A release-backed version of an environment started from a prebuilt one.
+    expect(
+      canMakeDefault(
+        "environment",
+        version({ pickable: false, origin: "release" }),
+      ),
+    ).toBe(false);
+    expect(
+      canMakeDefault("suite", version({ pickable: false, origin: "release" })),
+    ).toBe(false);
   });
 
   it("offers nothing for the default, a draft or a discarded one", () => {
@@ -1656,6 +1671,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 
@@ -1765,6 +1781,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 

@@ -188,6 +188,23 @@ export ENV_PROJECT_ROOT
 # Change to the backend directory
 cd /app/backend
 
+# Dispatch before ordinary startup: this job must never check the database or
+# register schedules, even when REGISTER_TEMPORAL_SCHEDULES is inherited.
+if [ "$SERVICE_TYPE" = "temporal-search-attributes" ]; then
+    if [ "$#" -ne 0 ]; then
+        echo "ERROR: temporal-search-attributes does not accept arguments" >&2
+        exit 64
+    fi
+    python - "${TEMPORAL_HOST:-localhost:7233}" <<'PY'
+import sys
+
+from tfc.management.commands.bootstrap_install import endpoint, wait_tcp
+
+wait_tcp("Temporal", *endpoint(sys.argv[1], 7233), timeout=60, log=print)
+PY
+    exec python manage.py register_eval_task_search_attributes
+fi
+
 # Create logs directory if it doesn't exist
 mkdir -p logs media static
 
@@ -662,7 +679,7 @@ case "$SERVICE_TYPE" in
 
     *)
         echo "ERROR: Unknown SERVICE_TYPE: $SERVICE_TYPE"
-        echo "Available options: bootstrap, temporal-schedules, backend, worker, beat, flower, grpc, temporal-worker"
+        echo "Available options: bootstrap, temporal-schedules, temporal-search-attributes, backend, worker, beat, flower, grpc, temporal-worker"
         echo "Current environment:"
         echo "  SERVICE_TYPE=$SERVICE_TYPE"
         echo "  ENV_TYPE=$ENV_TYPE"

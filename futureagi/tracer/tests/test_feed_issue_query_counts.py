@@ -42,7 +42,7 @@ def test_detail_reads_members_once_for_both_counts(issue, django_assert_num_quer
         patch.object(feed, "is_voice_project", return_value=False),
     ):
         reader = get_reader.return_value.__enter__.return_value
-        reader.session_trace_ids.return_value = [turn]
+        reader.session_trace_ids_map.return_value = {session: [turn]}
         reader.per_trace_root_span_start_times.return_value = {}
         reader.distinct_end_users_by_trace_ids.return_value = {
             trace: {"u1"},

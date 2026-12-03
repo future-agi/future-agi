@@ -158,6 +158,8 @@ def call_snapshot(call_execution: CallExecution) -> CallExecutionSnapshot:
         recording_url=call_execution.recording_url,
         stereo_recording_url=call_execution.stereo_recording_url,
         cost_cents=call_execution.cost_cents,
+        customer_cost_cents=call_execution.customer_cost_cents,
+        customer_cost_breakdown=call_execution.customer_cost_breakdown,
         stt_cost_cents=call_execution.stt_cost_cents,
         llm_cost_cents=call_execution.llm_cost_cents,
         tts_cost_cents=call_execution.tts_cost_cents,

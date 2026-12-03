@@ -7,7 +7,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import WorkspaceHeader from "../WorkspaceHeader";
 import LivePill from "../LivePill";
 import EnvVersionPin from "../EnvVersionPin";
-import SystemBanners from "../SystemBanners";
 import VersionBar from "../VersionBar";
 
 // The versions query is stubbed: each test sets the response it wants here,
@@ -146,9 +145,9 @@ describe("LivePill", () => {
     expect(screen.getByText("Building")).toBeInTheDocument();
   });
 
-  it("shows a static Failed for a terminal-failed build (not Building/Ready)", () => {
+  it("shows a static Build stopped for a terminal-failed build (not Building/Ready)", () => {
     render(<LivePill env={{ buildStatus: "failed" }} />);
-    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Build stopped")).toBeInTheDocument();
     expect(screen.queryByText("Ready")).toBeNull();
     expect(screen.queryByText("Building")).toBeNull();
   });
@@ -156,7 +155,8 @@ describe("LivePill", () => {
   it.each([
     [{ buildStatus: "building", status: "finalizing" }, "Finalizing"],
     [{ buildStatus: "building", status: "cancelling" }, "Cancelling"],
-    [{ buildStatus: "failed", status: "cancelled" }, "Cancelled"],
+    [{ buildStatus: "failed", status: "cancelled" }, "Build stopped"],
+    [{ buildStatus: "building", status: "reading" }, "Reading the agent"],
   ])("labels %o as %s, not Building or Failed", (env, label) => {
     render(<LivePill env={env} />);
     expect(screen.getByText(label)).toBeInTheDocument();
@@ -499,29 +499,6 @@ describe("EnvVersionPin", () => {
   });
 });
 
-describe("SystemBanners", () => {
-  it("renders the building banner from the env build status", () => {
-    render(
-      <SystemBanners
-        env={{
-          ...ENV,
-          buildStatus: "building",
-          buildProgress: { done: 5, total: 7 },
-        }}
-      />,
-    );
-    expect(
-      screen.getByText("Environment is still being built"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/5 of 7 steps done/)).toBeInTheDocument();
-  });
-
-  it("renders nothing on a ready environment", () => {
-    const { container } = render(<SystemBanners env={ENV} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-});
-
 describe("WorkspaceHeader", () => {
   afterEach(() => {
     versionsResponse.current = undefined;
@@ -724,7 +701,12 @@ describe("the versions' names", () => {
         item({ id: "e2", label: "v2", name: "Refunds", is_default: true }),
       ],
       suite: [
-        item({ id: "s3", label: "v3", name: "More refusals", is_default: true }),
+        item({
+          id: "s3",
+          label: "v3",
+          name: "More refusals",
+          is_default: true,
+        }),
       ],
     };
     render(<VersionBar env={VERSIONED_ENV} />);
@@ -799,6 +781,15 @@ describe("VersionBar", () => {
     render(<VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} />);
     expect(screen.getAllByText("before versioning")).toHaveLength(1);
     expect(screen.getByText("1 scenario")).toBeInTheDocument();
+  });
+
+  it("says being built, not before versioning, while the build runs", () => {
+    versionsResponse.current = { agent: [], environment: [], suite: [] };
+    render(
+      <VersionBar env={VERSIONED_ENV} envState={{ scenarios: [1] }} building />,
+    );
+    expect(screen.getByText("being built")).toBeInTheDocument();
+    expect(screen.queryByText("before versioning")).toBeNull();
   });
 
   it("says none, not before versioning, when there is no default agent", () => {
@@ -923,6 +914,25 @@ describe("VersionBar", () => {
       />,
     );
     expect(screen.getByText("42 scenarios")).toBeInTheDocument();
+  });
+
+  it("ends a long agent name in an ellipsis, whole in the tooltip", async () => {
+    const long =
+      "Northwind refunds and rebooking voice assistant for weekend callers";
+    render(
+      <VersionBar
+        env={{ ...ENV, testSubject: { name: long }, counts: { scenarios: 2 } }}
+        envState={{}}
+      />,
+    );
+    const name = screen.getByText(long);
+    expect(name).toHaveStyle({
+      whiteSpace: "nowrap",
+      textOverflow: "ellipsis",
+      maxWidth: "240px",
+    });
+    await userEvent.hover(name);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(long);
   });
 
   it("leaves the agent out when no agent is connected yet", () => {

@@ -75,6 +75,30 @@ not a running application database. The `agentic-eval` job in `backend-ci.yml`
 runs this command with frozen dependencies, uploads its JUnit report, and feeds
 the required **Backend Tests Pass** gate. A collection error fails that job.
 
+### Extended overlay CI calibration
+
+The internal Extended overlay job is separate from the required **Backend
+Tests Pass** check. Its report uses local receipts and publishes only aggregate
+counts and, where applicable, salted hashes. Do not copy raw overlay results,
+node IDs, or module paths into a public change or workflow log.
+
+For the one-time hosted bootstrap, the report step explicitly sets
+`OVERLAY_BOOTSTRAP=1`. Use the hosted dev-overlay report to commit the sorted
+failure hashes to `.github/ee-overlay-known-failures.txt`, the collected count
+as a positive integer to `.github/ee-overlay-collected-floor.txt`, and the
+sorted module hashes to `.github/ee-overlay-expected-modules.txt`. Commit all
+three together and remove the bootstrap flag in the same change. None of the
+files may be missing in enforcement mode; an empty failure list is valid only
+when no tests fail. Main pushes test a different overlay revision and publish
+counts in the step summary without applying the dev baseline.
+
+When an overlay test fails unexpectedly, the EE lane owns the fix or a reviewed
+addition to the failure list. When a known failure stops failing, remove its
+hash in the same change. Review disappearing module hashes even if the overall
+count is stable. To raise the collected floor, verify the larger collection in
+a complete hosted dev-overlay run, then commit the new minimum and include any
+new eligible module hashes in the reviewed module inventory.
+
 ### Collector and deployment contracts
 
 Do **not** run the full collector suite on a shared host: it includes fixed-port

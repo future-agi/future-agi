@@ -27,6 +27,7 @@ import {
   useRunDetail,
   useOptimizationRuns,
 } from "src/api/simulate-environments/runDetail";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
 import { exportRunResults } from "src/api/simulate-environments/runAnalytics";
 import {
   callDetailKeyPrefix,
@@ -46,7 +47,8 @@ import {
   lockedVersionSplitInline,
 } from "../../workspace.constants";
 import StatusChip from "../StatusChip";
-import { runColorValue } from "../runs.constants";
+import { kpisQueryOptions } from "src/hooks/useKpis";
+import { ACTIVE_EXECUTION_STATUSES, runColorValue } from "../runs.constants";
 import { stopLiveLineOf, stopNoteOf, stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
@@ -67,6 +69,10 @@ import {
   useFixLaunchOptions,
 } from "src/api/simulate-environments/fixRuns";
 import BetaChip from "./fixmyagent/BetaChip";
+import CodingAgentBriefDrawer from "./fixmyagent/CodingAgentBriefDrawer";
+import { FIX_WITH_CODING_AGENT_HINT } from "./fixmyagent/codingAgentBrief";
+import FixWithCodingAgentButton from "./fixmyagent/FixWithCodingAgentButton";
+import { useCodingAgentAttemptsEnabled } from "src/api/simulate-environments/codingAgent";
 import { useSelfImprovementOpen } from "./fixmyagent/selfImprovement";
 import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
@@ -74,7 +80,10 @@ import RunReport from "./RunReport";
 import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
-import { debugFailuresBlockedReason } from "src/sections/test-detail/debugFailuresRule";
+import {
+  UNKNOWN_COUNTS_REASON,
+  debugFailuresBlockedReason,
+} from "src/sections/test-detail/debugFailuresRule";
 
 /**
  * The designer-style run/execution detail page.
@@ -125,6 +134,7 @@ export default function RunDetail({
   const [debugging, setDebugging] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [fixLaunching, setFixLaunching] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(false);
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
@@ -159,24 +169,26 @@ export default function RunDetail({
   // the client throws on `this.#queryCache` in react-query v5.
   const queryClient = useQueryClient();
 
-  // Analytics and an open call drawer don't poll for grading, so both are
-  // refreshed once, when grading on this run finishes and the scores are
-  // final.
   const executionStatus = identity?.executionStatus ?? null;
-  const previousStatus = useRef(executionStatus);
+  const scoringPending = identity?.scoringPending === true;
+  const previous = useRef(null);
   useEffect(() => {
-    const was = previousStatus.current;
-    previousStatus.current = executionStatus;
-    if (
-      was === "evaluating" &&
-      executionStatus &&
-      executionStatus !== "evaluating"
-    ) {
+    const was = previous.current;
+    previous.current = { executionId, executionStatus, scoringPending };
+    if (!executionStatus || was?.executionId !== executionId) return;
+    const finished = ACTIVE_EXECUTION_STATUSES.has(was.executionStatus) &&
+      !ACTIVE_EXECUTION_STATUSES.has(executionStatus);
+    const gradingChanged = was.executionStatus !== executionStatus &&
+      (was.executionStatus === "evaluating" ||
+        ["completed", "failed", "cancelled"].includes(executionStatus));
+    if (finished || gradingChanged || (was.scoringPending && !scoringPending)) {
+      queryClient.invalidateQueries({ queryKey: runSummaryKey(executionId) });
       queryClient.invalidateQueries({ queryKey: runAnalyticsKey(executionId) });
+      queryClient.invalidateQueries({ queryKey: kpisQueryOptions(executionId).queryKey });
       queryClient.invalidateQueries({ queryKey: compareRunsKeyPrefix });
       queryClient.invalidateQueries({ queryKey: callDetailKeyPrefix });
     }
-  }, [executionStatus, executionId, queryClient]);
+  }, [executionStatus, scoringPending, executionId, queryClient]);
 
   const openOptimization = (row) =>
     navigate(
@@ -194,12 +206,16 @@ export default function RunDetail({
   const stopNotice = stopNoticeOf(identity, live);
   // A new diagnosis needs enough connected calls and a failing one; the server
   // refuses the rest. Judged once the run has loaded; until then the server's refusal
-  // is the guard, and the drawer shows it.
+  // is the guard, and the drawer shows it. An unknown connected count fails closed
+  // here, even if a cached KPI read says a call failed; the shared rule stays open.
   const ruleBlocked = identity
-    ? debugFailuresBlockedReason({
-        connectedCalls: stats.connected,
-        failingCalls: stats.failed,
-      })
+    ? stats.connected == null
+      ? UNKNOWN_COUNTS_REASON
+      : debugFailuresBlockedReason({
+          connectedCalls: stats.connected,
+          failingCalls: stats.failingCalls,
+        }) ??
+        (stats.failingCalls == null ? "Waiting for the run’s Debug counts." : null)
     : null;
   // The header launches from failing cases without opening the diagnosis drawer.
   const { options: fixOptions } = useFixLaunchOptions(executionId, {
@@ -216,12 +232,19 @@ export default function RunDetail({
       : null;
   const epoch = epochTargets(fixOptions);
   const importedCount = epoch.imported.length;
-  const canOfferEpoch =
-    fixAllowed &&
-    identity &&
+  // Both fixes start from a finished run's failing cases; a run with none has
+  // nothing to fix, and the server refuses it.
+  const fixable =
+    !!identity &&
     !live &&
     !fixRun &&
-    fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+    !!fixOptions?.scenarios?.some((one) => one.failing_sub_goals?.length);
+  const canOfferEpoch = fixAllowed && fixable;
+  // A person's own coding agent fixes a finished run from its brief, gated as the
+  // Epoch page's "Copy for coding agent" is. Only the header offers it: Debug
+  // failures charges for a diagnosis, and the brief needs none.
+  const codingAgentOn = useCodingAgentAttemptsEnabled();
+  const canOfferCodingAgent = codingAgentOn && fixable;
   // finishedAt is a known gap (the executions row carries no end time), so the
   // sub-line reports when the run STARTED rather than inventing a finish.
   const startedLabel = identity?.startedAt ? fToNow(identity.startedAt) : "";
@@ -531,6 +554,11 @@ export default function RunDetail({
             </Tooltip>
           </ViewerLock>
         )}
+        {canOfferCodingAgent && (
+          <Tooltip describeChild title={FIX_WITH_CODING_AGENT_HINT}>
+            <FixWithCodingAgentButton onClick={() => setBriefOpen(true)} />
+          </Tooltip>
+        )}
         {!fixRun && (
           <ViewerLock locked={!access.canRun} title={WORKSPACE_COPY.viewer.run}>
             <Tooltip
@@ -826,6 +854,14 @@ export default function RunDetail({
           openCallsWith({ callExecutionId: callExecutionIds });
         }}
       />
+
+      {canOfferCodingAgent && (
+        <CodingAgentBriefDrawer
+          open={briefOpen}
+          onClose={() => setBriefOpen(false)}
+          sourceRunId={executionId}
+        />
+      )}
 
       {fixAllowed && (
         <LaunchFixDialog

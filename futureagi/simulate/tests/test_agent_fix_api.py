@@ -53,7 +53,9 @@ from simulate.services.agent_fix_agents import VersionedSourceAgent
 from simulate.services.agent_fix_runs import close_fix_run, retry_fix_run
 from simulate.services.harness_environment import (
     annotate_for_list,
+    environment_name,
     environment_row,
+    environment_run_counts,
     run_summaries,
 )
 from simulate.services.hosted_harness import hash_secret
@@ -93,7 +95,7 @@ from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
 from simulate.tests.test_agent_fix_services import source_run as source_run
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
-from simulate.tests.test_harness_agent_versions import _passing
+from simulate.tests.test_harness_agent_versions import _environment, _passing
 from simulate.tests.test_harness_amend_archive import _read
 from simulate.tests.test_harness_environment_regrade import _mapped_eval
 from simulate.tests.test_harness_run_compare import _done
@@ -1670,6 +1672,157 @@ class TestUserApi:
             str(older.id),
         ]
         assert by_run.status_code == 404
+
+    def test_without_an_environment_lists_every_environment_of_the_workspace_only(
+        self, auth_client, user, workspace, storage, environment, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def built(key, name):
+            job = _environment(user, workspace, key, storage)
+            _proved_on(job, job.environment_version)
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(name=name)
+            job.refresh_from_db()
+            return job
+
+        second = built("fix-env-2", "Billing line")
+        elsewhere = built("fix-env-3", "Other workspace line")
+        first_fix = _fix_run(source_run, state=AgentFixRun.State.READY)
+        older_second = _fix_run(
+            _run(second, key="second"), state=AgentFixRun.State.STOPPED
+        )
+        newest = _fix_run(_run(second, key="second-2"), state=AgentFixRun.State.READY)
+        _fix_run(_run(elsewhere, key="elsewhere"), state=AgentFixRun.State.READY)
+        HostedHarnessJob.no_workspace_objects.filter(id=elsewhere.id).update(
+            workspace=Workspace.objects.create(
+                name="Other", organization=user.organization, created_by=user
+            )
+        )
+
+        def listed(**query):
+            response = auth_client.get(f"{BASE}/", query)
+            assert response.status_code == 200, response.content
+            body = response.json()
+            return (
+                body["count"],
+                [one["id"] for one in body["results"]],
+                body["environment_counts"],
+            )
+
+        assert listed() == (
+            3,
+            [str(newest.id), str(older_second.id), str(first_fix.id)],
+            {str(second.id): 2, str(environment.id): 1},
+        )
+        # A group's count is the environment's, not the page's.
+        assert listed(limit=1) == (3, [str(newest.id)], {str(second.id): 2})
+        assert listed(state="ready") == (
+            2,
+            [str(newest.id), str(first_fix.id)],
+            {str(second.id): 1, str(environment.id): 1},
+        )
+        assert listed(search="billing") == (
+            2,
+            [str(newest.id), str(older_second.id)],
+            {str(second.id): 2},
+        )
+        assert listed(search="Other workspace")[0] == 0
+        # An agent's name finds its epochs though no environment is named like it.
+        agent = first_fix.base_agent_version.agent_definition
+        agent.agent_name = "Zephyr concierge"
+        agent.save(update_fields=["agent_name"])
+        by_agent = AgentFixRun.no_workspace_objects.filter(
+            base_agent_version__agent_definition=agent
+        )
+        assert by_agent.exists()
+        found = listed(search="zephyr")
+        assert found[0] == by_agent.count()
+        assert set(found[1]) == {str(one.id) for one in by_agent}
+
+    def test_the_list_offers_every_environment_with_epochs_and_only_listed_ones(
+        self, auth_client, user, workspace, storage, environment, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def built(key, name):
+            job = _environment(user, workspace, key, storage)
+            _proved_on(job, job.environment_version)
+            HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(name=name)
+            job.refresh_from_db()
+            return job
+
+        second = built("fix-env-2", "Billing line")
+        hidden = built("fix-env-3", "Adapting line")
+        # An environment without an epoch is no one's filter.
+        built("fix-env-4", "Quiet line")
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        _fix_run(_run(second, key="second"), state=AgentFixRun.State.READY)
+        _fix_run(_run(hidden, key="hidden"), state=AgentFixRun.State.READY)
+        # An adaptation that is not in review is no listed environment: its page 404s.
+        HostedHarnessJob.no_workspace_objects.filter(id=hidden.id).update(
+            payload={**hidden.payload, "metadata": {"adaptation": {"mode": "run"}}}
+        )
+
+        def offered(**query):
+            response = auth_client.get(f"{BASE}/", query)
+            assert response.status_code == 200, response.content
+            return response.json()
+
+        everything = offered()
+        menu = [
+            (one["id"], one["name"], one["agent_type"])
+            for one in everything["environments"]
+        ]
+        # Newest environment first, whatever the page, filter or environment asked for.
+        assert menu == [
+            (str(second.id), "Billing line", "chat"),
+            (str(environment.id), environment_name(environment), "chat"),
+        ]
+        assert offered(limit=1)["environments"] == everything["environments"]
+        assert offered(state="stopped")["environments"] == everything["environments"]
+        assert (
+            offered(environment_id=str(second.id))["environments"]
+            == everything["environments"]
+        )
+        # What the Environments list shows is what the menu offers, and the epochs listed
+        # are those of it: no row of an environment whose page does not open.
+        shown = {
+            row["id"]
+            for row in auth_client.get(
+                "/simulate/api/harness-environments/", {"limit": 100}
+            ).json()["results"]
+        }
+        assert {one["id"] for one in everything["environments"]} <= shown
+        assert str(hidden.id) not in shown
+        assert everything["count"] == 2
+        assert {one["environment_id"] for one in everything["results"]} == {
+            str(second.id),
+            str(environment.id),
+        }
+        assert (
+            auth_client.get(f"{BASE}/", {"environment_id": str(hidden.id)}).status_code
+            == 404
+        )
+
+    def test_listing_more_environments_costs_no_more_queries(
+        self, auth_client, user, workspace, storage, source_run
+    ):
+        from simulate.tests.test_harness_affected_scenarios import _proved_on
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                response = auth_client.get(f"{BASE}/")
+            assert response.status_code == 200, response.content
+            return len(captured.captured_queries)
+
+        _fix_run(source_run, state=AgentFixRun.State.READY)
+        one = queries()
+        for index in range(2):
+            job = _environment(user, workspace, f"more-env-{index}", storage)
+            _proved_on(job, job.environment_version)
+            _fix_run(_run(job, key=f"more-{index}"), state=AgentFixRun.State.READY)
+
+        assert queries() == one
 
     def test_fixes_list_in_pages_with_their_total(
         self, auth_client, environment, source_run
@@ -3480,8 +3633,8 @@ class TestCheckRunsStayOutOfTheUsersRuns:
         annotated = annotate_for_list(
             HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
         ).get()
-
         assert annotated.simulation_run_count == 2
+        assert environment_run_counts([environment.id]) == {environment.id: 2}
         assert environment_row(environment)["runs_count"] == 2
 
     def test_the_run_history(self, auth_client, environment, runs):

@@ -22,10 +22,10 @@ const safeEnvironmentTemplates = new Set([
 ]);
 
 // The runner parses the multipart under Django's DATA_UPLOAD_MAX_NUMBER_FILES
-// and DATA_UPLOAD_MAX_NUMBER_FIELDS limits, both 1000. Each file sends one file
-// part plus one `paths` field, so an over-large folder is rejected server-side
-// before anything is stored. Reject it here first, with a clear message, so the
-// picker never fires a doomed upload.
+// limit of 1000, matching MAX_UPLOAD_FILES below; its field limit leaves room
+// for one `paths` field per file plus `name`. An over-large folder is rejected
+// server-side before anything is stored. Reject it here first, with a clear
+// message, so the picker never fires a doomed upload.
 const ENTRY_FILE_NAMES = [
   "main.py",
   "app.py",
@@ -105,22 +105,35 @@ export function prepareSourceFolder(selectedFiles) {
 
 // Sends a prepared folder as one upload, each file with its `paths` field, and
 // reports progress in percent.
+export function prepareSourceZip(file) {
+  if (!file?.name.toLowerCase().endsWith(".zip") || !file.size)
+    throw new Error("Choose a ZIP containing the agent source.");
+  if (file.size > MAX_UPLOAD_BYTES)
+    throw new Error("Source uploads support at most 200 MiB.");
+  return { archive: file, name: file.name, totalBytes: file.size };
+}
+
 export function uploadSourceFolder(prepared, onPercent) {
   const formData = new FormData();
-  prepared.files.forEach((file, i) => {
-    formData.append("files", file, file.name);
-    formData.append("paths", prepared.paths[i]);
-  });
+  if (prepared.archive) formData.append("archive", prepared.archive);
+  else
+    prepared.files.forEach((file, i) => {
+      formData.append("files", file, file.name);
+      formData.append("paths", prepared.paths[i]);
+    });
   formData.append("name", prepared.name);
   return uploadHarnessSource(formData, (evt) => {
     if (evt?.total) onPercent(Math.round((evt.loaded / evt.total) * 100));
   });
 }
 
-// A 400 here is almost always the runner's per-request field-count limit (each
-// file sends two fields), so name that cause instead of `otherwise`'s words.
-// The axios interceptor exposes the status as `statusCode` (not response.status).
+// The code the server sends when an upload has more files than it accepts.
+export const SOURCE_FILE_LIMIT_CODE = "source_file_limit_exceeded";
+
+// Name the file-count limit only when the server says that was the cause; any
+// other refusal (an archive, a missing path) shows the server's own words.
+// The axios interceptor spreads the error body, so `code` sits on the error.
 export const uploadErrorText = (error, otherwise) =>
-  (error?.statusCode ?? error?.response?.status) === 400
+  (error?.code ?? error?.response?.data?.code) === SOURCE_FILE_LIMIT_CODE
     ? CODE_UPLOAD_COPY.tooManyFiles
     : otherwise(error);

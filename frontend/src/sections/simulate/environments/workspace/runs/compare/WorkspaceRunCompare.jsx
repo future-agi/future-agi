@@ -6,6 +6,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import {
+  Alert,
   Box,
   Button,
   FormControlLabel,
@@ -160,6 +161,10 @@ export function RunCompare({ env, envState }) {
     [data],
   );
   const runs = loadedRuns ?? refusedRuns;
+  // The runs whose results against the baseline don't mean better or worse.
+  const notComparable = (loadedRuns ?? [])
+    .filter((run) => run.comparable === false)
+    .map((run) => run.ordinal);
   // The run the server refused, as a refused comparison names it.
   const refused = failed
     ? runs.find((r) => r.id === error?.execution_id) ?? null
@@ -469,6 +474,11 @@ export function RunCompare({ env, envState }) {
 
       <Box ref={setScroller} sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         <Stack spacing={2} sx={{ p: 2 }}>
+          {notComparable.length > 0 && (
+            <Alert severity="warning" data-testid="compare-not-comparable">
+              {COMPARE_COPY.notComparable(notComparable)}
+            </Alert>
+          )}
           {data && runs.length > 0 && (
             <CompareScoreChart
               runs={runs}

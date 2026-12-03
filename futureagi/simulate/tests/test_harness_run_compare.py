@@ -133,6 +133,17 @@ class TestTrialPassed:
         # Graded failed beside an open check, with every other check held: it failed beyond its checks.
         assert run_compare.trial_passed(held, "failed") is False
 
+    def test_a_worker_check_never_decides_the_trial(self):
+        worker_failed = {"name": "w", "held": False, "subject": "worker:refunds"}
+        worker_held = {"name": "w", "held": True, "subject": "worker:refunds"}
+        task_held = {"name": "a", "held": True}
+
+        # Only worker checks: the task was never measured, as on the run page.
+        assert run_compare.trial_passed([worker_failed], "passed") is None
+        assert run_compare.trial_passed([worker_held], "passed") is None
+        # A task check decides the trial whatever the worker did.
+        assert run_compare.trial_passed([task_held, worker_failed], "passed") is True
+
     @pytest.mark.parametrize("status", ["passed", "failed"])
     def test_a_failed_check_fails_the_trial_beside_an_undecided_one(self, status):
         held = [{"name": "a", "held": False}, {"name": "b", "held": None}]
@@ -225,6 +236,39 @@ class TestTrialPassed:
             "pass_rate": 100.0,
             "eval_pass_rate": 0.0,
         }
+
+    def test_an_eval_that_is_not_required_never_decides_a_trial(self, settings):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], "passed", "passed", "failed")
+
+        assert trials.side() == {
+            "passed": 1,
+            "trials": 1,
+            "undecided": 0,
+            "pass_rate": 100.0,
+            "eval_pass_rate": 0.0,
+        }
+
+    @pytest.mark.parametrize("status", ["passed", "inconclusive", "no_score"])
+    def test_a_trial_the_run_results_fail_on_a_required_eval_fails(
+        self, settings, status
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], status, "failed", "failed")
+
+        assert (trials.passed, trials.decided, trials.undecided) == (0, 1, 0)
+
+    @pytest.mark.parametrize("required_rule", [False, True])
+    def test_a_failed_harness_fails_the_trial_though_its_sub_goals_held(
+        self, settings, required_rule
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        trials = run_compare.ScenarioTrials("refund")
+        trials.add([{"name": "a", "held": True}], "failed", "failed", None)
+
+        assert (trials.passed, trials.decided) == (0, 1)
 
     def test_a_call_that_never_ran_is_not_a_trial(self):
         trials = run_compare.ScenarioTrials("refund")

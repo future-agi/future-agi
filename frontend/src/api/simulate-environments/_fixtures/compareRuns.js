@@ -141,6 +141,7 @@ export const compareCall = (id, base, fields = {}) =>
   withSubGoals({
     id,
     outcome: "passed",
+    required_evals_failed: [],
     execution_status: "completed",
     harness_outcome_status: "passed",
     started_at: "2026-11-01T10:00:00Z",
@@ -185,6 +186,7 @@ export const compareCall = (id, base, fields = {}) =>
         value: "Passed",
         score: 1,
         passed: true,
+        required: false,
         reason: "",
         status: "succeeded",
       },
@@ -195,6 +197,7 @@ export const compareCall = (id, base, fields = {}) =>
         value: 0.9,
         score: 0.9,
         passed: null,
+        required: false,
         reason: "",
         status: "succeeded",
       },
@@ -243,6 +246,7 @@ const failedRefund = {
       value: "Failed",
       score: 0,
       passed: false,
+      required: false,
       reason: "",
       status: "succeeded",
     },
@@ -253,6 +257,7 @@ const failedRefund = {
       value: 0.6,
       score: 0.6,
       passed: null,
+      required: false,
       reason: "",
       status: "succeeded",
     },
@@ -297,6 +302,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.a, 1, "v2", "v3", summary(1, 2)),
       is_baseline: true,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(1, 2, { scoring }),
       status_counts: statusCounts(1, 2),
       histograms: {
@@ -307,6 +313,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.b, 2, "v3", "v3", summary(3, 0)),
       is_baseline: false,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(3, 0, { scoring }),
       status_counts: statusCounts(3, 0),
       histograms: {
@@ -317,6 +324,7 @@ export const compareRunsResponse = () => ({
     {
       execution: execution(RUN.c, 3, "v3", "v4", summary(1, 0)),
       is_baseline: false,
+      comparability: { comparable: true, reasons: [] },
       summary: summary(1, 0, { scoring }),
       status_counts: statusCounts(1, 0),
       histograms: {

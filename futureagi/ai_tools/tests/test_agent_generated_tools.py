@@ -27,6 +27,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from simulate.models import AgentDefinition, AgentVersion
 from simulate.models.agent_definition import ProviderCredentials
+from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.services import observability_switch
 from tracer.services.observability_switch import observability_is_on
@@ -149,7 +150,12 @@ def test_create_agent_version_has_no_default_for_observability_enabled():
 
 @pytest.mark.django_db
 class TestCreateAgentTool:
-    def test_refusal_is_a_validation_error_and_leaves_no_agent(self, mcp):
+    @pytest.fixture(autouse=True)
+    def vapi(self):
+        with patch(GET, return_value=provider_answer(200, VAPI)) as get:
+            yield get
+
+    def test_refusal_is_a_validation_error_and_leaves_no_agent(self, mcp, vapi):
         # catches: the switch's refusal coming back as a success, or as an
         # internal error, or the agent row surviving a refused create
         name = f"Refused {uuid.uuid4().hex[:8]}"
@@ -161,6 +167,7 @@ class TestCreateAgentTool:
             result = _result("create_agent", _create_arguments(name), mcp)
 
         _assert_missing_assistant_id(result)
+        vapi.assert_not_called()
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert not AgentVersion.objects.filter(
             agent_definition__agent_name=name
@@ -179,7 +186,7 @@ class TestCreateAgentTool:
         agent = AgentDefinition.no_workspace_objects.get(agent_name=name)
         assert observability_is_on(agent)
 
-    def test_project_error_writes_nothing(self, mcp):
+    def test_project_error_writes_nothing(self, mcp, vapi):
         # catches: a half-made agent left behind when the switch cannot make
         # its project (the view answers 500 and rolls its writes back)
         name = f"Broken {uuid.uuid4().hex[:8]}"
@@ -198,6 +205,7 @@ class TestCreateAgentTool:
 
         assert caught.value.status_code == 500
         assert PROJECT_ERROR in str(caught.value)
+        vapi.assert_not_called()
         assert not AgentDefinition.no_workspace_objects.filter(agent_name=name).exists()
         assert not AgentVersion.objects.filter(
             agent_definition__agent_name=name

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import get_args
 
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from model_hub.serializers.contracts import JsonObjectRequestField
@@ -14,7 +16,9 @@ from simulate.constants.harness_environment import (
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
+    STATUS_DESIGNING,
     STATUS_FAILED,
+    STATUS_READING,
     STATUS_RUNNING,
     WORKER_REASON_CODES,
 )
@@ -23,6 +27,7 @@ from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -31,6 +36,9 @@ from simulate.serializers.harness_job import (
     HarnessRunPinnedVersionsSerializer,
     HarnessRunWarningSerializer,
     RunLockedVersionLabelSerializer,
+)
+from simulate.serializers.harness_source_selection import (
+    HarnessSourceSelectionSerializer,
 )
 from simulate.serializers.hosted_harness_conversation import (
     HarnessLifecycleCountsSerializer,
@@ -71,12 +79,18 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
     page = serializers.IntegerField(required=False, min_value=1)
     limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
     agent_definition_id = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(
+        required=False,
+        help_text="Only environments of agents whose production traffic is this "
+        "Observe project: linked to it, or its observability project.",
+    )
     search = serializers.CharField(
         required=False, allow_blank=True, trim_whitespace=True, max_length=255
     )
     status = serializers.ChoiceField(
         required=False,
         choices=(
+            STATUS_READING,
             STATUS_AWAITING_APPROVAL,
             STATUS_BUILDING,
             STATUS_RUNNING,
@@ -87,6 +101,18 @@ class HarnessEnvironmentListQuerySerializer(serializers.Serializer):
     agent_type = serializers.ChoiceField(
         required=False, choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT)
     )
+
+
+class HarnessEnvironmentDetailQuerySerializer(serializers.Serializer):
+    contract_version = serializers.ChoiceField(
+        choices=(1, 2),
+        default=1,
+        help_text="Version 1 preserves legacy field shapes. Version 2 returns rich contract fields, described by the response's x-contract-version-2 schema.",
+    )
+
+    def to_internal_value(self, data):
+        # QueryDict otherwise treats an explicitly blank optional selector as absent.
+        return super().to_internal_value(dict(data.items()))
 
 
 class HarnessEnvironmentRenameSerializer(serializers.Serializer):
@@ -128,8 +154,10 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     agent_type = serializers.ChoiceField(choices=(AGENT_TYPE_VOICE, AGENT_TYPE_CHAT))
     status = serializers.ChoiceField(
         choices=(
-            STATUS_AWAITING_APPROVAL,
+            STATUS_READING,
             STATUS_BUILDING,
+            STATUS_DESIGNING,
+            STATUS_AWAITING_APPROVAL,
             STATUS_RUNNING,
             STATUS_COMPLETED,
             STATUS_FAILED,
@@ -160,7 +188,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
-class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
+class HarnessRunSummarySerializer(
+    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
     run_test_id = serializers.UUIDField()
@@ -177,10 +207,12 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True, help_text="Passed receipts; null for a run without receipts."
     )
     outcome_failed = serializers.IntegerField(
-        allow_null=True, help_text="Failed plus errored receipts."
+        allow_null=True,
+        help_text="Failed verdicts, including errors attributed to the agent.",
     )
     outcome_errored = serializers.IntegerField(
-        allow_null=True, help_text="Errored receipts, also counted in outcome_failed."
+        allow_null=True,
+        help_text="Non-agent errors, excluded from failed verdicts and scoring.",
     )
     outcome_skipped = serializers.IntegerField(allow_null=True)
     outcome_cancelled = serializers.IntegerField(
@@ -198,12 +230,11 @@ class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
         allow_null=True,
         min_value=0,
         max_value=100,
-        help_text="Scored passes over every call that ran to a verdict (passed, failed, errored, skipped), as a "
-        "whole percent; null when there is none or the run has no receipts.",
+        help_text="Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
     )
     scored = serializers.IntegerField(
         allow_null=True,
-        help_text="The pass rate's base; null for a run without receipts.",
+        help_text="Passed, failed, and skipped receipts; null for a run without receipts.",
     )
     started_at = serializers.DateTimeField(allow_null=True)
     completed_at = serializers.DateTimeField(allow_null=True)
@@ -225,6 +256,7 @@ class HarnessEnvironmentSerializer(HarnessEnvironmentFieldsSerializer):
 
 
 class HarnessEnvironmentStatusCountsSerializer(serializers.Serializer):
+    reading = serializers.IntegerField()
     awaiting_approval = serializers.IntegerField()
     building = serializers.IntegerField()
     running = serializers.IntegerField()
@@ -268,11 +300,14 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):
-    """The one thing adding an eval takes: which eval, by its exact name."""
+    """Which eval to add, by its exact name, and optionally whether it is required
+    and the score from 0 to 1 it must reach."""
 
     name = serializers.CharField(
         max_length=255, allow_blank=False, trim_whitespace=True
     )
+    required = serializers.BooleanField(required=False)  # type: ignore[assignment]  # the API field is named required, as Field's own
+    pass_threshold = serializers.FloatField(min_value=0, max_value=1, required=False)
 
 
 class HarnessEnvironmentRunEvaluationQueuedSerializer(serializers.Serializer):
@@ -534,6 +569,21 @@ class HarnessToolArgumentSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The unit or format it is written in, where the name does not say.",
     )
+    values = serializers.ListField(
+        child=serializers.JSONField(),
+        allow_null=True,
+        help_text="The values it is allowed to take, where the agent limits them.",
+    )
+    required = serializers.BooleanField(  # type: ignore[assignment]  # the API field is named required, as Field's own
+        allow_null=True,
+        help_text="Whether a call needs it; null when the reading did not record it.",
+    )
+    min = serializers.FloatField(
+        allow_null=True, help_text="The lowest value it accepts, where one is stated."
+    )
+    max = serializers.FloatField(
+        allow_null=True, help_text="The highest value it accepts, where one is stated."
+    )
 
 
 class HarnessToolReturnSerializer(serializers.Serializer):
@@ -705,6 +755,75 @@ class HarnessEnvironmentCatalogueSubGoalSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=("checkpoint", "judge"))
     claim = serializers.CharField(allow_blank=True)
     check = serializers.CharField(allow_blank=True)
+    output = serializers.CharField(allow_blank=True)
+    overlay = serializers.CharField(allow_blank=True)
+
+
+class HarnessEnvironmentOriginSerializer(serializers.Serializer):
+    kind = serializers.CharField()
+    path = serializers.CharField(required=False, allow_blank=True)
+    field = serializers.CharField(required=False, allow_blank=True)
+    line = serializers.IntegerField(required=False, allow_null=True)
+    sha256 = serializers.CharField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentContractItemSerializer(serializers.Serializer):
+    text = serializers.CharField()
+    short = serializers.CharField(required=False, allow_null=True)
+    origin = HarnessEnvironmentOriginSerializer(required=False, allow_null=True)
+    enforced_by = serializers.ListField(child=serializers.CharField(), required=False)
+    sub_goal = serializers.CharField(required=False, allow_blank=True)
+
+
+class HarnessEnvironmentAmendmentDetailSerializer(serializers.Serializer):
+    subject = serializers.CharField()
+    kind = serializers.ChoiceField(choices=("unreachable_tool", "contract_change"))
+    reason = serializers.CharField()
+
+
+class HarnessEnvironmentActorSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    role = serializers.CharField()
+    origin = HarnessEnvironmentOriginSerializer()
+
+
+class HarnessEnvironmentSchemaColumnSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    enum = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True
+    )
+    pk = serializers.BooleanField(required=False, allow_null=True)
+    nullable = serializers.BooleanField(required=False, allow_null=True)
+    references = serializers.CharField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentSchemaTableSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    columns = HarnessEnvironmentSchemaColumnSerializer(many=True)
+    primary_key = serializers.ListField(child=serializers.CharField())
+    foreign_keys = serializers.ListField(child=serializers.JSONField())
+
+
+class HarnessEnvironmentToolCertificationSerializer(serializers.Serializer):
+    tool = serializers.CharField()
+    availability = serializers.ChoiceField(
+        choices=("certified", "runtime_only", "rejected")
+    )
+    probe_mode = serializers.ChoiceField(
+        choices=("read_only", "disposable_world", "provider_sandbox", "runtime_only")
+    )
+    reason = serializers.CharField(allow_blank=True)
+
+
+class HarnessEnvironmentSeedSerializer(serializers.Serializer):
+    value = serializers.CharField(
+        help_text="Decimal string preserving the full integer seed without JavaScript precision loss. The internal harness seed remains an integer."
+    )
+    controls = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Platform-derived scope for the supported hosted ALK runtime, not an ALK-reported capability. scenario_world_rng controls world initialization randomness, not model responses or conversation replay.",
+    )
 
 
 class HarnessEnvironmentEndConditionsSerializer(serializers.Serializer):
@@ -718,6 +837,9 @@ class HarnessEnvironmentEndConditionsSerializer(serializers.Serializer):
     max_duration_seconds = serializers.IntegerField(allow_null=True)
     clock = serializers.ChoiceField(choices=("real-time", "stepped"))
     ended_reasons = serializers.ListField(child=serializers.CharField())
+    terminate_reasons = serializers.ListField(child=serializers.CharField())
+    truncate_reasons = serializers.ListField(child=serializers.CharField())
+    seed = HarnessEnvironmentSeedSerializer(required=False)
 
 
 class HarnessEnvironmentWorkerSerializer(serializers.Serializer):
@@ -755,30 +877,75 @@ class HarnessEnvironmentContractSerializer(serializers.Serializer):
     call_direction = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
+    domain = serializers.JSONField(required=False, allow_null=True)
+    system_prompt = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    system_prompt_origin = HarnessEnvironmentOriginSerializer(
+        required=False, allow_null=True
+    )
     system_prompt_excerpt = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
-    tools = serializers.ListField(
-        child=serializers.JSONField(), required=False, allow_null=True
+    tools: serializers.Field = serializers.ListField(
+        child=serializers.JSONField(),
+        required=False,
+        allow_null=True,
+        help_text="ALK tool specifications, including origin, legacy effect text, optional effect_kind (read, write, external, control), and effect_evidence {origin, excerpt}.",
     )
-    real_use_cases = serializers.ListField(
+    real_use_cases: serializers.Field = serializers.ListField(
         child=serializers.CharField(), required=False, allow_null=True
     )
-    hard_constraints = serializers.ListField(
+    real_use_case_details = HarnessEnvironmentContractItemSerializer(
+        many=True, required=False, allow_null=True
+    )
+    hard_constraints: serializers.Field = serializers.ListField(
         child=serializers.CharField(), required=False, allow_null=True
+    )
+    hard_constraint_details = HarnessEnvironmentContractItemSerializer(
+        many=True, required=False, allow_null=True
     )
     runtime = serializers.JSONField(required=False, allow_null=True)
     dependencies = serializers.ListField(
         child=serializers.JSONField(), required=False, allow_null=True
     )
     runtime_dependencies = serializers.ListField(
-        child=serializers.JSONField(), required=False, allow_null=True
+        child=serializers.JSONField(),
+        required=False,
+        allow_null=True,
+        help_text="Runtime dependencies with used_by containing only consumers identified by ALK.",
     )
     implementation = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
     )
-    tool_entrypoints = serializers.ListField(
-        child=serializers.JSONField(), required=False, allow_null=True
+    tool_entrypoints: serializers.Field = serializers.ListField(
+        child=serializers.JSONField(),
+        required=False,
+        allow_null=True,
+        help_text="Implementation seams with source code where available, implementation_origin, and provider_function {url, parameters} for provider functions. Parameters retain the provider JSON Schema after secret redaction.",
+    )
+    data_store: serializers.Field = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text="ALK datastore facts. configured_by remains a string; optional location and configuration {source, ref, section} carry observed configuration evidence.",
+    )
+    data_schema: serializers.Field = serializers.JSONField(
+        required=False, allow_null=True
+    )
+    base_environment = serializers.JSONField(required=False, allow_null=True)
+    refusal_signature = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    data_schema_columns = serializers.DictField(
+        child=serializers.ListField(child=HarnessEnvironmentSchemaColumnSerializer()),
+        required=False,
+        allow_null=True,
+    )
+    data_schema_tables = HarnessEnvironmentSchemaTableSerializer(
+        many=True, required=False
+    )
+    tool_certification = HarnessEnvironmentToolCertificationSerializer(
+        many=True, required=False
     )
     workers = HarnessEnvironmentWorkerSerializer(
         many=True,
@@ -786,11 +953,16 @@ class HarnessEnvironmentContractSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The workers the app's source declares; a run shows which of them took part.",
     )
-    data_store = serializers.JSONField(required=False, allow_null=True)
     open_questions = serializers.ListField(
         child=serializers.CharField(), required=False, allow_null=True
     )
-    amendments = HarnessEnvironmentAmendmentSerializer(many=True)
+    amendments: serializers.Field = HarnessEnvironmentAmendmentSerializer(many=True)
+    amendment_details = HarnessEnvironmentAmendmentDetailSerializer(
+        many=True, required=False, allow_null=True
+    )
+    actors = HarnessEnvironmentActorSerializer(
+        many=True, required=False, allow_null=True
+    )
     sub_goals = HarnessEnvironmentCatalogueSubGoalSerializer(many=True)
     call_actors = HarnessEnvironmentCallActorSerializer(many=True)
     door_reach = serializers.DictField(
@@ -830,6 +1002,10 @@ class HarnessEnvironmentPersonaSerializer(serializers.Serializer):
 class HarnessEnvironmentStoreTableSerializer(serializers.Serializer):
     name = serializers.CharField()
     rows = serializers.IntegerField()
+    internal = serializers.BooleanField(required=False)
+    columns = HarnessEnvironmentSchemaColumnSerializer(
+        many=True, required=False, allow_null=True
+    )
 
 
 class HarnessEnvironmentStoreSerializer(serializers.Serializer):
@@ -886,6 +1062,8 @@ class HarnessEnvironmentSubGoalSerializer(serializers.Serializer):
     what = serializers.CharField(required=False, allow_blank=True)
     kind = serializers.ChoiceField(choices=("checkpoint", "judge"), required=False)
     claim = serializers.CharField(required=False, allow_blank=True)
+    output = serializers.CharField(required=False, allow_blank=True)
+    overlay = serializers.CharField(required=False, allow_blank=True)
 
 
 class HarnessEnvironmentScenarioSerializer(serializers.Serializer):
@@ -924,6 +1102,39 @@ class HarnessEnvironmentSelectedEvalSerializer(HarnessEnvironmentOfferedEvalSeri
     id = serializers.UUIDField()
     runnable = serializers.BooleanField()
     editable = serializers.BooleanField()
+    required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    pass_threshold = serializers.FloatField(min_value=0, max_value=1)
+
+
+class HarnessEnvironmentSuggestedEvalSerializer(
+    HarnessEnvironmentOfferedEvalSerializer
+):
+    """An eval the build suggests but nobody has added yet; it scores nothing until added."""
+
+    required = serializers.BooleanField()  # type: ignore[assignment]  # the API field is named required, as Field's own
+    pass_threshold = serializers.FloatField(min_value=0, max_value=1)
+
+
+class HarnessEnvironmentBuildRetrySerializer(serializers.Serializer):
+    """A stopped build queued again, and where it starts."""
+
+    environment_id = serializers.UUIDField()
+    state = serializers.CharField()
+    resume_from = serializers.ChoiceField(choices=("start", "checks"))
+
+
+class HarnessEnvironmentEvalRequirementSerializer(serializers.Serializer):
+    """Whether an added eval must pass, and the score from 0 to 1 it must reach.
+
+    Either may be left out; a body with neither is refused."""
+
+    required = serializers.BooleanField(required=False)  # type: ignore[assignment]  # the API field is named required, as Field's own
+    pass_threshold = serializers.FloatField(min_value=0, max_value=1, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Nothing to change")
+        return attrs
 
 
 class HarnessEnvironmentResultSerializer(serializers.Serializer):
@@ -938,6 +1149,7 @@ class HarnessEnvironmentEvaluationsSerializer(serializers.Serializer):
     """What will judge the runs, and what each run was judged as."""
 
     selected = HarnessEnvironmentSelectedEvalSerializer(many=True)
+    suggested = HarnessEnvironmentSuggestedEvalSerializer(many=True, required=False)
     results = HarnessEnvironmentResultSerializer(many=True)
 
 
@@ -993,7 +1205,10 @@ class HarnessEnvironmentSettingsSerializer(serializers.Serializer):
         child=JsonValueField(allow_null=True), allow_null=True
     )
     scenario_count = serializers.IntegerField(allow_null=True)
-    seed = serializers.IntegerField(allow_null=True)
+    seed = serializers.CharField(
+        allow_null=True,
+        help_text="Decimal string preserving the full internal integer seed without JavaScript precision loss.",
+    )
     enable_tool_evaluation = serializers.BooleanField()
 
 
@@ -1072,6 +1287,7 @@ class HarnessEnvironmentDetailSerializer(serializers.Serializer):
     scenarios = HarnessEnvironmentScenarioSerializer(many=True)
     evaluations = HarnessEnvironmentEvaluationsSerializer()
     settings = HarnessEnvironmentSettingsSerializer()
+    composition = HarnessCompositionSerializer(allow_null=True)
     actors_tab = serializers.ChoiceField(
         choices=ACTORS_TABS,
         allow_null=True,
@@ -1263,10 +1479,25 @@ class HarnessScenarioLifecycleSerializer(serializers.Serializer):
     negative_controls = HarnessNegativeControlSerializer(many=True)
 
 
+class HarnessScenarioSourceCitationSerializer(serializers.Serializer):
+    filename = serializers.CharField()
+    page = serializers.IntegerField(required=False)
+    row = serializers.IntegerField(required=False)
+
+
 class HarnessScenarioRowSerializer(serializers.Serializer):
     """One authored scenario on the Scenarios list."""
 
+    source_citations = HarnessScenarioSourceCitationSerializer(
+        many=True, required=False
+    )
+
     id = serializers.UUIDField()
+    tags = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text="The free-text tags people put on the scenario; never versioned.",
+    )
     scenario_id = serializers.UUIDField(allow_null=True)
     scenario_key = serializers.CharField()
     number = serializers.IntegerField(allow_null=True)
@@ -1290,6 +1521,11 @@ class HarnessScenarioRowSerializer(serializers.Serializer):
         help_text="Where it got to: `authored` before any call ran, else its call's status."
     )
     call_execution_id = serializers.UUIDField(allow_null=True)
+    suite = serializers.CharField(
+        allow_blank=True,
+        help_text="The named suite a person put it in when adding it; blank for none.",
+    )
+    tags = serializers.ListField(child=serializers.CharField())
     group = serializers.CharField(
         required=False, help_text="Its section on this page, when the page is grouped."
     )
@@ -1379,6 +1615,87 @@ class HarnessRestoredCaseSerializer(serializers.Serializer):
     )
 
 
+class _PageNumberField(serializers.IntegerField):
+    """A page number from 1, or `last`, as the list's paginator reads it."""
+
+    def run_validation(self, data=serializers.empty):
+        if data == "last":
+            return data
+        return super().run_validation(data)
+
+
+class _PageSizeField(serializers.IntegerField):
+    """Scenarios per page; anything but a whole number from 1 takes the default page size, as the paginator does."""
+
+    def run_validation(self, data=serializers.empty):
+        try:
+            return super().run_validation(data)
+        except serializers.ValidationError:
+            return None
+
+
+class HarnessScenarioListQuerySerializer(serializers.Serializer):
+    """The scenario list's query. Filters on a scenario field (FIELD=VALUE, FIELD_not=VALUE) are read as given."""
+
+    page = _PageNumberField(
+        min_value=1,
+        required=False,
+        help_text="A page number from 1, or last for the last page.",
+    )
+    limit = _PageSizeField(
+        min_value=1,
+        required=False,
+        help_text="Scenarios per page; any other value takes the default.",
+    )
+    search = serializers.CharField(
+        required=False, allow_blank=True, help_text="Every word must match."
+    )
+    ordering = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="number, name or use_case; prefix - to reverse.",
+    )
+    group_by = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="goal (the default), sub_goal, accent, age, attack or task; empty for a flat list.",
+    )
+    lifecycle = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Only scenarios in this state: draft, validated, active, archived, source_changed or kept_as_written.",
+    )
+    agent_version_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Absent or empty: the environment's default.",
+    )
+    environment_version_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Absent or empty: the environment's default.",
+    )
+    suite_version_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Absent or empty: the environment's default.",
+    )
+
+    def get_fields(self):
+        """Add each scenario field the list filters on, as FIELD and FIELD_not; repeated values OR."""
+        from simulate.services.harness_scenarios import FIELDS
+
+        fields = super().get_fields()
+        for one in FIELDS:
+            for key, verb in ((one["value"], "is"), (f"{one['value']}_not", "is not")):
+                fields[key] = serializers.ListField(
+                    child=serializers.CharField(allow_blank=True),
+                    required=False,
+                    help_text=f"Only scenarios whose {one['label']} {verb} one of these values.",
+                )
+        return fields
+
+
 class HarnessScenarioListResponseSerializer(serializers.Serializer):
     """One page of an environment's authored scenarios, with what the list filters and groups by."""
 
@@ -1424,6 +1741,144 @@ class HarnessScenarioListResponseSerializer(serializers.Serializer):
         declared = super().get_fields()
         declared["fields"] = HarnessScenarioFieldSerializer(many=True)
         return declared
+
+
+class HarnessSourceDraftRefSerializer(StrictInputSerializer):
+    id = serializers.UUIDField(allow_null=True)
+    revision = serializers.IntegerField(min_value=0)
+
+
+class _SourcePrepareSerializer(StrictInputSerializer):
+    import_ref = serializers.UUIDField(required=False)
+    expected_revision = serializers.IntegerField(required=False, min_value=1)
+    idempotency_key = serializers.CharField(required=False, max_length=128)
+    expected_environment_version_id = serializers.UUIDField()
+    target_table = serializers.CharField(required=False, max_length=255)
+
+    def validate(self, attrs):
+        supplied = set(attrs) & {"import_ref", "expected_revision", "idempotency_key"}
+        if supplied and (len(supplied) != 3 or "target_table" not in attrs):
+            raise serializers.ValidationError(
+                "A repair requires import_ref, expected_revision, idempotency_key and target_table."
+            )
+        return attrs
+
+
+class HarnessSourcePrepareSerializer(_SourcePrepareSerializer):
+    expected_draft = HarnessSourceDraftRefSerializer()
+    selection = HarnessSourceSelectionSerializer(required=False)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if ("selection" in attrs) == ("import_ref" in attrs):
+            raise serializers.ValidationError(
+                "Supply a Knowledge Base selection or repair an existing import."
+            )
+        return attrs
+
+
+class HarnessSourceFileListInspector(FieldInspector):
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if (
+            swagger_object_type is openapi.Parameter
+            and kwargs.get("in_") == openapi.IN_FORM
+            and isinstance(field, serializers.ListField)
+            and isinstance(field.child, serializers.FileField)
+        ):
+            # Swagger 2 only supports file as a form parameter, not an array item.
+            return openapi.Parameter(
+                kwargs["name"],
+                openapi.IN_FORM,
+                type=openapi.TYPE_FILE,
+                description="Repeat this multipart field for each file in the batch.",
+                required=field.required,
+            )
+        return NotHandled
+
+
+class HarnessSourceUploadPrepareSerializer(_SourcePrepareSerializer):
+    expected_draft_id = serializers.UUIDField(required=False, allow_null=True)
+    expected_draft_revision = serializers.IntegerField(min_value=0)
+    purpose = serializers.ChoiceField(
+        choices=("policy", "reference", "seed_records"), required=False
+    )
+    file = serializers.FileField(required=False)
+    files = serializers.ListField(
+        child=serializers.FileField(),
+        required=False,
+        allow_empty=False,
+        max_length=100,
+    )
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if "import_ref" in attrs:
+            if set(attrs) & {"file", "files", "purpose"}:
+                raise serializers.ValidationError(
+                    "Existing imports reuse their retained files and purposes."
+                )
+            return attrs
+        file = attrs.pop("file", None)
+        files = attrs.get("files")
+        if (file is None) == (files is None):
+            raise serializers.ValidationError("Upload one file or a files list.")
+        attrs["files"] = files or [file]
+        return attrs
+
+
+class HarnessSourceAcceptSerializer(StrictInputSerializer):
+    import_ref = serializers.CharField(max_length=16384)
+    expected_environment_version_id = serializers.UUIDField()
+    expected_draft = HarnessSourceDraftRefSerializer()
+    expected_draft_digest = serializers.CharField(max_length=128)
+    expected_revision = serializers.IntegerField(min_value=1, required=False)
+    idempotency_key = serializers.CharField(max_length=128, required=False)
+    review = serializers.JSONField()
+
+
+class HarnessSourceCapabilitiesSerializer(serializers.Serializer):
+    upload = serializers.JSONField()
+    knowledge_base = serializers.JSONField()
+    environment_version_id = serializers.UUIDField()
+    draft = serializers.JSONField()
+    participant_visibility_enabled = serializers.BooleanField()
+    participant_visibility_reason = serializers.CharField()
+
+
+class HarnessSourceSummarySerializer(serializers.Serializer):
+    scenario_generation = serializers.JSONField(required=False)
+    generation_review_id = serializers.UUIDField(required=False)
+    draft = serializers.BooleanField()
+    snapshot_digest = serializers.CharField(allow_null=True)
+    sources = serializers.JSONField()
+    validation_status = serializers.CharField(allow_null=True)
+
+
+class HarnessSourcePrepareResponseSerializer(serializers.Serializer):
+    import_ref = serializers.CharField()
+    revision = serializers.IntegerField()
+    state = serializers.CharField()
+    draft_digest = serializers.CharField(allow_blank=True)
+    draft = serializers.JSONField()
+    suggested_purposes = serializers.JSONField()
+    capabilities = HarnessSourceCapabilitiesSerializer()
+
+
+class HarnessSourceAcceptResponseSerializer(serializers.Serializer):
+    review_id = serializers.UUIDField()
+    accepted_revision = serializers.IntegerField()
+    draft = serializers.JSONField(allow_null=True)
+    snapshot_digest = serializers.CharField()
+    sources = serializers.JSONField()
+    diagnostics = serializers.JSONField()
+    validation = serializers.JSONField()
+
+
+class HarnessSourceAcceptPendingSerializer(serializers.Serializer):
+    review_id = serializers.UUIDField()
+    state = serializers.ChoiceField(choices=["accepting"])
 
 
 class HarnessVersionPersonSerializer(serializers.Serializer):
@@ -1880,6 +2335,15 @@ class HarnessDraftValidateResponseSerializer(serializers.Serializer):
     candidates = HarnessCandidatesSerializer(allow_null=True)
 
 
+class HarnessReviewSourceChangeSerializer(serializers.Serializer):
+    source_id = serializers.CharField()
+    action = serializers.ChoiceField(choices=("added", "removed"))
+    filename = serializers.CharField(allow_blank=True)
+    role = serializers.CharField(allow_null=True)
+    rows = serializers.IntegerField(allow_null=True)
+    rules = serializers.ListField(child=serializers.CharField())
+
+
 class HarnessReviewChangeSerializer(serializers.Serializer):
     """One item the drafts change, as an RFC 6902 patch with the values it read, and the decision taken on it."""
 
@@ -1938,6 +2402,11 @@ class HarnessReviewChangeSerializer(serializers.Serializer):
         required=False,
         allow_null=True,
         help_text="A world state change: rows added, removed and changed per table; null when it cannot be read.",
+    )
+    source_changes = serializers.ListField(
+        child=HarnessReviewSourceChangeSerializer(),
+        required=False,
+        help_text="The uploaded-sources manifest change: each source added or removed, as a person reads it.",
     )
 
 
@@ -2417,7 +2886,10 @@ class HarnessCapabilityReportSerializer(serializers.Serializer):
     counts = HarnessCapabilityCountsSerializer()
     blockers = serializers.IntegerField(
         min_value=0,
-        help_text="Blocked rows plus blocked workers: what the run plan counts as blockers.",
+        help_text=(
+            "Blocked rows plus blocked workers. A failed check that names no row is not"
+            " counted."
+        ),
     )
     catalog_version = serializers.CharField()
     rules_version = serializers.CharField()
@@ -2888,6 +3360,11 @@ class HarnessVerifyResultSerializer(serializers.Serializer):
         allow_null=True,
         help_text="The locked version whose test split was held back; null for a sample.",
     )
+    read_cases_left_out = serializers.IntegerField(
+        min_value=0,
+        help_text="Cases of the lock's test split a coding agent had already read, left"
+        " out of the held-back cases; 0 for a sample.",
+    )
 
 
 NUDGE_STATES = tuple(HarnessNudge.State.values)
@@ -2992,6 +3469,14 @@ class HarnessNudgeSerializer(serializers.Serializer):
     target = serializers.ChoiceField(choices=HarnessNudge.Target.values)
     state = serializers.ChoiceField(choices=NUDGE_STATES)
     facts = HarnessNudgeFactsSerializer()
+    missing_values = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        help_text=(
+            "Required names the version a rebuild would use has no value for, read"
+            " now; names only, and empty once the offer can't be answered."
+        ),
+    )
     trigger_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_agent_version = RunVersionLabelSerializer(allow_null=True)
     base_environment_version = RunVersionLabelSerializer(allow_null=True)
@@ -3027,6 +3512,141 @@ class HarnessNudgeListQuerySerializer(serializers.Serializer):
 
 class HarnessNudgeAnswerSerializer(serializers.Serializer):
     answer = serializers.ChoiceField(choices=("yes", "no"))
+
+
+class HarnessEnvironmentStoreConfigurationSerializer(serializers.Serializer):
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source, as Field's own
+        choices=("environment", "file", "provider_field", "system_prompt")
+    )
+    ref = serializers.CharField()
+    section = serializers.CharField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentDataStoreV2Serializer(serializers.Serializer):
+    kind = serializers.CharField(required=False, allow_blank=True)
+    version = serializers.CharField(required=False, allow_blank=True)
+    configured_by = HarnessEnvironmentStoreConfigurationSerializer(allow_null=True)
+    configured_by_legacy = serializers.CharField(allow_null=True, allow_blank=True)
+    configuration = HarnessEnvironmentStoreConfigurationSerializer(
+        required=False, allow_null=True
+    )
+    location = serializers.ChoiceField(
+        choices=("external_db", "in_process", "prompt_embedded", "provider_kb", "none"),
+        required=False,
+        allow_null=True,
+    )
+    config_key = serializers.CharField(required=False, allow_blank=True)
+    host = serializers.CharField(required=False, allow_blank=True)
+    port = serializers.IntegerField(required=False, allow_null=True)
+    database = serializers.CharField(required=False, allow_blank=True)
+    user = serializers.CharField(required=False, allow_blank=True)
+    password_from = serializers.CharField(required=False, allow_blank=True)
+    schema_from = serializers.CharField(required=False, allow_blank=True)
+    loaded_by = serializers.CharField(required=False, allow_blank=True)
+    loader_module = serializers.CharField(required=False, allow_blank=True)
+
+
+class HarnessEnvironmentProviderFunctionSerializer(serializers.Serializer):
+    url = serializers.CharField(required=False, allow_null=True)
+    parameters = serializers.JSONField(required=False, allow_null=True)
+
+
+class HarnessEnvironmentToolSourceSerializer(serializers.Serializer):
+    path = serializers.CharField()
+    line_start = serializers.IntegerField(min_value=1)
+    line_end = serializers.IntegerField(min_value=1)
+    code = serializers.CharField(trim_whitespace=False)
+
+
+class HarnessEnvironmentToolEntrypointV2Serializer(serializers.Serializer):
+    tool = serializers.CharField()
+    mode = serializers.CharField(required=False, allow_blank=True)
+    module = serializers.CharField(required=False, allow_blank=True)
+    callable = serializers.CharField(required=False, allow_blank=True)
+    factory = serializers.CharField(required=False, allow_blank=True)
+    first_arg = serializers.CharField(required=False, allow_blank=True)
+    service = serializers.CharField(required=False, allow_blank=True)
+    endpoint = serializers.CharField(required=False, allow_blank=True)
+    method = serializers.CharField(required=False, allow_blank=True)
+    notes = serializers.CharField(required=False, allow_blank=True)
+    origin = serializers.ChoiceField(
+        choices=("provider_builtin", "provider_custom_function", "source"),
+        allow_null=True,
+    )
+    origin_evidence = HarnessEnvironmentOriginSerializer(allow_null=True)
+    implementation_origin = serializers.ChoiceField(
+        choices=("provider_builtin", "provider_custom_function", "source"),
+        required=False,
+        allow_null=True,
+    )
+    source = HarnessEnvironmentToolSourceSerializer(  # type: ignore[assignment]
+        required=False, allow_null=True
+    )
+    provider_function = HarnessEnvironmentProviderFunctionSerializer(
+        required=False, allow_null=True
+    )
+
+
+class HarnessEnvironmentAmendmentV2Serializer(serializers.Serializer):
+    subject = serializers.CharField(allow_blank=True)
+    kind = serializers.ChoiceField(
+        choices=("unreachable_tool", "contract_change"),
+        allow_null=True,
+    )
+    reason = serializers.CharField()
+
+
+class HarnessEnvironmentEffectEvidenceSerializer(serializers.Serializer):
+    origin = HarnessEnvironmentOriginSerializer()
+    excerpt = serializers.CharField(trim_whitespace=False)
+
+
+class HarnessEnvironmentToolV2Serializer(serializers.Serializer):
+    name = serializers.CharField()
+    args = serializers.ListField(child=serializers.CharField(), required=False)
+    arg_types = serializers.DictField(child=serializers.CharField(), required=False)
+    arg_values = serializers.JSONField(required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+    origin = HarnessEnvironmentOriginSerializer(required=False, allow_null=True)
+    effect = serializers.ChoiceField(
+        choices=("read", "write", "external", "control"), allow_null=True
+    )
+    effect_legacy = serializers.CharField(allow_null=True, allow_blank=True)
+    effect_kind = serializers.ChoiceField(
+        choices=("read", "write", "external", "control"),
+        required=False,
+        allow_null=True,
+    )
+    effect_evidence = HarnessEnvironmentEffectEvidenceSerializer(
+        required=False, allow_null=True
+    )
+    requires = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class HarnessEnvironmentContractV2Serializer(HarnessEnvironmentContractSerializer):
+    tools = HarnessEnvironmentToolV2Serializer(many=True, allow_null=True)
+    hard_constraints = HarnessEnvironmentContractItemSerializer(
+        many=True, allow_null=True
+    )
+    real_use_cases = HarnessEnvironmentContractItemSerializer(
+        many=True, allow_null=True
+    )
+    data_schema = serializers.DictField(
+        child=serializers.ListField(child=HarnessEnvironmentSchemaColumnSerializer()),
+        allow_null=True,
+    )
+    data_schema_legacy = serializers.JSONField(allow_null=True)
+    data_store = HarnessEnvironmentDataStoreV2Serializer(allow_null=True)
+    amendments = HarnessEnvironmentAmendmentV2Serializer(many=True)
+    amendments_legacy = HarnessEnvironmentAmendmentSerializer(many=True)
+    tool_entrypoints = HarnessEnvironmentToolEntrypointV2Serializer(
+        many=True, allow_null=True
+    )
+
+
+class HarnessEnvironmentDetailV2Serializer(HarnessEnvironmentDetailSerializer):
+    contract_version = serializers.ChoiceField(choices=(2,))
+    contract = HarnessEnvironmentContractV2Serializer(allow_null=True)
 
 
 class HarnessScenarioValidateSerializer(serializers.Serializer):

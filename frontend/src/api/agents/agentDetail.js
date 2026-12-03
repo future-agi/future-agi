@@ -32,9 +32,13 @@ export const toRun = (raw) => ({
   errored: raw.outcome_errored ?? null,
   noScore: raw.outcome_no_score ?? null,
   skipped: raw.outcome_skipped ?? null,
-  // The run's trial pass, as its header and the environment's runs list read it; null when no trial passed or failed.
-  passRate: raw.trial_pass_rate,
-  // The trials behind that rate, and those left out of it.
+  // The run's pass rate, as its run page, compare and the environment's runs list read it (`graded_pass_rate`: calls
+  // passed over calls that passed or failed); null when none did, or when an older server sends no such field.
+  passRate: raw.graded_pass_rate ?? null,
+  // The calls behind that rate: passed, over its base.
+  passPassed: raw.graded_passed,
+  passMeasured: raw.graded_measured,
+  // The run's trial reliability (errors and trials not started from the seed left out), never shown as its pass rate.
   trialsPassed: raw.trials_passed,
   trialsEvaluated: raw.trials_evaluated,
   trialsInconclusive: raw.trials_inconclusive,
@@ -239,6 +243,36 @@ export function useStoredAgent(agentId, versionId, { enabled = true } = {}) {
   });
 }
 
+// The names of a version's env values, never a value: each with whether the
+// reading lists it as required and whether the test environment makes it
+// itself, and the required names it has no value for.
+export const toVersionValues = (d) => ({
+  names: (d?.names ?? []).map((one) => ({
+    name: one.name,
+    required: !!one.required,
+    madeByEnvironment: !!one.made_by_environment,
+    providerKey: !!one.provider_key,
+  })),
+  missingRequired: d?.missing_required_names ?? [],
+  madeByEnvironment: d?.made_by_environment ?? [],
+});
+
+export function useAgentVersionValues(agentId, versionId) {
+  return useQuery({
+    queryKey: ["agents", "version", agentId, versionId, "values"],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(
+            endpoints.agentDefinitions.versionValues(agentId, versionId),
+          )
+        ).data,
+      ),
+    select: toVersionValues,
+    enabled: !!agentId && !!versionId,
+  });
+}
+
 const ENVIRONMENTS_PAGE = 100;
 
 // Every page, newest first: the tab lists all that the agent's count counts, so a new
@@ -288,6 +322,9 @@ const invalidateVersions = (queryClient, agentId) =>
       queryKey: ["agent-definition-versions", agentId],
     }),
     queryClient.invalidateQueries({ queryKey: ["agents", "version", agentId] }),
+    queryClient.invalidateQueries({
+      queryKey: ["agents", "build-preflight", agentId],
+    }),
   ]);
 
 export function useDeleteAgent(agentId) {
@@ -300,10 +337,19 @@ export function useDeleteAgent(agentId) {
   });
 }
 
+export function useEditVoiceCredentials(agentId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body) =>
+      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    onSuccess: () => invalidateVersions(queryClient, agentId),
+  });
+}
+
 export function useSetObservability(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ enabled }) =>
+    mutationFn: (/** @type {{ enabled: boolean }} */ { enabled }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         observability_enabled: enabled,
       }),
@@ -317,7 +363,7 @@ export function useSetObservability(agentId) {
 export function useLinkObserveProject(agentId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ projectId }) =>
+    mutationFn: (/** @type {{ projectId: string | null }} */ { projectId }) =>
       axios.put(endpoints.agentDefinitions.edit(agentId), {
         production_project_id: projectId,
       }),
@@ -357,6 +403,8 @@ export function useChangeVersion(agentId) {
           body,
         )
       ).data,
+    // The values sent are not kept once the form is gone.
+    gcTime: 0,
     onSuccess: () => invalidateVersions(queryClient, agentId),
   });
 }

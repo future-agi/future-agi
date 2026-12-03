@@ -559,14 +559,16 @@ def malformed_inventory(inventory):
 
 
 # A GitHub API read can fail for a moment or come back cut short: gh then says
-# "unexpected end of JSON input" (run 45334240608). Such a read is retried from
-# scratch, a few times with backoff, then fails closed with the exact error. A
-# partial response is never used.
+# "unexpected end of JSON input" (run 45334240608), or the HTTP/2 stream is
+# reset ("stream error: stream ID 1; CANCEL; received from peer", run
+# 46548396301). Such a read is retried from scratch, a few times with backoff,
+# then fails closed with the exact error. A partial response is never used.
 API_TRIES = 4
 TRANSIENT = re.compile(
     r"unexpected end of JSON input|HTTP 5\d\d|HTTP 429|rate limit|timed? ?out"
     r"|connection (?:reset|refused)|\bEOF\b|TLS handshake|temporarily unavailable"
-    r"|Bad Gateway|Service Unavailable|Gateway Timeout",
+    r"|Bad Gateway|Service Unavailable|Gateway Timeout"
+    r"|stream error: stream ID \d+|RST_STREAM",
     re.IGNORECASE,
 )
 

@@ -48,6 +48,7 @@ const executionsPayload = () => ({
       success_rate: 100,
       outcome_status: "passed",
       pass_rate: 74,
+      graded_pass_rate: 74,
       trial_pass_rate: 74,
     },
     {
@@ -59,6 +60,7 @@ const executionsPayload = () => ({
       success_rate: 60,
       outcome_status: "failed",
       pass_rate: 55,
+      graded_pass_rate: 55,
       trial_pass_rate: 55,
     },
   ],
@@ -138,6 +140,7 @@ describe("buildRunStats", () => {
           outcome_skipped: 0,
           outcome_status: "running",
           pass_rate: 67,
+          graded_pass_rate: 67,
           trial_pass_rate: 67,
           scored: 3,
         },
@@ -930,6 +933,15 @@ describe("useCallDetail", () => {
     expect(query.options.refetchInterval(query)).toBe(3000);
     queryClient.setQueryData(queryKey, withEval("timed_out"));
     expect(query.options.refetchInterval(query)).toBe(false);
+    for (const live of [
+      { status: "ongoing" },
+      { status: "analyzing" },
+      { scoring_status: "pending" },
+      { csat_status: "pending" },
+    ]) {
+      queryClient.setQueryData(queryKey, { ...withEval("succeeded"), ...live });
+      expect(query.options.refetchInterval(query)).toBe(3000);
+    }
     unmount();
   });
 });
@@ -1072,19 +1084,21 @@ describe("useRunDetail", () => {
         execution: {
           id: "ex-counts",
           status: "completed",
-          connected_calls: 14,
-          summary: { total: 16, outcomes: { failed: 2, error: 1 } },
+          connected_calls: 15,
+          summary: { total: 15, outcomes: { passed: 14, error: 1 } },
         },
       },
     });
+    axios.get.mockResolvedValueOnce({ data: { failing_calls: 0 } });
     const { result } = renderHook(() => useRunDetail("rt1", "ex-counts"), {
       wrapper: makeWrapper(),
     });
 
     await waitFor(() => expect(result.current.identity).not.toBeNull());
 
-    expect(result.current.stats.connected).toBe(14);
-    expect(result.current.stats.failed).toBe(3);
+    expect(result.current.stats.connected).toBe(15);
+    expect(result.current.stats.failed).toBe(1);
+    await waitFor(() => expect(result.current.stats.failingCalls).toBe(0));
   });
 
   it("reads no connected count from a backend that sends none", async () => {
@@ -1337,6 +1351,38 @@ describe("call detail evals carry their scoring status", () => {
       evaluations,
     });
 
+  it("joins drawer verdicts to canonical evaluation IDs, preserving false and null", () => {
+    const stored = {
+      name: "Policy",
+      value: 0.6,
+      type: "score",
+      status: "completed",
+    };
+    const d = detail({ a: stored, b: stored }, [
+      { id: "b", score: null, passed: null, status: null },
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      {
+        id: "c",
+        name: "Canonical only",
+        score: 0,
+        passed: false,
+        status: "succeeded",
+      },
+    ]);
+    expect(
+      d.evalResults.map(({ id, score, passed, status }) => ({
+        id,
+        score,
+        passed,
+        status,
+      })),
+    ).toEqual([
+      { id: "a", score: 0.6, passed: false, status: "succeeded" },
+      { id: "b", score: null, passed: null, status: null },
+      { id: "c", score: 0, passed: false, status: "succeeded" },
+    ]);
+  });
+
   it("lists a timed-out eval the stored metrics hold as an empty row", () => {
     const d = detail({ "cfg-a": {} }, [
       {
@@ -1586,6 +1632,46 @@ describe("useRunDetail fed by the calls table", () => {
     expect(result.current.header.stats).toEqual(expected.stats);
     expect(callsRequests()).toHaveLength(1);
     expect(callsRequests()[0][1].params.page_size).toBe(100);
+  });
+
+  it("keeps scoring pending state when the calls table owns the header cache", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const pending = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 2 } },
+    };
+    const cleared = {
+      ...wholeRun(),
+      summary: { ...wholeRun().summary, scoring: { pending: 0 } },
+    };
+    axios.get
+      .mockResolvedValueOnce({
+        data: { ...tablePage(pending), summary: pending.summary },
+      })
+      .mockResolvedValueOnce({
+        data: { ...tablePage(cleared), summary: cleared.summary },
+      });
+    const { result } = renderHook(
+      () => ({
+        header: useRunDetail("rt1", "ex-new", { callsShown: true }),
+        table: useRunCalls("ex-new", listQuery()),
+      }),
+      { wrapper: setup(queryClient).wrapper },
+    );
+
+    await waitFor(() => expect(result.current.header.identity).not.toBeNull());
+    expect(result.current.header.identity.scoringPending).toBe(true);
+
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", "ex-new", 1, 100],
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.header.identity.scoringPending).toBe(false),
+    );
   });
 
   it("fetches on its own when the table isn't mounted", async () => {
@@ -2327,6 +2413,27 @@ describe("useTrialRoutes", () => {
     expect(result.current.data).toEqual(first);
     release({ status: 200, data: { ...first, tool_calls: true } });
     await waitFor(() => expect(result.current.data.tool_calls).toBe(true));
+  });
+
+  it("asks the server to put two trials side by side", async () => {
+    const { useTrialRoutes } = await import("../runDetail");
+    const routes = {
+      trials: [],
+      columns: [],
+      split: null,
+      same_route: true,
+      comparison: { trials: [3, 1], rows: [] },
+    };
+    axios.get.mockReset().mockResolvedValue({ status: 200, data: routes });
+    const { result } = renderHook(
+      () => useTrialRoutes("ex1", "s", true, [3, 1]),
+      { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.data).toEqual(routes));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/v3/test-executions/ex1/trial-routes/?scenario_key=s&tool_calls=true&compare=3%2C1",
+      undefined,
+    );
   });
 
   it("reads nothing without a run or a scenario", async () => {

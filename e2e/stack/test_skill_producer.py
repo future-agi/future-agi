@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 HERE = Path(__file__).parent
-resolve = runpy.run_path(str(HERE / 'resolve-skill-refs.py'))['resolve']
+RESOLVER = runpy.run_path(str(HERE / 'resolve-skill-refs.py'))
+resolve, candidates_for = RESOLVER['resolve'], RESOLVER['candidates_for']
 checker = runpy.run_path(str(HERE / 'check-skill-contract.py'))
 check_slice = checker['check_slice']
 
@@ -66,6 +67,85 @@ class BranchTests(unittest.TestCase):
         self.assertEqual(refs['sdk']['branch'], 'feature/x')  # not a fallback to dev
         self.assertEqual(run.call_count, 4)
         self.assertEqual([c.args for c in sleep.call_args_list], [(5,), (15,)])
+
+
+# The satellites as they stood when #4548 (release-please--branches--main into
+# main) was tested: each has its own pending release-please branch of the same
+# name, and the release train's pointer for the release main's tip shipped.
+RELEASE_HEAD = 'release-please--branches--main'
+POINTER = 'release/dev-5ed0640ef'
+SATELLITES = {
+    'sdk': {
+        RELEASE_HEAD: 'ba7b02ae7e134b0213ce6ec7a93aa848383c603d',
+        POINTER: 'ccfd86d69c8f14ca375e1b6cc7dbe31ab8adba5b',
+        'dev': 'ccfd86d69c8f14ca375e1b6cc7dbe31ab8adba5b',
+        'main': 'f0a1221f98b608d6fdf03abb8f07c0d134162d96',
+    },
+    'traceai': {
+        RELEASE_HEAD: 'af45ce798e5f35b1b60b5292c96ca041646c6280',
+        POINTER: '171cd666c37f6c4f7450b6228351929b4e506396',
+        'dev': '171cd666c37f6c4f7450b6228351929b4e506396',
+        'main': '9ecb078122b38e80d943c7c3767788ddc0c34165',
+    },
+}
+
+
+def satellite(component, *without):
+    return ''.join(f'{sha}\trefs/heads/{name}\n' for name, sha in SATELLITES[component].items() if name not in without)
+
+
+class ReleasePointerTests(unittest.TestCase):
+    def test_release_please_into_main_pairs_with_the_pointer_not_the_same_named_branch(self):
+        with patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]):
+            refs = resolve(RELEASE_HEAD, 'main', POINTER)
+        for component in ('sdk', 'traceai'):
+            self.assertEqual(refs[component], {'branch': POINTER, 'commit': SATELLITES[component][POINTER]})
+            self.assertNotEqual(refs[component]['commit'], SATELLITES[component][RELEASE_HEAD])
+
+    def test_replay_of_4548_without_a_pointer_fails_instead_of_pairing_wrongly(self):
+        with patch('subprocess.check_output') as run, self.assertRaisesRegex(ValueError, 'needs the release pointer'):
+            resolve(RELEASE_HEAD, 'main')
+        run.assert_not_called()
+
+    def test_absent_pointer_fails_closed_without_falling_back_to_dev(self):
+        with patch('subprocess.check_output', side_effect=[satellite('sdk', POINTER), satellite('traceai')]), \
+                self.assertRaisesRegex(ValueError, 'No matching'):
+            resolve(RELEASE_HEAD, 'main', POINTER)
+
+    def test_release_please_name_is_never_a_candidate(self):
+        self.assertEqual(candidates_for(RELEASE_HEAD, 'dev'), ['dev', 'main'])
+        self.assertEqual(candidates_for(RELEASE_HEAD, RELEASE_HEAD), ['dev', 'main'])  # a dispatch on the branch
+        with patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]):
+            refs = resolve(RELEASE_HEAD, 'dev')
+        self.assertEqual([ref['branch'] for ref in refs.values()], ['dev', 'dev'])
+
+    def test_other_heads_and_queue_targets_keep_the_existing_order(self):
+        self.assertEqual(candidates_for('feature/x', 'dev'), ['feature/x', 'dev', 'main'])
+        self.assertEqual(candidates_for('feature/x', 'main'), ['feature/x', 'main', 'dev'])
+        self.assertEqual(candidates_for('dev', ''), ['dev', 'main'])  # merge group into dev; push to dev
+        self.assertEqual(candidates_for('main', ''), ['main', 'dev'])
+        self.assertEqual(candidates_for('release/dev-5ed0640ef', 'main'), ['release/dev-5ed0640ef', 'main', 'dev'])
+
+    def test_pointer_is_validated_and_only_accepted_for_a_release_into_main(self):
+        for value in ('release/dev-5ED0640EF', 'release/dev-5ed0640', 'dev', 'release/dev-5ed0640ef '):
+            with self.subTest(pointer=value), self.assertRaisesRegex(ValueError, 'Invalid release pointer'):
+                candidates_for(RELEASE_HEAD, 'main', value)
+        for head, base in (('feature/x', 'main'), (RELEASE_HEAD, 'dev')):
+            with self.subTest(head=head, base=base), self.assertRaisesRegex(ValueError, 'applies only'):
+                candidates_for(head, base, POINTER)
+
+    def test_command_line_passes_the_pointer_before_the_positional_separator(self):
+        script = str(HERE / 'resolve-skill-refs.py')
+        with patch('sys.argv', [script, f'--release-pointer={POINTER}', '--', RELEASE_HEAD, 'main']), \
+                patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]), \
+                patch('builtins.print') as printed:
+            runpy.run_path(script, run_name='__main__')
+        self.assertEqual(json.loads(printed.call_args.args[0])['sdk']['branch'], POINTER)
+        with patch('sys.argv', [script, '--release-pointer=', '--', 'feature/x', 'dev']), \
+                patch('subprocess.check_output', side_effect=[satellite('sdk'), satellite('traceai')]), \
+                patch('builtins.print') as printed:
+            runpy.run_path(script, run_name='__main__')
+        self.assertEqual(json.loads(printed.call_args.args[0])['sdk']['branch'], 'dev')
 
 
 class ContractTests(unittest.TestCase):

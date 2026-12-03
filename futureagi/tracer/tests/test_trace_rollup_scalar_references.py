@@ -120,11 +120,30 @@ def _span(name, trace_id, span_id, parent, project_id, org_id, started, **extra)
     return row
 
 
+SCALAR_EVENTS = (
+    "ScalarSubqueriesCacheMiss",
+    "ScalarSubqueriesLocalCacheHit",
+    "ScalarSubqueriesGlobalCacheHit",
+)
+
+
 def _scalar_subquery_events(project_id: str) -> tuple[int, int, int]:
     """(cache misses, local hits, global hits) of the page's content statement."""
 
     client = _get_ch_client()
     try:
+        # query_log's ProfileEvents map omits counters that stayed at zero, so
+        # a renamed counter would read as a genuine zero. Check the names
+        # against the server's list of counters, including zero ones.
+        known = {
+            row[0]
+            for row in client.query(
+                "SELECT name FROM system.events WHERE name IN ("
+                + ", ".join(f"'{name}'" for name in SCALAR_EVENTS)
+                + ") SETTINGS system_events_show_zero_values = 1"
+            ).result_rows
+        }
+        assert known == set(SCALAR_EVENTS), sorted(set(SCALAR_EVENTS) - known)
         client.command("SYSTEM FLUSH LOGS")
         rows = client.query(
             "SELECT ProfileEvents['ScalarSubqueriesCacheMiss'], "
@@ -153,8 +172,10 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
     window_start = now - timedelta(days=2)
     window_end = now - timedelta(days=1)
     empty_root_trace = str(uuid.uuid4())
+    other_empty_root_trace = str(uuid.uuid4())
     content_root_trace = str(uuid.uuid4())
     empty_root = uuid.uuid4().hex[:16]
+    other_empty_root = uuid.uuid4().hex[:16]
     content_root = uuid.uuid4().hex[:16]
     ch_seed(
         [
@@ -190,6 +211,29 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
                 input="second question",
                 output="second answer",
                 model="gpt-4o",
+            ),
+            # A second empty root whose first LLM child differs, so a lookup
+            # that returned one payload for every empty root would fail.
+            _span(
+                "other-empty-root",
+                other_empty_root_trace,
+                other_empty_root,
+                None,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=2, minutes=30),
+            ),
+            _span(
+                "other-generation",
+                other_empty_root_trace,
+                uuid.uuid4().hex[:16],
+                other_empty_root,
+                project_id,
+                org_id,
+                window_start + timedelta(hours=2, minutes=30, seconds=1),
+                input="other question",
+                output="other answer",
+                model="claude-sonnet",
             ),
             _span(
                 "content-root",
@@ -232,6 +276,7 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
     )
     assert {str(row["trace_id"]) for row in page.rows} == {
         empty_root_trace,
+        other_empty_root_trace,
         content_root_trace,
     }
 
@@ -240,10 +285,13 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
         root_identities=builder.content_root_identities_for_rows(page.rows),
         include_trace_rollup=True,
     )
-    rows = {
-        str(row["trace_id"]): row
-        for row in analytics.execute_ch_query(sql, params, timeout_ms=30_000).data
-    }
+    data = analytics.execute_ch_query(sql, params, timeout_ms=30_000).data
+    # One content row per requested trace, before keying by trace id hides
+    # any duplicate.
+    assert sorted(str(row["trace_id"]) for row in data) == sorted(
+        [empty_root_trace, other_empty_root_trace, content_root_trace]
+    )
+    rows = {str(row["trace_id"]): row for row in data}
 
     empty = rows[empty_root_trace]
     assert (empty["input"], empty["output"]) == ("", "")
@@ -252,6 +300,12 @@ def test_rollup_content_reads_first_llm_span_on_clickhouse(ch_seed) -> None:
     assert (empty["first_llm_input"], empty["first_llm_output"]) == (
         "first question",
         "first answer",
+    )
+    other = rows[other_empty_root_trace]
+    assert other["first_llm_model"] == "claude-sonnet"
+    assert (other["first_llm_input"], other["first_llm_output"]) == (
+        "other question",
+        "other answer",
     )
     # A root with its own content does not read child content.
     content = rows[content_root_trace]

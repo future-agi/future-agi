@@ -9,6 +9,7 @@ import {
 } from "react";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -46,7 +47,6 @@ const requiresReading = (item) =>
   item?.id === "github" || item?.id === "upload";
 const WITHOUT_READING = CATALOG_ITEMS.filter((it) => !requiresReading(it));
 const DRAWER_WIDTH = 960;
-const SHOW_BUILD_FROM_SCRATCH = false;
 
 const CloseButton = forwardRef(function CloseButton(
   { label, onClick, disabled, icon = "solar:close-linear" },
@@ -247,7 +247,8 @@ export default function BuildEnvironmentDrawer({
     // A ready environment's way waits for its list, unless another is picked meanwhile.
     const picked = count > 0 || Boolean(agentWay);
     if (worldWay && !worldsLoaded && !picked) return;
-    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
+    const item =
+      way && [SCRATCH_ITEM, ...CATALOG_ITEMS].find((it) => it.id === way);
     if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
     setResumeFrom(way);
@@ -257,7 +258,8 @@ export default function BuildEnvironmentDrawer({
         push({ kind: "setup", item: worldItem(world, worldWay.tab) });
       return;
     }
-    if (!picked && availableItems.includes(item)) push({ kind: "setup", item });
+    if (!picked && (item === SCRATCH_ITEM || availableItems.includes(item)))
+      push({ kind: "setup", item });
   }, [
     open,
     way,
@@ -378,22 +380,19 @@ export default function BuildEnvironmentDrawer({
             Build environment
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-            Every environment belongs to one agent. Pick yours, or connect one,
-            then start from its own world or one of these.
+            Connect an agent or design an environment from scratch.
           </Typography>
         </Box>
-        {SHOW_BUILD_FROM_SCRATCH && (
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={() => pick(SCRATCH_ITEM)}
-            startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
-            sx={{ ...BTN_SX, flexShrink: 0 }}
-          >
-            Build from scratch
-          </Button>
-        )}
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          onClick={() => pick(SCRATCH_ITEM)}
+          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
+        >
+          Build from scratch
+        </Button>
         <CloseButton label="Close" onClick={closeAll} />
       </Stack>
     );
@@ -444,6 +443,9 @@ export default function BuildEnvironmentDrawer({
           />
         </Box>
       );
+    }
+    if (layer.item.setup.uiOnly || layer.connect) {
+      return <Alert severity="info">This setup is unavailable.</Alert>;
     }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
     const form = (
@@ -501,6 +503,7 @@ export default function BuildEnvironmentDrawer({
         >
           <Box
             aria-hidden={!!top || undefined}
+            inert={top ? "" : undefined}
             sx={{
               height: "100%",
               display: "flex",
@@ -522,6 +525,7 @@ export default function BuildEnvironmentDrawer({
             >
               <Box
                 aria-hidden={layer !== top || undefined}
+                inert={layer !== top ? "" : undefined}
                 sx={{
                   position: "absolute",
                   inset: 0,

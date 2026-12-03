@@ -429,10 +429,11 @@ def test_receipt_replay_normalizes_timestamps_before_chat_arithmetic(
     ]
 
 
-def _ingest_text_receipt(job, capability, body):
+def _ingest_text_receipt(job, capability, body, messages=None):
     content = json.dumps(
         {
-            "messages": [
+            "messages": messages
+            or [
                 {"role": "user", "content": "Hello"},
                 {"role": "assistant", "content": "Hi"},
                 {"role": "user", "content": "Thanks"},
@@ -490,6 +491,88 @@ def test_text_receipt_turns_become_the_call_turn_count(receipt_channel):
         columns = [column[0] for column in cursor.description]
         metrics = dict(zip(columns, cursor.fetchone(), strict=True))
     assert metrics["avg_turn_count"] == 2
+
+
+# Delivered at these epoch seconds: the agent answers the first turn in 1.5s, the second in 0.5s.
+_TIMED_CHAT = [
+    {"role": "user", "content": "Where is my order?", "at": 1767323046.0},
+    {"role": "tool_calls", "content": "lookup", "at": 1767323046.5},
+    {"role": "assistant", "content": "It ships today.", "at": 1767323047.5},
+    {"role": "user", "content": "Thanks", "at": 1767323050.0},
+    {"role": "assistant", "content": "Welcome", "at": 1767323050.5},
+]
+
+
+def _call_results(call):
+    from simulate.services.run_results_v3_queries import run_calls_queryset
+
+    # The run's call rows and its analytics read these two from the stored metrics.
+    return (
+        run_calls_queryset(call.test_execution)
+        .filter(id=call.id)
+        .values("result_tokens", "result_latency_ms")
+        .get()
+    )
+
+
+def test_text_receipt_stores_the_chats_tokens_and_response_time(receipt_channel):
+    from simulate.serializers.test_execution import CallExecutionDetailSerializer
+
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(job, capability, body, _TIMED_CHAT)
+
+    rows = ChatMessageModel.objects.filter(call_execution=call)
+    simulator = sum(row.tokens for row in rows if row.role == "user")
+    agent = sum(row.tokens for row in rows if row.role == "assistant")
+    metrics = call.conversation_metrics_data
+    assert simulator and agent
+    assert (
+        metrics["total_tokens"],
+        metrics["input_tokens"],
+        metrics["output_tokens"],
+    ) == (simulator + agent, simulator, agent)
+    # From each person's turn to the agent's first reply to it, tool calls in between.
+    assert metrics["avg_latency_ms"] == 1000
+    serializer = CallExecutionDetailSerializer()
+    assert serializer.get_total_tokens(call) == simulator + agent
+    assert serializer.get_avg_latency_ms(call) == 1000
+    assert _call_results(call) == {
+        "result_tokens": simulator + agent,
+        "result_latency_ms": 1000,
+    }
+
+
+def test_an_untimed_chat_has_tokens_but_no_response_time(receipt_channel):
+    job, capability, body = receipt_channel
+    call = _ingest_text_receipt(job, capability, body)
+
+    assert call.conversation_metrics_data["total_tokens"] > 0
+    assert "avg_latency_ms" not in call.conversation_metrics_data
+    assert _call_results(call)["result_latency_ms"] is None
+
+
+def test_tokens_the_target_reported_win_over_the_chats_estimate(receipt_channel):
+    job, capability, body = receipt_channel
+    body["call"]["target_metrics"] = {
+        "provider": "vapi",
+        "usage": {"total_tokens": 4321},
+    }
+    call = _ingest_text_receipt(job, capability, body, _TIMED_CHAT)
+
+    metrics = call.conversation_metrics_data
+    assert metrics["total_tokens"] == 4321
+    assert "input_tokens" not in metrics and "output_tokens" not in metrics
+    assert metrics["avg_latency_ms"] == 1000
+
+
+def test_a_receipt_without_a_chat_clears_the_last_attempts_response_time():
+    from simulate.services.hosted_harness_ingestion import _apply_chat_metrics
+
+    call = SimpleNamespace(
+        conversation_metrics_data={"avg_latency_ms": 900, "turn_count": 2}
+    )
+    _apply_chat_metrics(call, chat_stored=False)
+    assert call.conversation_metrics_data == {"turn_count": 2}
 
 
 @pytest.mark.parametrize(

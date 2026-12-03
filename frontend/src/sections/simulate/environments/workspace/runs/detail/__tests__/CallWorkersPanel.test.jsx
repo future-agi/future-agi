@@ -9,6 +9,9 @@ import {
 
 let result;
 let routes;
+// The trial-routes response when two trials are put side by side, and the `compare` each read asked for.
+let compared;
+const comparedAsked = [];
 const asked = [];
 vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -16,11 +19,17 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
     asked.push(args);
     return result;
   },
-  useTrialRoutes: () => ({ data: routes }),
+  useTrialRoutes: (_run, _scenario, _tools, compare = null) => {
+    if (!compare) return { data: routes };
+    comparedAsked.push(compare);
+    return compared;
+  },
 }));
 
 const { default: CallWorkersPanel } = await import("../CallWorkersPanel");
-const { CALL_WORKERS_COPY: C } = await import("../callTraces.constants");
+const { CALL_WORKERS_COPY: C, TRIAL_COMPARE_COPY: CC } = await import(
+  "../callTraces.constants"
+);
 
 import {
   REPLY_CALL,
@@ -520,7 +529,14 @@ describe("CallWorkersPanel, a record read again", () => {
 
 describe("CallWorkersPanel, the scenario's trials", () => {
   // Both trials asked the order-lookup worker; the API keys that hand-off as step 1 in each.
-  const asked1 = { state: "step", step: 1, steps: [1], count: 1 };
+  const asked1 = {
+    state: "step",
+    step: 1,
+    steps: [1],
+    count: 1,
+    states: ["step"],
+    inputs: [null],
+  };
   const twoTrials = {
     scenario_key: "refund",
     tool_calls: false,
@@ -581,6 +597,195 @@ describe("CallWorkersPanel, the scenario's trials", () => {
       screen.getByRole("button", { name: "Open trial 2 at this step" }),
     );
     expect(onOpenTrial).toHaveBeenCalledWith("c2", 1);
+    routes = undefined;
+  });
+
+  const splitAtFirst = {
+    ...twoTrials,
+    split: {
+      column: 0,
+      key: twoTrials.columns[0].key,
+      groups: [
+        { state: "step", count: 1, states: ["step"], trials: [1] },
+        { state: "no_answer", count: 1, states: ["no_answer"], trials: [2] },
+      ],
+    },
+    same_route: false,
+  };
+
+  it("draws the server's comparison of two trials, and a row opens that step in the open trial", () => {
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    compared = {
+      data: {
+        ...splitAtFirst,
+        trials: [
+          splitAtFirst.trials[0],
+          {
+            ...splitAtFirst.trials[1],
+            cells: [{ ...asked1, state: "no_answer", states: ["no_answer"] }],
+          },
+        ],
+        comparison: { trials: [1, 2], rows: [{ column: 0, same: false }] },
+      },
+      isError: false,
+    };
+    render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(comparedAsked).toContainEqual([1, 2]);
+    const compare = screen.getByTestId("compare-sequence");
+    expect(compare).toHaveTextContent("Comparing trial 1 with trial 2");
+    const [row] = within(compare).getAllByTestId("compare-row");
+    // The server decided this row went differently; the client only draws it.
+    expect(row.dataset.same).toBe("false");
+    expect(row).toHaveTextContent("no answer");
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Only differences" }),
+    );
+    expect(within(compare).getAllByTestId("compare-row")).toHaveLength(1);
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Stop comparing" }),
+    );
+    expect(screen.queryByTestId("compare-sequence")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    // From the keyboard as from a click; the row is named by who asked whom and how each trial ended.
+    fireEvent.keyDown(
+      screen.getByRole("button", {
+        name: CC.row(
+          CC.asked("Returns coordinator", "Order-lookup worker"),
+          1,
+          CC.cell.step,
+          2,
+          CC.cell.no_answer,
+          true,
+        ),
+      }),
+      { key: "Enter" },
+    );
+    expect(screen.queryByTestId("compare-sequence")).toBeNull();
+    expect(screen.getByTestId("step-detail")).toBeInTheDocument();
+    routes = undefined;
+  });
+
+  it("draws the caller's turn and each trial's own arrow, and keeps a row it can't tell apart", () => {
+    const said = {
+      key: "said:caller>coordinator",
+      kind: "said",
+      from_kind: "caller",
+      from_id: null,
+      from_name: null,
+      to_kind: "coordinator",
+      to_id: null,
+      to_name: "Returns coordinator",
+      tool: null,
+    };
+    const lookup = {
+      ...said,
+      key: "tool:worker:order_lookup:get_order",
+      kind: "tool_call",
+      from_kind: "worker",
+      from_id: "order_lookup",
+      from_name: "Order-lookup worker",
+      to_kind: null,
+      to_name: null,
+      tool: "get_order",
+    };
+    const spoke = { ...asked1, step: null, steps: [] };
+    const called = { ...asked1, step: 3, steps: [3], inputs: [null] };
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    compared = {
+      data: {
+        ...splitAtFirst,
+        columns: [said, splitAtFirst.columns[0], lookup],
+        trials: [
+          { ...splitAtFirst.trials[0], cells: [spoke, asked1, called] },
+          {
+            ...splitAtFirst.trials[1],
+            cells: [
+              spoke,
+              { ...asked1, state: "no_answer", states: ["no_answer"] },
+              called,
+            ],
+          },
+        ],
+        comparison: {
+          trials: [1, 2],
+          rows: [
+            { column: 0, same: true },
+            { column: 1, same: false, differs: "end" },
+            { column: 2, same: null, differs: null },
+          ],
+        },
+      },
+      isError: false,
+    };
+    render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+        callerName="Lucas Silva"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    const compare = screen.getByTestId("compare-sequence");
+    // The caller's lane named by the scenario's persona, labelled as the call's own diagram labels it.
+    expect(compare).toHaveTextContent("Lucas Silva");
+    expect(compare).toHaveTextContent("User");
+    const rows = within(compare).getAllByTestId("compare-row");
+    expect(rows.map((one) => one.dataset.same)).toEqual([
+      "true",
+      "false",
+      "null",
+    ]);
+    // A matching row draws one arrow; a row that went differently draws each trial's own.
+    expect(rows[0].querySelectorAll("line")).toHaveLength(1);
+    expect(rows[1].querySelectorAll("line")).toHaveLength(2);
+    fireEvent.click(
+      within(compare).getByRole("button", { name: "Only differences" }),
+    );
+    expect(
+      within(compare)
+        .getAllByTestId("compare-row")
+        .map((one) => one.dataset.same),
+    ).toEqual(["false", "null"]);
+    routes = undefined;
+  });
+
+  it("says when the two trials can't be compared, and reads them again on Try again", () => {
+    result = { data: timeline(), isLoading: false, isError: false };
+    routes = splitAtFirst;
+    const refetch = vi.fn();
+    compared = { data: undefined, isError: true, isFetching: false, refetch };
+    const view = render(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(screen.getByText(CC.unreadable)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: CC.retry }));
+    expect(refetch).toHaveBeenCalled();
+    // The error stays set while the new read runs; the skeleton shows instead of it.
+    compared = { ...compared, isFetching: true };
+    view.rerender(
+      <CallWorkersPanel
+        callExecutionId="c1"
+        testExecutionId="ex1"
+        scenarioKey="refund"
+      />,
+    );
+    expect(screen.queryByText(CC.unreadable)).toBeNull();
+    expect(screen.getByLabelText(CC.loading)).toBeInTheDocument();
     routes = undefined;
   });
 });

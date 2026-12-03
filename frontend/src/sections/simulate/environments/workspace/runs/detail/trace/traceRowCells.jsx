@@ -9,6 +9,7 @@ import {
   TruncTooltip,
 } from "../../../scenarios/ScenarioTableCells";
 import {
+  REQUIRED_EVAL_COPY,
   TEXT_COL_WIDTH,
   bodyCellSx,
   isCallLive,
@@ -24,6 +25,7 @@ import {
   Score,
   UnscoredEval,
 } from "./traceCells";
+import TraceCheckLines from "./TraceCheckLines";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -208,9 +210,31 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           {t.outcomeReason}
         </Typography>
       )}
-      {t.subGoalResults?.length > 0 && (
-        <SubGoalVerdicts goals={t.subGoalResults} sx={{ mt: 1 }} />
+      {t.requiredEvalsFailed?.length > 0 && (
+        <CustomTooltip
+          show
+          arrow
+          title={`${t.requiredEvalsFailed.join(", ")}. ${REQUIRED_EVAL_COPY.tip}`}
+        >
+          <Stack direction="row" alignItems="center" spacing={0.5}>
+            <Iconify
+              icon="solar:danger-circle-linear"
+              width={12}
+              sx={{ color: "status.warning.fg", flexShrink: 0 }}
+            />
+            <Typography sx={{ typography: "s3", color: "status.warning.fg" }}>
+              {REQUIRED_EVAL_COPY.flag(t.requiredEvalsFailed)}
+            </Typography>
+          </Stack>
+        </CustomTooltip>
       )}
+      <TraceCheckLines
+        notEvaluated={t.scoringStatus === "not_applicable"}
+        subGoals={t.subGoalResults}
+        requiredEvals={(t.evalResults || []).filter(
+          (result) => result.required,
+        )}
+      />
     </Box>
   );
 }

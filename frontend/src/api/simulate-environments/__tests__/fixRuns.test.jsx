@@ -36,6 +36,9 @@ const {
 } = await import("./fixtures/fixRuns");
 const {
   useEnvironmentFixRuns,
+  useWorkspaceFixRuns,
+  refreshFixRuns,
+  WORKSPACE_FIX_RUNS_KEY,
   fixRunsKey,
   FIX_RUNS_PAGE_SIZE,
   fixPollInterval,
@@ -244,6 +247,88 @@ describe("fix-run list", () => {
       queryKey: fixRunsKey("env-1", 0, FIX_RUNS_PAGE_SIZE, []),
       exact: true,
     });
+    await waitFor(() => expect(readyIds()).toContain("fix-search"));
+  });
+
+  it("the Epochs page asks for every environment, with its search, and reads the counts", async () => {
+    const { result } = renderHook(
+      () => useWorkspaceFixRuns({ search: "booking" }),
+      { wrapper: makeWrapper() },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(axios.get).toHaveBeenCalledWith("/simulate/api/agent-fix-runs/", {
+      params: { page: 1, limit: 25, search: "booking" },
+    });
+    expect(result.current.environmentCounts).toEqual({
+      "env-fixture": FIX_RUN_FIXTURES.length,
+    });
+  });
+
+  it("the Epochs page keeps a page on screen while the next loads, never another filter's", async () => {
+    const { result, rerender } = renderHook(
+      (props) => useWorkspaceFixRuns({ pageSize: 10, ...props }),
+      { wrapper: makeWrapper(), initialProps: { page: 0, search: "" } },
+    );
+    await waitFor(() => expect(result.current.fixes.length).toBe(10));
+    const first = result.current.fixes.map((f) => f.id);
+
+    rerender({ page: 1, search: "" });
+    expect(result.current.fixes.map((f) => f.id)).toEqual(first);
+
+    rerender({ page: 1, search: "returns" });
+    expect(result.current.fixes).toEqual([]);
+  });
+
+  it("refreshes the Epochs page's list with an environment's", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    const { result } = renderHook(() => useWorkspaceFixRuns(), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    const reads = () =>
+      axios.get.mock.calls.filter(
+        ([url, config]) =>
+          url === "/simulate/api/agent-fix-runs/" &&
+          !config.params.environment_id,
+      ).length;
+    const before = reads();
+
+    // What launch, stop, retry and shipping call once they succeed.
+    refreshFixRuns(client, "env-fixture");
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it("an epoch that ends on the Epochs page refreshes its environment's other lists", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    // The Epochs page, and that environment's Epochs tab filtered to Ready.
+    const { result } = renderHook(
+      () => ({
+        page: useWorkspaceFixRuns(),
+        ready: useEnvironmentFixRuns("env-fixture", { states: ["ready"] }),
+      }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.ready.fixes.length).toBeGreaterThan(0),
+    );
+    const readyIds = () => result.current.ready.fixes.map((f) => f.id);
+    expect(readyIds()).not.toContain("fix-search");
+
+    updateFixtureFixRun("fix-search", (f) => ({ ...f, state: "ready" }));
+    // Only the Epochs page polls here (it shows a live fix): its next read.
+    await client.refetchQueries({ queryKey: WORKSPACE_FIX_RUNS_KEY });
     await waitFor(() => expect(readyIds()).toContain("fix-search"));
   });
 

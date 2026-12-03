@@ -27,10 +27,20 @@ def _span(attributes, **overrides):
     return adapt(row)
 
 
+# (None, None) is the original shape; the host rows lock the contract values
+# added in SKILL-LOAD-EMITTER §1.4.
+@pytest.mark.parametrize(
+    "via,evidence",
+    [
+        (None, None),
+        ("host.claude-code", "agent_read"),
+        ("host.codex", "agent_read"),
+    ],
+)
 @pytest.mark.parametrize("cached,root_file", [(True, False), (False, True)])
 @pytest.mark.parametrize("encoded", [False, True])
 def test_skill_attributes_keep_types_and_flat_dotted_array_keys(
-    cached, root_file, encoded
+    cached, root_file, encoded, via, evidence
 ):
     attributes = {
         "fi.skill.version_id": VERSION,
@@ -45,8 +55,13 @@ def test_skill_attributes_keep_types_and_flat_dotted_array_keys(
         "fi.skills.truncated": False,
         "fi.context.linked_skill_version_ids": [SECOND_VERSION],
     }
+    expected_strings = {"fi.skill.version_id": VERSION}
+    if via is not None:
+        source = {"fi.skill.load.via": via, "fi.skill.load.evidence": evidence}
+        attributes.update(source)
+        expected_strings.update(source)
     row = _span(json.dumps(attributes) if encoded else attributes)
-    assert row.attrs_string == {"fi.skill.version_id": VERSION}
+    assert row.attrs_string == expected_strings
     assert row.attrs_number == {
         "fi.skill.version": 3.0,
         "fi.skill.requested_version": 3.0,
@@ -69,6 +84,8 @@ def test_skill_attributes_keep_types_and_flat_dotted_array_keys(
         assert key not in row.attrs_number
         assert key not in row.attrs_bool
     assert "fi" not in overflow
+    assert "fi.skill.load.via" not in overflow
+    assert "fi.skill.load.evidence" not in overflow
     wire = dict(zip(CH_INSERT_COLUMNS, row_to_tuple(row), strict=True))
     assert isinstance(wire["attributes_extra"], str)
     assert json.loads(wire["attributes_extra"])["fi.skills.version_ids"] == [
@@ -78,12 +95,18 @@ def test_skill_attributes_keep_types_and_flat_dotted_array_keys(
     assert "skill_version_ids" not in wire  # Scope stays in attributes_extra only.
 
 
-def test_failed_load_keeps_scope_without_fabricating_verified_identity():
+# host.codex/local_modification locks the SKILL-LOAD-EMITTER §1.4 failure
+# values: a digest mismatch on disk is a failed load with no identity.
+@pytest.mark.parametrize(
+    "via,error_type",
+    [("sdk.read_file", "integrity"), ("host.codex", "local_modification")],
+)
+def test_failed_load_keeps_scope_without_fabricating_verified_identity(via, error_type):
     attrs = {
         "fi.skill.name": "policy",
         "fi.skill.requested_label": "production",
-        "fi.skill.load.via": "sdk.read_file",
-        "error.type": "integrity",
+        "fi.skill.load.via": via,
+        "error.type": error_type,
         "gen_ai.agent.name": "reviewer",
         "fi.context.id": VERSION,
         "fi.context.version_id": SECOND_VERSION,
@@ -91,8 +114,10 @@ def test_failed_load_keeps_scope_without_fabricating_verified_identity():
     row = _span(attrs, status="ERROR")
     assert row.status == "ERROR"
     assert row.attrs_string == attrs
+    overflow = json.loads(row.attributes_extra)
     for key in ("fi.skill.id", "fi.skill.version_id", "fi.skill.digest"):
         assert key not in row.attrs_string
+        assert key not in overflow
 
 
 def test_adapter_tombstone_retains_full_load_row():

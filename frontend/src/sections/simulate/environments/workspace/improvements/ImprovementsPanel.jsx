@@ -9,7 +9,6 @@ import ListToolbar from "src/components/list-toolbar";
 import { paths } from "src/routes/paths";
 import { fDateTime } from "src/utils/format-time";
 import {
-  FIX_LIVE_STATES,
   FIX_RUNS_PAGE_SIZE,
   isNotFound,
   useEnvironmentFixRuns,
@@ -19,7 +18,8 @@ import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
 import FixStatusChip from "./FixStatusChip";
 import { isUncountedAttempt } from "./attemptVerdictView";
 import {
-  STATE_LABEL,
+  ALL_STATUSES,
+  STATUS_OPTIONS,
   fixName,
   formatCredits,
   isShipped,
@@ -35,7 +35,8 @@ const dash = (
   <Typography sx={{ typography: "s3", color: "text.disabled" }}>—</Typography>
 );
 
-function HandOff({ fix }) {
+// Exported for the Epochs page, which lists the same rows across environments.
+export function HandOff({ fix }) {
   const winner = winnerOf(fix);
   if (winner?.pull_request_url) {
     return (
@@ -77,6 +78,32 @@ function AgentLine({ fix }) {
 }
 AgentLine.propTypes = { fix: PropTypes.object.isRequired };
 
+export function FixResult({ fix }) {
+  const result = listResult(fix);
+  if (!result) return dash;
+  return (
+    <Box minWidth={0}>
+      <Typography
+        noWrap
+        sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
+      >
+        {result.text}
+      </Typography>
+      <Typography
+        noWrap
+        sx={{
+          typography: "s3",
+          color: result.broke ? BUILD_TONES.red : "text.subtitle",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {result.note}
+      </Typography>
+    </Box>
+  );
+}
+FixResult.propTypes = { fix: PropTypes.object.isRequired };
+
 const columns = [
   {
     id: "name",
@@ -105,30 +132,7 @@ const columns = [
     header: "Result",
     size: 190,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => {
-      const result = listResult(fix);
-      if (!result) return dash;
-      return (
-        <Box minWidth={0}>
-          <Typography
-            noWrap
-            sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
-          >
-            {result.text}
-          </Typography>
-          <Typography
-            noWrap
-            sx={{
-              typography: "s3",
-              color: result.broke ? BUILD_TONES.red : "text.subtitle",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {result.note}
-          </Typography>
-        </Box>
-      );
-    },
+    cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
   },
   {
     id: "output",
@@ -164,26 +168,12 @@ const columns = [
   },
 ];
 
-// The status filter the design's Epochs list has (ImprovementSourcesList), for
-// one environment: queued, running and stopping read as one Running. Each
-// option names the states the list asks the server for.
-const ALL = "all";
-const LIVE = "live";
-const LIVE_STATES = [...FIX_LIVE_STATES];
-const STATUS_OPTIONS = [
-  { value: ALL, label: "All statuses", states: [] },
-  { value: LIVE, label: "Running", states: LIVE_STATES },
-  ...Object.entries(STATE_LABEL)
-    .filter(([state]) => !LIVE_STATES.includes(state))
-    .map(([value, label]) => ({ value, label, states: [value] })),
-];
-
 export default function ImprovementsPanel({ env }) {
   const navigate = useNavigate();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(FIX_RUNS_PAGE_SIZE);
-  const [status, setStatus] = useState(ALL);
-  const filtering = status !== ALL;
+  const [status, setStatus] = useState(ALL_STATUSES);
+  const filtering = status !== ALL_STATUSES;
   const option = STATUS_OPTIONS.find((o) => o.value === status);
   const { fixes, count, isLoading, error } = useEnvironmentFixRuns(env.id, {
     page,
