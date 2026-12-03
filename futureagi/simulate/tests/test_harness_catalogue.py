@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from rest_framework import status
@@ -26,10 +27,34 @@ from simulate.serializers.harness_release import (
     HarnessCatalogueListResponseSerializer,
 )
 from simulate.services import harness_catalogue
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    get_current_organization,
+    get_current_user,
+    get_current_workspace,
+    set_workspace_context,
+)
 
 CATALOGUE_URL = "/simulate/api/harness-releases/catalogue/"
 OPEN_ENVS_URL = "/simulate/api/harness-releases/catalogue/open-environments/"
 INTEREST_URL = "/simulate/api/harness-releases/catalogue/interest/"
+
+
+@contextmanager
+def _system_release_context(organization):
+    """Clear ambient thread-local org/workspace context when creating system releases
+    so `tfc.utils.signals` does not overwrite `organization=None`."""
+    if organization is not None:
+        yield
+        return
+    prev_ws = get_current_workspace()
+    prev_org = get_current_organization()
+    prev_user = get_current_user()
+    clear_workspace_context()
+    try:
+        yield
+    finally:
+        set_workspace_context(workspace=prev_ws, organization=prev_org, user=prev_user)
 
 
 def _digest(label: str) -> str:
@@ -49,21 +74,22 @@ def _create_suite(
         {"key": f"case_{idx}", "path": f"scenarios/case_{idx}", "origin": origin}
         for idx in range(scenario_count)
     ]
-    return HarnessSuiteRelease.no_workspace_objects.create(
-        organization=organization,
-        digest=suite_digest,
-        name=name,
-        environment=environment,
-        object_key=f"harness-releases/test/{suite_digest.removeprefix('sha256:')}.tar.gz",
-        manifest={
-            "schema_version": "futureagi.suite-release.v1",
-            "name": name,
-            "digest": suite_digest,
-            "environment": {"digest": environment.digest},
-            "scenarios": scenarios,
-        },
-        personas=[],
-    )
+    with _system_release_context(organization):
+        return HarnessSuiteRelease.no_workspace_objects.create(
+            organization=organization,
+            digest=suite_digest,
+            name=name,
+            environment=environment,
+            object_key=f"harness-releases/test/{suite_digest.removeprefix('sha256:')}.tar.gz",
+            manifest={
+                "schema_version": "futureagi.suite-release.v1",
+                "name": name,
+                "digest": suite_digest,
+                "environment": {"digest": environment.digest},
+                "scenarios": scenarios,
+            },
+            personas=[],
+        )
 
 
 def _create_release(
@@ -122,22 +148,27 @@ def _create_release(
     if version is not None:
         metadata["version"] = version
 
-    environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-        organization=organization,
-        digest=env_digest,
-        name=name,
-        object_key=f"harness-releases/test/{env_digest.removeprefix('sha256:')}.tar.gz",
-        manifest={
-            "schema_version": "futureagi.environment-release.v1",
-            "name": name,
-            "digest": env_digest,
-            "metadata": metadata,
-        },
-        tools=[
-            {"name": "lookup", "description": "Look up record", "mutates_state": False}
-        ],
-        policy={"rules": []},
-    )
+    with _system_release_context(organization):
+        environment = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=organization,
+            digest=env_digest,
+            name=name,
+            object_key=f"harness-releases/test/{env_digest.removeprefix('sha256:')}.tar.gz",
+            manifest={
+                "schema_version": "futureagi.environment-release.v1",
+                "name": name,
+                "digest": env_digest,
+                "metadata": metadata,
+            },
+            tools=[
+                {
+                    "name": "lookup",
+                    "description": "Look up record",
+                    "mutates_state": False,
+                }
+            ],
+            policy={"rules": []},
+        )
     suite = None
     if scenario_count is not None:
         suite = _create_suite(
@@ -489,7 +520,10 @@ class TestCatalogueListingAndFilters:
         client = _member_client(organization, workspace)
         other_org = Organization.objects.create(name="Peer Org")
         other_ws = Workspace.objects.create(
-            organization=other_org, name="Default", is_default=True
+            organization=other_org,
+            name="Default",
+            is_default=True,
+            created_by=workspace.created_by,
         )
 
         banking_env, _ = _create_release("banking", title="Banking", scenario_count=6)
@@ -706,11 +740,17 @@ class TestAddOpenEnvironmentLink:
         self, organization, workspace
     ):
         other_ws = Workspace.objects.create(
-            organization=organization, name="Secondary Workspace", is_default=False
+            organization=organization,
+            name="Secondary Workspace",
+            is_default=False,
+            created_by=workspace.created_by,
         )
         other_org = Organization.objects.create(name="Other Organization")
         other_org_ws = Workspace.objects.create(
-            organization=other_org, name="Other Default", is_default=True
+            organization=other_org,
+            name="Other Default",
+            is_default=True,
+            created_by=workspace.created_by,
         )
 
         client_ws1 = _member_client(organization, workspace)
@@ -746,7 +786,10 @@ class TestCatalogueInterest:
     ):
         other_org = Organization.objects.create(name="Second Org")
         other_ws = Workspace.objects.create(
-            organization=other_org, name="Default", is_default=True
+            organization=other_org,
+            name="Default",
+            is_default=True,
+            created_by=workspace.created_by,
         )
         _seed_catalogue_releases()
 
@@ -822,7 +865,10 @@ class TestCatalogueInterest:
     def test_unknown_and_cross_org_entry_keys_return_404(self, organization, workspace):
         other_org = Organization.objects.create(name="Org B")
         other_ws = Workspace.objects.create(
-            organization=other_org, name="Default", is_default=True
+            organization=other_org,
+            name="Default",
+            is_default=True,
+            created_by=workspace.created_by,
         )
         org_a = _member_client(organization, workspace)
         org_b = _member_client(other_org, other_ws)
