@@ -1602,8 +1602,19 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
         return self.model
 
     def containers(self) -> list:
+        # Compose can remove a container (a one-off run, a recreate) between the
+        # listing and the inspect. Inspect each id on its own and skip one that is
+        # no longer listed; an id that is still there must inspect cleanly.
         ids = self.docker("ps", "-aq", "--filter", "label=com.docker.compose.project=" + self.project).stdout.split()
-        return json.loads(self.docker("inspect", *[s.decode() for s in ids]).stdout) if ids else []
+        rows = []
+        for container in (s.decode() for s in ids):
+            inspected = self.docker("inspect", container, check=False)
+            if inspected.returncode == 0:
+                rows.extend(json.loads(inspected.stdout))
+                continue
+            if self.docker("ps", "-aq", "--no-trunc", "--filter", "id=" + container).stdout.split():
+                rows.extend(json.loads(self.docker("inspect", container).stdout))
+        return rows
 
     def service_id(self, service: str) -> str:
         matches = [c["Id"] for c in self.containers()
