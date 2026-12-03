@@ -1,0 +1,213 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+
+// The server's count and price for a run of four finished trials.
+const PRICED = {
+  data: {
+    calls: 4,
+    maxCalls: 500,
+    credits: { estimate: 0.19, limited: false },
+  },
+  isSuccess: true,
+  isLoading: false,
+  isError: false,
+};
+
+const mocks = vi.hoisted(() => ({
+  configs: { data: [], isLoading: false, isError: false },
+  cost: null,
+  startRunReport: vi.fn(),
+  previewRunReport: vi.fn(),
+}));
+
+vi.mock("../runInsightsApi", () => ({
+  runInsightsKeys: {
+    configs: (id) => ["run-insights", id, "configs"],
+    cost: (id) => ["run-insights", id, "cost"],
+  },
+  useRunInsightsConfigs: () => mocks.configs,
+  useRunReportCost: () => mocks.cost,
+  startRunReport: (...args) => mocks.startRunReport(...args),
+  previewRunReport: (...args) => mocks.previewRunReport(...args),
+}));
+
+// The run's call index, which the report view reads for scenarios.
+vi.mock("../../evaluate/useRunCallIndex", () => ({
+  default: () => ({
+    byId: new Map(
+      ["c1", "c2", "c3", "c4"].map((id) => [id, { id, status: "passed" }]),
+    ),
+    count: 4,
+    complete: true,
+    failedIds: ["c1", "c2"],
+    passedIds: ["c3", "c4"],
+    isLoading: false,
+  }),
+}));
+
+vi.mock("../RunReportView", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ configId }) => <div>Report {configId}</div>,
+}));
+
+const { default: RunInsightsTab } = await import("../RunInsightsTab");
+
+const renderTab = (props = {}) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <RunInsightsTab
+        executionId="ex1"
+        runLabel="Run 2"
+        onOpenCall={vi.fn()}
+        onShowCalls={vi.fn()}
+        {...props}
+      />
+    </QueryClientProvider>,
+  );
+};
+
+// The rail's New report comes first; the empty state's is the last one.
+const emptyStateNew = () =>
+  screen.getAllByRole("button", { name: "New report" }).at(-1);
+
+beforeEach(() => {
+  mocks.configs = { data: [], isLoading: false, isError: false };
+  mocks.cost = PRICED;
+  mocks.startRunReport.mockReset();
+  mocks.startRunReport.mockResolvedValue({ config_id: "cfg1", run_id: "r1" });
+});
+
+describe("RunInsightsTab", () => {
+  it("shows the shared empty state first, and the builder only when asked", () => {
+    renderTab();
+    expect(screen.getByText("No reports yet")).toBeInTheDocument();
+    expect(
+      screen.getByText(/reads this run's trials, groups them into categories/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("What do you want to know?")).toBeNull();
+    // The templates stay in the rail.
+    expect(screen.getByText("Start from a template")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /How do conversations end\?/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("opens New report on the failures template, over every finished trial", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+    expect(screen.getByText("What do you want to know?")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Where is the agent failing\?/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    // No choice of trials: the server's count of the run's finished ones.
+    expect(screen.queryByText("Which trials")).toBeNull();
+    expect(
+      screen.getByText("Every finished trial of Run 2: 4."),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/4 trials · about/)).toBeInTheDocument();
+  });
+
+  it("runs the report with its setup alone, then opens it", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+    await user.click(screen.getByRole("button", { name: "Run report" }));
+    await waitFor(() => expect(mocks.startRunReport).toHaveBeenCalled());
+    const started = mocks.startRunReport.mock.calls[0][0];
+    expect(started).toEqual({
+      executionId: "ex1",
+      configId: null,
+      draft: expect.objectContaining({
+        lens: "failures",
+        question: "Where is the agent failing?",
+      }),
+    });
+    expect(await screen.findByText("Report cfg1")).toBeInTheDocument();
+  });
+
+  it("starts a rail template on its own card", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(
+      screen.getByRole("button", { name: /How do conversations end\?/ }),
+    );
+    expect(
+      screen.getByRole("radio", { name: /How do conversations end\?/ }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByText("Every finished trial of Run 2: 4."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the server's refusal of a run larger than a report reads", async () => {
+    mocks.cost = {
+      data: undefined,
+      isSuccess: false,
+      isLoading: false,
+      isError: true,
+      error: {
+        statusCode: 400,
+        code: "too_many_calls",
+        result:
+          "A report reads every call and can take at most 500; this run has 612.",
+      },
+    };
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+    expect(
+      screen.getByText(/can take at most 500; this run has 612\./),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Preview on 3 trials" }),
+    ).toBeDisabled();
+  });
+
+  it("waits for a question of your own", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(
+      screen.getByRole("button", { name: /Ask your own question/ }),
+    );
+    const run = screen.getByRole("button", { name: "Run report" });
+    expect(run).toBeDisabled();
+    await user.type(
+      screen.getByRole("textbox", { name: "Your question" }),
+      "Why do refunds fail?",
+    );
+    expect(run).toBeEnabled();
+  });
+
+  it("opens the newest saved report", () => {
+    mocks.configs = {
+      data: [
+        { id: "cfg2", name: "Where is the agent failing?" },
+        { id: "cfg1", name: "What are callers asking for?" },
+      ],
+      isLoading: false,
+      isError: false,
+    };
+    renderTab();
+    expect(screen.getByText("Report cfg2")).toBeInTheDocument();
+    expect(screen.queryByText("No reports yet")).toBeNull();
+  });
+
+  it("keeps Run report off when reports can't be started here", async () => {
+    const user = userEvent.setup();
+    renderTab({ disabledReason: "Wait for this run to finish." });
+    await user.click(emptyStateNew());
+    expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
+    expect(
+      screen.getByText("Wait for this run to finish."),
+    ).toBeInTheDocument();
+  });
+});

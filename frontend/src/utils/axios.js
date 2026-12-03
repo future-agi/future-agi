@@ -1999,6 +1999,48 @@ export const endpoints = {
         "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
         { test_execution_id: id, ask_id: askId },
       ),
+    // Insights reports over a run's calls: saved reports, one report, a
+    // preview, the price, a start, one report run, its calls, and a question.
+    insightConfigs: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/",
+        { test_execution_id: id },
+      ),
+    insightConfig: (id, configId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/configs/{config_id}/",
+        { test_execution_id: id, config_id: configId },
+      ),
+    insightPreview: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/preview/",
+        { test_execution_id: id },
+      ),
+    insightEstimate: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/estimate/",
+        { test_execution_id: id },
+      ),
+    insightRuns: (id) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/",
+        { test_execution_id: id },
+      ),
+    insightRun: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunUnits: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/units/",
+        { test_execution_id: id, run_id: runId },
+      ),
+    insightRunAsk: (id, runId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/insights/runs/{run_id}/ask/",
+        { test_execution_id: id, run_id: runId },
+      ),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),
