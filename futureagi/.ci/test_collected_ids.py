@@ -1668,6 +1668,37 @@ class PluginProtocolTest(unittest.TestCase):
                 ["armed test_fast.py::test_one", "armed test_fast.py::test_two"],
             )
 
+    def test_a_failed_test_whose_teardown_hangs_is_still_ended(self):
+        # pytest's faulthandler plugin cancels the timer when a call fails;
+        # the watchdog must re-arm it so the teardown cannot run unbounded.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_fail_then_hang.py").write_text(
+                "import time\n"
+                "import pytest\n\n"
+                "@pytest.fixture\n"
+                "def slow_teardown():\n"
+                "    yield\n"
+                "    time.sleep(30)\n\n"
+                "def test_fails(slow_teardown):\n"
+                "    assert False\n"
+            )
+            dump = root / "hang.txt"
+            started = time.monotonic()
+            result = self.pytest_run(
+                root,
+                "--ci-test-timeout=2",
+                f"--ci-hang-dump={dump}",
+                check=False,
+                timeout=25,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertLess(time.monotonic() - started, 20)
+            text = dump.read_text()
+            self.assertIn("armed test_fail_then_hang.py::test_fails\n", text)
+            self.assertIn("Timeout (0:00:0", text)
+            self.assertIn("slow_teardown", text)
+
     def test_a_listed_test_gets_its_own_longer_limit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -1715,11 +1746,11 @@ class PluginProtocolTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             (root / "test_fast.py").write_text("def test_one(): pass\n")
-            for content in (
-                '["x"]',
-                '{"test_fast.py::test_one": 0}',
-                '{"test_fast.py::test_one": "60"}',
-                '{"test_fast.py::test_one": true}',
+            for content, message in (
+                ('["x"]', "expected an object of test id -> seconds"),
+                ('{"test_fast.py::test_one": 0}', "needs a positive number"),
+                ('{"test_fast.py::test_one": "60"}', "needs a positive number"),
+                ('{"test_fast.py::test_one": true}', "needs a positive number"),
             ):
                 with self.subTest(content=content):
                     overrides = root / "overrides.json"
@@ -1731,8 +1762,10 @@ class PluginProtocolTest(unittest.TestCase):
                         check=False,
                         timeout=60,
                     )
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("overrides.json", result.stderr + result.stdout)
+                    # The loader's own usage error, not an unknown option.
+                    self.assertEqual(result.returncode, 4)
+                    self.assertIn(message, result.stderr + result.stdout)
+                    self.assertNotIn("unrecognized arguments", result.stderr)
 
     def test_without_a_timeout_no_watchdog_is_registered(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
@@ -236,6 +237,11 @@ class HangWatchdog:
     A test listed in --ci-test-timeout-overrides gets its own limit instead of
     the default, and its armed line names that limit.
 
+    pytest's built-in faulthandler plugin cancels the same timer whenever a
+    setup or call raises (and on each failing subtest), so the watchdog
+    re-arms it for the test's remaining time after that hook: the limit
+    covers the whole protocol, including the teardown of a failed test.
+
     There is one timer per process, so this must not be combined with the
     pytest.ini option faulthandler_timeout (pytest's own plugin arms the same
     timer for each test and would cancel or replace this one). Under
@@ -254,6 +260,8 @@ class HangWatchdog:
         self.config = config
         self.timeout = timeout
         self.overrides = overrides or {}
+        # Monotonic deadline of the test being run, None between tests.
+        self.deadline = None
         self.file = None
         if path:
             self.file = open(path, "a", encoding="utf-8", buffering=1)
@@ -275,11 +283,25 @@ class HangWatchdog:
         else:
             self.file.write(f"armed {item.nodeid} limit={limit:g}s\n")
         self.file.flush()
+        self.deadline = time.monotonic() + limit
         faulthandler.dump_traceback_later(limit, exit=True, file=self.file)
         try:
             return (yield)
         finally:
+            self.deadline = None
             faulthandler.cancel_dump_traceback_later()
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_exception_interact(self, node, call, report):
+        # pytest's own faulthandler plugin cancels the process-wide timer here
+        # (tryfirst) on every setup or call error and every failing subtest.
+        # Re-arm it for the time this test has left, so a teardown that blocks
+        # after a failure still ends with a dump. Collection errors also reach
+        # this hook; outside a test there is nothing to re-arm.
+        if self.deadline is None:
+            return
+        remaining = max(self.deadline - time.monotonic(), 0.001)
+        faulthandler.dump_traceback_later(remaining, exit=True, file=self.file)
 
     def pytest_unconfigure(self, config):
         faulthandler.cancel_dump_traceback_later()
