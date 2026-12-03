@@ -19244,11 +19244,25 @@ export const ModelHubApiModelVoicesListResponse = zod.object({
   }),
 });
 
+export const modelHubApiModelsListListQueryPageDefault = 1;
+
 export const ModelHubApiModelsListListQueryParams = zod.object({
   name: zod.string().optional(),
   search: zod.string().optional(),
   model_type: zod.string().optional(),
   exclude_providers: zod.array(zod.string()).optional(),
+  page: zod
+    .number()
+    .min(1)
+    .default(modelHubApiModelsListListQueryPageDefault)
+    .describe("1-based page number. The URL also accepts `last`."),
+  limit: zod
+    .number()
+    .min(1)
+    .optional()
+    .describe(
+      "Number of results per page. Invalid or non-positive values use the default page size of 10.",
+    ),
 });
 
 export const ModelHubApiModelsListListResponse = zod.object({
@@ -55566,6 +55580,47 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
 });
 
 /**
+ * POST /agent-definitions/{id}/tracing-pr/: open a GitHub Draft PR that wires
+traceAI auto-tracing for a connected GitHub code agent.
+ */
+export const SimulateAgentDefinitionsTracingPrCreateParams = zod.object({
+  agent_id: zod.string(),
+});
+
+export const SimulateAgentDefinitionsTracingPrCreateBody = zod.object({});
+
+export const SimulateAgentDefinitionsTracingPrCreateResponse = zod.object({
+  pr_url: zod
+    .string()
+    .url()
+    .min(1)
+    .describe("GitHub URL of the opened or existing draft pull request."),
+  pr_number: zod
+    .number()
+    .min(1)
+    .describe("Pull request number on the agent's GitHub repository."),
+  branch: zod
+    .string()
+    .min(1)
+    .describe("Deterministic branch name holding the traceAI setup commit."),
+  created: zod
+    .boolean()
+    .describe(
+      "True when a new pull request was opened; false when an existing open PR on the branch was returned.",
+    ),
+  language: zod
+    .enum(["python", "node", "go", "java", "dotnet", "ruby", "unknown"])
+    .describe(
+      "Detected repository language used to tailor traceAI setup files.",
+    ),
+  files_changed: zod
+    .array(zod.string().min(1))
+    .describe(
+      "Repository-relative file paths included in the draft pull request.",
+    ),
+});
+
+/**
  * Get all versions of a specific agent definition.
  */
 export const SimulateAgentDefinitionsVersionsListParams = zod.object({
@@ -89847,6 +89902,7 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -89923,6 +89979,7 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -89984,6 +90041,7 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90143,6 +90201,7 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
       ),
       suite_draft: zod.object({}).passthrough(),
       error: zod.string().min(1),
+      failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -90173,6 +90232,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationReadResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateParams =
@@ -90204,6 +90264,7 @@ export const SimulateApiHarnessSourceReviewsScenarioGenerationCreateResponse =
     ),
     suite_draft: zod.object({}).passthrough(),
     error: zod.string().min(1),
+    failed_before_generation: zod.boolean().optional(),
   });
 
 export const SimulateApiHarnessAttemptsArtifactsArtifactManifestParams =
@@ -105479,7 +105540,7 @@ export const TracerChartsFetchGraphResponse = zod.object({
       data: zod.array(
         zod.object({
           timestamp: zod.string(),
-          value: zod.number(),
+          value: zod.union([zod.number(), zod.null()]),
           primary_traffic: zod.number().optional(),
         }),
       ),

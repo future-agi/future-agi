@@ -62,6 +62,7 @@ from simulate.selectors.agent_fix import (
     fix_lineage,
     graded_check_runs,
     outside_attempt_hold_usd,
+    split_held_back,
 )
 from simulate.selectors.agent_fix_outside import (
     HELD_BACK_RULE,
@@ -79,11 +80,7 @@ from simulate.serializers.agent_fix import AgentFixCodingAgentAttemptSerializer
 from simulate.services import agent_fix_engine as engine
 from simulate.services.agent_fix_engine import store_outside_trees
 from simulate.services.agent_fix_outside import submit_outside_attempt
-from simulate.services.agent_fix_runs import (
-    close_fix_run,
-    refuse_outside_the_epoch,
-    split_held_back,
-)
+from simulate.services.agent_fix_runs import close_fix_run, refuse_outside_the_epoch
 from simulate.services.agent_setup import store_agent
 from simulate.services.agent_versions import set_production
 from simulate.services.evidence_drafts import scenario_key_for
@@ -3906,9 +3903,10 @@ class TestLaunchOptionsHoldBack:
             for key in self.FAILING
         ]
 
-    def _options(self, client, source_run):
+    def _options(self, client, source_run, ran=None):
         with patch(
-            "simulate.selectors.agent_fix.scenario_results", return_value=self._ran()
+            "simulate.selectors.agent_fix.scenario_results",
+            return_value=self._ran() if ran is None else ran,
         ):
             response = client.get(
                 f"{EPOCHS}/launch-options/",
@@ -3920,7 +3918,7 @@ class TestLaunchOptionsHoldBack:
     def _split(self, source_run):
         return set(
             split_held_back(
-                str(source_run.id),
+                str(source_run.environment_id),
                 {key: ["refunded", "greeted"] for key in self.FAILING},
             )
         )
@@ -3942,6 +3940,57 @@ class TestLaunchOptionsHoldBack:
         assert options["held_back_scenario_keys"] == []
         text = json.dumps(options)
         assert [key for key in held if f'"{key}"' in text] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
+    def test_a_caller_that_is_not_a_session_never_reads_an_earlier_lock_s_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair has no lock now, but an earlier one put KEYS[0] in test: a
+        # launch holds it back, however few cases fail, though no sample would.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == {KEYS[1]}
+        assert options["suggested"]["target_scenario_keys"] == [KEYS[1]]
+        assert options["held_back_scenario_keys"] == []
+
+    @pytest.mark.parametrize(
+        "client", ["auth_client", "key_client"], ids=["mcp", "key"]
+    )
+    def test_a_caller_that_is_not_a_session_still_reads_a_lock_s_failing_test_case(
+        self, request, source_run, client
+    ):
+        # The run's pair is locked with KEYS[0] in test. Only the sample is left out,
+        # none below twelve, so the test case stays listed: a caller that names it
+        # gets it held back, as a launch on a lock holds back each test case named.
+        _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
+        ran = [
+            LaunchScenario(
+                key=key,
+                name=f"Case {key}",
+                passed=False,
+                failing_sub_goals=["refunded"],
+            )
+            for key in KEYS
+        ]
+
+        options = self._options(request.getfixturevalue(client), source_run, ran)
+
+        assert {one["key"] for one in options["scenarios"]} == set(KEYS)
+        assert set(options["suggested"]["target_scenario_keys"]) == set(KEYS)
+        assert options["held_back_scenario_keys"] == []
 
     @pytest.mark.parametrize(
         "client", ["auth_client", "key_client"], ids=["mcp", "key"]
