@@ -212,7 +212,7 @@ test(
       const refused = await send<Refused>('post', checkRoute(runId), ask(...questions));
       expect([refused.status, refused.body.code]).toEqual([status, code]);
     };
-    await refusedWith(400, 'mapping_kinds_sent', { ...eval_(tpl) });
+    await refusedWith(400, 'mapping_kinds_sent', { ...eval_(tpl), kinds: ['scenario'] });
     await refusedWith(400, 'mapping_unknown_key', eval_(tpl, { [inputKey]: 'scenario', e2e_extra: 'scenario' }));
     await refusedWith(400, 'mapping_missing_key', eval_(tpl, {}));
     await refusedWith(400, 'mapping_kind_invalid', eval_(tpl, { [inputKey]: 'audio' }));
@@ -264,7 +264,7 @@ test(
     expect(launched.status).toBe(201);
     const askId = launched.body.id;
     await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
-    const replayed = await send<{ id: string }>('post', asks(runId), body);
+    const replayed = await send<{ id: string }>('post', asks(runId), { ...body, launch_key: randomUUID() });
     expect([replayed.status, replayed.body.id]).toEqual([200, askId]);
     expect(await probe.pg<{ id: string }>(
       'SELECT id::text FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
