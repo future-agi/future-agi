@@ -616,8 +616,8 @@ jobs:
       # stacks, and every shard's result is part of the report job's proof.
       fail-fast: false
       # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
-      # legs or capping merge-group, push, dispatch, or release-PR runs.
-      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       # One leg per stack and shard, each stack with its own shard count
       # (E2E_SHARDS, E2E_STANDALONE_SHARDS). Each shard builds the images from
       # the registry cache, boots its own stack and runs its share of the spec

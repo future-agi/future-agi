@@ -1019,6 +1019,7 @@ class CandidateScope(unittest.TestCase):
 
         expected_cap = (
             "max-parallel: ${{ fromJSON(github.event_name == 'pull_request' "
+            "&& github.base_ref != 'main' "
             "&& !startsWith(github.head_ref, 'release-please--') "
             "&& vars.PR_MATRIX_MAX_PARALLEL != '' "
             "&& vars.PR_MATRIX_MAX_PARALLEL != '0' "
@@ -1029,6 +1030,7 @@ class CandidateScope(unittest.TestCase):
                 (workflows / workflow_name).read_text(encoding="utf-8"), job_name
             )
             self.assertIn(expected_cap, job_block, f"{workflow_name}:{job_name}")
+            self.assertIn("github.base_ref != 'main'", job_block, f"{workflow_name}:{job_name}")
             self.assertIn("fail-fast: false", job_block, f"{workflow_name}:{job_name}")
 
 
