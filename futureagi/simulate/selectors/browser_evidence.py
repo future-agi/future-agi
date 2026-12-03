@@ -184,7 +184,9 @@ def _read(stored: HostedHarnessArtifact) -> dict[str, Any]:
         body = json.loads(data)
     except (ValueError, RecursionError) as error:
         raise _Unreadable("not_json") from error
-    schema = body.get("schema") if isinstance(body, dict) else None
+    if not isinstance(body, dict):
+        raise _Unreadable("unknown_schema")
+    schema = body.get("schema")
     if not isinstance(schema, str) or schema not in SCHEMAS:
         raise _Unreadable("unknown_schema")
     return body
