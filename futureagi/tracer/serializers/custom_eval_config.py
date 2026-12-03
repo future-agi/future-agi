@@ -1,3 +1,5 @@
+from typing import cast
+
 from rest_framework import serializers
 
 from model_hub.models.develop_dataset import KnowledgeBaseFile
@@ -52,9 +54,14 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         organization = getattr(request, "organization", None)
         if organization is None:
             organization = getattr(getattr(request, "user", None), "organization", None)
+        related = {
+            name: cast(serializers.PrimaryKeyRelatedField, fields[name])
+            for name in ("project", "eval_template", "kb_id")
+        }
         if organization is None:
-            for name in ("project", "eval_template", "kb_id"):
-                fields[name].queryset = fields[name].queryset.none()
+            related["project"].queryset = Project.objects.none()
+            related["eval_template"].queryset = EvalTemplate.objects.none()
+            related["kb_id"].queryset = KnowledgeBaseFile.objects.none()
             return fields
 
         # Imported here: model_hub.services.eval_group imports this module.
@@ -64,13 +71,13 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         from tracer.views.observation_span import _project_workspace_scope_q
 
         workspace = getattr(request, "workspace", None)
-        fields["project"].queryset = Project.no_workspace_objects.filter(
+        related["project"].queryset = Project.no_workspace_objects.filter(
             _project_workspace_scope_q(request, project_prefix="")
         )
-        fields["eval_template"].queryset = filter_eval_templates_for_group_scope(
+        related["eval_template"].queryset = filter_eval_templates_for_group_scope(
             EvalTemplate.no_workspace_objects.all(), organization, workspace
         )
-        fields["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
+        related["kb_id"].queryset = KnowledgeBaseFile.no_workspace_objects.filter(
             organization=organization
         )
         return fields
