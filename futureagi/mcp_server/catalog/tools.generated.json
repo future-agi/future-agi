@@ -11981,6 +11981,13 @@
               "test"
             ],
             "description": "The split of the locked version the run would run; absent previews the scenarios selected."
+          },
+          "trials": {
+            "type": "integer",
+            "default": 1,
+            "minimum": 1,
+            "maximum": 20,
+            "description": "Trials per scenario."
           }
         },
         "additionalProperties": false,
@@ -12006,7 +12013,8 @@
             "environment_version_id",
             "suite_version_id",
             "scenario_keys",
-            "split"
+            "split",
+            "trials"
           ],
           "body": []
         }
@@ -12110,6 +12118,21 @@
               }
             ]
           },
+          "source_run_id": {
+            "title": "Source run id",
+            "description": "Re-run this run of the environment (its test execution or run id) with the versions it was pinned to. With `only`, the server picks its scenarios; scenario_ids, trials and agent_version_id still win.",
+            "type": "string",
+            "format": "uuid"
+          },
+          "only": {
+            "title": "Only",
+            "description": "The source run's scenarios to re-run, by their result over all trials.",
+            "type": "string",
+            "enum": [
+              "failed",
+              "flaky"
+            ]
+          },
           "idempotency_key": {
             "type": "string",
             "minLength": 1,
@@ -12144,7 +12167,9 @@
             "seed",
             "agent_version_id",
             "environment_version_id",
-            "suite_version_id"
+            "suite_version_id",
+            "source_run_id",
+            "only"
           ],
           "headers": {
             "idempotency_key": "Idempotency-Key"

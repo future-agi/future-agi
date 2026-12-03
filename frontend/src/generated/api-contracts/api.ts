@@ -1372,6 +1372,7 @@ import type {
   ScenarioEditRequestApi,
   ScenarioEditResponseApi,
   ScenarioErrorResponseApi,
+  ScenarioHistoryApi,
   ScenarioListResponseApi,
   ScenarioPromptsUpdateResponseApi,
   ScoreApi,
@@ -1437,6 +1438,7 @@ import type {
   SimulateApiHarnessEnvironmentsRunPlanParams,
   SimulateApiHarnessEnvironmentsRunsRunReportParams,
   SimulateApiHarnessEnvironmentsScenarioRecordsParams,
+  SimulateApiHarnessEnvironmentsScenarioRunsParams,
   SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne,
   SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwo,
   SimulateApiHarnessEnvironmentsUploadFileBody,
@@ -86178,6 +86180,71 @@ export const simulateApiHarnessEnvironmentsScenarioRevisions = async (
 ): Promise<simulateApiHarnessEnvironmentsScenarioRevisionsResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsScenarioRevisionsResponse>(
     getSimulateApiHarnessEnvironmentsScenarioRevisionsUrl(id, key),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponse200 = {
+  data: ScenarioHistoryApi;
+  status: 200;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseSuccess =
+  simulateApiHarnessEnvironmentsScenarioRunsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessEnvironmentsScenarioRunsResponseError =
+  simulateApiHarnessEnvironmentsScenarioRunsResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type simulateApiHarnessEnvironmentsScenarioRunsResponse =
+  | simulateApiHarnessEnvironmentsScenarioRunsResponseSuccess
+  | simulateApiHarnessEnvironmentsScenarioRunsResponseError;
+
+export const getSimulateApiHarnessEnvironmentsScenarioRunsUrl = (
+  id: string,
+  key: string,
+  params?: SimulateApiHarnessEnvironmentsScenarioRunsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-environments/${id}/scenarios/${key}/runs/?${stringifiedParams}`
+    : `/simulate/api/harness-environments/${id}/scenarios/${key}/runs/`;
+};
+
+/**
+ * The scenario's result in each of the latest runs that ran it, with every trial.
+ */
+export const simulateApiHarnessEnvironmentsScenarioRuns = async (
+  id: string,
+  key: string,
+  params?: SimulateApiHarnessEnvironmentsScenarioRunsParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessEnvironmentsScenarioRunsResponse> => {
+  return apiMutator<simulateApiHarnessEnvironmentsScenarioRunsResponse>(
+    getSimulateApiHarnessEnvironmentsScenarioRunsUrl(id, key, params),
     {
       ...options,
       method: "GET",
