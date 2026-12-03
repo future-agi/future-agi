@@ -849,10 +849,11 @@ export default function RunDialog({
           <ScenarioChecklist
             members={listed}
             total={listedTotal}
-            // The server's count once it answers about these ticks; until then, the ticks.
+            // The server's count, the last answer kept (dimmed) while new ticks are asked about, so it doesn't jump to
+            // the tick count and back; never more than are picked.
             picked={
-              Number.isInteger(selection?.running) && !refreshing
-                ? selection.running
+              Number.isInteger(selection?.running) && pickedCount !== 0
+                ? Math.min(selection.running, pickedCount ?? Infinity)
                 : pickedCount
             }
             // With none picked, of every one listed.
