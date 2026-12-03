@@ -357,6 +357,26 @@ jobs:
             type=registry,ref=${{ env.BUILD_CACHE }}:fi-collector-${{ matrix.arch }}
             ${{ matrix.arch == 'amd64' && format('type=registry,ref={0}:fi-collector', env.CACHE_REPO) || '' }}
 
+      - name: Hash the built fi-collector binary
+        # Copied out of the image just pushed (the one the standalone build
+        # below uses), never run. Compared with the running app container's
+        # copy after the smoke test.
+        id: collector_binary
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/futureagi/fi-collector:ci"
+          docker pull --quiet "$image"
+          cid=$(docker create "$image")
+          docker cp "$cid:/usr/local/bin/fi-collector" "$RUNNER_TEMP/fi-collector.built"
+          docker rm "$cid" >/dev/null
+          sha=$(sha256sum "$RUNNER_TEMP/fi-collector.built" | awk '{print $1}')
+          rm -f "$RUNNER_TEMP/fi-collector.built"
+          docker image rm "$image" >/dev/null || true
+          echo "built fi-collector sha256: $sha"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Build agentcc-gateway image
         uses: docker/build-push-action@v5
         with:
@@ -452,6 +472,7 @@ jobs:
           df -h / /mnt
 
       - name: ./bin/install (standalone stack, fresh runner)
+        id: install
         if: matrix.arch == 'amd64'
         timeout-minutes: 30
         # CI=true makes the installer non-interactive; FAGI_ADMIN_* above has
@@ -517,6 +538,49 @@ jobs:
           }
           eventually 180 workflow_completed || fail "no Temporal workflow completed; is the in-process worker polling?"
           pass "Temporal workflows completed by the worker in the API process"
+
+      - name: The running app container has the built fi-collector binary
+        # Also after a failed smoke test, as long as the stack was installed.
+        if: ${{ !cancelled() && matrix.arch == 'amd64' && steps.install.outcome == 'success' }}
+        shell: bash
+        env:
+          REVISION: ${{ steps.labels.outputs.revision }}
+          BUILT_SHA256: ${{ steps.collector_binary.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          image_id=""
+          running=""
+          cid=$(docker compose ps -q app || true)
+          if [ -n "$cid" ]; then
+            image_id=$(docker inspect --format '{{.Image}}' "$cid" || true)
+            running=$(docker compose exec -T app sha256sum /usr/local/bin/fi-collector | awk '{print $1}' || true)
+          fi
+          match=false
+          if [ -n "$BUILT_SHA256" ] && [ "$BUILT_SHA256" = "$running" ]; then
+            match=true
+          fi
+          jq -n --arg revision "$REVISION" --arg built "$BUILT_SHA256" --arg image "$image_id" \
+            --arg running "$running" --argjson match "$match" \
+            '{schema_version: 1, revision: $revision, built_collector_sha256: $built,
+              app_container_image_id: $image, running_collector_sha256: $running, match: $match}' \
+            > "$RUNNER_TEMP/collector-identity.json"
+          echo "built fi-collector sha256:   ${BUILT_SHA256:-none}"
+          echo "app container image ID:      ${image_id:-none}"
+          echo "running fi-collector sha256: ${running:-none}"
+          cat "$RUNNER_TEMP/collector-identity.json"
+          if [ "$match" != true ]; then
+            echo "::error::fi-collector in the running app container (${running:-none}) is not the built binary (${BUILT_SHA256:-none})"
+            exit 1
+          fi
+
+      - name: Upload the fi-collector identity record
+        if: always() && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: standalone-install-collector-identity-${{ matrix.arch }}
+          path: ${{ runner.temp }}/collector-identity.json
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Footprint
         if: matrix.arch == 'amd64'

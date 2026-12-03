@@ -45,6 +45,8 @@ func TestScheduledCompletionCarriesGPT56ToolsOverResponses(t *testing.T) {
 		}
 	}))
 	t.Cleanup(hook.Close)
+	// The scheduler refuses loopback webhook URLs; this test's hook is local.
+	srv.scheduler.SetWebhookClient(&http.Client{Timeout: 5 * time.Second})
 
 	// Created through the store rather than POST /v1/scheduled: that handler
 	// encodes the job after handing it to the scheduler, which the race

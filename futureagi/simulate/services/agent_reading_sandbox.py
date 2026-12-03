@@ -22,6 +22,7 @@ from simulate.models import (
     AgentScan,
     AgentVersion,
     HarnessAgentVersionRuntime,
+    HostedHarnessJob,
 )
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
@@ -602,15 +603,33 @@ def _pinned_profile(runtime: HarnessAgentVersionRuntime) -> bytes | None:
     return profile_bytes_for_version(version)
 
 
+def _of_environment(environment_id: UUID | str, version_id: UUID | str) -> bool:
+    from simulate.services.harness_versioning.read import version_in_scope
+
+    job = (
+        HostedHarnessJob.no_workspace_objects.filter(id=environment_id)
+        .only("organization", "workspace")
+        .first()
+    )
+    return job is not None and version_in_scope(job, version_id)
+
+
 def read_version_contract(
-    version_id: UUID | str, *, check_id: str | None = None
+    version_id: UUID | str,
+    *,
+    check_id: str | None = None,
+    environment_id: UUID | str | None = None,
 ) -> ReadOutcome:
+    """Read a version's agent into its stored contract. With ``environment_id``, only
+    a version of that environment's organization and workspace is read."""
     from simulate.services.agent_contracts import (
         has_reading_record,
         read_contract,
         version_contract_key,
     )
 
+    if environment_id is not None and not _of_environment(environment_id, version_id):
+        return ReadOutcome("skipped", code="not_found")
     check_id = check_id or str(uuid4())
     stored_key = version_contract_key(UUID(str(version_id)))
     if stored_key and has_reading_record(read_contract(stored_key)):

@@ -74,6 +74,7 @@ from simulate.selectors.agent_fix import (
     limited_validation,
     ran_at,
     split_held_back,
+    unlocked_held_back,
     verdict_tiers,
     with_spend,
 )
@@ -82,6 +83,7 @@ from simulate.services import agent_fix_github
 from simulate.services.agent_fix_runs import (
     close_fix_run,
     launch_fix_run,
+    locked_test_keys,
     make_candidate_default,
     request_stop,
     require_shippable,
@@ -547,6 +549,30 @@ class TestHeldBackSplit:
             assert held
             assert "s0" not in {self.PARENTS.get(key, key) for key in held}
 
+    def test_a_tested_case_is_not_left_to_search_on_nor_outside_the_share(self):
+        # Off a lock, "tested" (an earlier lock tested it) is always held back. Only it
+        # and "untested" fail apologised, so "untested" is the last case left to search
+        # on for it; and the tested case takes one of the four a third of 13 holds back.
+        failing = {f"s{i}": ["refunded"] for i in range(11)}
+        failing |= {"tested": ["apologised"], "untested": ["apologised"]}
+
+        for seed in (str(n) for n in range(50)):
+            held = unlocked_held_back(seed, failing, {"tested"})
+            assert "tested" in held
+            assert "untested" not in held
+            assert len(held) == len(failing) // 3
+
+    def test_with_nothing_tested_it_is_the_split_as_before(self):
+        failing = {f"s{i}": ["refunded"] for i in range(15)}
+        varied = {key: ["refunded"] for key in [f"s{i}" for i in range(4)]}
+        varied |= {key: ["refunded"] for key in self.PARENTS}
+
+        for seed in ("a", "b", "c", "d", "e", "f"):
+            plain = unlocked_held_back(seed, failing, ())
+            with_variations = unlocked_held_back(seed, varied, (), self.PARENTS)
+            assert plain == split_held_back(seed, failing)
+            assert with_variations == split_held_back(seed, varied, self.PARENTS)
+
 
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
@@ -670,11 +696,15 @@ class TestALockedVersion:
         assert (found.id, found.label) == (recorded.id, "2026.11.1")
         assert found.test_keys == frozenset([KEYS[0]])
 
-    def test_an_unlocked_version_holds_back_nothing_of_its_split(self, source_run):
+    def test_an_unlocked_version_is_none_but_its_test_cases_stay_held_back(
+        self, source_run
+    ):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
 
-        # Off a locked version the Epoch samples, as it always has.
+        # An unlocked version is no locked version of the run's...
         assert run_locked_version(source_run) is None
+        # ...but a case it tested stays held back, however few cases fail.
+        assert held_back_keys(source_run, {KEYS[0]: ["refunded"]}, None) == [KEYS[0]]
 
     def test_a_member_keeps_the_split_its_lock_gave_it(self, source_run):
         _locked_version(source_run, test=[KEYS[0]], train=[KEYS[1]])
@@ -817,6 +847,73 @@ class TestALockedVersion:
             None,
         )
 
+    # An earlier lock put a case in test; the run's own pair has no lock now (an edit,
+    # rebuild or import moved the default pair, or it was unlocked). A scenario keeps
+    # the split it got at its first lock, and the next lock tests it again.
+
+    def test_a_case_an_earlier_lock_tested_cannot_be_must_pass(self, source_run, user):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(source_run, user, protected=[KEYS[1]])
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "fix_protected_in_test",
+            422,
+        )
+        assert not AgentFixRun.no_workspace_objects.exists()
+
+    def test_a_failing_case_an_earlier_lock_tested_is_held_back(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=[KEYS[0]], train=[KEYS[1]], unlocked=True)
+
+        fix_run = _launch(run, user, targets=KEYS)
+
+        # Held back however few cases there are; no locked version is named.
+        assert fix_run.request["held_back_scenario_keys"] == [KEYS[0]]
+        assert fix_run.request["locked_version_id"] is None
+        brief = engine_brief(fix_run)
+        assert {one.scenario_key for one in brief.source_failures} == {KEYS[1]}
+
+    def test_every_failing_case_an_earlier_lock_tested_is_refused(
+        self, environment, user
+    ):
+        run = _both_failing(environment)
+        _locked_version(run, test=KEYS, unlocked=True)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _launch(run, user, targets=KEYS)
+
+        assert refused.value.code == "fix_targets_all_test"
+        assert refused.value.details == {"cases": 2}
+
+    def test_the_launch_form_reads_a_case_an_earlier_lock_tested_as_test(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        options = launch_options(source_run)
+
+        assert {one.key: one.split for one in options.scenarios} == {
+            KEYS[0]: None,
+            KEYS[1]: "test",
+        }
+        # The second scenario passed, but a later lock tests it.
+        assert options.suggested.protected_scenario_keys == []
+        assert (options.held_back_from, options.locked_version_label) == (
+            "sample",
+            None,
+        )
+
+    def test_an_issue_epoch_never_protects_a_case_an_earlier_lock_tested(
+        self, source_run
+    ):
+        _locked_version(source_run, test=[KEYS[1]], train=[KEYS[0]], unlocked=True)
+
+        assert locked_test_keys(source_run) == frozenset({KEYS[1]})
+
 
 def _open_suite_draft(environment):
     """Unsaved scenario changes on the environment's default suite."""
@@ -903,7 +1000,7 @@ class TestLaunch:
 
     def test_the_split_reaches_the_request_and_the_engine(self, source_run, user):
         with patch(
-            "simulate.services.agent_fix_runs.split_held_back", return_value=[KEYS[0]]
+            "simulate.selectors.agent_fix.split_held_back", return_value=[KEYS[0]]
         ) as split:
             fix_run = _launch(source_run, user)
 
