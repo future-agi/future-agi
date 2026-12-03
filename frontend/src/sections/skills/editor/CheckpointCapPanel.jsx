@@ -21,6 +21,8 @@ export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "" }) 
   const removal = useDeleteDraftCheckpoint(kind, resourceId);
   const operation = useAuthoringOperation(`${scopeKey}:${kind}:${resourceId}:checkpoint-cap`);
   const [target, setTarget] = useState(null);
+  // The dialog keeps naming the last chosen checkpoint while it fades out.
+  const [shown, setShown] = useState(null);
   const [removed, setRemoved] = useState([]);
   // Cleared payloads (deleted, superseded or expired) are neither deletable nor restorable.
   const rows = (checkpoints.data?.results || []).filter((item) => !item.payloadExpired && !removed.includes(item.id));
@@ -43,7 +45,7 @@ export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "" }) 
     list = <Stack component="ul" spacing={1} sx={{ m: 0, p: 0, listStyle: "none", minWidth: 0 }}>
       {rows.map((item) => <Box component="li" key={item.id} sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, minWidth: 0 }}>
         <Typography variant="s3" sx={{ overflowWrap: "anywhere" }}>r{item.draftRevision} · {item.reason} · expires {item.expiresAt}</Typography>
-        <Button size="small" variant="outlined" color="error" aria-label={`Delete checkpoint r${item.draftRevision} ${item.reason}`} disabled={operation.pending} onClick={() => setTarget(item)}>Delete</Button>
+        <Button size="small" variant="outlined" color="error" aria-label={`Delete checkpoint r${item.draftRevision} ${item.reason}`} disabled={operation.pending} onClick={() => { setTarget(item); setShown(item); }}>Delete</Button>
       </Box>)}
     </Stack>;
   }
@@ -53,7 +55,7 @@ export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "" }) 
     {removed.length > 0 && <Typography variant="s3" role="status">Checkpoint deleted. Retry when you are ready.</Typography>}
     {list}
     <ConfirmDialog open={Boolean(target)} onClose={() => setTarget(null)} title="Delete checkpoint?"
-      content={`Delete the r${target?.draftRevision} ${target?.reason} checkpoint? It cannot be restored afterwards. Your current edits and published versions do not change.`}
+      content={`Delete the r${shown?.draftRevision} ${shown?.reason} checkpoint? It cannot be restored afterwards. Your current edits and published versions do not change.`}
       action={<Button size="small" variant="contained" color="error" onClick={confirmDelete}>Delete checkpoint</Button>} />
   </Stack>;
 }
