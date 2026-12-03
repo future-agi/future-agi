@@ -2320,7 +2320,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
     splits = (
         locked_version.splits
         if locked_version
-        else {key: TaskSplit.TEST.value for key in earlier_test_keys(source_run)}
+        else dict.fromkeys(earlier_test_keys(source_run), TaskSplit.TEST.value)
     )
     scenarios = [
         one.model_copy(
