@@ -1064,7 +1064,7 @@ def _demo_publication_table_ready():
     return DemoTracePublication._meta.db_table in connection.introspection.table_names()
 
 
-def _create_default_workspace_id(organization, user):
+def _create_default_workspace(organization, user):
     """Create the org's default workspace, tolerating pre-0035 schemas while an
     old install migrates through accounts.0020 before newer columns exist."""
     with connection.cursor() as cursor:
@@ -1084,7 +1084,7 @@ def _create_default_workspace_id(organization, user):
             is_default=True,
             is_active=True,
             created_by=user,
-        ).id
+        )
     now = timezone.now()
     workspace = Workspace(
         id=uuid.uuid4(),
@@ -1103,7 +1103,9 @@ def _create_default_workspace_id(organization, user):
     query = InsertQuery(Workspace)
     query.insert_values(fields, [workspace])
     query.get_compiler(using=Workspace.objects.db).execute_sql(returning_fields=None)
-    return workspace.id
+    workspace._state.adding = False
+    workspace._state.db = Workspace.objects.db
+    return workspace
 
 
 def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True):
@@ -1162,33 +1164,35 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
         # 	},
         # ]
 
-        # Get the default workspace for the organization. Project only the ID so
-        # historical migration callers (accounts.0020) never SELECT columns added
-        # by later Workspace migrations.
-        default_workspace_id = (
+        # Get the default workspace for the organization. Project only pre-0020
+        # columns so historical migration callers (accounts.0020) never SELECT
+        # columns added by later Workspace migrations, while returning a cached
+        # Workspace instance so Project pre_save/post_save signals never trigger
+        # a lazy Workspace SELECT.
+        default_workspace = (
             Workspace.objects.filter(
                 organization=organization, is_default=True, is_active=True
             )
-            .values_list("id", flat=True)
+            .only("id", "organization_id", "is_default", "is_active")
             .first()
         )
-        if default_workspace_id is None:
+        if default_workspace is None:
             # Create default workspace if it doesn't exist
             try:
-                default_workspace_id = _create_default_workspace_id(organization, user)
+                default_workspace = _create_default_workspace(organization, user)
                 logger.info(
                     f"Created default workspace for organization {organization_id}"
                 )
             except IntegrityError as exc:
                 # Race condition - another process created it
-                default_workspace_id = (
+                default_workspace = (
                     Workspace.objects.filter(
                         organization=organization, is_default=True, is_active=True
                     )
-                    .values_list("id", flat=True)
+                    .only("id", "organization_id", "is_default", "is_active")
                     .first()
                 )
-                if default_workspace_id is None:
+                if default_workspace is None:
                     raise RuntimeError(
                         f"Failed to get/create default workspace for org {organization_id}"
                     ) from exc
@@ -1197,7 +1201,7 @@ def create_demo_traces_and_spans(organization_id, user_id=None, *, publish=True)
             project = Project.objects.create(
                 name=f"Demo SQL Agent ({trace_type.title()})",
                 organization=organization,
-                workspace_id=default_workspace_id,
+                workspace=default_workspace,
                 model_type=AIModel.ModelTypes.GENERATIVE_LLM,
                 trace_type=trace_type,
                 source=ProjectSourceChoices.DEMO.value,
