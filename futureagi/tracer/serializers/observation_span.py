@@ -1,6 +1,7 @@
 import json
 import re
 from datetime import UTC
+from typing import cast
 
 from django.db.models import Q
 from django.utils.dateparse import parse_datetime
@@ -313,7 +314,10 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         prompt_versions = PromptVersion.no_workspace_objects.filter(
             original_template__organization=organization
         )
-        self.fields["prompt_version"].queryset = prompt_versions
+        prompt_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["prompt_version"]
+        )
+        prompt_field.queryset = prompt_versions
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
