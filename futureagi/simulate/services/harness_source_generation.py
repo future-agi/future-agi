@@ -5,6 +5,7 @@ import json
 import re
 
 from django.db import transaction
+from minio.error import S3Error
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.exceptions import TemporalError
 
@@ -203,6 +204,54 @@ def _generate(generation, owner):
     return result, {item["source_id"] for item in receipt["bindings"]}, snapshot
 
 
+def _suite_bundle(owner):
+    """The sealed bundle of the suite generation writes into: ``None`` for the default
+    pair's own bundle when there is no suite draft, else the bundle a reseal recorded
+    for exactly the suite draft's files.
+
+    A suite draft no reseal sealed (a Scenarios-tab edit) has no bundle to extend, so it
+    is refused here, before the paid generation and writer run.
+    """
+    suite = drafts.fresh_draft(owner, "suite")
+    if suite is None:
+        return None
+    environment = drafts.fresh_draft(owner, "environment") or owner.environment_version
+    kept = [
+        sealed
+        for draft in (suite, environment)
+        if draft is not None
+        and (sealed := (draft.documents or {}).get("workspace_sealed") or {}).get(
+            "resealed"
+        )
+        and sealed.get("suite_hash") == suite.hash
+    ]
+    if not kept:
+        raise _unsealed()
+    # Sealed for this very pair first, as the chat workspace picks its bundle.
+    environment_hash = getattr(environment, "hash", None)
+    kept.sort(key=lambda one: one.get("environment_hash") != environment_hash)
+    try:
+        body = archives.get_archive(str(kept[0].get("key") or ""))
+    except S3Error:
+        raise _unsealed() from None
+    if archives.sha256_hex(body) != kept[0].get("sha256"):
+        raise _unsealed()
+    try:
+        bundle = archives.read_archive(body)
+    except HostedHarnessError:
+        raise _unsealed() from None
+    default = drafts._default_authoring(owner)
+    digest, agent_source = assembly.manifest_facts(bundle)
+    if (
+        default is None
+        or digest is None
+        # Resealed from the default's bundle, so for the same agent.
+        or agent_source != assembly.manifest_facts(default.sealed)[1]
+    ):
+        raise _unsealed()
+    return bundle
+
+
 def _seal(
     owner,
     environment,
@@ -213,16 +262,26 @@ def _seal(
     schema_digest,
     generated_keys,
     requested_count,
+    bundle=None,
     verdicts=None,
 ):
-    base = drafts._default_authoring(owner)
-    if base is None:
+    default = drafts._default_authoring(owner)
+    if default is None:
         raise _unsealed()
-    previous_digest, agent_source = assembly.manifest_facts(base.sealed)
-    base_has_certificate = assembly.CERTIFICATE in base.sealed
-    if not schema_digest or previous_digest is None:
+    # The suite draft's own bundle when there is one: the default's lacks its changes.
+    sealed = default.sealed if bundle is None else bundle
+    previous_digest, agent_source = assembly.manifest_facts(sealed)
+    base_has_certificate = (
+        assembly.CERTIFICATE in default.sealed or assembly.CERTIFICATE in sealed
+    )
+    if (
+        not schema_digest
+        or previous_digest is None
+        # A draft's bundle was resealed from the default's, for the same agent.
+        or agent_source != assembly.manifest_facts(default.sealed)[1]
+    ):
         raise _unsealed()
-    tree = archives.compose(environment, suite, base.sealed)
+    tree = archives.compose(environment, suite, sealed)
     if verdicts:
         # The writer's judge verdicts: the reseal has no model to ask again.
         tree[POLICY_CHECKS] = verdicts
@@ -281,7 +340,7 @@ def _seal(
     return archives.pack_archive(output), digest
 
 
-def _prepare(generation, owner, result, approved_ids, snapshot):
+def _prepare(generation, owner, result, approved_ids, snapshot, *, bundle=None):
     sides = drafts.edit_sides(owner)
     files = sides["suite"]
     existing = versions.suite_documents(files)
@@ -324,6 +383,7 @@ def _prepare(generation, owner, result, approved_ids, snapshot):
         schema_digest=generation.review.basis["schema_digest"],
         generated_keys=[one["scenario_key"] for one in generated],
         requested_count=generation.requested_count,
+        bundle=bundle,
         verdicts=verdicts,
     )
     return archive, digest, generated
@@ -453,8 +513,12 @@ def process(generation_id, *, retry_available=False) -> dict:
         owner = job.review.owner
         if _basis(owner) != job.basis:
             raise _conflict()
+        # Before the paid generation: a suite draft with no bundle to seal against fails here.
+        bundle = _suite_bundle(owner)
         result, approved, snapshot = _generate(job, owner)
-        archive, digest, generated = _prepare(job, owner, result, approved, snapshot)
+        archive, digest, generated = _prepare(
+            job, owner, result, approved, snapshot, bundle=bundle
+        )
         _apply(job.id, archive, digest, generated)
     except Exception as exc:
         code = (

@@ -525,6 +525,391 @@ def test_kb_reference_import_writes_private_snapshot_and_environment_draft(
     assert caught.value.code == "source_snapshot_invalid"
 
 
+_AGENT_SOURCE = "b" * 64
+_BUILD_SEAL = "sha256:" + "c" * 64
+_BUNDLED = "environment-bundle/scenarios/"
+
+
+def _reseal_digest(number):
+    return "sha256:" + hashlib.sha256(f"reseal-{number}".encode()).hexdigest()
+
+
+def _bundled(sealed):
+    """The scenario folders a sealed bundle carries."""
+    return {
+        path[len(_BUNDLED) :].split("/")[0]
+        for path in sealed
+        if path.startswith(_BUNDLED)
+    }
+
+
+class _SourceProcessor:
+    """ALK's side of a source import and its scenario generation.
+
+    A reseal extends the bundle it is given with the generated scenarios only, so it
+    refuses a bundle that does not carry every other scenario of the suite.
+    """
+
+    def __init__(self):
+        self.calls = []
+        self.bases = []
+        self.pins = []
+        self.accepted = 0
+        self.natives = {}
+        self.template = None
+
+    def __call__(self, payload):
+        self.calls.append(payload["operation"])
+        return getattr(self, payload["operation"])(payload)
+
+    def prepare(self, payload):
+        source = payload["sources"][0]
+        content = base64.b64decode(source["content_base64"])
+        pin = {
+            "source_id": source["source_id"],
+            "source_sha256": "sha256:" + hashlib.sha256(content).hexdigest(),
+            "parser_revision": "test",
+            "role": "reference",
+        }
+        self.pins.append(pin)
+        draft = {"draft_digest": f"sha256:prepared-{len(self.pins)}"}
+        return {"ok": True, "result": {"draft": {**draft, "sources": [{"pin": pin}]}}}
+
+    def accept(self, payload):
+        self.accepted += 1
+        number = self.accepted
+        pin = self.pins[-1]
+        return {
+            "ok": True,
+            "result": {
+                "snapshot": {
+                    "version": "environment-inputs.snapshot.v2",
+                    "digest": "sha256:envelope",
+                    "data": {
+                        "snapshot_digest": "sha256:" + str(number) * 64,
+                        "snapshot_id": f"snapshot-{number}",
+                        "sources": [{"pin": pin}],
+                        "diagnostics": [],
+                    },
+                },
+                "compiled": {
+                    "agent_environments": [
+                        {"kind": "retrieval", "documents": [f"reference {number}"]}
+                    ],
+                    "evaluator_inputs": {
+                        "policies": [],
+                        "records": [],
+                        "references": [
+                            {
+                                "source_id": pin["source_id"],
+                                "documents": [f"reference {number}"],
+                            }
+                        ],
+                        "rules": [],
+                    },
+                },
+            },
+        }
+
+    def generate_scenarios(self, payload):
+        data = payload["snapshot"]["data"]
+        tag = data["snapshot_id"].removeprefix("snapshot-")
+        case = {
+            "id": f"grounded-case-{tag}",
+            "purpose": "Use the approved support reference.",
+            "policy_reference": f"Support reference {tag}.",
+            "starting_facts": [],
+            "citations": [
+                {
+                    "source_id": data["sources"][0]["pin"]["source_id"],
+                    "page": 1,
+                    "row": None,
+                }
+            ],
+            "proof_digest": "sha256:" + tag * 64,
+        }
+        native = {
+            **{k: v for k, v in self.template.items() if k != "folder"},
+            "scenario_key": f"grounded-{tag}",
+            "name": f"grounded_{tag}",
+            "fixture": {"origin": "seed", "reviewed_source": case},
+        }
+        self.natives[case["id"]] = native
+        return {
+            "ok": True,
+            "result": {
+                "snapshot_id": data["snapshot_id"],
+                "snapshot_digest": data["snapshot_digest"],
+                "scenarios": [{"scenario": {}, "native": native, "source_case": case}],
+            },
+        }
+
+    def write(self, owner, files, pin, cases):
+        from simulate.services.harness_reviewed_builds import _semantic_source_digest
+
+        self.calls.append("writer")
+        patch, index, proofs = {}, [], {}
+        for case in cases:
+            native = self.natives[case["id"]]
+            folder = "scenarios/" + native["name"]
+            setup = b"def setup(world): pass\n"
+            ready = b"def ready(world): return True\n"
+            patch[folder + "/scenario.json"] = json.dumps(native).encode()
+            patch[folder + "/setup.py"] = setup
+            patch[folder + "/ready.py"] = ready
+            index.append(
+                {**native, "steps": len(native.get("solution") or []), "folder": folder}
+            )
+            proofs[native["scenario_key"]] = {
+                "holds": True,
+                "ready": True,
+                "solvable": True,
+                "not_vacuous": True,
+                "reviewed_source_digest": _semantic_source_digest(
+                    case, native, setup, ready
+                ),
+            }
+        return {
+            **patch,
+            "scenarios.json": json.dumps(index).encode(),
+            "proofs.json": json.dumps(proofs).encode(),
+        }
+
+    def reseal_scenarios(self, payload):
+        tree = archives.read_archive(
+            base64.b64decode(payload["authoring_archive_base64"])
+        )
+        given = archives.split_authoring(tree)
+        self.bases.append(assembly.manifest_facts(given.sealed)[0])
+        folders = {
+            parts[1]: json.loads(body).get("scenario_key")
+            for path, body in given.suite.items()
+            if (parts := path.split("/"))[0] == "scenarios"
+            and parts[2:] == ["scenario.json"]
+        }
+        added = {
+            folder
+            for folder, key in folders.items()
+            if key in payload["generated_scenario_keys"]
+        }
+        if _bundled(given.sealed) != set(folders) - added:
+            return {"ok": False, "error": {"code": "source_suite_invalid"}}
+        data = payload["snapshot"]["data"]
+        pin = {
+            "id": data["snapshot_id"],
+            "digest": data["snapshot_digest"],
+            "schema_digest": payload["schema_digest"],
+        }
+        digest = _reseal_digest(len(self.bases))
+        sealed = {
+            path: body
+            for path, body in given.sealed.items()
+            if path.startswith(_BUNDLED)
+        }
+        for folder in added:
+            for name in ("scenario.json", "setup.py", "ready.py"):
+                path = f"{folder}/{name}"
+                sealed[_BUNDLED + path] = tree["scenarios/" + path]
+        sealed[assembly.SEALED_MANIFEST] = json.dumps(
+            {
+                "digest": digest,
+                "provenance": {"source_digest": _AGENT_SOURCE},
+                "metadata": {
+                    "sealed_from": drafts.sealed_from(tree),
+                    "reviewed_source": pin,
+                },
+            }
+        ).encode()
+        sealed["environment-bundle/reviewed-source.json"] = harness_sources._canonical(
+            pin
+        )
+        output = archives.compose(given.environment, given.suite, sealed)
+        return {
+            "ok": True,
+            "result": {
+                "authoring_archive_base64": base64.b64encode(
+                    archives.pack_archive(output)
+                ).decode(),
+                "bundle_digest": digest,
+                "reviewed_source": pin,
+            },
+        }
+
+
+@pytest.fixture
+def source_processor(monkeypatch):
+    processor = _SourceProcessor()
+    monkeypatch.setattr(harness_sources, "execute_source_request", processor)
+    monkeypatch.setattr(
+        "simulate.services.harness_source_writer.author_additions", processor.write
+    )
+    return processor
+
+
+def _sourced_environment(user, workspace, key):
+    """E1/S1 built and sealed for its agent; the bundle carries each scenario it sealed."""
+    from simulate.tests.test_harness_amend_archive import NAMES
+
+    environment = _environment(user, workspace, key)
+    agent = _agent_version(_definition(user, workspace))
+    _held(agent)
+    environment.agent_version = agent
+    environment.save(update_fields=["agent_version", "updated_at"])
+    sealed = {
+        assembly.SEALED_MANIFEST: json.dumps(
+            {"digest": _BUILD_SEAL, "provenance": {"source_digest": _AGENT_SOURCE}}
+        ),
+        **{f"{_BUNDLED}{name}/scenario.json": "{}" for name in NAMES[:2]},
+    }
+    record_authoring(environment, _authoring(sealed=False, **sealed), origin="authoring")
+    environment.refresh_from_db()
+    _rows(environment)
+    return environment
+
+
+def _import_reference(storage, processor, environment, user, workspace, filename):
+    """Import one Knowledge Base file and accept it; its generation is left queued."""
+    kb = KnowledgeBaseFile.no_workspace_objects.create(
+        name=filename,
+        organization=user.organization,
+        workspace=workspace,
+        status=StatusType.COMPLETED.value,
+    )
+    file = Files.no_workspace_objects.create(
+        name=filename,
+        uploaded_url="http://invalid.invalid/ignored",
+        status=StatusType.COMPLETED.value,
+    )
+    kb.files.add(file)
+    storage.objects[f"knowledge-base/{kb.id}/{file.id}.txt"] = filename.encode()
+    environment.refresh_from_db()
+    http = SimpleNamespace(
+        user=user, organization=user.organization, workspace=workspace, headers={}
+    )
+    basis = drafts.draft_refs(environment)["environment"]
+    expected = {"id": basis.id, "revision": basis.revision}
+    version = str(environment.environment_version_id)
+    prepared = harness_sources.prepare_source_import(
+        http,
+        environment,
+        {"kb_id": str(kb.id), "file_ids": [str(file.id)]},
+        expected_environment_version_id=version,
+        expected_draft=expected,
+    )
+    harness_sources.accept_source_import(
+        http,
+        environment,
+        import_ref=prepared["import_ref"],
+        expected_environment_version_id=version,
+        expected_draft=expected,
+        expected_draft_digest=prepared["draft_digest"],
+        review={
+            "expected_draft_digest": prepared["draft_digest"],
+            "record_reviews": [],
+            "policy_reviews": [],
+            "reference_reviews": [
+                {
+                    "source_id": processor.pins[-1]["source_id"],
+                    "audience": {"tested_agent": True, "participant_ids": []},
+                }
+            ],
+        },
+    )
+    generation = reviews.HarnessSourceScenarioGeneration.objects.get(
+        review_id=prepared["import_ref"]
+    )
+    assert generation.state == "queued"
+    return generation
+
+
+def test_second_import_before_save_generates_into_the_draft_bundle_and_saves(
+    user, workspace, request, auth_client, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-two-imports")
+    original_suite_id = environment.suite_version_id
+    source_processor.template = versions.suite_documents(
+        drafts.edit_sides(environment)["suite"]
+    )[0]
+
+    first = _import_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    assert harness_source_generation.process(first.id)["state"] == "completed"
+    suite_draft = drafts.fresh_draft(environment, "suite")
+    assert suite_draft.documents["workspace_sealed"]["resealed"] is True
+
+    # A second import before Save: the suite draft now differs from the saved suite.
+    second = _import_reference(
+        storage, source_processor, environment, user, workspace, "faq.txt"
+    )
+    assert drafts.fresh_draft(environment, "environment").revision == 2
+    completed = harness_source_generation.process(second.id)
+    assert completed["state"] == "completed", completed
+    assert completed["suite_draft"] == {"id": str(suite_draft.id), "revision": 2}
+    # The second reseal extended the first one's bundle, not the saved version's.
+    assert source_processor.bases == [_BUILD_SEAL, _reseal_digest(1)]
+
+    drafts_path = f"/simulate/api/harness-environments/{environment.id}/drafts/"
+    refreshed = auth_client.get(drafts_path).json()
+    response = auth_client.post(
+        drafts_path + "save/",
+        {
+            "drafts": [
+                {
+                    "piece": piece,
+                    "expected_parent_id": refreshed[piece]["parent_id"],
+                    "expected_revision": refreshed[piece]["revision"],
+                }
+                for piece in ("environment", "suite")
+            ],
+            "idempotency_key": "save-two-imports",
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    environment.refresh_from_db()
+    assert environment.suite_version_id != original_suite_id
+    assert environment.payload["metadata"]["default_pair_sealed"] is True
+    saved = drafts._default_authoring(environment)
+    assert assembly.manifest_facts(saved.sealed)[0] == _reseal_digest(2)
+    assert {"grounded_1", "grounded_2"} <= _bundled(saved.sealed)
+    assert {
+        one["scenario_key"] for one in versions.suite_documents(saved.suite)
+    } >= {"grounded-1", "grounded-2"}
+
+
+def test_scenario_edit_without_a_bundle_fails_before_the_paid_generation(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-after-edit")
+    first, *rest = versions.suite_documents(drafts.edit_sides(environment)["suite"])
+    source_processor.template = first
+    # A Scenarios-tab edit is never resealed, so no bundle carries the edited suite.
+    drafts.write_suite_edit(
+        environment, [{**first, "instruction": "Ask again."}, *rest], user=user
+    )
+    edited = drafts.fresh_draft(environment, "suite")
+    assert not (edited.documents or {}).get("workspace_sealed")
+
+    generation = _import_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+    failed = harness_source_generation.process(generation.id)
+
+    assert (failed["state"], failed["error"]) == (
+        "failed",
+        "source_generation_unsealed",
+    )
+    # Refused before the scenario model, the writer sandbox or the reseal ran.
+    assert "accept" in source_processor.calls
+    assert not {"generate_scenarios", "writer", "reseal_scenarios"} & set(
+        source_processor.calls
+    )
+    assert drafts.fresh_draft(environment, "suite").revision == edited.revision
+
+
 def test_upload_prepare_keeps_csv_and_json_in_one_review(
     user, workspace, request, monkeypatch
 ):
