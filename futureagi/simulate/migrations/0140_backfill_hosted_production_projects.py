@@ -20,6 +20,28 @@ from django.db.models import Exists, F, OuterRef
 
 logger = structlog.get_logger(__name__)
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:simulate_agent_definition",
+        "postgres:simulate_agent_version",
+        "postgres:simulate_agent_version_setup",
+        "postgres:simulate_harness_agent_version_runtime",
+        "postgres:tracer_observability_provider",
+        "postgres:tracer_project",
+    ],
+    "mitigation": (
+        "Idempotently backfills nullable production_project_id on live hosted "
+        "agents in non-atomic keyset-paginated batches of 200; skips code "
+        "agents, shared provider projects, already-linked projects, cross-org "
+        "projects, non-observe projects, and reserved simulation project names."
+    ),
+    "reviewer": "NVJKKartik",
+    "review": "https://github.com/future-agi/future-agi/pull/5656#discussion_r4787103743",
+    "large_volume_rehearsal": True,
+}
+
 BATCH_SIZE = 200
 SOURCE_SETUP_KIND = "source"
 STORED_SETUP_STATUS = "stored"
