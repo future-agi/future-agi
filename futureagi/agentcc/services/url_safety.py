@@ -1,5 +1,6 @@
 import os
 import socket
+from typing import Any
 from urllib.parse import urlparse
 
 import requests as http_requests
@@ -42,7 +43,7 @@ def private_provider_urls_allowed() -> bool:
     )
 
 
-def _raise_if_unsafe_url(
+def _checked_addresses(
     url: str,
     message: str,
     exception_cls: type[Exception],
@@ -50,13 +51,14 @@ def _raise_if_unsafe_url(
     allow_private: bool = False,
     private_message: str | None = None,
     allow_unresolvable: bool = False,
-) -> None:
-    """Raise unless every address ``url``'s host resolves to may be called.
+) -> list[str]:
+    """Resolve ``url``'s host once and return its addresses, all of them allowed.
 
-    Loopback, link-local, metadata, multicast and unspecified addresses always
-    raise ``message``. Private/LAN addresses raise ``private_message`` (or
+    Raises unless every address the host resolves to may be called. Loopback,
+    link-local, metadata, multicast and unspecified addresses always raise
+    ``message``. Private/LAN addresses raise ``private_message`` (or
     ``message``) unless ``allow_private``. A host that does not resolve raises
-    ``message`` unless ``allow_unresolvable``.
+    ``message``, or returns no addresses when ``allow_unresolvable``.
     """
     parsed = urlparse(url)
     hostname = parsed.hostname
@@ -78,15 +80,40 @@ def _raise_if_unsafe_url(
         )
     except socket.gaierror:
         if allow_unresolvable:
-            return
+            return []
         raise exception_cls(message) from None
 
+    addresses: list[str] = []
     for _, _, _, _, sockaddr in resolved:
-        ip_class = classify_ip(sockaddr[0])
+        address = str(sockaddr[0])
+        ip_class = classify_ip(address)
         if ip_class is IPClass.NEVER:
             raise exception_cls(message)
         if ip_class is IPClass.PRIVATE and not allow_private:
             raise exception_cls(private_message or message)
+        addresses.append(address)
+    return addresses
+
+
+def _raise_if_unsafe_url(
+    url: str,
+    message: str,
+    exception_cls: type[Exception],
+    *,
+    allow_private: bool = False,
+    private_message: str | None = None,
+    allow_unresolvable: bool = False,
+) -> None:
+    """Raise unless every address ``url``'s host resolves to may be called
+    (see ``_checked_addresses``)."""
+    _checked_addresses(
+        url,
+        message,
+        exception_cls,
+        allow_private=allow_private,
+        private_message=private_message,
+        allow_unresolvable=allow_unresolvable,
+    )
 
 
 def ensure_public_http_url(
@@ -137,21 +164,80 @@ def ensure_provider_base_url_allowed(
     )
 
 
+def _host_header(url: str) -> str | None:
+    """The Host header for ``url``: IPv6 literals bracketed, the port only when
+    it is not the scheme's default."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").rstrip(".")
+    if not host:
+        return None
+    authority = f"[{host}]" if ":" in host else host
+    port = parsed.port
+    default_port = 443 if parsed.scheme.lower() == "https" else 80
+    if port is None or port == default_port:
+        return authority
+    return f"{authority}:{port}"
+
+
 def build_ssrf_safe_session(
     connect_error_message: str, *, allow_private: bool = False
 ) -> http_requests.Session:
-    class _SSRFSafeAdapter(http_requests.adapters.HTTPAdapter):
-        def send(self, request, **kwargs):
-            _raise_if_unsafe_url(
-                request.url,
+    """A session that connects only to an address it has just checked.
+
+    Every request, and every redirect hop, resolves its host once, raises
+    ``ConnectionError(connect_error_message)`` unless each address passes
+    ``_checked_addresses``, and connects to the first of those addresses, so a
+    later DNS answer cannot change where the connection goes. The Host header,
+    TLS SNI and certificate verification keep the URL's host name. Proxies from
+    the environment are not used: a proxy would connect to an address of its own
+    choosing.
+    """
+
+    class _PinnedAddressAdapter(http_requests.adapters.HTTPAdapter):
+        def build_connection_pool_key_attributes(
+            self,
+            request: http_requests.PreparedRequest,
+            verify: Any,
+            cert: Any = None,
+        ) -> Any:
+            attributes: Any = super().build_connection_pool_key_attributes(
+                request, verify, cert
+            )
+            host_params: dict[str, Any] = dict(attributes[0])
+            pool_kwargs: dict[str, Any] = dict(attributes[1])
+            addresses = _checked_addresses(
+                request.url or "",
                 connect_error_message,
                 ConnectionError,
                 allow_private=allow_private,
             )
+            if not addresses:
+                raise ConnectionError(connect_error_message)
+            # As urllib3 does, TLS uses the name without a trailing dot.
+            host = str(host_params["host"]).rstrip(".")
+            # Same shape as the shared pinned-pool helper: the pool connects to
+            # the checked address, and TLS sends and verifies the host name.
+            host_params["host"] = addresses[0]
+            if host_params["scheme"] == "https":
+                pool_kwargs["server_hostname"] = host
+                pool_kwargs["assert_hostname"] = host
+            return host_params, pool_kwargs
+
+        def send(self, request, **kwargs):
+            # Redirect hops are built from the caller's request, so the Host
+            # header goes on a copy and never reaches the next hop.
+            request = request.copy()
+            host_header = _host_header(request.url)
+            if host_header and "Host" not in request.headers:
+                request.headers["Host"] = host_header
+            # No proxy is used, so redirect handling's proxy credentials (added
+            # from the environment) would only reach the destination.
+            request.headers.pop("Proxy-Authorization", None)
+            kwargs["proxies"] = {}
             return super().send(request, **kwargs)
 
     session = http_requests.Session()
-    adapter = _SSRFSafeAdapter()
+    adapter = _PinnedAddressAdapter()
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
