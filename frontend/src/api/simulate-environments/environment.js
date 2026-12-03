@@ -10,7 +10,11 @@ import {
   completedStageCount,
 } from "src/pages/dashboard/harness/harnessShared";
 import { useEnvironmentsStore } from "src/sections/simulate/environments/store/useEnvironmentsStore";
-import { ENV_STATUS } from "src/sections/simulate/environments/myEnvironments.constants";
+import {
+  AWAITING_APPROVAL_STAGE,
+  ENV_STATUS,
+  PARKED_REFETCH_MS,
+} from "src/sections/simulate/environments/myEnvironments.constants";
 import {
   VOICE_CONNECTORS,
   buildStatusFor,
@@ -57,6 +61,11 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   }
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
+  if (
+    data?.status?.stage === AWAITING_APPROVAL_STAGE &&
+    !data?.job?.metadata?.design
+  )
+    return PARKED_REFETCH_MS;
   return terminalStages.has(data?.status?.stage) ? false : REFETCH_MS;
 };
 
@@ -269,8 +278,11 @@ export function harnessJobToEnvironment(item) {
     ),
     name: environmentName(job),
     agentType: agentTypeFor(item?.credentials?.detected_connectors),
-    status: jobStatusFor(status),
+    status: jobStatusFor(status, job),
     buildStatus: buildStatusFor(status.stage),
+    awaitingApproval:
+      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
+    designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.
     buildError: status.failure || null,
@@ -316,6 +328,23 @@ const overlayDefined = (base, extra) => {
     if (value !== undefined) merged[key] = value;
   }
   return merged;
+};
+
+const EARLY_DETAIL_FIELDS = [
+  "testSubject",
+  "agentPolicy",
+  "source",
+  "agentMode",
+  "connector",
+];
+
+const withEarlyDetail = (env, detailEnv) => {
+  if (!env || !detailEnv || env === detailEnv) return env;
+  const early = {};
+  EARLY_DETAIL_FIELDS.forEach((key) => {
+    if (detailEnv[key] != null) early[key] = detailEnv[key];
+  });
+  return { ...env, ...early };
 };
 
 // A design draft's id opens the environment its approved build makes, read
@@ -489,7 +518,7 @@ export function useEnvironment(envId) {
     const base = harness?.env ?? {};
     const merged = detailReady
       ? overlayDefined(base, detail.env)
-      : harness?.env ?? detail?.env;
+      : withEarlyDetail(harness?.env ?? detail?.env, detail?.env);
     const env = base.status ? { ...merged, status: base.status } : merged;
 
     // Gate the bootstrap on the detail settling so a slightly-later §6 success is
