@@ -1121,7 +1121,7 @@ test("e2e-ci.yml runs each shard's share, proves parity, and gates the merge on 
   // legs, never drops one. The uncapped default must cover every leg.
   assert.equal(
     jobs.e2e.strategy["max-parallel"],
-    "${{ github.event_name == 'pull_request' && fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}",
+    "${{ github.event_name == 'pull_request' && github.base_ref != 'main' && fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}",
   );
   const { E2E_SHARDS, E2E_STANDALONE_SHARDS } = workflow().env;
   assert.ok(Number(E2E_SHARDS) + Number(E2E_STANDALONE_SHARDS) <= 256);

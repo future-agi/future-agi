@@ -90,6 +90,7 @@ class MetricsShardTest(unittest.TestCase):
         ]
         self.assertIn(
             "      max-parallel: ${{ github.event_name == 'pull_request' && "
+            "github.base_ref != 'main' && "
             "fromJSON(vars.PR_MAX_PARALLEL || '256') || 256 }}\n",
             job,
         )
