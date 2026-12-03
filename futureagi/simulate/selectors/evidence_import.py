@@ -608,7 +608,11 @@ def scenario_provenance(
                     str(resolved_issue.project_id)
                     if resolved_issue is not None
                     and getattr(resolved_issue, "project_id", None)
-                    else None
+                    else (
+                        str(case.evidence_import.project_id)
+                        if case.evidence_import.project_id
+                        else None
+                    )
                 ),
                 "issue_title": getattr(resolved_issue, "title", None),
                 "run_id": str(case.source_run_id) if case.source_run_id else None,
