@@ -88,8 +88,9 @@ def _authenticate_and_set_context(
     Raises ``APIKeyExpired`` for an expired key so the caller can answer with
     the same distinct error the REST API gives instead of "Invalid credentials".
     """
-    from accounts.models.user import OrgApiKey, User
+    from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
+    from accounts.services.api_key_user import api_key_user
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -98,7 +99,7 @@ def _authenticate_and_set_context(
         org_api_key = (
             OrgApiKey.objects.all()
             .select_related("organization", "workspace")
-            .get(api_key=api_key, secret_key=secret_key)
+            .get(api_key=api_key, secret_key=secret_key, deleted=False)
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -130,18 +131,11 @@ def _authenticate_and_set_context(
         )
         return None
 
-    if org_api_key.type == "system":
-        user = (
-            User.objects.all()
-            .select_related("organization")
-            .filter(organization=org_api_key.organization)
-            .order_by("created_at")
-            .first()
-        )
-    else:
-        user = org_api_key.user
-
-    if not user:
+    # A system key acts as an active owner of its organization; any other key
+    # acts as its own user. A missing or deactivated user is refused like a
+    # wrong key pair.
+    user = api_key_user(org_api_key)
+    if user is None:
         logger.warning(
             "mcp_auth_no_user",
             key_type=org_api_key.type,
