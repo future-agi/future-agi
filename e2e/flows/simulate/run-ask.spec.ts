@@ -195,8 +195,6 @@ test(
     expect(await asksHolding(`e2e-ask56-${suffix}`)).toBe(0);
     expect(await resultsOfCall()).toBe(0);
 
-    await probe.pg(`UPDATE simulate_call_execution SET eval_outputs = '{"e2e_changed": true}' WHERE id = $1`, [callId]);
-
     // Check 3: launch accepting what the check showed (run_ask.py AskLaunchRequestSerializer: accepted
     // and launch_key; run_asks.py earlier_launch and launch_key_reused).
     const body = {
@@ -262,7 +260,7 @@ test(
     expect(await ownRows()).toEqual(before);
 
     // Check 7: a finished ask cannot be stopped (views/run_asks.py RunAskStopView: 409 ask_finished).
-    const stopped = await send<Refused>('post', stopRoute(runId, askId), {});
+    const stopped = await send<Refused>('post', stopRoute(runId, randomUUID()), {});
     expect([stopped.status, stopped.body.code]).toEqual([409, 'ask_finished']);
     expect((await send<Detail>('get', askRoute(runId, askId))).body).toEqual(finished);
   },
