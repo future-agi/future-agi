@@ -50,6 +50,15 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
 )
 
 
+def content_would_be_cut(content) -> bool:
+    """Whether Layer 1 cuts a message with this content: a string over the cap.
+
+    A list (multimodal) content is never cut. The evaluator's first-message
+    check asks this same question, so the two cannot disagree.
+    """
+    return isinstance(content, str) and len(content) > PER_MESSAGE_CHARS_CAP
+
+
 class EvalLLMClient(FalconLLMClient):
     """Eval-scoped subclass of ``FalconLLMClient``.
 
@@ -315,7 +324,7 @@ class EvalLLMClient(FalconLLMClient):
         if not isinstance(msg, dict):
             return msg
         content = msg.get("content")
-        if not isinstance(content, str) or len(content) <= PER_MESSAGE_CHARS_CAP:
+        if not content_would_be_cut(content):
             return msg
         head_size = PER_MESSAGE_CHARS_CAP // 2
         tail_size = PER_MESSAGE_CHARS_CAP // 4

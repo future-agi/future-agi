@@ -220,6 +220,47 @@ class TestStandaloneEvalCostLogging:
         assert raised.value.args == (engine_error,)
         assert raised.value.__context__ is engine_error
 
+    @pytest.mark.requires_ee
+    def test_input_too_large_to_grade_is_recorded_as_an_error_and_not_charged(
+        self, user, workspace, eval_template, monkeypatch
+    ):
+        """The agent evaluator's refusal of an over-cap input costs nothing."""
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+        from sdk.utils import evaluations
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        inputs = {"input": "test input", "output": "test output"}
+        log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value,
+            config=json.dumps({"mappings": inputs}),
+            deducted_cost=0,
+        )
+        monkeypatch.setattr(
+            evaluations,
+            "log_and_deduct_cost_for_api_request",
+            Mock(return_value=log_row),
+        )
+        monkeypatch.setattr(
+            "ee.usage.services.metering.check_usage",
+            lambda *a, **kw: Mock(allowed=True),
+        )
+        emitted = []
+        monkeypatch.setattr(
+            "ee.usage.services.emitter.emit",
+            lambda event, *a, **kw: emitted.append(event),
+        )
+        refusal = InputTooLargeNotSent()
+
+        with patch("evaluations.engine.run_eval", side_effect=refusal):
+            with pytest.raises(evaluations.StandaloneEvaluationError) as raised:
+                evaluations._run_eval(eval_template, inputs, None, user, workspace)
+
+        assert log_row.status == APICallStatusChoices.ERROR.value
+        assert log_row.deducted_cost == 0
+        assert json.loads(log_row.config)["output"]["reason"] == str(refusal)
+        assert emitted == []
+        assert str(raised.value) == str(refusal)
+
     def test_success_without_billing_keeps_result_and_skips_log_updates(
         self,
         user,

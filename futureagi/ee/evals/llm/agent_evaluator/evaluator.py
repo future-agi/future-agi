@@ -117,6 +117,26 @@ class GradingError(ValueError):
         self.diagnostics = diagnostics
 
 
+class InputTooLargeNotSent(GradingError, EvalConfigError):
+    """The evaluated input alone is over the first-message cap: refused unsent.
+
+    Raised before any model call, so no tokens are spent. It differs from
+    ``GradingError("input_too_large")``, which is raised after a model call
+    returned nothing. The message says why, since retrying cannot help, and
+    as an ``EvalConfigError`` callers show it to the user as it is; as a
+    ``GradingError`` it is still never a verdict.
+    """
+
+    def __init__(self, **diagnostics):
+        super().__init__("input_too_large_not_sent", **diagnostics)
+        self.args = (
+            "This evaluation's input is too large to grade, so it was not "
+            f"graded and nothing was sent to the model. The filled-in prompt "
+            f"must stay under {PER_MESSAGE_CHARS_CAP:,} characters; shorten "
+            "the mapped input to grade it.",
+        )
+
+
 class ManagedGatewayRequiredError(ValueError):
     """Raised when an eval selects a managed-gateway-only model (Turing /
     Protect) but the managed gateway isn't reachable in this deployment.
@@ -228,6 +248,8 @@ SUMMARY_PROMPTS = {
 
 
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
+from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
+from ee.evals.llm.agent_evaluator.context.first_message import fit_first_message
 from ee.evals.llm.agent_evaluator.context.prompts import output_format_instruction
 from ee.evals.llm.agent_evaluator.prompts import (
     CONTEXT_REF_BY_ROOT,
@@ -238,6 +260,7 @@ from ee.evals.llm.agent_evaluator.prompts import (
     LARGE_DATA_EXPLORATION_TEMPLATE,
     TRAVERSAL_BY_ROOT,
 )
+from ee.falcon_ai.user_content import join_user_content
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
 
@@ -1005,6 +1028,7 @@ class AgentEvaluator:
         )
 
         self._ground_truth_blocks = kwargs.pop("ground_truth_blocks", None) or []
+        self._examples_dropped = None
 
         # 1. Build the rendered prompt from template + variables
         required_keys = kwargs.get("required_keys", [])
@@ -1080,7 +1104,11 @@ class AgentEvaluator:
         # no XML tags. Forwarded to `_run_agent` and appended to system_prompt.
         tool_scaffolding = ""
 
-        # Inject few-shot feedback examples into the rendered prompt
+        # Few-shot feedback examples follow the rendered prompt. They are kept
+        # apart until the first message is fitted (`_run_agent`), where they
+        # give way first if the message would otherwise be cut.
+        few_shot_text = ""
+        row_data = ""
         if few_shots:
             few_shot_texts = []
             for block in few_shots if isinstance(few_shots, list) else [few_shots]:
@@ -1089,12 +1117,12 @@ class AgentEvaluator:
                 elif isinstance(block, str):
                     few_shot_texts.append(block)
             if few_shot_texts:
-                rendered_prompt += "\n\n".join(few_shot_texts) + "\n\n"
+                few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
 
         logger.info(
             "agent_eval_prompt_rendered",
-            rendered_prompt_preview=rendered_prompt[:500],
-            rendered_prompt_length=len(rendered_prompt),
+            rendered_prompt_preview=(rendered_prompt + few_shot_text)[:500],
+            rendered_prompt_length=len(rendered_prompt) + len(few_shot_text),
             auto_context_roots=list(auto_roots) if auto_roots else [],
             has_alt_context=has_alt_context,
         )
@@ -1321,8 +1349,7 @@ class AgentEvaluator:
                     fit_row_to_context,
                 )
 
-                rendered_prompt += "\n\n## Row Data\n"
-                rendered_prompt += fit_row_to_context(
+                row_data = "\n\n## Row Data\n" + fit_row_to_context(
                     row_context, max_chars=_MAX_CONTEXT_CHARS
                 )
 
@@ -1397,6 +1424,8 @@ class AgentEvaluator:
         try:
             agent_result = self._run_agent(
                 rendered_prompt,
+                few_shot_text=few_shot_text,
+                row_data=row_data,
                 image_urls=image_urls,
                 include_trace_explorer=(_has_trace_data or self._has_context_data),
                 llm_override=llm_override,
@@ -1621,32 +1650,6 @@ class AgentEvaluator:
                 },
             },
         )
-
-    @staticmethod
-    def _rebuild_user_anchor_content(
-        eval_prompt: str,
-        gt_blocks: "list | None",
-        file_images: "list | None",
-    ) -> "str | list":
-        """Order user-anchor as [gt, text, media] when media or non-text gt rides along; concatenate text-only gt into the string otherwise so per-message truncation in ``EvalLLMClient._cap_single_message`` still applies."""
-        gt_blocks = gt_blocks or []
-        file_images = file_images or []
-        text_only_gt = bool(gt_blocks) and all(
-            isinstance(b, dict)
-            and b.get("type") == "text"
-            and isinstance(b.get("text"), str)
-            for b in gt_blocks
-        )
-        if not file_images and (not gt_blocks or text_only_gt):
-            if not gt_blocks:
-                return eval_prompt
-            gt_text = "\n\n".join(b["text"] for b in gt_blocks)
-            return gt_text + "\n\n" + eval_prompt
-        return [
-            *gt_blocks,
-            {"type": "text", "text": eval_prompt},
-            *file_images,
-        ]
 
     @staticmethod
     def _media_placeholder(value: str) -> "str | None":
@@ -2089,6 +2092,9 @@ class AgentEvaluator:
         eval_prompt: str,
         image_urls: list | None = None,
         include_trace_explorer: bool = False,
+        *,
+        few_shot_text: str = "",
+        row_data: str = "",
         llm_override: dict | None = None,
         url_media_types: dict | None = None,
         url_to_key: dict | None = None,
@@ -2321,6 +2327,40 @@ class AgentEvaluator:
         # Kept separate from file_images so GT lands before the case prompt.
         gt_blocks = getattr(self, "_ground_truth_blocks", None) or []
 
+        # Decide once what the first user message holds, now that its parts
+        # are final (the media builder may return fewer blocks than URLs).
+        # Examples give way before the client's Layer 1 would cut the input;
+        # an input over the cap on its own is refused before any model call.
+        # The recovery below re-sends exactly this.
+        fitted = fit_first_message(
+            prompt=eval_prompt,
+            few_shot_text=few_shot_text,
+            row_data=row_data,
+            ground_truth_blocks=gt_blocks,
+            media_blocks=file_images,
+        )
+        if fitted.refused:
+            logger.warning(
+                "agent_eval_input_too_large_not_sent",
+                eval_id=self._current_eval_id,
+                prompt_chars=len(fitted.prompt),
+                **(fitted.examples_dropped or {}),
+            )
+            raise InputTooLargeNotSent(
+                prompt_chars=len(fitted.prompt),
+                feedback_dropped=fitted.feedback_dropped,
+                ground_truth_dropped=fitted.ground_truth_dropped,
+            )
+        eval_prompt = fitted.prompt
+        gt_blocks = fitted.ground_truth_blocks
+        self._examples_dropped = fitted.examples_dropped
+        if fitted.examples_dropped:
+            logger.info(
+                "agent_eval_examples_dropped_to_fit",
+                eval_id=self._current_eval_id,
+                **fitted.examples_dropped,
+            )
+
         async def run_async():
             agent_result = await agent.run(
                 user_message=eval_prompt,
@@ -2441,7 +2481,7 @@ class AgentEvaluator:
                 # shape AgentLoop constructs internally: a list of
                 # content blocks with the text prompt followed by the
                 # media blocks.
-                user_anchor_content = AgentEvaluator._rebuild_user_anchor_content(
+                user_anchor_content = join_user_content(
                     eval_prompt,
                     gt_blocks,
                     file_images,
@@ -2727,6 +2767,13 @@ class AgentEvaluator:
                         }
                     ),
                 },
+                # Present only when examples gave way to fit the first message,
+                # so a verdict reached without them is visible.
+                **(
+                    {"examples_dropped": self._examples_dropped}
+                    if getattr(self, "_examples_dropped", None)
+                    else {}
+                ),
             }
         )
 

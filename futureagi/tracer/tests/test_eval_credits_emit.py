@@ -274,3 +274,39 @@ def test_eval_failure_does_not_emit_ai_credits(
 
     credit_events = [e for e in captured_emit if e.event_type in _CREDIT_EVENT_TYPES]
     assert credit_events == []
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_input_too_large_to_grade_does_not_emit_ai_credits(
+    organization,
+    workspace,
+    project,
+    trace,
+    observation_span,
+    custom_eval_config,
+    stub_cost_log,
+    captured_emit,
+    monkeypatch,
+):
+    """The agent evaluator's refusal of an over-cap input, raised before any
+    model call, is a failed eval like any other: no charge."""
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+    from tracer.utils.eval import OBSERVE, _execute_evaluation
+
+    def _refuse(_request):
+        raise InputTooLargeNotSent()
+
+    monkeypatch.setattr("evaluations.engine.run_eval", _refuse, raising=False)
+    monkeypatch.setattr("evaluations.engine.runner.run_eval", _refuse, raising=False)
+
+    _execute_evaluation(
+        observation_span_id=observation_span.id,
+        custom_eval_config_id=custom_eval_config.id,
+        eval_task_id=None,
+        type=OBSERVE,
+        run_params={"input": "hello", "output": "world"},
+    )
+
+    credit_events = [e for e in captured_emit if e.event_type in _CREDIT_EVENT_TYPES]
+    assert credit_events == []

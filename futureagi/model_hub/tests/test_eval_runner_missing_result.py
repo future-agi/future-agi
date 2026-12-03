@@ -267,3 +267,35 @@ def test_scored_result_marks_the_api_call_successful(run_row, metering):
     assert log.status == APICallStatusChoices.SUCCESS.value
     assert metering.refunds == []
     assert metering.usage == [log.id]
+
+
+class RefusingEvaluator:
+    """Refuses as the agent evaluator does when the input alone is too large."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def run(self, **kwargs):
+        from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+        self.calls += 1
+        raise InputTooLargeNotSent()
+
+
+@pytest.mark.requires_ee
+def test_an_input_too_large_to_grade_is_not_charged(run_row, metering):
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    evaluator = RefusingEvaluator()
+
+    cell = run_row(evaluator)
+
+    assert evaluator.calls == 1
+    assert cell.status == CellStatus.ERROR.value
+    # The cell says why, not "try again".
+    assert json.loads(cell.value_infos)["reason"] == str(InputTooLargeNotSent())
+    [log] = metering.logs
+    log.refresh_from_db()
+    assert log.status == APICallStatusChoices.ERROR.value
+    assert log.deducted_cost == 0
+    assert metering.usage == []
