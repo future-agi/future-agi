@@ -170,7 +170,7 @@ test(
     // an unknown run or ask is 404 (views/run_asks.py).
     const oneQuestion = { question, kinds: ['scenario'] };
     expect((await send('post', checkRoute(runId), {
-      selection, questions: Array.from({ length: MAX_QUESTIONS }, () => oneQuestion),
+      selection, questions: Array.from({ length: MAX_QUESTIONS + 1 }, () => oneQuestion),
     })).status).toBe(400);
     expect((await send('post', checkRoute(runId), {
       selection: { kind: 'calls', call_ids: Array.from({ length: MAX_CALLS + 1 }, () => randomUUID()) },
@@ -205,7 +205,7 @@ test(
     expect(launched.status).toBe(201);
     const askId = launched.body.id;
     await testInfo.attach('asked', { contentType: 'application/json', body: JSON.stringify({ askId, launchKey }) });
-    const replayed = await send<{ id: string }>('post', asks(runId), body);
+    const replayed = await send<{ id: string }>('post', asks(runId), { ...body, launch_key: randomUUID() });
     expect([replayed.status, replayed.body.id]).toEqual([200, askId]);
     expect(await probe.pg<{ id: string }>(
       'SELECT id::text FROM simulate_ask WHERE organization_id = $1 AND launch_key = $2::uuid',
