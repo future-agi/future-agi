@@ -419,6 +419,70 @@ def test_real_replay_digest_mismatch_project_collision_and_tombstone(runtime_ch)
 
 
 @pytest.mark.integration
+def test_denied_via_leaves_usage_failed_and_mismatch_facts(runtime_ch, settings):
+    project = str(uuid4())
+    rows = {}
+    for via in ("host.codex", "sdk.read_file"):
+        loaded, mismatch = span(project, str(uuid4())), span(project, str(uuid4()))
+        mismatch["span_attributes"]["fi.skill.digest"] = "sha256:wrong"
+        for row in (loaded, mismatch):
+            row["span_attributes"]["fi.skill.load.via"] = via
+        failed = span(
+            project,
+            str(uuid4()),
+            status="ERROR",
+            span_attributes={
+                "fi.skill.name": "support",
+                "fi.skill.load.via": via,
+                "error.type": "integrity",
+                "gen_ai.agent.name": "worker",
+            },
+        )
+        rows[via] = (loaded, failed, mismatch)
+    seed_ch_spans(
+        [row for group in rows.values() for row in group],
+        client=runtime_ch,
+        version_from_created_at=True,
+    )
+    identities = [(SKILL, VERSION, DIGEST)]
+
+    def facts():
+        # Each read compiles anew, as each request does.
+        query = builder(project)
+        statements = (
+            query.build_usage_loads(identities=identities, skill_names=["support"]),
+            query.build_usage_loads(
+                identities=identities, skill_names=["support"], failed=True
+            ),
+            query.build_usage_loads(
+                identities=identities, skill_names=["support"], mismatch=True
+            ),
+        )
+        cohort = core_metrics(
+            execute(
+                runtime_ch,
+                query.build_cohort_metrics(
+                    skill_id=SKILL, version_id=VERSION, digest=DIGEST
+                ),
+            )[0]
+        )
+        return [
+            {row["span_id"] for row in execute(runtime_ch, statement)}
+            for statement in statements
+        ] + [cohort["loads"]]
+
+    def expected(*vias):
+        return [{rows[via][i]["id"] for via in vias} for i in range(3)] + [len(vias)]
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    assert facts() == expected("host.codex", "sdk.read_file")
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex"]}
+    assert facts() == expected("sdk.read_file")
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.codex", "sdk.read_file"]}
+    assert facts() == expected()
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("had_name", [False, True], ids=["never-named", "name-removed"])
 def test_verified_load_without_a_name_hydrates_and_counts_once(runtime_ch, had_name):
     project, trace = str(uuid4()), str(uuid4())

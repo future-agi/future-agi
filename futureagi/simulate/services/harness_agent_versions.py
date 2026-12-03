@@ -600,7 +600,16 @@ def _too_large(what: str) -> HostedHarnessError:
     )
 
 
-def _side_row(version_id: Any, *, lock: bool = False, blob: bool = False):
+def _side_row(
+    version_id: Any, *, lock: bool = False, blob: bool = False, job: Any = None
+):
+    """The harness row of an agent version; with ``job``, only a version of the
+    job's organization and workspace has one."""
+    if job is not None:
+        from simulate.services.harness_versioning.read import version_in_scope
+
+        if not version_in_scope(job, version_id):
+            return None
     rows = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version_id=version_id
     )

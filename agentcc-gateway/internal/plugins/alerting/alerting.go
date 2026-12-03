@@ -9,6 +9,7 @@ import (
 
 	alertpkg "github.com/futureagi/agentcc-gateway/internal/alerting"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
@@ -19,7 +20,15 @@ type Plugin struct {
 	enabled     bool
 	tenantStore *tenant.Store
 	orgManagers sync.Map // orgID -> *alertpkg.Manager (lazily built per-org managers)
+
+	// allowPrivate lets org alert channels reach private and LAN addresses.
+	allowPrivate bool
 }
+
+// AllowPrivateURLs lets org webhook and Slack channels connect to private and
+// LAN addresses. Loopback, link-local and metadata addresses stay refused.
+// Call it before the plugin handles requests.
+func (p *Plugin) AllowPrivateURLs(allow bool) { p.allowPrivate = allow }
 
 // New creates a new alerting plugin.
 func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store) *Plugin {
@@ -114,7 +123,10 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		return v.(*alertpkg.Manager)
 	}
 
-	// Build channels from org config.
+	// Build channels from org config. Their URLs are the org's, so requests go
+	// through netguard, which refuses internal addresses, redirects included.
+	// The transport is shared, so a manager dropped by InvalidateOrg leaves
+	// no idle connections of its own behind.
 	channels := make(map[string]alertpkg.Channel, len(alertCfg.Channels))
 	for _, ch := range alertCfg.Channels {
 		if ch == nil {
@@ -122,9 +134,13 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		}
 		switch ch.Type {
 		case "webhook":
-			channels[ch.Name] = alertpkg.NewWebhookChannel(ch.URL, ch.Headers)
+			c := alertpkg.NewWebhookChannel(ch.URL, ch.Headers)
+			c.UseTransport(netguard.SharedTransport(p.allowPrivate))
+			channels[ch.Name] = c
 		case "slack":
-			channels[ch.Name] = alertpkg.NewSlackChannel(ch.URL)
+			c := alertpkg.NewSlackChannel(ch.URL)
+			c.UseTransport(netguard.SharedTransport(p.allowPrivate))
+			channels[ch.Name] = c
 		case "log":
 			channels[ch.Name] = &alertpkg.LogChannel{}
 		default:
