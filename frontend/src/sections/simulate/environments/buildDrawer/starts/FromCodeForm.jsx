@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Link as RouterLink } from "react-router-dom";
-import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { SegmentedToggle } from "../forms/formBits";
-import { OUTLINED_BTN_SX, T12, T13 } from "../drawerStyles";
+import { T12, T13 } from "../drawerStyles";
 import { CodeBlock, LocalSteps } from "./startBits";
 import {
   AGENT_PROMPT,
   BUILD_FROM_CODE_NEEDS,
   CLI_STEPS,
   MCP_ADD_CMD,
+  PYTHON_BUILD_AND_RUN,
 } from "./fromCode";
 
 const MODES = [
@@ -21,8 +22,8 @@ const MODES = [
 
 /**
  * Build from code: verified paths into cloud environment builds and runs using
- * `@future-agi/cli` (`fagi`) or a coding agent over MCP, plus an honest notice
- * while Python SDK build/run methods await the next `futureagi` release.
+ * `@future-agi/cli` (`fagi`), `futureagi` Python SDK (`>=0.9.0`), or a coding
+ * agent over MCP.
  */
 export default function FromCodeForm() {
   const [mode, setMode] = useState("cli");
@@ -47,21 +48,15 @@ export default function FromCodeForm() {
           </Stack>
         )}
         {mode === "python" && (
-          <Stack spacing={1.75} alignItems="flex-start">
-            <Alert severity="info" sx={{ width: "100%" }}>
-              Programmatic environment builds and runs are coming in the next{" "}
-              <code>futureagi</code> Python SDK release (after{" "}
-              <code>0.8.1</code>). Use the CLI (<code>@future-agi/cli</code>{" "}
-              0.3.1+) or Coding agent tab today.
-            </Alert>
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={() => setMode("cli")}
-              sx={OUTLINED_BTN_SX}
-            >
-              Switch to CLI
-            </Button>
+          <Stack spacing={1.75}>
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              {BUILD_FROM_CODE_NEEDS.python}
+            </Typography>
+            <CodeBlock code={PYTHON_BUILD_AND_RUN} />
+            <Typography sx={{ ...T12, color: "text.secondary" }}>
+              Uploads your local agent files and builds and runs in Future AGI.
+              Create an API key pair under Build → Keys.
+            </Typography>
           </Stack>
         )}
         {mode === "agent" && (

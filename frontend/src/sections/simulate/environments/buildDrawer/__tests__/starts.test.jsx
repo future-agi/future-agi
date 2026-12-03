@@ -194,7 +194,7 @@ describe.skip("Build from scratch", () => {
 });
 
 describe("Build from code", () => {
-  it("opens its setup with real CLI and coding agent commands, an honest Python SDK notice, and zero placeholders", () => {
+  it("opens its setup with verified CLI, Python SDK (0.9.0+), and coding agent snippets with zero placeholders", () => {
     render();
     const row = screen.getByRole("listitem", { name: "Build from code" });
     expect(within(row).queryByText("UI only")).toBeNull();
@@ -233,21 +233,44 @@ describe("Build from code", () => {
       /fai env|fi\.simulate|fi sim|from futureagi import Client/,
     );
 
-    // Tab 2: Python SDK (honest coming-soon notice, no broken code snippet)
+    // Tab 2: Python SDK (futureagi 0.9.0+)
     click("Python SDK");
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(/coming in the next/i);
-    expect(alert).toHaveTextContent(/0\.8\.1/);
-    expect(screen.queryByRole("button", { name: "Copy code" })).toBeNull();
-    expect(document.body.textContent).not.toMatch(
-      /upload_sources|fai env|fi\.simulate|fi sim|from futureagi import Client/,
-    );
-
-    // Switching back to CLI works from the Python SDK tab
-    click("Switch to CLI");
+    expect(screen.getByText(/Needs futureagi 0\.9\.0\+/)).toBeInTheDocument();
+    expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
     expect(
-      screen.getByText("npm install -g @future-agi/cli && fagi auth login"),
+      screen.getByText(/from fi\.platform import RequestOptions/),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.jobs\.upload_sources/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/upload\.source_id/)).toBeInTheDocument();
+    expect(screen.getByText(/"kind": "archive"/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/agent=\{"connector": "auto"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/artifacts=\{"level": "traces"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /RequestOptions\(idempotency_key=str\(uuid\.uuid4\(\)\)\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/env_id = job\["job"\]\["job_id"\]/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.wait_for_job\(env_id\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.environments\.run/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.wait_for_run/),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+    );
 
     // Tab 3: Coding agent (MCP)
     click("Coding agent");

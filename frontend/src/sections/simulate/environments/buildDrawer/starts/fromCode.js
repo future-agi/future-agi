@@ -1,12 +1,13 @@
 /*
-  Verified "Build from code" commands and prompts:
+  Verified "Build from code" commands and snippets:
   - CLI: @future-agi/cli 0.3.1+ (`fagi sim env create`, `fagi sim suites list`, `fagi sim run`)
+  - Python SDK: futureagi 0.9.0+ (`fi.Client`, `client.simulation.jobs`, `client.simulation.environments`)
   - Coding agent: Future AGI MCP server (`claude mcp add futureagi --transport http ...`)
-  Programmatic Python SDK build/run methods are not yet released in `futureagi==0.8.1`.
 */
 
 export const BUILD_FROM_CODE_NEEDS = Object.freeze({
   cli: "Needs @future-agi/cli 0.3.1+.",
+  python: "Needs futureagi 0.9.0+ (pip install --upgrade futureagi).",
 });
 
 export const CLI_STEPS = Object.freeze([
@@ -30,6 +31,40 @@ fagi sim run --env <env-id> --suite <suite-version-id> --trials 3 --yes --wait -
     hint: "Closing your terminal never cancels the run. Follow anytime with fagi sim runs status <run-id> --wait.",
   },
 ]);
+
+export const PYTHON_BUILD_AND_RUN = `# pip install --upgrade "futureagi>=0.9.0"
+# export FI_API_KEY="your-api-key" FI_SECRET_KEY="your-secret-key"
+import uuid
+from pathlib import Path
+from fi import Client
+from fi.platform import RequestOptions
+
+client = Client()
+
+# 1. Upload your agent folder and start the cloud build
+files = [p for p in Path(".").rglob("*.py") if ".venv" not in p.parts]
+upload = client.simulation.jobs.upload_sources(
+    files=files,
+    paths=[p.as_posix() for p in files],
+    name="my-environment",
+)
+job = client.simulation.jobs.create(
+    agent={"connector": "auto"},
+    source={"kind": "archive", "archive_artifact_id": str(upload.source_id)},
+    artifacts={"level": "traces"},
+    scenario_count=10,
+    metadata={"name": "my-environment"},
+    options=RequestOptions(idempotency_key=str(uuid.uuid4())),
+)
+env_id = job["job"]["job_id"]
+client.simulation.wait_for_job(env_id)
+
+# 2. Run your environment in Future AGI
+started = client.simulation.environments.run(env_id, trials=3)
+run = client.simulation.wait_for_run(
+    str(started.job_id), test_execution_id=str(started.test_execution_id)
+)
+print(run["execution_status"])`;
 
 export const MCP_ADD_CMD =
   "claude mcp add futureagi --transport http https://api.futureagi.com/mcp";
