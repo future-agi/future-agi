@@ -4,6 +4,8 @@ import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import { TRIAL_PICKER_COPY as C } from "./callTraces.constants";
 import { runOutcome } from "./trace/traceTable.constants";
 
+const FITS_WHOLE = 3;
+
 export default function TrialPicker({ trials, currentId, onPick }) {
   const listRef = useRef(null);
   // The open trial stays in view when the list scrolls; only the list moves.
@@ -20,12 +22,17 @@ export default function TrialPicker({ trials, currentId, onPick }) {
   }, [currentId, trials]);
   if (!trials || trials.length < 2) return null;
   return (
-    // Many trials scroll sideways, so the header keeps room for the call's id.
+    // A few trials show whole while the header text ellipsizes; many scroll
+    // sideways, so the header keeps room for the call's id.
     <Stack
       direction="row"
       alignItems="center"
       spacing={0.5}
-      sx={{ minWidth: 0, maxWidth: "50%" }}
+      sx={
+        trials.length <= FITS_WHOLE
+          ? { flexShrink: 0 }
+          : { minWidth: 0, maxWidth: "50%" }
+      }
     >
       <Typography sx={{ typography: "s2", fontWeight: 600, flexShrink: 0 }}>
         {C.label}

@@ -229,7 +229,7 @@ export default function ChatCallDrawer({
         <CallHeadline task={task} />
         <Typography
           noWrap
-          sx={{ typography: "s2", color: "text.secondary", flexShrink: 0 }}
+          sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
         >
           Conversation ID :{" "}
           <Box component="span" sx={{ color: "text.primary" }}>
