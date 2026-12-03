@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import timedelta
 from functools import wraps
 
@@ -111,6 +112,7 @@ from tracer.utils.helper import (
     get_sort_query,
 )
 from tracer.utils.parsers import NestingSafeJSONParser
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import TAGS_TOO_DEEP_TO_STORE, tag_validation_error
 from tracer.utils.property_registry import validate_property_graph_namespace
 
@@ -306,6 +308,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _soft_delete_projects(self, projects, project_type):
         soft_delete_projects(projects, project_type)
 
+    def _invalidate_pii_cache(self, project: Project, names: Iterable[str]) -> None:
+        """Clear the PII setting cached for each name of *project* on commit."""
+        try:
+            org_id = str(project.organization_id)
+            identities = [(org_id, name, project.workspace_id) for name in names]
+            invalidate_pii_cache_on_commit(identities)
+        except Exception:  # noqa: BLE001 - the saved project stands either way
+            logger.warning("pii_cache_invalidation_failed", exc_info=True)
+
     def get_object(self):
         try:
             return super().get_object()
@@ -356,7 +367,9 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             from tracer.utils.pii_settings import invalidate_pii_cache
 
-            invalidate_pii_cache(str(instance.organization_id), instance.name)
+            invalidate_pii_cache(
+                str(instance.organization_id), instance.name, instance.workspace_id
+            )
         except Exception:
             logger.warning("pii_cache_invalidation_failed", exc_info=True)
 
@@ -443,12 +456,13 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     is not None
                 ):
                     return self._gm.bad_request(RESERVED_PROJECT_NAME_MESSAGE)
-                serializer.save(
+                project = serializer.save(
                     organization=getattr(self.request, "organization", None)
                     or self.request.user.organization,
                     workspace=getattr(self.request, "workspace", None),
                     config=get_default_project_version_config(),
                 )
+                self._invalidate_pii_cache(project, [project.name])
 
                 return self._gm.success_response(
                     {
@@ -576,6 +590,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
                 # Update project name
+                old_name = project.name
                 project.name = new_name
                 update_fields = ["name"]
                 if "sampling_contact_attribute" in validated_data:
@@ -584,6 +599,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ]
                     update_fields.append("sampling_contact_attribute")
                 project.save(update_fields=update_fields)
+                self._invalidate_pii_cache(project, [old_name, new_name])
 
                 response_message = "Project name updated successfully"
                 response_data = {

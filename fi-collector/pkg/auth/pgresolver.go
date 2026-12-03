@@ -36,6 +36,10 @@ type ResolveResult struct {
 	// "experiment") for the projects whose type resolution learned. A
 	// project missing here has an unknown type.
 	projectTypes map[string]string
+	// piiRedaction maps a project_id to its PII redaction setting for the
+	// projects whose setting resolution or auto-create read. False is stored
+	// too: a project missing here has an unknown setting.
+	piiRedaction map[string]bool
 	// finding is why routing refused this key's agent. It is kept under mu
 	// for as long as this result is cached, so a refused agent costs no
 	// database statement per request; a new result starts without one.
@@ -173,6 +177,47 @@ func (r *ResolveResult) ProjectTypeInWorkspace(workspaceID, projectID string) st
 	return r.projectTypes[projectID]
 }
 
+// SetProjectPIIRedactionInWorkspace records PII redaction settings by project
+// id, under the same workspace-scope proof as SetProjectsInWorkspace. A false
+// setting is recorded like a true one.
+func (r *ResolveResult) SetProjectPIIRedactionInWorkspace(workspaceID string, settings map[string]bool) bool {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, enabled := range settings {
+		if id == "" {
+			continue
+		}
+		if r.piiRedaction == nil {
+			r.piiRedaction = make(map[string]bool, len(settings))
+		}
+		r.piiRedaction[id] = enabled
+	}
+	return true
+}
+
+// ProjectPIIRedactionInWorkspace returns the recorded PII redaction setting of
+// projectID. The setting is required, not a hint: when it is unknown, or the
+// workspace is not this result's, it returns ErrProjectResolutionUnavailable
+// so the batch is retried rather than written under a guessed setting.
+//
+// Serving a last-known setting after a failed lookup is deferred; until then
+// an unknown setting always fails.
+func (r *ResolveResult) ProjectPIIRedactionInWorkspace(workspaceID, projectID string) (bool, error) {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID || projectID == "" {
+		return false, fmt.Errorf("%w: project PII redaction setting out of scope", ErrProjectResolutionUnavailable)
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	enabled, ok := r.piiRedaction[projectID]
+	if !ok {
+		return false, fmt.Errorf("%w: project PII redaction setting unknown", ErrProjectResolutionUnavailable)
+	}
+	return enabled, nil
+}
+
 // MissingProjectsInWorkspace prevents a cached name from one workspace from
 // satisfying a lookup for another workspace.
 func (r *ResolveResult) MissingProjectsInWorkspace(workspaceID string, names []string) ([]string, bool) {
@@ -244,6 +289,7 @@ func (r *ResolveResult) DeleteProjectByID(projectID string) bool {
 		}
 	}
 	delete(r.projectTypes, projectID)
+	delete(r.piiRedaction, projectID)
 	return removed
 }
 
@@ -407,16 +453,108 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	return res, nil
 }
 
-const resolveProjectsQuery = `
-		SELECT id, name, trace_type FROM tracer_project
-		WHERE organization_id = $1 AND workspace_id = $2
-		  AND name = ANY($3) AND deleted = false`
+// projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
+// metadata["pii_redaction_enabled"], as a non-null bool computed the way the
+// Python ingest path computes it: metadata is read as `metadata or {}`, then
+// the setting is bool(metadata.get("pii_redaction_enabled", False)). When
+// that lookup raises, Python redacts the project, so such a row reads true.
+// So:
+//   - NULL metadata, or metadata that is JSON null, false, 0, "" or []: false
+//   - any other metadata that is not an object (Python's lookup raises): true
+//   - an object without the key, or with a JSON null value: false
+//   - a JSON boolean value: its value
+//   - a string value: true unless empty, so the string "false" is true
+//   - a number value: true unless zero
+//   - an array or object value: true unless empty
+const projectPIIRedactionExpr = `
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END`
 
-// ResolvedProject is the project a name resolved to and its trace_type
-// ("observe", "experiment").
+// insertQ creates an observe project, or touches the existing one, and returns
+// its id and PII redaction setting. DO UPDATE SET updated_at (a no-op touch)
+// makes RETURNING fire on conflict too, giving the existing row's id and
+// setting without a second query. DO NOTHING would return no row, forcing a
+// fallback SELECT that can't scope by workspace_id + trace_type and may return
+// the wrong project when an org has two projects with the same name in
+// different workspaces.
+//
+// It is one literal because tests outside this package read it from the
+// source; its RETURNING expression is projectPIIRedactionExpr verbatim, which
+// TestInsertQueryReturnsTheSharedPIIRedactionExpr checks.
+const insertQ = `
+		INSERT INTO tracer_project (
+			id, name, organization_id, workspace_id, trace_type,
+			model_type, source, tags, deleted, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, 'GenerativeLLM', 'prototype', '[]', false, now(), now())
+		ON CONFLICT (name, trace_type, organization_id, workspace_id) WHERE NOT deleted
+		DO UPDATE SET updated_at = EXCLUDED.updated_at
+		RETURNING id,
+		CASE
+		  WHEN jsonb_typeof(metadata) = 'object' THEN
+		    CASE jsonb_typeof(metadata -> 'pii_redaction_enabled')
+		      WHEN 'boolean' THEN metadata -> 'pii_redaction_enabled' = 'true'::jsonb
+		      WHEN 'string' THEN metadata -> 'pii_redaction_enabled' <> '""'::jsonb
+		      WHEN 'number' THEN (metadata ->> 'pii_redaction_enabled')::numeric <> 0
+		      WHEN 'array' THEN metadata -> 'pii_redaction_enabled' <> '[]'::jsonb
+		      WHEN 'object' THEN metadata -> 'pii_redaction_enabled' <> '{}'::jsonb
+		      ELSE false
+		    END
+		  ELSE
+		    CASE jsonb_typeof(metadata)
+		      WHEN 'boolean' THEN metadata = 'true'::jsonb
+		      WHEN 'string' THEN metadata <> '""'::jsonb
+		      WHEN 'number' THEN (metadata #>> '{}')::numeric <> 0
+		      WHEN 'array' THEN metadata <> '[]'::jsonb
+		      ELSE false
+		    END
+		END`
+
+// resolveProjectsQuery also reads a PII redaction setting for each name. The
+// lookup is by name only, so one name can match live projects of several
+// trace_types, and the row the caller keeps among them is arbitrary. The
+// setting read on every row is therefore that of the name, not of the row:
+// true when any live project of that name in the same organization and
+// workspace has redaction on, whichever trace_type it has. The rows returned,
+// and so the project id kept for a name, are the same as without the setting:
+// the correlated subquery reads other rows but does not change the outer
+// FROM or WHERE. Unqualified metadata in projectPIIRedactionExpr binds to the
+// subquery's own row.
+const resolveProjectsQuery = `
+		SELECT p.id, p.name, p.trace_type, EXISTS (
+		  SELECT 1 FROM tracer_project o
+		  WHERE o.organization_id = $1 AND o.workspace_id = $2
+		    AND o.name = p.name AND o.deleted = false
+		    AND (` + projectPIIRedactionExpr + `)
+		)
+		FROM tracer_project p
+		WHERE p.organization_id = $1 AND p.workspace_id = $2
+		  AND p.name = ANY($3) AND p.deleted = false`
+
+// ResolvedProject is the project a name resolved to, its trace_type
+// ("observe", "experiment") and the PII redaction setting of its name: on
+// when any live project of that name in the same organization and workspace,
+// of any trace_type, has it on.
 type ResolvedProject struct {
-	ID        string
-	TraceType string
+	ID           string
+	TraceType    string
+	PIIRedaction bool
 }
 
 // ResolveProjects batch-resolves project names to IDs for one exact
@@ -437,7 +575,8 @@ func (r *PGResolver) ResolveProjects(
 }
 
 // ResolveProjectsWithTypes is ResolveProjects plus each project's
-// trace_type, read in the same statement.
+// trace_type and its name's PII redaction setting, read in the same
+// statement.
 func (r *PGResolver) ResolveProjectsWithTypes(
 	ctx context.Context, orgID, workspaceID string, names []string,
 ) (map[string]ResolvedProject, error) {
@@ -462,10 +601,11 @@ func (r *PGResolver) ResolveProjectsWithTypes(
 	result := make(map[string]ResolvedProject, len(names))
 	for rows.Next() {
 		var id, name, traceType string
-		if err := rows.Scan(&id, &name, &traceType); err != nil {
+		var piiRedaction bool
+		if err := rows.Scan(&id, &name, &traceType, &piiRedaction); err != nil {
 			return nil, fmt.Errorf("scan project: %w", err)
 		}
-		result[name] = ResolvedProject{ID: id, TraceType: traceType}
+		result[name] = ResolvedProject{ID: id, TraceType: traceType, PIIRedaction: piiRedaction}
 	}
 	return result, rows.Err()
 }
@@ -507,8 +647,19 @@ func requireExactlyOneDefaultWorkspace(orgID string, ids []string) (string, erro
 // and returns its ID. Mirrors the Django get_or_create_project() in
 // tracer/utils/otel.py — same defaults, same unique constraint.
 func (r *PGResolver) GetOrCreateProject(ctx context.Context, orgID, workspaceID, name, traceType string) (string, error) {
+	id, _, err := r.GetOrCreateProjectWithPIIRedaction(ctx, orgID, workspaceID, name, traceType)
+	return id, err
+}
+
+// GetOrCreateProjectWithPIIRedaction is GetOrCreateProject plus the PII
+// redaction setting of the row it returns, read in the same statement. A new
+// row has no metadata, so its setting is false; an existing row the insert
+// met returns its own setting.
+func (r *PGResolver) GetOrCreateProjectWithPIIRedaction(
+	ctx context.Context, orgID, workspaceID, name, traceType string,
+) (string, bool, error) {
 	if err := validateProjectName(name, "project_name"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if traceType == "" {
 		traceType = ProjectTypeObserve
@@ -520,25 +671,11 @@ func (r *PGResolver) GetOrCreateProject(ctx context.Context, orgID, workspaceID,
 		var err error
 		workspaceID, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 
 	newID := uuid.New().String()
-
-	// DO UPDATE SET updated_at = now() (no-op touch) ensures RETURNING id fires
-	// even on conflict, giving us the existing row's ID without a second query.
-	// DO NOTHING would return no row, forcing a fallback SELECT that can't
-	// scope by workspace_id + trace_type and may return the wrong project when
-	// an org has two projects with the same name in different workspaces.
-	const insertQ = `
-		INSERT INTO tracer_project (
-			id, name, organization_id, workspace_id, trace_type,
-			model_type, source, tags, deleted, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, 'GenerativeLLM', 'prototype', '[]', false, now(), now())
-		ON CONFLICT (name, trace_type, organization_id, workspace_id) WHERE NOT deleted
-		DO UPDATE SET updated_at = EXCLUDED.updated_at
-		RETURNING id`
 
 	var wsPtr *string
 	if workspaceID != "" {
@@ -546,9 +683,10 @@ func (r *PGResolver) GetOrCreateProject(ctx context.Context, orgID, workspaceID,
 	}
 
 	var returnedID string
-	err := r.write.QueryRow(ctx, insertQ, newID, name, orgID, wsPtr, traceType).Scan(&returnedID)
+	var piiRedaction bool
+	err := r.write.QueryRow(ctx, insertQ, newID, name, orgID, wsPtr, traceType).Scan(&returnedID, &piiRedaction)
 	if err != nil {
-		return "", fmt.Errorf("create project: %w", err)
+		return "", false, fmt.Errorf("create project: %w", err)
 	}
-	return returnedID, nil
+	return returnedID, piiRedaction, nil
 }
