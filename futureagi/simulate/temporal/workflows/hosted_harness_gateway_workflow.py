@@ -4,7 +4,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.hosted_harness_gateway import (
@@ -48,9 +48,20 @@ class HostedHarnessGatewayWorkflow:
             except ActivityError as exc:
                 if isinstance(exc.cause, CancelledError):
                     raise
+                # The launch's last failure, when it named its cause.
+                cause = {}
+                if isinstance(exc.cause, ApplicationError) and exc.cause.details:
+                    named = exc.cause.details[0]
+                    cause = named if isinstance(named, dict) else {}
                 recovery = await workflow.execute_activity(
                     "record_hosted_harness_launch_failure",
-                    HostedHarnessLaunchFailureInput(job_id=input.job_id),
+                    HostedHarnessLaunchFailureInput(
+                        job_id=input.job_id,
+                        code=str(cause.get("code") or ""),
+                        message=str(cause.get("message") or ""),
+                        domain=str(cause.get("domain") or ""),
+                        retryable=cause.get("retryable") is not False,
+                    ),
                     task_queue=QUEUE_RUNNER,
                     start_to_close_timeout=timedelta(minutes=1),
                     retry_policy=RetryPolicy(maximum_attempts=3),

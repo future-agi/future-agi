@@ -27,6 +27,7 @@ export const mapScan = (raw) => ({
     evidence: a.evidence ?? [],
     envNames: a.env_names ?? [],
     estimates: a.estimates ?? null,
+    connectedAgentId: a.connected_agent_id ?? null,
   })),
   truncated: !!raw.truncated,
   error: raw.error ?? null,
@@ -35,6 +36,7 @@ export const mapScan = (raw) => ({
 
 export function useStartScan() {
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (source) =>
       unwrap((await axios.post(endpoints.agentDefinitions.scan, source)).data),
   });
@@ -60,6 +62,32 @@ export function useAgentScan(scanId) {
   });
 }
 
+// The connected agent a Vapi, Retell or LiveKit build would run on, with its key
+// names as references; null when there is none.
+export function useConnectedAgent(query) {
+  return useQuery({
+    queryKey: ["agents", "connected-lookup", query],
+    queryFn: async () =>
+      unwrap(
+        (
+          await axios.get(endpoints.agentDefinitions.connected, {
+            params: query,
+          })
+        ).data,
+      ),
+    select: (raw) =>
+      raw?.agent_id
+        ? {
+            id: raw.agent_id,
+            name: raw.agent_name || "",
+            secretRefs: raw.secret_refs || {},
+          }
+        : null,
+    enabled: !!query,
+    staleTime: 30_000,
+  });
+}
+
 export function useConnectAvailability() {
   return useQuery({
     queryKey: ["agents", "connect", "availability"],
@@ -75,6 +103,7 @@ export function useConnectAvailability() {
 export function useConnectAgent() {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: async (body) =>
       unwrap((await axios.post(endpoints.agentDefinitions.connect, body)).data),
     onSuccess: () =>

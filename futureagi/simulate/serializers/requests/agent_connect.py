@@ -15,6 +15,25 @@ GITHUB_ONLY_FIELDS = (
 )
 
 
+class ConnectedAgentQuerySerializer(StrictInputSerializer):
+    """A Vapi or Retell assistant, or a LiveKit agent name and URL, an environment
+    build names."""
+
+    connector = serializers.ChoiceField(
+        choices=("vapi", "retell", "retell_chat", "livekit")
+    )
+    assistant_id = serializers.CharField(
+        max_length=255, required=False, allow_blank=True
+    )
+    agent_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    livekit_url = serializers.CharField(
+        max_length=500, required=False, allow_blank=True
+    )
+    phone_number = serializers.CharField(
+        max_length=32, required=False, allow_blank=True
+    )
+
+
 class AgentSourceRequestSerializer(StrictInputSerializer):
     """A source to find agents in: a GitHub repository at a branch, or an upload."""
 
