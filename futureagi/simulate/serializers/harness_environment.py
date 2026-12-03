@@ -27,6 +27,7 @@ from simulate.constants.scenario_faults import FAULT_MODES
 from simulate.models import HarnessNudge, HostedHarnessJob
 from simulate.models.harness_versioning import TaskSplit
 from simulate.models.readiness_fix import LINE_STATES, ReadinessFixRun
+from simulate.serializers.graded_pass import GradedPassFieldsSerializer
 from simulate.serializers.harness_job import (
     TARGET_SYSTEM_PROMPT_MAX_CHARS,
     HarnessAgentConfigChangeSerializer,
@@ -187,7 +188,9 @@ class RunEnvironmentRefSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
-class HarnessRunSummarySerializer(TrialPassFieldsSerializer):
+class HarnessRunSummarySerializer(
+    GradedPassFieldsSerializer, TrialPassFieldsSerializer
+):
     kind = serializers.ChoiceField(choices=(RUN_KIND_ENVIRONMENT, RUN_KIND_SIMULATE))
     test_execution_id = serializers.UUIDField()
     run_test_id = serializers.UUIDField()

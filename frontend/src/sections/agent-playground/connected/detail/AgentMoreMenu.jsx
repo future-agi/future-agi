@@ -20,6 +20,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import { deleteBlockedReason } from "./agentDelete";
+import VoiceCredentialsDialog from "./VoiceCredentialsDialog";
 
 /**
  * The header's More menu: Delete. A blocked delete says why in the item
@@ -30,6 +31,14 @@ export default function AgentMoreMenu({ agent }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canDelete = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.DELETE][role];
+  const canReenter =
+    agent.connected &&
+    agent.agentKind !== "source" &&
+    [agent.provider, agent.source].some((value) =>
+      ["vapi", "bland"].includes(value),
+    ) &&
+    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
+  const [reentering, setReentering] = useState(false);
   const [anchor, setAnchor] = useState(null);
   const [confirm, setConfirm] = useState(false);
   const remove = useDeleteAgent(agent.id);
@@ -47,7 +56,7 @@ export default function AgentMoreMenu({ agent }) {
         }),
     });
 
-  if (!canDelete) return null;
+  if (!canDelete && !canReenter) return null;
 
   return (
     <>
@@ -70,27 +79,45 @@ export default function AgentMoreMenu({ agent }) {
         slotProps={{ paper: { sx: { minWidth: 220, maxWidth: 300, mt: 0.5 } } }}
         MenuListProps={{ disabledItemsFocusable: true }}
       >
-        <MenuItem
-          disabled={!!blocked}
-          onClick={() => {
-            setAnchor(null);
-            setConfirm(true);
-          }}
-        >
-          <ListItemIcon>
-            <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText
-            primary="Delete"
-            secondary={blocked}
-            primaryTypographyProps={{ typography: "s1" }}
-            secondaryTypographyProps={{
-              typography: "s2",
-              sx: { whiteSpace: "normal" },
+        {canReenter && (
+          <MenuItem
+            onClick={() => {
+              setAnchor(null);
+              setReentering(true);
             }}
-          />
-        </MenuItem>
+          >
+            Re-enter voice credentials
+          </MenuItem>
+        )}
+        {canDelete && (
+          <MenuItem
+            disabled={!!blocked}
+            onClick={() => {
+              setAnchor(null);
+              setConfirm(true);
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:trash-bin-minimalistic-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              primary="Delete"
+              secondary={blocked}
+              primaryTypographyProps={{ typography: "s1" }}
+              secondaryTypographyProps={{
+                typography: "s2",
+                sx: { whiteSpace: "normal" },
+              }}
+            />
+          </MenuItem>
+        )}
       </Menu>
+      {reentering && canReenter && (
+        <VoiceCredentialsDialog
+          agent={agent}
+          onClose={() => setReentering(false)}
+        />
+      )}
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}

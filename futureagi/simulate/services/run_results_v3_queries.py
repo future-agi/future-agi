@@ -771,11 +771,20 @@ def _completed_outcome_whens(
         call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
         then=Value("failed"),
     )
+    # "No eval passed" must hold when an eval is undecided too: ~passed_eval
+    # is NULL then (NOT NULL), so the no_score branch below would not fire and
+    # the call would fall through to inconclusive. The scan reads it as
+    # ``passed is not True``.
+    eval_passed = Case(
+        When(passed_eval, then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
     by_evals = [
         When(failed_eval, then=Value("failed")),
         When(
             Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
-            & ~passed_eval,
+            & Q(Exact(eval_passed, Value(False))),
             then=Value("no_score"),
         ),
         When(errored_eval, then=Value("inconclusive")),

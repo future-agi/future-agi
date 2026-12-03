@@ -47,6 +47,17 @@ from simulate.services.harness_credentials import (  # noqa: F401 - re-exported
 )
 from simulate.services.harness_versioning import diffs, hashing
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding import (
+    MARKER,
+    STORAGE,
+    Source,
+    logical,
+    scope_matches,
+    scope_workspace,
+)
+from simulate.services.voice_binding_writer import plan_write, writer_source
+from tfc.routers import primary_required
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +112,7 @@ _OWN_PAYLOAD_KEYS = (
     QUIET_REQUESTS_KEY,
     RECORDED_AT_BUILD,
 )
-_PROVIDER_ALIASES = {
+_PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
     ProviderType.VAPI: CONNECTOR_ALIASES["vapi"],
     ProviderType.RETELL: CONNECTOR_ALIASES["retell"],
     ProviderType.LIVEKIT: CONNECTOR_ALIASES["livekit"],
@@ -929,26 +940,90 @@ def _keep_one_family(
     secret_set: CredentialSet, provider_secrets: dict[str, str], family: str | None
 ) -> None:
     """Keys of any other provider stay in the blob, by name, instead of being refused."""
-    kept = set(_PROVIDER_ALIASES.get(family, ()))
+    kept = set(_PROVIDER_ALIASES.get(family or "", ()))
     for alias in sorted(set(provider_secrets) - kept):
         secret_set.files.pop(alias, None)
         secret_set.env[alias] = provider_secrets.pop(alias)
 
 
-def _provider_input(provider_type: str, secret_values: Mapping[str, str]):
-    from simulate.services.types.agent_definition import ProviderCredentialsInput
+def _voice_parent(definition, parent, connector) -> tuple[Source, str] | None:
+    """A row type can select the writer, but cannot prove a binding."""
+    from simulate.services.agent_definition import CredentialsNeedReentry
 
-    if provider_type == ProviderType.LIVEKIT:
-        return ProviderCredentialsInput(
-            provider="livekit",
-            livekit_url=secret_values.get("LIVEKIT_URL"),
-            livekit_api_key=secret_values.get("LIVEKIT_API_KEY"),
-            livekit_api_secret=secret_values.get("LIVEKIT_API_SECRET"),
+    label = connector_provider(connector)
+    if connector and logical(label) not in STORAGE:
+        return None
+    try:
+        source = (
+            writer_source(
+                definition,
+                parent.pk,
+                workspace=scope_workspace(
+                    definition.workspace, definition.organization_id
+                ),
+            )
+            if parent is not None
+            else Source(definition, None, None)
         )
-    alias = _PROVIDER_ALIASES[provider_type][0]
-    return ProviderCredentialsInput(
-        provider=str(provider_type), api_key=secret_values.get(alias)
-    )
+    except CredentialsNeedReentry as error:
+        raise HostedHarnessError(
+            "credentials_need_reentry", error.message, status_code=422
+        ) from error
+    if not connector:
+        # Agents-page manual and credential changes may have no runtime payload.
+        # A provider outside voice storage (say "others") keeps today's path even
+        # with a provider row; the row type names the writer only when neither
+        # the version nor the agent names a provider.
+        label = source.snapshot.get("provider") or definition.provider or ""
+        if not label and source.row is not None:
+            label = source.row.provider_type
+    else:
+        # The connector names the logical provider; the parent's own label for it
+        # (livekit_bridge) is kept, as call preparation reads it from the snapshot.
+        held = str(source.snapshot.get("provider") or "")
+        if held and logical(held) == logical(label):
+            label = held
+    return (source, label) if logical(label) in STORAGE else None
+
+
+def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
+    """Only freshly authored aliases are overrides. Parent keys are never inputs."""
+    from simulate.services.agent_definition import CredentialsNeedReentry
+
+    provider = logical(label)
+    values = {"provider": label} if explicit_provider else {}
+    if provider == "livekit":
+        for name, alias in (
+            ("livekit_api_key", "LIVEKIT_API_KEY"),
+            ("livekit_api_secret", "LIVEKIT_API_SECRET"),
+            ("livekit_url", "LIVEKIT_URL"),
+        ):
+            if alias in supplied:
+                values[name] = supplied[alias]
+        # The server comes only from a supplied LIVEKIT_URL value, as before; a URL
+        # in the agent's config is not a credential and is never stored as one.
+        if "agent_name" in config:
+            values["livekit_agent_name"] = config["agent_name"]
+    else:
+        alias = _PROVIDER_ALIASES[STORAGE[provider]][0]
+        if alias in supplied:
+            values["api_key"] = supplied[alias]
+        if "assistant_id" in config or "agent_id" in config:
+            values["assistant_id"] = target_identity({"config": config})[0]
+    data = ProviderCredentialsInput.from_request(values, values, label)
+    try:
+        plan = plan_write(source, data, copying=True, keep_unstamped=True)
+    except CredentialsNeedReentry as error:
+        raise HostedHarnessError(
+            "credentials_need_reentry", error.message, status_code=422
+        ) from error
+    if plan.provider != provider:
+        raise HostedHarnessError(
+            "credentials_need_reentry",
+            "Re-enter the provider credentials",
+            status_code=422,
+        )
+    return plan
 
 
 def _store_provider_credentials(
@@ -959,12 +1034,10 @@ def _store_provider_credentials(
     *,
     keep_keys: bool,
 ) -> None:
-    """The new version's own provider row: a copy of ``template`` (its keys only when
-    ``keep_keys``), then any changed keys. The row exists before syncing, so a
-    definition's legacy row is never moved."""
+    """Non-voice connectors store named environment variables, not voice bindings."""
     from simulate.services.agent_definition import (
         CredentialsNeedReentry,
-        sync_provider_credentials,
+        refuse_moved_secrets,
     )
 
     if template is not None:
@@ -985,17 +1058,29 @@ def _store_provider_credentials(
         )
     else:
         return
+    if provider_secrets:
+        family = family or row.provider_type
+        if family == ProviderType.LIVEKIT:
+            key = provider_secrets.get("LIVEKIT_API_KEY", "")
+            secret = provider_secrets.get("LIVEKIT_API_SECRET", "")
+            server = provider_secrets.get("LIVEKIT_URL", "")
+            try:
+                refuse_moved_secrets(
+                    stored_url=row.server_url,
+                    new_url=server,
+                    api_key=key,
+                    api_secret=secret,
+                )
+            except CredentialsNeedReentry as error:
+                raise HostedHarnessError(
+                    "credentials_need_reentry", error.message, status_code=422
+                ) from error
+            row.api_key, row.api_secret, row.server_url = key, secret, server
+        else:
+            row.api_key = provider_secrets.get(_PROVIDER_ALIASES[family][0], "")
+            row.api_secret, row.server_url = "", ""
+        row.provider_type = family
     row.save()
-    if not provider_secrets or dict(provider_secrets) == _row_values(row):
-        return
-    try:
-        sync_provider_credentials(
-            version, _provider_input(family or row.provider_type, provider_secrets)
-        )
-    except CredentialsNeedReentry as error:
-        raise HostedHarnessError(
-            "credentials_need_reentry", error.message, status_code=422
-        ) from error
 
 
 # --- create -------------------------------------------------------------------------
@@ -1236,19 +1321,80 @@ def create_agent_version(
             if env.agent_version_id != parent.id:
                 raise _agent_versions_unavailable()
             parent_runtime = legacy_side_row(env, parent)
-        parent_row = _own_provider_row(getattr(parent, "id", None))
+        parent_facts = effective_runtime(env, parent_runtime)
+        base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
+        payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
+        connector = str(payload.get("connector") or "")
+        if env is not None and not scope_matches(
+            definition, env.organization_id, env.workspace
+        ):
+            raise HostedHarnessError(
+                "agent_parent_invalid", "Invalid agent scope", status_code=422
+            )
+        if parent is not None and not scope_matches(
+            parent,
+            organization.pk,
+            scope_workspace(definition.workspace, organization.pk),
+        ):
+            raise HostedHarnessError(
+                "agent_parent_invalid", "Invalid version scope", status_code=422
+            )
         legacy_parent = parent_runtime is not None and legacy_runtime(parent_runtime)
         if legacy_parent and env is None:
-            # A legacy row's credentials live in an environment's refs; with no
-            # environment to read them from the new version would drop them.
             raise _agent_versions_unavailable()
-        # A legacy row is shared: the asking environment's own facts are the parent's.
-        parent_facts = effective_runtime(env, parent_runtime)
+        voice_plan = None
+        is_code = (source or {}).get("kind") in {"github", "archive", "remote"} or (
+            not source
+            and getattr(parent_facts, "source_kind", None) in {"github", "archive"}
+        )
+        voice = None if is_code else _voice_parent(definition, parent, connector)
+        voice_family = None
+        if voice is not None:
+            source_tuple, provider_label = voice
+            voice_family = STORAGE[logical(provider_label)]
+            supplied = dict(secret_values or {})
+            if legacy_parent and env is not None:
+                if parent is None or env.agent_version_id != parent.id:
+                    raise _agent_versions_unavailable()
+                # Environment-only legacy secrets have no version owner. A new
+                # version can use its actual parent row or a freshly supplied set.
+                aliases = set(_PROVIDER_ALIASES[voice_family])
+                refs = ((env.payload or {}).get("agent") or {}).get("secret_refs") or {}
+                missing = (set(refs) & aliases) - supplied.keys()
+                if missing and not isinstance(source_tuple.provenance(), tuple):
+                    raise HostedHarnessError(
+                        "credentials_need_reentry",
+                        "Re-enter the provider credentials",
+                        status_code=422,
+                    )
+            voice_plan = _voice_version_plan(
+                source_tuple,
+                provider_label,
+                payload.get("config") or {},
+                supplied,
+                explicit_provider=bool(connector),
+            )
+            proven_parent = isinstance(source_tuple.provenance(), tuple)
+            # With re-entry off, the parent's own unstamped key is carried as
+            # before, so its fingerprint is the parent's too.
+            parent_row = source_tuple.row if proven_parent else voice_plan.legacy_base
+            if parent_row:
+                parent_aliases = _PROVIDER_ALIASES.get(parent_row.provider_type, ())
+                if set(parent_aliases).issubset(replaced):
+                    # Fully retyped values need no decryption of the old tuple.
+                    parent_row = None
+        else:
+            parent_row = _own_provider_row(getattr(parent, "id", None))
         replaced_names: set[str] = set()
         if parent_runtime is None:
             secret_set, provider_secrets = CredentialSet(), _row_values(parent_row)
         elif legacy_parent and env is not None:
-            secret_set, provider_secrets = _legacy_values(env, organization, replaced)
+            skipped = replaced
+            if voice_family is not None:
+                skipped = replaced | set(_PROVIDER_ALIASES[voice_family])
+            secret_set, provider_secrets = _legacy_values(env, organization, skipped)
+            if voice_plan is not None:
+                provider_secrets.update(_row_values(parent_row))
             replaced_names = replaced & set(
                 ((env.payload or {}).get("agent") or {}).get("secret_refs") or {}
             )
@@ -1261,14 +1407,11 @@ def create_agent_version(
         # Not read, but replaced: a change, not an addition.
         parent_fingerprints.update(dict.fromkeys(replaced_names, "unread"))
 
-        base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
-        payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         if agent_payload and base.get("definition_owner"):
             # Who owns the agent is the agent's, whatever the version's settings.
             payload["definition_owner"] = base["definition_owner"]
         for name in _OWN_PAYLOAD_KEYS:
             payload.pop(name, None)
-        connector = str(payload.get("connector") or "")
         kept_keys = kept_provider_keys(
             connector, getattr(parent_facts, "source_kind", None), parent_row
         )
@@ -1276,7 +1419,7 @@ def create_agent_version(
             parent_row = None
         named = set(secret_set.env)
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
-        family = _family(
+        family = voice_family or _family(
             provider_secrets, connector, getattr(parent_row, "provider_type", None)
         )
         if (
@@ -1301,6 +1444,17 @@ def create_agent_version(
         else:
             source_kind, source_facts = parent_kind, copy.deepcopy(parent_source)
             fingerprint = parent_facts.source_fingerprint
+        if voice_plan is not None and not connector:
+            # Include the planned destination in deduplication even when no
+            # connector payload supplied it. Old unbound drafts must not match.
+            # A plan that keeps an unstamped copy as is names no new identity.
+            planned = voice_plan.identity_fields
+            source_facts.update(
+                provider=planned.get("provider"),
+                assistant_id=voice_plan.assistant,
+            )
+            if voice_plan.provider == "livekit":
+                source_facts["agent_name"] = planned.get("livekit_agent_name", "")
         # Visibility and installation, outside the identity: a private clone needs
         # them. A row backfilled without them takes the environment's.
         access = (
@@ -1450,13 +1604,16 @@ def create_agent_version(
             template = parent_row
             if legacy_parent and getattr(parent_row, "provider_type", None) != family:
                 template = None
-            _store_provider_credentials(
-                version,
-                template,
-                provider_secrets,
-                family,
-                keep_keys=not legacy_parent,
-            )
+            if voice_plan is not None:
+                voice_plan.apply(version)
+            else:
+                _store_provider_credentials(
+                    version,
+                    template,
+                    provider_secrets,
+                    family,
+                    keep_keys=not legacy_parent,
+                )
             # Read again: the first snapshot cached the version as having no provider
             # row.
             version = AgentVersion.no_workspace_objects.get(id=version.id)
@@ -3585,20 +3742,37 @@ def _own_snapshot_facts(
     if source_kind == HarnessAgentVersionRuntime.SourceKind.PHONE and phone_number:
         snapshot["contact_number"] = phone_number
     agent_name = (source or {}).get("agent_name")
-    if source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT and agent_name:
+    if (
+        MARKER not in snapshot
+        and source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        and agent_name
+    ):
         snapshot["livekit_agent_name"] = agent_name
     speaks_first = (config or {}).get("target_speaks_first")
     if isinstance(speaks_first, bool):
         snapshot["target_speaks_first"] = speaks_first
 
 
+@primary_required
+@transaction.atomic
 def resnapshot_version(version_id: Any, definition_id: Any = None) -> None:
     """Rebuild a version's snapshot from a fresh read, since the version in hand
     cached its agent and provider row before they were written; never a new version."""
-    versions = AgentVersion.no_workspace_objects.select_related("agent_definition")
-    if definition_id is not None:
-        versions = versions.filter(agent_definition_id=definition_id)
-    fresh = versions.filter(id=version_id).first()
+    versions = AgentVersion.no_workspace_objects.using("default")
+    if definition_id is None:
+        definition_id = (
+            versions.filter(pk=version_id)
+            .values_list("agent_definition_id", flat=True)
+            .first()
+        )
+    locked = AgentDefinition.no_workspace_objects.select_for_update()
+    if not locked.filter(pk=definition_id).exists():
+        return
+    fresh = (
+        versions.select_for_update()
+        .filter(pk=version_id, agent_definition_id=definition_id)
+        .first()
+    )
     if fresh is None:
         return
     snapshot = fresh.create_snapshot(commit_message=fresh.commit_message)
@@ -4004,8 +4178,6 @@ def _shared_definition(job: HostedHarnessJob, key: AgentKey) -> AgentDefinition 
 
 def _provider_identifiers(connector: str, config: Mapping[str, Any]):
     """The non-secret target identifiers a version's provider row carries."""
-    from simulate.services.types.agent_definition import ProviderCredentialsInput
-
     if connector == "livekit":
         agent_name = str(config.get("agent_name") or "").strip()
         return (
@@ -4314,7 +4486,10 @@ def ensure_environment_agent(
     is the environment's own. Its columns are written when it is made, never when it
     is reused.
     """
-    from simulate.services.agent_definition import sync_provider_credentials
+    from simulate.services.agent_definition import (
+        CredentialsNeedReentry,
+        sync_provider_credentials,
+    )
     from simulate.services.harness_versioning.backfill import legacy_agent_payload
     from simulate.services.hosted_harness import _derive_name_from_job
 
@@ -4435,7 +4610,12 @@ def ensure_environment_agent(
         and row is not None
         and row.provider_type == _CONNECTOR_PROVIDERS.get(connector)
     ):
-        sync_provider_credentials(version, identifiers)
+        try:
+            sync_provider_credentials(version, identifiers)
+        except CredentialsNeedReentry as error:
+            raise HostedHarnessError(
+                "credentials_need_reentry", error.message, status_code=422
+            ) from error
         resnapshot_version(version.id)
     mirror_default_status(version)
     metadata.update(
