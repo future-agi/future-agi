@@ -76,10 +76,7 @@ def piece_files(
 ) -> dict[str, bytes]:
     """A version's files; an environment with no version yet, or a backfilled version whose
     archive is gone, reads the default pair's side instead."""
-    fallback = str(
-        ((environment.payload or {}).get("metadata") or {}).get("authoring_object_key")
-        or ""
-    )
+    fallback = archives.own_authoring_key(environment)
     if version is None:
         return (
             piece_side(archives.read_archive(archives.get_archive(fallback)), piece)

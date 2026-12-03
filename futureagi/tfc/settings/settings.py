@@ -30,6 +30,9 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.runtime_setting_specs import (
     validate_runtime_numeric_settings as _validate_runtime_numeric_settings,
 )
+from tfc.settings.skill_load_via import (
+    parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
+)
 
 configure_structlog()
 
@@ -1364,6 +1367,15 @@ HARNESS_AGENT_READING_CHARGE_ENABLED = os.getenv(
 HARNESS_SEED_CONTRACT_ENABLED = os.getenv(
     "HARNESS_SEED_CONTRACT_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+HARNESS_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
+    "HARNESS_HOSTED_DESIGN_REVIEW_ENABLED", ""
+).lower() in ("1", "true", "yes")
+HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
+    "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 
@@ -2036,6 +2048,27 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
+
+
+def _skills_load_via_denylist() -> dict[str, tuple[str, ...]]:
+    """Read the B7 skill-load kill switch (a JSON object, blank denies nothing).
+
+    Keys are "*" (every workspace) or a workspace UUID; values are lists of
+    fi.skill.load.via values whose skill.load rows every Runtime and Observe
+    reader drops at read time, including rows already stored. A typo refuses
+    to start rather than silently denying nothing.
+    """
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        return _parse_skill_load_via_denylist(os.getenv("SKILLS_LOAD_VIA_DENYLIST", ""))
+    except ValueError as exc:
+        raise ImproperlyConfigured(str(exc)) from exc
+
+
+# Read once at start-up: adding or lifting an entry needs a restart (§7.4).
+SKILLS_LOAD_VIA_DENYLIST = _skills_load_via_denylist()
 # Approved standard catalog IDs only, after live credential/tool/usage/deadline
 # verification. Empty by default; no managed/global/environment-key fallback.
 SKILLS_VERIFIED_MODELS = _split_env("SKILLS_VERIFIED_MODELS")

@@ -166,30 +166,38 @@ describe("AgentDetailLayout", () => {
     expect(subline).toHaveTextContent("No environment yet");
   });
 
-  it("syncs a new version from the header", async () => {
-    serve(HOSTED);
-    axios.post.mockResolvedValue({
-      data: { up_to_date: true, version: { version_name_display: "v2" } },
-    });
-    renderAt(`${base(HOSTED)}/overview`);
-    const sync = await screen.findByRole("button", { name: "Sync" });
-    expect(sync).toBeEnabled();
-    fireEvent.click(sync);
-    await waitFor(() =>
-      expect(axios.post).toHaveBeenCalledWith(
-        `/simulate/agent-definitions/${HOSTED.id}/versions/change/`,
-        { kind: "sync" },
-      ),
-    );
-    await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "v2 is already at the latest commit",
-        {
+  it.each([
+    ["a Vapi", HOSTED, "v2 already matches what's on Vapi"],
+    [
+      "a Retell",
+      { ...HOSTED, source: "retell" },
+      "v2 already matches what's on Retell",
+    ],
+    ["a GitHub", CODE, "v2 is already at the latest commit"],
+  ])(
+    "syncs %s agent from the header and says when nothing changed",
+    async (_kind, agent, message) => {
+      serve(agent);
+      axios.post.mockResolvedValue({
+        data: { up_to_date: true, version: { version_name_display: "v2" } },
+      });
+      renderAt(`${base(agent)}/overview`);
+      const sync = await screen.findByRole("button", { name: "Sync" });
+      expect(sync).toBeEnabled();
+      fireEvent.click(sync);
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(
+          `/simulate/agent-definitions/${agent.id}/versions/change/`,
+          { kind: "sync" },
+        ),
+      );
+      await waitFor(() =>
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, {
           variant: "info",
-        },
-      ),
-    );
-  });
+        }),
+      );
+    },
+  );
 
   it("keeps Sync from a viewer", async () => {
     auth.role = "workspace_viewer";

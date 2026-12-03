@@ -530,17 +530,35 @@ class TestContract:
         row = _row(body, key)
         assert row["movement"] == "same"
         assert row["calls"][str(runs[2].id)]
+        # Its eval scores still show how they moved, without better or worse.
+        assert {change["better"] for change in _eval_changes(row, runs[2])} == {None}
         # The same flip in a run of the baseline's split is still a regression.
         _grade(_key_calls(runs[1], key), "failed")
-        assert (
-            _row(_ok(_compare(auth_client, environment, runs, page_size=100)), key)[
-                "movement"
-            ]
-            == "regressed"
-        )
+        row = _row(_ok(_compare(auth_client, environment, runs, page_size=100)), key)
+        assert row["movement"] == "regressed"
+        assert {change["better"] for change in _eval_changes(row, runs[1])} == {False}
+
+    def test_a_run_of_the_baseline_split_on_other_versions_is_not_comparable(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        _split(environment, runs, ["test", "test", "test"])
+        _pin_environment_versions(environment, runs, [1, 1, 2])
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        assert [run["comparability"] for run in body["runs"]] == [
+            {"comparable": True, "reasons": []},
+            {"comparable": True, "reasons": []},
+            {"comparable": False, "reasons": ["different_versions"]},
+        ]
 
     def test_runs_without_a_split_compare_as_before(self, auth_client, environment):
-        body = _ok(_compare(auth_client, environment, _runs(environment)))
+        runs = _runs(environment)
+        # Different environment versions don't matter when no run ran a split.
+        _pin_environment_versions(environment, runs, [1, 2, 3])
+
+        body = _ok(_compare(auth_client, environment, runs))
 
         assert all(run["comparability"]["comparable"] for run in body["runs"])
 
@@ -1327,6 +1345,29 @@ def _diff_call(**fields: Any) -> dict[str, Any]:
     }
 
 
+def test_a_run_not_comparable_shows_its_changes_without_better_or_worse():
+    from simulate.services.run_compare_page import _with_diffs
+
+    base = _diff_call(latency_ms=400.0, csat=8.0)
+    slower = _diff_call(
+        latency_ms=900.0,
+        csat=6.0,
+        sub_goal_results=[{"name": "a", "passed": True}, {"name": "b"}],
+    )
+
+    calls = _with_diffs(
+        {"base": [base], "judged": [slower], "flagged": [slower]}, "base", {"judged"}
+    )
+
+    judged, flagged = calls["judged"][0]["diff"], calls["flagged"][0]["diff"]
+    assert judged["measures"]["latency"] == {"up": True, "better": False, "change": 500}
+    assert flagged["measures"]["latency"] == {"up": True, "better": None, "change": 500}
+    assert flagged["measures"]["csat"]["better"] is None
+    assert judged["sub_goals"] == {"up": False, "better": False, "change": 1}
+    assert flagged["sub_goals"] == {"up": False, "better": None, "change": 1}
+    assert calls["base"][0]["diff"] is None
+
+
 def test_a_call_diff_names_every_change_against_the_baseline_call():
     from simulate.services.run_compare_page import _call_diff
 
@@ -1429,6 +1470,34 @@ def _split(
         HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
             split=split, environment_version=version
         )
+
+
+def _pin_environment_versions(
+    environment: HostedHarnessJob, runs: list[TestExecution], numbers: list[int]
+) -> None:
+    """Pin each run to environment version ``numbers[i]``, keeping any split it ran."""
+    from simulate.models.harness_versioning import HarnessEnvironmentVersion
+
+    versions = {
+        number: HarnessEnvironmentVersion.no_workspace_objects.create(
+            **_version_fields(environment, 100 + number)
+        )
+        for number in set(numbers)
+    }
+    for run, number in zip(runs, numbers, strict=True):
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
+            environment_version=versions[number]
+        )
+
+
+def _eval_changes(row: dict[str, Any], run: TestExecution) -> list[dict[str, Any]]:
+    """Every eval score change on ``run``'s calls in ``row``."""
+    return [
+        change
+        for call in row["calls"][str(run.id)]
+        for change in ((call["diff"] or {}).get("evals") or {}).values()
+        if change
+    ]
 
 
 def _version_fields(environment: HostedHarnessJob, number: int) -> dict[str, Any]:
@@ -2071,7 +2140,7 @@ def test_settled_statuses_are_dropped_when_the_runnable_evals_change(
     assert _scoring(warm)[0] == calls_page["summary"]["scoring"]
 
 
-def _expire_rows(shape: str = "calls:v6") -> dict[str, tuple[Any, Any]]:
+def _expire_rows(shape: str = "calls:v7") -> dict[str, tuple[Any, Any]]:
     """Drop only the cached rows, as when they expire before the compare facts.
 
     Returns the dropped entries, stored as they were, so a test can put them back.
@@ -2267,8 +2336,9 @@ def test_list_groups_hold_the_calls_the_calls_page_groups(auth_client, workspace
 
 # Queries a compare makes: a constant plus one per run warm, five per run cold.
 # +2 fixed since dev: the run payload's readiness labels and its batched connected-call count.
-COLD_QUERIES = (27, 5)
-WARM_QUERIES = (18, 1)
+# -1 each since the environment lookup dropped the list projection prefetch.
+COLD_QUERIES = (26, 5)
+WARM_QUERIES = (17, 1)
 
 
 @pytest.mark.integration

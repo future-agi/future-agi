@@ -99,6 +99,7 @@ def test_provider_poll_emits_one_stable_billing_key_per_rehosted_artifact(
     }
     emitted = []
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_vapi_data", lambda *_args, **_kwargs: normalized)
     monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
@@ -130,6 +131,7 @@ def test_vapi_poll_stores_a_call_whose_customer_is_not_an_object(monkeypatch, cu
         normalized.append(normalized_data)
         return Mock()
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr("tracer.utils.vapi._extract_call_logs", lambda *_a, **_k: None)
     monkeypatch.setattr(op, "_create_observation_span", _span)
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
@@ -161,6 +163,7 @@ def test_retell_rehost_uploads_are_billed_with_project_aware_normalization(
         normalize_calls.append(project_id)
         return normalized
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_retell_data", _normalize_retell)
     monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
