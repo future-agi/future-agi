@@ -766,7 +766,9 @@ def _sourced_environment(user, workspace, key):
         ),
         **{f"{_BUNDLED}{name}/scenario.json": "{}" for name in NAMES[:2]},
     }
-    record_authoring(environment, _authoring(sealed=False, **sealed), origin="authoring")
+    record_authoring(
+        environment, _authoring(sealed=False, **sealed), origin="authoring"
+    )
     environment.refresh_from_db()
     _rows(environment)
     return environment
