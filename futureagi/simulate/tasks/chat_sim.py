@@ -360,7 +360,7 @@ def _read_chat_monitor_cursor() -> tuple[_ChatMonitorKey, _ChatMonitorKey] | Non
     new lap too, so a tick is never skipped."""
     try:
         cursor = cache.get(CHAT_MONITOR_CURSOR_KEY)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any cache failure starts a new lap
         logger.warning("chat_monitor_cursor_read_failed", error=str(e))
         return None
     if not cursor:
@@ -394,7 +394,7 @@ def _write_chat_monitor_cursor(
             },
             timeout=None,
         )
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - a lost cursor only restarts the lap
         logger.warning("chat_monitor_cursor_write_failed", error=str(e))
 
 
