@@ -3,6 +3,11 @@ import uuid
 import django.db.models.deletion
 from django.db import migrations, models
 
+UPDATE_SCOPE = (
+    "postgres:simulate_test_execution",
+    "postgres:tracer_trace_error_group",
+)
+
 
 class Migration(migrations.Migration):
     dependencies = [
