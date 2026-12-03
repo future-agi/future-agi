@@ -434,10 +434,12 @@ class AgentFixCandidateSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixCheckRunSerializer(many=True)
     )
-    def get_check_runs(self, candidate: AgentFixCandidate) -> list[dict]:
-        return AgentFixCheckRunSerializer(
-            self._candidate_check_runs(candidate), many=True, context=self.context
-        ).data
+    def get_check_runs(self, candidate: AgentFixCandidate) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCheckRunSerializer(
+                self._candidate_check_runs(candidate), many=True, context=self.context
+            ).data
+        )
 
     @swagger_serializer_method(
         serializer_or_field=serializers.FloatField(allow_null=True)
@@ -565,7 +567,7 @@ class AgentFixCheckedVersionSerializer(serializers.Serializer):
 
     id = serializers.UUIDField()
     version_number = serializers.IntegerField(allow_null=True)
-    label = serializers.CharField(allow_null=True)
+    label = serializers.CharField(allow_null=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
     ref = serializers.CharField(allow_null=True)
 
 
@@ -659,7 +661,10 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
                 for run in self._verify_chain_runs(fix_run)
             )
             return usd_to_credits(Decimal(total))
-        return usd_to_credits(Decimal(fix_run.fix_spent_usd))
+        spent = getattr(fix_run, "fix_spent_usd", None)
+        return usd_to_credits(
+            Decimal(spent if spent is not None else fix_run.spent_usd)
+        )
 
     @swagger_serializer_method(serializer_or_field=serializers.FloatField())
     def get_committed_credits(self, fix_run: AgentFixRun) -> float:
@@ -674,15 +679,20 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
                 for run in self._verify_chain_runs(fix_run)
             )
             return usd_to_credits(Decimal(total))
-        return usd_to_credits(Decimal(fix_run.committed_usd))
+        committed = getattr(fix_run, "committed_usd", None)
+        return usd_to_credits(
+            Decimal(committed if committed is not None else fix_run.spent_usd)
+        )
 
     @swagger_serializer_method(
         serializer_or_field=AgentFixCandidateSerializer(many=True)
     )
-    def get_candidates(self, fix_run: AgentFixRun) -> list[dict]:
-        return AgentFixCandidateSerializer(
-            self._candidates(fix_run), many=True, context=self.context
-        ).data
+    def get_candidates(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCandidateSerializer(
+                self._candidates(fix_run), many=True, context=self.context
+            ).data
+        )
 
     @swagger_serializer_method(
         serializer_or_field=serializers.ChoiceField(choices=["epoch", "verify"])
@@ -789,11 +799,13 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixCheckRunSerializer(many=True)
     )
-    def get_check_runs(self, fix_run: AgentFixRun) -> list[dict]:
+    def get_check_runs(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
         """The base version's runs; each candidate lists its own."""
-        return AgentFixCheckRunSerializer(
-            base_check_runs(fix_run), many=True, context=self.context
-        ).data
+        return list(
+            AgentFixCheckRunSerializer(
+                base_check_runs(fix_run), many=True, context=self.context
+            ).data
+        )
 
     def to_representation(self, fix_run: AgentFixRun) -> dict:
         data = super().to_representation(fix_run)
@@ -867,10 +879,12 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixCandidateDetailSerializer(many=True)
     )
-    def get_candidates(self, fix_run: AgentFixRun) -> list[dict]:
-        return AgentFixCandidateDetailSerializer(
-            self._candidates(fix_run), many=True, context=self.context
-        ).data
+    def get_candidates(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
+        return list(
+            AgentFixCandidateDetailSerializer(
+                self._candidates(fix_run), many=True, context=self.context
+            ).data
+        )
 
     def to_representation(self, instance: AgentFixRun) -> dict:
         self._review = eval_review(instance)
@@ -883,9 +897,9 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
     @swagger_serializer_method(
         serializer_or_field=AgentFixEvalWarningSerializer(many=True)
     )
-    def get_eval_warnings(self, fix_run: AgentFixRun) -> list[dict]:
+    def get_eval_warnings(self, fix_run: AgentFixRun) -> list[dict[str, Any]]:
         warnings = [one.model_dump() for one in self._review.warnings]
-        return AgentFixEvalWarningSerializer(warnings, many=True).data
+        return list(AgentFixEvalWarningSerializer(warnings, many=True).data)
 
     @swagger_serializer_method(
         serializer_or_field=serializers.ListField(child=serializers.CharField())
@@ -1395,7 +1409,7 @@ class AgentFixVerifyOptionsQuerySerializer(serializers.Serializer):
 class AgentFixVerifyAgentVersionSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField(allow_null=True)
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     ref = serializers.CharField(allow_null=True)
     is_default = serializers.BooleanField()
     created_at = serializers.DateTimeField()

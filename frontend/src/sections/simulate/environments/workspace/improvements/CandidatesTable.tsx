@@ -82,7 +82,9 @@ function TargetCell({ target }: { target: CandidateTarget | null }) {
         sx={{
           typography: "s3",
           fontWeight: 500,
-          width: 52,
+          minWidth: 70,
+          textAlign: "right",
+          flexShrink: 0,
           ...num,
           color:
             delta > 0

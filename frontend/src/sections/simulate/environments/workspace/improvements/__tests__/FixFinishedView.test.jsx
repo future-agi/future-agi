@@ -454,6 +454,33 @@ describe("finished trial presentation", () => {
     expect(chart.queryByText(/best so far|winner/i)).toBeNull();
   });
 
+  it("highlights the latest winner in a multi-winner verify chain", () => {
+    const fix = fixOf("fix-ready-github");
+    const base = fix.candidates[0];
+    fix.candidates = [
+      {
+        ...base,
+        id: "cand-1",
+        attempt: 1,
+        outcome: "winner",
+        verdict: { ...base.verdict, target_pass_rate: [0, 0.33] },
+      },
+      {
+        ...base,
+        id: "cand-2",
+        attempt: 2,
+        outcome: "winner",
+        verdict: { ...base.verdict, target_pass_rate: [0, 1] },
+      },
+    ];
+    const chart = showTrials(fix);
+    expect(
+      chart.getByText(
+        /pass rate on the target scenarios · Candidate 2 · winner/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("explains rejections in product words without displaying engine text", async () => {
     const fix = fixOf("fix-no-improvement");
     const [first, second] = fix.candidates;

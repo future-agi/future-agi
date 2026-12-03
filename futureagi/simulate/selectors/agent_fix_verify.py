@@ -60,12 +60,12 @@ class VerifySplit(NamedTuple):
 
 def is_verify_change(fix_run: AgentFixRun) -> bool:
     """Whether ``fix_run`` verifies a user-selected agent version without a sandbox."""
-    return bool((fix_run.request or {}).get("verify_change"))
+    return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
 def is_verify_mode(fix_run: AgentFixRun) -> bool:
     """Whether ``fix_run`` is a verification run (sandbox-free verify-change or coding-agent attempt)."""
-    req = fix_run.request or {}
+    req = getattr(fix_run, "request", None) or {}
     return bool(req.get("verify_change") or req.get("outside_candidate"))
 
 
@@ -88,7 +88,7 @@ def verify_chain(fix_run: AgentFixRun) -> list[AgentFixRun]:
     Regular Epochs or runs without a source_run return ``[fix_run]``."""
     if not is_verify_mode(fix_run) or fix_run.source_run_id is None:
         return [fix_run]
-    runs = list(
+    runs: list[AgentFixRun] = list(
         with_spend(
             AgentFixRun.no_workspace_objects.filter(
                 VERIFY_MODE_Q,
@@ -172,9 +172,7 @@ def _version_label(version: AgentVersion | None) -> str | None:
         return None
     if version.version_name:
         return version.version_name
-    if version.version_number is not None:
-        return f"v{version.version_number}"
-    return None
+    return f"v{version.version_number}"
 
 
 def _version_ref(version: AgentVersion | None) -> str | None:
@@ -203,8 +201,13 @@ def verify_baseline_view(
     """Baseline run identity for ``AgentFixRunSerializer.baseline_run``."""
     execution_id = getattr(fix_run, "source_execution_id", None)
     run_test_id: UUID | None = None
-    if source_run_links is not None and fix_run.source_run_id in source_run_links:
-        run_test_id = source_run_links[fix_run.source_run_id]
+    source_run_id = fix_run.source_run_id
+    if (
+        source_run_links is not None
+        and source_run_id is not None
+        and source_run_id in source_run_links
+    ):
+        run_test_id = source_run_links[source_run_id]
     if (
         (execution_id is None or run_test_id is None)
         and fix_run.source_run_id
@@ -245,8 +248,6 @@ def checked_version_view(
     if not items:
         return None
     version = items[-1].agent_version
-    if version is None:
-        return None
     return {
         "id": version.id,
         "version_number": version.version_number,
@@ -450,8 +451,9 @@ def must_pass_summary(
 ) -> dict[str, int]:
     """Total must-pass scenarios in the suite and how many passing baseline scenarios
     are re-run with each candidate."""
+    env = source_run.environment if source_run.environment_id else None
     suite_version_id = source_run.suite_version_id or (
-        source_run.environment.suite_version_id if source_run.environment_id else None
+        env.suite_version_id if env is not None else None
     )
     explicit_count = 0
     if suite_version_id is not None:

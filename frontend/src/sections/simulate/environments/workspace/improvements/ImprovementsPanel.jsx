@@ -18,7 +18,6 @@ import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
 import { paths } from "src/routes/paths";
-import { fDateTime } from "src/utils/format-time";
 import {
   FIX_RUNS_PAGE_SIZE,
   fixErrorOf,
@@ -26,10 +25,7 @@ import {
   useEnvironmentFixRuns,
 } from "src/api/simulate-environments/fixRuns";
 import { isOutsideAttempt } from "src/api/simulate-environments/codingAgent";
-import {
-  isVerifyChange,
-  useVerifyOptions,
-} from "src/api/simulate-environments/verifyChange";
+import { useVerifyOptions } from "src/api/simulate-environments/verifyChange";
 
 import { versionLabel } from "src/sections/simulate/epochs/epochGroups";
 
@@ -50,9 +46,9 @@ import {
   STATUS_OPTIONS,
   displayState,
   fixName,
-  formatCredits,
   isShipped,
   listResult,
+  originOf,
   winnerOf,
 } from "./fixRunView";
 import { BUILD_TONES } from "../../buildEnvironment/buildTones";
@@ -98,21 +94,13 @@ const attemptLabel = (fix) => {
 };
 
 function AgentLine({ fix }) {
-  if (isVerifyChange(fix)) {
-    const ver =
-      fix.checked_version?.label ||
-      (fix.agent?.version_number != null ? `v${fix.agent.version_number}` : "");
-    const parts = [fix.agent?.name, ver].filter(Boolean).join(" · ");
-    return (
-      <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-        {parts}
-      </Typography>
-    );
-  }
-  const agent = `${fix.agent.name} · v${fix.agent.version_number}`;
+  const origin = originOf(fix)?.label;
+  const text = isOutsideAttempt(fix)
+    ? [attemptLabel(fix), origin].filter(Boolean).join(" · ")
+    : origin || fix.agent?.name || "";
   return (
     <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-      {isOutsideAttempt(fix) ? `${attemptLabel(fix)} · ${agent}` : agent}
+      {text}
     </Typography>
   );
 }
@@ -148,8 +136,8 @@ const columns = [
   {
     id: "name",
     header: "Name",
-    meta: { flex: 1.6 },
-    minSize: 260,
+    meta: { flex: 1.5 },
+    minSize: 180,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <Box minWidth={0}>
@@ -163,7 +151,7 @@ const columns = [
   {
     id: "status",
     header: "Status",
-    size: 190,
+    size: 155,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <FixStatusChip state={displayState(fix)} />
@@ -172,7 +160,7 @@ const columns = [
   {
     id: "version",
     header: "Version",
-    size: 150,
+    size: 130,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => {
       const version = versionLabel(fix);
@@ -189,43 +177,18 @@ const columns = [
     },
   },
   {
-    id: "result",
-    header: "Result",
-    size: 190,
-    enableSorting: false,
-    cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
-  },
-  {
     id: "output",
     header: "Pull request",
-    size: 150,
+    size: 105,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => <HandOff fix={fix} />,
   },
   {
-    id: "cost",
-    header: "Cost",
-    size: 130,
+    id: "result",
+    header: "Result",
+    size: 185,
     enableSorting: false,
-    cell: ({ row: { original: fix } }) => (
-      <Typography
-        noWrap
-        sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
-      >
-        {formatCredits(fix.spent_credits)}
-      </Typography>
-    ),
-  },
-  {
-    id: "createdAt",
-    header: "Created",
-    size: 170,
-    enableSorting: false,
-    cell: ({ row: { original: fix } }) => (
-      <Typography noWrap sx={{ typography: "s3", color: "text.subtitle" }}>
-        {fDateTime(fix.created_at)}
-      </Typography>
-    ),
+    cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
   },
 ];
 
@@ -327,7 +290,7 @@ export default function ImprovementsPanel({ env }) {
         flexDirection: "column",
       }}
     >
-      <ListToolbar>
+      <ListToolbar sx={{ px: 2 }}>
         <TextField
           select
           size="small"

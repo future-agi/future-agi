@@ -12,6 +12,7 @@ import {
   endingSpent,
   fixName,
   headline,
+  heldBackCountOf,
   heldToRows,
   identityLine,
   isShipped,
@@ -1156,5 +1157,54 @@ describe("ending", () => {
     ];
     expect(endingBroke(fix)).toBe(true);
     expect(endingBroke(byId("fix-failed"))).toBe(false);
+  });
+});
+
+describe("verify-change candidate grouping and verdict cards", () => {
+  it("marks only the latest accepted attempt as Winner in a multi-winner verify chain", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const winner = base.candidates.find((c) => c.outcome === "winner");
+    const fix = {
+      ...base,
+      request: {
+        ...base.request,
+        verify_change: { candidate_agent_version_id: "ver-3", number: 2 },
+      },
+      candidates: [
+        { ...winner, id: "cand-1", attempt: 1, outcome: "winner" },
+        { ...winner, id: "cand-2", attempt: 2, outcome: "winner" },
+      ],
+    };
+    const groups = candidateGroups(fix);
+    const byGroup = Object.fromEntries(groups.map((g) => [g.id, g.rows]));
+    expect(byGroup.winner.map((r) => r.id)).toEqual(["cand-2"]);
+    expect(byGroup.winner[0].result).toBe("Winner");
+    expect(byGroup.finalist.map((r) => r.id)).toEqual(["cand-1"]);
+    expect(byGroup.finalist[0].result).toBe("Passed, not picked");
+  });
+
+  it("uses verify-mode captions on verdictCards and omits Overfit gap", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const fix = {
+      ...base,
+      request: {
+        ...base.request,
+        verify_change: { candidate_agent_version_id: "ver-3", number: 1 },
+      },
+    };
+    const cards = verdictCards(fix);
+    expect(cards.map((c) => c.id)).toEqual(["held", "target"]);
+    expect(cards[0].note).toBe("unseen scenarios on this version");
+    expect(cards[1].note).toBe("on the baseline's failing scenarios");
+  });
+
+  it("returns 0 from heldBackCountOf when request.held_back_scenario_keys is explicitly empty", () => {
+    const base = structuredClone(byId("fix-ready-archive"));
+    const fix = {
+      ...base,
+      plan: { ...base.plan, held_back: 4 },
+      request: { ...base.request, held_back_scenario_keys: [] },
+    };
+    expect(heldBackCountOf(fix)).toBe(0);
   });
 });

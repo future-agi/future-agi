@@ -131,6 +131,14 @@ class RunVersionLabelSerializer(serializers.Serializer):
         read_only=True, required=False, allow_null=True, default=None
     )
 
+    def to_representation(self, instance: Any) -> dict[str, Any]:
+        data: dict[str, Any] = super().to_representation(instance)
+        if data.get("git_ref") is None:
+            data.pop("git_ref", None)
+        if data.get("commit_sha") is None:
+            data.pop("commit_sha", None)
+        return data
+
 
 class RunLockedVersionLabelSerializer(serializers.Serializer):
     """The locked version a run of a split ran under, such as "2026.11.1", and whether

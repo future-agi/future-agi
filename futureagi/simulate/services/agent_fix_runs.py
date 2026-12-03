@@ -300,7 +300,7 @@ def require_variation_room(largest: int, failing_cases: int) -> None:
 
 
 def _is_verify_change(fix_run: AgentFixRun) -> bool:
-    return bool((fix_run.request or {}).get("verify_change"))
+    return bool((getattr(fix_run, "request", None) or {}).get("verify_change"))
 
 
 def retry_fix_run(failed: AgentFixRun, *, user: Any) -> AgentFixRun:

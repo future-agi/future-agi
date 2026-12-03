@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { alpha } from "@mui/material/styles";
 import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -321,8 +320,8 @@ export default function FixVerdict({ fix }) {
               borderRadius: 0.5,
               typography: "s3",
               fontWeight: 600,
-              color: BUILD_TONES.amber,
-              bgcolor: alpha(BUILD_TONES.amber, 0.12),
+              color: "status.warning.fg",
+              bgcolor: "status.warning.bg",
             }}
           >
             Limited validation

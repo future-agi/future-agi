@@ -405,7 +405,7 @@ export default function VerifyChangeDrawer({
                     >
                       What runs
                     </Typography>
-                    <Typography sx={{ typography: "s1", ...num }}>
+                    <Typography sx={{ typography: "s1" }}>
                       {countsSummary(counts)}
                     </Typography>
                   </Stack>

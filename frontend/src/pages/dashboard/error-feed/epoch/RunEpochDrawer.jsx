@@ -577,7 +577,7 @@ function ShipsAsRow({ ship }) {
         >
           {ship.blocked.message}{" "}
           {next ? (
-            <Link component={RouterLink} href={next.href} underline="hover">
+            <Link component={RouterLink} href={next.href} underline="always">
               {next.label}
             </Link>
           ) : null}
@@ -699,7 +699,7 @@ function PlanForm({
                 type="button"
                 underline="hover"
                 onClick={onChangeEnvironment}
-                sx={{ typography: "s3", color: "text.secondary" }}
+                sx={{ typography: "s3", color: "primary.main" }}
               >
                 Change
               </Link>
@@ -726,7 +726,9 @@ function PlanForm({
                   </Typography>
                 ) : null}
                 {diagnosis?.falsifier ? (
-                  <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+                  <Typography
+                    sx={{ typography: "s3", color: "text.secondary" }}
+                  >
                     {`Wrong if: ${diagnosis.falsifier}`}
                   </Typography>
                 ) : null}
@@ -750,24 +752,26 @@ function PlanForm({
           )}
           <Row k="Traces">
             <Typography sx={{ typography: "s2" }}>{traceSummary}</Typography>
-            <Box
-              sx={{
-                mt: 0.75,
-                border: 1,
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
-            >
-              {picks.map((pick, i) => (
-                <PickRow
-                  key={pick.member_id}
-                  pick={pick}
-                  projectId={projectId}
-                  taken={taken.has(pick.member_id)}
-                  onSwap={spares.length ? () => swap(i) : undefined}
-                />
-              ))}
-            </Box>
+            {picks.length > 0 ? (
+              <Box
+                sx={{
+                  mt: 0.75,
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: 1,
+                }}
+              >
+                {picks.map((pick, i) => (
+                  <PickRow
+                    key={pick.member_id}
+                    pick={pick}
+                    projectId={projectId}
+                    taken={taken.has(pick.member_id)}
+                    onSwap={spares.length ? () => swap(i) : undefined}
+                  />
+                ))}
+              </Box>
+            ) : null}
           </Row>
           <Row k="Drafting">
             <Typography sx={{ typography: "s2" }}>
@@ -855,6 +859,7 @@ function PlanForm({
           <Button
             size="small"
             variant="text"
+            disabled={!!blocked || !picks.length}
             onClick={() =>
               setEditingDiagnosis((open) => {
                 if (open) setDiagnosisOverride("");
@@ -1220,7 +1225,7 @@ function ReviewStep({ status }) {
             sx={{ typography: "s3", color: "text.secondary" }}
             data-testid="epoch-review-edit-diagnosis"
           >
-            {editingDiagnosis ? "Hide diagnosis override" : "Edit diagnosis"}
+            {editingDiagnosis ? "Hide diagnosis" : "Edit plan"}
           </Link>
           {editingDiagnosis ? (
             <TextField

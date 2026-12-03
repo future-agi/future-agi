@@ -219,7 +219,7 @@ describe("ImprovementsPanel", () => {
     expect(screen.queryByText(/has the status/)).toBeNull();
   });
 
-  it("shows a fix's name, agent, state, version, held-back result and cost, with Pull request header", () => {
+  it("shows a fix's name, origin, state, version, held-back result, and Pull request header", () => {
     render(<ImprovementsPanel env={env} />);
     expect(
       screen.getByRole("columnheader", { name: "Version" }),
@@ -230,13 +230,12 @@ describe("ImprovementsPanel", () => {
     expect(screen.queryByRole("columnheader", { name: "Hand-off" })).toBeNull();
     const row = within(screen.getByTestId("row-fix-ready-archive"));
     expect(row.getByText("Epoch 10")).toBeInTheDocument();
-    expect(row.getByText("Pickup dispatch agent · v8")).toBeInTheDocument();
+    expect(row.getByText("From run: Run 1")).toBeInTheDocument();
     expect(row.getByText("v8")).toBeInTheDocument();
     expect(row.getByText("Ready for review")).toBeInTheDocument();
     expect(row.getByText("Held back 17% → 83%")).toBeInTheDocument();
     // It counts must-pass regressions, so it says so.
     expect(row.getByText("broke 1 must-pass")).toBeInTheDocument();
-    expect(row.getByText("412 credits")).toBeInTheDocument();
   });
 
   it("shows the hand-off: default when shipped, a pull request link when opened", () => {

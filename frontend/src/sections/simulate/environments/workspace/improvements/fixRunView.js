@@ -405,13 +405,22 @@ export function verdictCards(fix) {
   if (!winner) return [];
   const { target_pass_rate: target, held_back_pass_rate: held } =
     winner.verdict;
+  const verify = isVerifyChange(fix);
   const targetCard = rateCard(
     "target",
     "Target",
     target,
-    "on the scenarios it was tuned on",
+    verify
+      ? "on the baseline's failing scenarios"
+      : "on the scenarios it was tuned on",
   );
   if (!held) return [targetCard];
+  if (verify) {
+    return [
+      rateCard("held", "Held back", held, "unseen scenarios on this version"),
+      targetCard,
+    ];
+  }
   return [
     rateCard("held", "Held back", held, "re-run after the pick"),
     targetCard,
@@ -830,10 +839,14 @@ const groupRank = (id) => {
 const failedTierOf = (c) =>
   (c.verdict?.tiers || []).find((t) => t.status === "failed") || null;
 
-const groupOf = (c) =>
-  ["winner", "finalist", "pending"].includes(c.outcome)
+const groupOf = (c, activeWinner) => {
+  if (c.outcome === "winner") {
+    return !activeWinner || c.id === activeWinner.id ? "winner" : "finalist";
+  }
+  return ["finalist", "pending"].includes(c.outcome)
     ? c.outcome
     : failedTierOf(c)?.name || "rejected";
+};
 
 // Each rejecting check's group, in plain words: what the candidates in it did.
 const GROUP_HEADING = {
@@ -873,7 +886,7 @@ function groupLabel(id, fix, live) {
 // What stopped a candidate, in the words its verdict's own numbers give.
 function candidateResult(c, group, fix, live) {
   if (["winner", "finalist", "pending"].includes(group))
-    return { result: outcomeLabel(c.outcome, live), broke: false };
+    return { result: outcomeLabel(group, live), broke: false };
   if (group === "rejected")
     return { result: oldVerdictLine(c.verdict), broke: false };
   // The server's words for what it broke, as the pull request says them.
@@ -887,10 +900,11 @@ function candidateResult(c, group, fix, live) {
 
 export function candidateGroups(fix) {
   const live = FIX_LIVE_STATES.has(fix.state);
-  const hasWinner = !!winnerOf(fix);
+  const activeWinner = winnerOf(fix);
+  const hasWinner = !!activeWinner;
   const groups = new Map();
   (fix.candidates || []).forEach((c) => {
-    const id = groupOf(c);
+    const id = groupOf(c, activeWinner);
     const target = c.verdict?.target_pass_rate;
     const held = c.verdict?.held_back_pass_rate;
     groups.set(id, [
@@ -1247,7 +1261,7 @@ export function provenOnTargetsOnly(fix) {
 
 export function heldBackCountOf(fix) {
   const keys = fix.request?.held_back_scenario_keys;
-  if (Array.isArray(keys) && keys.length > 0) return keys.length;
+  if (Array.isArray(keys)) return keys.length;
   return typeof fix.plan?.held_back === "number" ? fix.plan.held_back : 0;
 }
 
