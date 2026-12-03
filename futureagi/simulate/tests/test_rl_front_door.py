@@ -772,6 +772,7 @@ class TestSweep:
             "cancelled_unlocked": 0,
             "sandboxes_deleted": 0,
             "delete_failures": 1,
+            "abandoned_charged": 0,
         }
         assert session.state == RlSession.State.EXPIRED
         assert session.ended_at is not None
