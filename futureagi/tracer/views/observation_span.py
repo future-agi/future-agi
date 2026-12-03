@@ -235,6 +235,12 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
 # Bound header and data cells, including blanks for sparse custom attributes.
 SPAN_EXPORT_MAX_CELLS = 100_000
+# Bound the text one export holds: rows are kept in memory and the CSV is
+# buffered before it is sent, so cell counts alone do not bound memory.
+SPAN_EXPORT_MAX_TEXT_CHARS = 16_000_000
+# A later page starts only with this much of the shared wall left, so the
+# walk does not admit a page it cannot finish.
+SPAN_EXPORT_MIN_PAGE_MS = 2_000
 # A cursor carries the widened scan slice to its next response. Lanes without
 # a seed width policy cap that carried width at the unmeasured ceiling the
 # row-budgeted lanes use (FilterSeedWidthPolicy.unsignalled_cap).
@@ -292,9 +298,15 @@ SPAN_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 SPAN_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 
 
-# A later export page answering with these statuses lost its scope mid-walk.
+# A later export page answering with one of these statuses fails the export
+# closed. Page 1 already validated the request shape and filters, so a later
+# 400 can only mean the project left the caller's scope ("Project not found or
+# access denied"), the continuation cursor no longer verifies for this scope
+# (``cursor_mismatch`` and the other cursor errors), or the filter principal is
+# gone. 401/403/404 are kept for any future authorization check on this path.
 _SCOPE_FAILURES = frozenset(
     {
+        status.HTTP_400_BAD_REQUEST,
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_403_FORBIDDEN,
         status.HTTP_404_NOT_FOUND,
@@ -4508,6 +4520,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         export_deadline = ReadDeadline.start(SPAN_LIST_WALL_DEADLINE_MS)
         rows: list[dict[str, Any]] = []
         columns: set[str] = set()
+        text_chars = 0
         metadata: dict[str, Any] = {}
         cursor = None
         stopped_early = False
@@ -4515,8 +4528,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         while True:
             if cursor is not None:
                 try:
-                    export_deadline.remaining_ms()
+                    remaining_ms = export_deadline.remaining_ms()
                 except ReadDeadlineExceeded:
+                    remaining_ms = 0
+                if remaining_ms < SPAN_EXPORT_MIN_PAGE_MS:
                     stopped_early = True
                     break
             page_response = self.list_spans_observe(
@@ -4542,19 +4557,32 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             result = (page_response.data or {}).get("result", {})
             metadata = dict(result.get("metadata") or {})
             page_rows = result.get("table") or ()
+            # An empty, unfinished scan checkpoint proves nothing about any
+            # exported row, so its exactness is not the export's. Every other
+            # page's exactness is, whether or not the walk continues after it.
+            if page_rows or metadata.get("query_complete") is not False:
+                inexact = inexact or (
+                    metadata.get("query_exact") is False
+                    or metadata.get("ordering_exact") is False
+                )
             for row in page_rows:
                 # New keys widen the header and *every* earlier row, not just
                 # this row. Reject an over-wide row before copying its keys.
                 max_columns = SPAN_EXPORT_MAX_CELLS // (len(rows) + 2)
+                row_chars = sum(
+                    len(str(value)) for value in row.values() if value is not None
+                )
                 if (
                     len(rows) >= max_rows
                     or len(row) > max_columns
                     or len(columns.union(row)) > max_columns
+                    or text_chars + row_chars > SPAN_EXPORT_MAX_TEXT_CHARS
                 ):
                     stopped_early = True
                     break
                 columns.update(row)
                 rows.append(row)
+                text_chars += row_chars
             if stopped_early:
                 break
             next_cursor = metadata.get("next_cursor")
@@ -4563,17 +4591,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if len(rows) >= max_rows:
                 stopped_early = True
                 break
-            # An empty, unfinished scan checkpoint marks the page inexact,
-            # not any exported row. Resuming its cursor covers the rest.
-            if page_rows or metadata.get("query_complete") is not False:
-                inexact = inexact or (
-                    metadata.get("query_exact") is False
-                    or metadata.get("ordering_exact") is False
-                )
             cursor = next_cursor
 
         if stopped_early:
             metadata["has_more"] = True
+        # The export is exact only if every page that carried rows was.
+        metadata.pop("query_exact", None)
+        metadata.pop("ordering_exact", None)
         if inexact:
             metadata["query_exact"] = False
         return None, rows, metadata

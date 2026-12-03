@@ -66,7 +66,8 @@ def test_span_export_row_cap_has_a_bounded_integer_override():
     spec = INTERACTIVE_READ_SETTING_SPECS[name]
     assert spec.parse(name) == 1_000
     assert spec.parse(name, "3") == 3
-    for invalid in ("0", "10001"):
+    assert spec.parse(name, "5000") == 5_000
+    for invalid in ("0", "5001"):
         with pytest.raises(ValueError, match=name):
             spec.parse(name, invalid)
 

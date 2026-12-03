@@ -991,6 +991,9 @@ def test_span_export_keeps_earlier_pages_when_a_later_page_fails():
 @pytest.mark.parametrize(
     "scope_status",
     [
+        # What the list view actually answers for a lost project, a cursor
+        # that no longer verifies, or a lost filter principal.
+        status.HTTP_400_BAD_REQUEST,
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_403_FORBIDDEN,
         status.HTTP_404_NOT_FOUND,
@@ -1071,6 +1074,98 @@ def test_span_export_resuming_an_empty_scan_checkpoint_finishes_without_a_marker
         "c2",
     ]
     assert _rows(response) == [["span_id"], ["span-1"], ["span-2"]]
+
+
+@pytest.mark.parametrize("stop", ["deadline", "later-failure"])
+def test_span_export_stopping_after_an_empty_checkpoint_is_not_inexact(stop):
+    checkpoint = _span_page(
+        [],
+        next_cursor="c2",
+        query_complete=False,
+        query_exact=False,
+        ordering_exact=False,
+    )
+    first = _span_page([{"span_id": "span-1"}], next_cursor="c1")
+    if stop == "deadline":
+        # The shared wall runs out once the checkpoint page has been read, so
+        # the walk stops before page three.
+        served = []
+
+        def page(*_args, **_kwargs):
+            served.append(1)
+            return [first, checkpoint][len(served) - 1]
+
+        with (
+            patch("tracer.views.observation_span.SPAN_LIST_WALL_DEADLINE_MS", 60_000),
+            patch(
+                "tracer.views.observation_span.ReadDeadline.elapsed_ms",
+                side_effect=lambda: 60_000 if len(served) >= 2 else 0,
+            ),
+        ):
+            response, listing = _export_spans(page)
+        assert listing.call_count == 2
+    else:
+        failure = SimpleNamespace(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        response, _listing = _export_spans([first, checkpoint, failure])
+
+    # Truncated, but the only exported row came from an exact page.
+    assert _rows(response) == [
+        ["span_id"],
+        ["span-1"],
+        [
+            "# export truncated after 1 rows; refine filters to export a complete bounded page"
+        ],
+    ]
+
+
+def test_span_export_does_not_start_a_page_it_cannot_finish():
+    with (
+        patch("tracer.views.observation_span.SPAN_LIST_WALL_DEADLINE_MS", 60_000),
+        patch("tracer.views.observation_span.SPAN_EXPORT_MIN_PAGE_MS", 2_000),
+        patch(
+            "tracer.views.observation_span.ReadDeadline.elapsed_ms", return_value=59_000
+        ),
+    ):
+        response, listing = _export_spans(
+            [
+                _span_page([{"span_id": "span-1"}], next_cursor="c1"),
+                _span_page([{"span_id": "never-read"}]),
+            ]
+        )
+
+    # One second left is under the two-second floor: page two never starts.
+    assert listing.call_count == 1
+    assert _rows(response)[-1] == [
+        "# export truncated after 1 rows; refine filters to export a complete bounded page"
+    ]
+
+
+def test_span_export_bounds_the_text_it_holds():
+    with patch("tracer.views.observation_span.SPAN_EXPORT_MAX_TEXT_CHARS", 10):
+        response, listing = _export_spans(
+            [
+                _span_page(
+                    [
+                        {"span_id": "1", "input": "abcd"},
+                        {"span_id": "2", "input": "efgh"},
+                    ],
+                    next_cursor="c1",
+                ),
+                _span_page([{"span_id": "never-read"}]),
+            ]
+        )
+
+    # Rows one and two hold five characters each, exactly the budget; the
+    # third row would exceed it, so the walk stops there.
+    assert listing.call_count == 2
+    assert _rows(response) == [
+        ["span_id", "input"],
+        ["1", "abcd"],
+        ["2", "efgh"],
+        [
+            "# export truncated after 2 rows; refine filters to export a complete bounded page"
+        ],
+    ]
 
 
 def test_span_export_discloses_an_inexact_page_anywhere_in_the_walk():

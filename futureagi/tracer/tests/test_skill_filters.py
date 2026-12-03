@@ -2636,6 +2636,47 @@ def test_scope_export_marks_truncation_at_the_row_cap(
 
 @pytest.mark.django_db
 @pytest.mark.integration
+@pytest.mark.parametrize("loss", ["project-left-scope", "cursor-no-longer-verifies"])
+def test_scope_export_fails_closed_when_a_later_page_loses_scope(
+    auth_client, bounded_scope_corpus, monkeypatch, loss
+):
+    """A scope loss after page one releases no rows, through the real list view."""
+    from tracer.models.project import Project
+    from tracer.views import observation_span as span_views
+
+    project, items, _spans = bounded_scope_corpus
+    monkeypatch.setattr(span_views, "BOUNDED_SPAN_EXPORT_PAGE_SIZE", 2)
+    original = span_views.ObservationSpanView.list_spans_observe
+    later_statuses = []
+
+    def list_page(self, request, *args, **kwargs):
+        if kwargs.get("export_cursor"):
+            if loss == "project-left-scope":
+                # Soft-deleted between pages: the project is out of scope.
+                Project.no_workspace_objects.filter(pk=project).update(deleted=True)
+            else:
+                # A continuation that no longer verifies for this scope.
+                kwargs["export_cursor"] = kwargs["export_cursor"][:-4] + "AAAA"
+        response = original(self, request, *args, **kwargs)
+        if kwargs.get("export_cursor"):
+            later_statuses.append(response.status_code)
+        return response
+
+    monkeypatch.setattr(span_views.ObservationSpanView, "list_spans_observe", list_page)
+    response = auth_client.get(
+        "/tracer/observation-span/get_spans_export_data/",
+        {"project_id": project, "filters": json.dumps(items)},
+    )
+
+    # The real later-page answer is a 400, and the export returns it as is:
+    # no CSV, so page one's rows are not released.
+    assert later_statuses == [400]
+    assert response.status_code == 400
+    assert not response.get("Content-Type", "").startswith("text/csv")
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
 def test_scope_bulk_selection(bounded_scope_corpus):
     from model_hub.services.bulk_selection import _resolve_span_ids_clickhouse
 
