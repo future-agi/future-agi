@@ -559,16 +559,31 @@ def apply_agent_version(
     """
     stored = runtime.agent_payload or {}
     agent = dict(payload.get("agent") or {})
+    from simulate.services.harness_releases import COMPOSABLE
+
     requested_connector = agent.get("connector")
+    connector = _normalized_runtime_connector(
+        runtime,
+        stored.get("connector"),
+        requested_connector=requested_connector,
+    )
+    metadata = payload.get("metadata") or {}
+    # A ready-world binding imports a provider copy so its tools reach the world.
+    # Keep that execution mode while taking the connected version's own settings.
+    keep_provider_import = (
+        bool(metadata.get("adaptation") or metadata.get("release_composition"))
+        and agent.get("mode") == "provider_import"
+        and stored.get("mode") == "connect_only"
+        and connector == requested_connector
+        and (connector, "provider_import") in COMPOSABLE
+    )
     own_config = agent.get("config") or {}
     for name in _RUN_AGENT_FIELDS:
         if name in stored or name in agent:
             agent[name] = copy.deepcopy(stored.get(name))
-    agent["connector"] = _normalized_runtime_connector(
-        runtime,
-        agent.get("connector"),
-        requested_connector=requested_connector,
-    )
+    agent["connector"] = connector
+    if keep_provider_import:
+        agent["mode"] = "provider_import"
     agent["config"] = copy.deepcopy(stored.get("config") or {})
     _restore_redacted(agent["config"], own_config, runtime, environment_id)
     agent["secret_refs"] = {
