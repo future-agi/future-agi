@@ -136,8 +136,8 @@ const columns = [
   {
     id: "name",
     header: "Name",
-    meta: { flex: 1.5 },
-    minSize: 180,
+    meta: { flex: 1.4 },
+    minSize: 170,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <Box minWidth={0}>
@@ -151,7 +151,7 @@ const columns = [
   {
     id: "status",
     header: "Status",
-    size: 155,
+    size: 145,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => (
       <FixStatusChip state={displayState(fix)} />
@@ -160,7 +160,7 @@ const columns = [
   {
     id: "version",
     header: "Version",
-    size: 130,
+    size: 125,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => {
       const version = versionLabel(fix);
@@ -186,7 +186,7 @@ const columns = [
   {
     id: "result",
     header: "Result",
-    size: 185,
+    size: 180,
     enableSorting: false,
     cell: ({ row: { original: fix } }) => <FixResult fix={fix} />,
   },
@@ -288,9 +288,11 @@ export default function ImprovementsPanel({ env }) {
         minHeight: 0,
         display: "flex",
         flexDirection: "column",
+        px: 2,
+        pb: 2,
       }}
     >
-      <ListToolbar sx={{ px: 2 }}>
+      <ListToolbar>
         <TextField
           select
           size="small"
