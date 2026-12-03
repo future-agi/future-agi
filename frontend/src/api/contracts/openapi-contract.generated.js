@@ -122732,7 +122732,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
         },
       },
-      "x-nullable": true,
     },
     AskQuestionSummary: {
       required: ["key", "name", "answer_type", "labels", "kinds", "counts"],
