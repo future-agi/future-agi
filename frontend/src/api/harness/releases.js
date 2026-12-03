@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
@@ -8,11 +8,23 @@ import { apiPath } from "src/api/contracts/api-surface";
 export const listHarnessReleases = async () =>
   (await axios.get(apiPath("/simulate/api/harness-releases/"))).data;
 
-// Takes `{suite_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
+// Takes `{suite_id | environment_id, agent_version_id, agent, name, idempotency_key}` and answers 202 with the
 // hosted job it started; a completed adaptation creates the composed environment.
 export const createHarnessAdaptation = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-adaptations/"), payload))
     .data;
+
+// Connects an agent version onto a Build from scratch environment in place: the same adaptation
+// sent with `environment_id`, whose composition, once approved, is that environment.
+export function useConnectAgentInPlace() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: createHarnessAdaptation,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["harness-jobs"] }),
+    meta: { errorHandled: true },
+  });
+}
 
 // Takes `{suite_id, name, change, idempotency_key}` (no agent) and answers 202 with the
 // job that builds a private copy of the ready world with the change; the builder starts from it.

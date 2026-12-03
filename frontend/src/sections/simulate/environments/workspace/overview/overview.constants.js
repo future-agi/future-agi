@@ -145,11 +145,8 @@ export const AGENT_SUMMARY_COPY = {
   copied: "Copied to clipboard",
   copyFailed: "Couldn't copy the prompt",
   connect: "Connect agent",
-  change: "Change",
   tracingNudge:
     "Link a tracing project on the agent's page to see its traces with each run.",
-  readinessPending:
-    "Which scenarios are ready to run for this agent shows here once connecting is saved on the server.",
 };
 
 // The environment shape Overview reads. Local PropTypes.shape (Phase-2 owns the
@@ -377,8 +374,7 @@ export const versionLine = (defaults) => {
     defaults?.agent?.label && `agent ${defaults.agent.label}`,
     repo,
     source.commit_sha?.slice(0, 7),
-    defaults?.environment?.label &&
-      `environment ${defaults.environment.label}`,
+    defaults?.environment?.label && `environment ${defaults.environment.label}`,
     defaults?.suite?.label && `scenarios ${defaults.suite.label}`,
   ]
     .filter(Boolean)

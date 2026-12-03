@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { render } from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderPage } from "src/utils/test-utils";
 import ConnectAgentDrawer from "../ConnectAgentDrawer";
 
 const agents = vi.hoisted(() => ({ list: [] }));
@@ -39,6 +40,14 @@ vi.mock("src/api/agents/agentConnect", () => ({
     isError: false,
   }),
 }));
+// Connecting answers with the adaptation job whose review opens next.
+const connectInPlace = vi.hoisted(() => vi.fn());
+vi.mock("src/api/harness/releases", async () => {
+  const { useMutation } = await import("@tanstack/react-query");
+  return {
+    useConnectAgentInPlace: () => useMutation({ mutationFn: connectInPlace }),
+  };
+});
 vi.mock(
   "src/sections/agent-playground/connected/detail/AgentVersionSelect",
   () => ({ default: ({ value }) => <div>{`version ${value}`}</div> }),
@@ -51,12 +60,28 @@ const agent = (n) => ({
   source: "github",
 });
 
+const env = { id: "env-1", name: "Refund desk", suiteId: "suite-1" };
+const render = (ui) =>
+  renderPage(
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
+  );
+
 describe("ConnectAgentDrawer", () => {
-  it("searches long lists on the server, and uses the picked agent's production version", async () => {
+  it("searches long lists on the server, and connects the picked agent's production version in place", async () => {
     agents.list = [1, 2, 3].map(agent);
-    const onPick = vi.fn();
+    fitOf.fit = {
+      total: 1,
+      unmeasured: [],
+      agent: { name: "Agent 2", version: "v1" },
+      rows: [{ world: "lookup_booking", agent: "find_order", kind: "mapped" }],
+      platform_actions: [],
+      agent_tools: [{ name: "find_order" }],
+    };
+    connectInPlace
+      .mockRejectedValueOnce({ error: "environment_run_in_progress" })
+      .mockResolvedValueOnce({ job: { job_id: "adapt-1" } });
     const { unmount } = render(
-      <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={onPick} />,
+      <ConnectAgentDrawer open env={env} onClose={vi.fn()} />,
     );
     expect(screen.queryByPlaceholderText("Search")).toBeNull();
     const row = screen.getByRole("radio", { name: "Agent 2" });
@@ -66,19 +91,25 @@ describe("ConnectAgentDrawer", () => {
     const use = screen.getByRole("button", { name: "Use Agent 2 here" });
     await waitFor(() => expect(use).toBeEnabled());
     await userEvent.click(use);
-    expect(onPick).toHaveBeenCalledWith(
+    expect(
+      await screen.findByText(/A run of this environment is still going/),
+    ).toBeInTheDocument();
+    await userEvent.click(use);
+    await waitFor(() => expect(window.location.pathname).toMatch(/adapt-1/));
+    expect(connectInPlace.mock.lastCall[0]).toEqual(
       expect.objectContaining({
-        agentId: "agent-2",
-        versionId: "ver-1",
-        versionLabel: "v1",
+        environment_id: "env-1",
+        suite_id: "suite-1",
+        agent_version_id: "ver-1",
+        pairing: { lookup_booking: "find_order" },
+        mode: "review",
       }),
     );
+    fitOf.fit = null;
     unmount();
 
     agents.list = [1, 2, 3, 4, 5, 6, 7].map(agent);
-    render(
-      <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={vi.fn()} />,
-    );
+    render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     expect(listAgents).toHaveBeenLastCalledWith(
       expect.objectContaining({
         search: "",
@@ -95,9 +126,7 @@ describe("ConnectAgentDrawer", () => {
 
   it("offers a chat environment only the ways that bring a chat agent", async () => {
     agents.list = [];
-    render(
-      <ConnectAgentDrawer open env={{}} onClose={vi.fn()} onPick={vi.fn()} />,
-    );
+    render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     await userEvent.click(
       screen.getByRole("button", { name: /Connect a new chat agent/ }),
     );
@@ -124,14 +153,7 @@ describe("ConnectAgentDrawer", () => {
       platform_actions: [],
       agent_tools: [],
     };
-    render(
-      <ConnectAgentDrawer
-        open
-        env={{ suiteId: "suite-1" }}
-        onClose={vi.fn()}
-        onPick={vi.fn()}
-      />,
-    );
+    render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     // A phone agent has no tools to pair, so it can't be picked.
     expect(screen.getByRole("radio", { name: "Phone line" })).toBeDisabled();
     await userEvent.click(screen.getByRole("radio", { name: "Agent 1" }));

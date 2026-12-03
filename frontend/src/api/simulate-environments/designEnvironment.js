@@ -51,7 +51,7 @@ export function designEnvironmentOf(draft, now = Date.now()) {
   const summary = designSummary({ ...draft, readUntil: 0 }, now);
   const done = (part) =>
     build?.stages.find((s) => s.id === PART_STAGE[part])?.status === "done";
-  const agent = draft.connectedAgent || draft.agent;
+  const agent = draft.agent;
   const voice = summary.brief.channel === "Voice";
   const env = {
     id: draft.id,
@@ -135,7 +135,7 @@ const iso = (ms) => new Date(ms).toISOString();
 export function designVersionsOf(envId) {
   const draft = draftOf(envId);
   const release = draft?.release;
-  const agent = draft?.connectedAgent || draft?.agent;
+  const agent = draft?.agent;
   const agentRows = agent
     ? [
         {
@@ -295,14 +295,6 @@ export function designReviewOf(envId) {
     sample_scenario_total: envState?.scenarios.length ?? 0,
   };
 }
-
-/** The agent picked on a saved design's environment, kept with the draft. */
-export const connectDesignEnvAgent = (envId, pick) =>
-  useDesignDraftStore.getState().connectDesignAgent(envId, {
-    id: pick.agentId,
-    name: pick.name,
-    version: pick.versionLabel || null,
-  });
 
 // Writes a design's environment can't take until it's on the server.
 export const designNotSaved = () =>
