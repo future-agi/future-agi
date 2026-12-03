@@ -77739,7 +77739,7 @@
                     {
                         "name": "Idempotency-Key",
                         "in": "header",
-                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
                         "required": true,
                         "type": "string"
                     }
@@ -79332,7 +79332,7 @@
                     {
                         "name": "Idempotency-Key",
                         "in": "header",
-                        "description": "One key per build or run; reuse only for the same operation. MCP callers supply a UUID.",
+                        "description": "A fresh UUID per build or run; reuse it only to repeat the same operation.",
                         "required": true,
                         "type": "string"
                     }
