@@ -46,7 +46,7 @@ from ee.agenthub.eval_orchestrator.utils import (
 logger = structlog.get_logger(__name__)
 
 
-def _parse_kb_id(value: Any) -> Optional[uuid.UUID]:
+def _parse_kb_id(value: Any) -> uuid.UUID | None:
     """Parse a knowledge base id in any form uuid.UUID accepts, else None."""
     if value is None:
         return None
