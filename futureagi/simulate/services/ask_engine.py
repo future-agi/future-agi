@@ -65,6 +65,7 @@ from simulate.services.ask_selection import (
     Question,
     check_before_launch,
     launch_gate,
+    refuse_without_agent_evaluator,
 )
 from simulate.services.call_evidence import (
     READER_VERSION,
@@ -402,6 +403,9 @@ def configured_eval(
 
     There is one path and it takes a mapping. With none, the mapping the check
     proposes is used, and an eval it cannot map every key of is not offered."""
+    # The code first: without it every check below that asks the evaluator answers
+    # "not offered", which would hide why.
+    refuse_without_agent_evaluator()
     config = template.config or {}
     labels = _labels_of(template)
     if (

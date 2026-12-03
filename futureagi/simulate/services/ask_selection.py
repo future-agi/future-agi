@@ -9,7 +9,8 @@ Before launch, every call is read for the kinds each question lists, and the
 counts by kind and cause are shown. The launch then passes Instant Eval's gate
 or is refused with the reason: every ask needs the Instant Eval capability; a
 typed question also needs the organisation's key for its decision model and
-credits, and a configured eval needs agent evals and usage left. Nothing here
+credits, and a configured eval needs the agent evaluator's code in the build, agent
+evals and usage left. Nothing here
 calls an evaluator or spends anything.
 """
 
@@ -233,6 +234,24 @@ def _refuse_too_many_gradings(calls: int, questions: int) -> None:
             calls=calls,
             questions=questions,
             gradings=calls * questions,
+        )
+
+
+AGENT_EVALUATOR_UNAVAILABLE = "AGENT_EVALUATOR_UNAVAILABLE"
+
+
+def refuse_without_agent_evaluator() -> None:
+    """Refuses where the agent evaluator's code is not in the build: a configured
+    eval is graded by it, and without it each row would fail on a stub. Asked first,
+    before the plan or usage, as the decision model's code is for a typed question.
+    Raised before any row is written."""
+    from simulate.ee_boundary import agent_evaluator_present
+
+    if not agent_evaluator_present():
+        raise LaunchRefused(
+            AGENT_EVALUATOR_UNAVAILABLE,
+            "A configured evaluation needs the enterprise folder, which isn't in "
+            "this build. Typed questions don't.",
         )
 
 
@@ -564,6 +583,8 @@ def launch_gate(
     key and credits. Nothing is spent or kept here; a key that is read is dropped at
     once."""
     questions = _checked_questions(questions)
+    if any(question.priced_by_use for question in questions):
+        refuse_without_agent_evaluator()
     if answers < 1:
         raise LaunchRefused(
             "nothing_ready", "No selected call has the evidence these questions read."

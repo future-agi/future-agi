@@ -364,3 +364,63 @@ def test_an_eval_that_names_every_input_in_its_criteria_is_offered_with_a_mappin
     )
 
     assert definition.inputs == (("agent_prompt", Kind.TRANSCRIPT),)
+
+
+# --- the agent evaluator's code is in the build -------------------------------------
+
+
+@pytest.mark.django_db
+def test_the_gate_asks_for_the_agent_evaluators_code_before_anything_else(
+    organization, workspace, user
+):
+    from unittest.mock import patch
+
+    from simulate.services.ask_selection import launch_gate
+
+    template = _template(organization, workspace, user)
+    configured_question = configured_eval(
+        "c1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions", "tool_calls": "scenario"},
+    ).as_question()
+
+    with (
+        patch("simulate.ee_boundary.agent_evaluator_present", return_value=False),
+        patch("simulate.services.ask_selection._agent_evals_allowed") as plan,
+        patch("simulate.services.ask_selection._usage_check") as usage,
+        pytest.raises(LaunchRefused) as refused,
+    ):
+        # No answers either: the code is asked before the ask is found empty.
+        launch_gate(
+            organization=organization,
+            workspace_id=workspace.id,
+            questions=[configured_question],
+            answers=0,
+        )
+
+    assert refused.value.code == "AGENT_EVALUATOR_UNAVAILABLE"
+    assert "enterprise folder" in refused.value.message
+    plan.assert_not_called()
+    usage.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_typed_question_does_not_ask_for_the_agent_evaluators_code(
+    organization, workspace, gate_passes
+):
+    from unittest.mock import patch
+
+    from simulate.services.ask_selection import launch_gate
+
+    with patch(
+        "simulate.ee_boundary.agent_evaluator_present", return_value=False
+    ) as present:
+        launch_gate(
+            organization=organization,
+            workspace_id=workspace.id,
+            questions=[typed._question().as_question()],
+            answers=2,
+        )
+
+    present.assert_not_called()

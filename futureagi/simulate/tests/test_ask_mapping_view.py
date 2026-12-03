@@ -688,3 +688,69 @@ def test_a_number_of_answers_sent_with_typed_questions_only_is_held_too(
     assert wrong.data["code"] == "answers_changed"
     assert right.status_code == status.HTTP_201_CREATED, right.data
     assert SimulateAsk.objects.count() == 1
+
+
+# --- the agent evaluator's code is not in the build ---------------------------------
+
+
+@pytest.mark.django_db
+def test_without_the_ee_folder_a_configured_eval_is_refused_at_the_check_and_the_launch(
+    auth_client, run, calls, template, queued
+):
+    from django.urls import get_resolver
+
+    questions = [_eval(template)]
+    # The URLconf is loaded with the app, not under the missing folder.
+    list(get_resolver().url_patterns)
+    with (
+        patch("simulate.services.ask_selection._credits", return_value=None),
+        patch("simulate.services.ask_selection._agent_evals_allowed") as plan,
+        patch("simulate.services.ask_selection._usage_check") as usage,
+    ):
+        before = _nothing_written()
+        with view._ee_taken_away():
+            checked = _check(auth_client, run, questions=questions)
+            launched = _launch(
+                auth_client, run, requested=3, answers=3, questions=questions
+            )
+
+    for response in (checked, launched):
+        assert response.status_code == status.HTTP_409_CONFLICT, response.data
+        assert response.data["code"] == "AGENT_EVALUATOR_UNAVAILABLE"
+        assert "enterprise folder" in response.data["message"]
+    assert _nothing_written() == before
+    plan.assert_not_called()
+    usage.assert_not_called()
+    queued.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_with_the_ee_folder_a_configured_eval_is_checked_and_launched_as_before(
+    auth_client, run, calls, template, gate_passes, by_use, queued
+):
+    questions = [_eval(template)]
+
+    checked = _check(auth_client, run, questions=questions)
+    launched = _launch(auth_client, run, requested=3, answers=3, questions=questions)
+
+    assert checked.status_code == status.HTTP_200_OK, checked.data
+    assert checked.data["refusal"] is None
+    assert launched.status_code == status.HTTP_201_CREATED, launched.data
+
+
+@pytest.mark.django_db
+def test_without_the_ee_folder_a_typed_question_keeps_its_own_refusal(
+    auth_client, run, calls, queued
+):
+    from django.urls import get_resolver
+
+    list(get_resolver().url_patterns)
+    with (
+        patch("simulate.services.ask_selection._credits", return_value=None),
+        patch("simulate.services.ask_selection._check_key"),
+        view._ee_taken_away(),
+    ):
+        checked = _check(auth_client, run)
+
+    assert checked.status_code == status.HTTP_200_OK, checked.data
+    assert checked.data["refusal"]["code"] == "JEV_UNAVAILABLE"
