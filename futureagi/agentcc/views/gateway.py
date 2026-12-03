@@ -89,6 +89,11 @@ _GATEWAY_SYNC_WARNING = (
 )
 
 
+# Vertex AI multi-region locations, served from aiplatform.{eu|us}.rep.googleapis.com
+# rather than a {region}-aiplatform.googleapis.com host.
+_VERTEX_MULTI_REGION_LOCATIONS = frozenset({"eu", "us"})
+
+
 def _prepare_vertex_provider_config(provider_config):
     """Build a Vertex endpoint from validated GCP fields, never from a supplied URL."""
     config = dict(provider_config)
@@ -128,11 +133,12 @@ def _prepare_vertex_provider_config(provider_config):
         raise ValueError("Enter a valid Google Cloud project ID.")
     if not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", location):
         raise ValueError("Enter a valid Vertex AI location.")
-    host = (
-        "aiplatform.googleapis.com"
-        if location == "global"
-        else f"{location}-aiplatform.googleapis.com"
-    )
+    if location == "global":
+        host = "aiplatform.googleapis.com"
+    elif location in _VERTEX_MULTI_REGION_LOCATIONS:
+        host = f"aiplatform.{location}.rep.googleapis.com"
+    else:
+        host = f"{location}-aiplatform.googleapis.com"
     config["base_url"] = (
         f"https://{host}/v1beta1/projects/{project}/locations/{location}"
     )
