@@ -9,6 +9,9 @@ from simulate.models import HostedHarnessJob, HostedHarnessScenario
 from simulate.serializers.harness_release import HarnessReleaseAgentRequestSerializer
 from simulate.services import harness_designs as designs
 from simulate.services import harness_releases as releases
+from simulate.services.harness_provider import serialize_job
+from simulate.services.harness_versioning.read import versioning_flags
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.tests.test_harness_compositions import (  # noqa: F401 (fixture)
     _canonical,
@@ -211,6 +214,56 @@ class TestConnectInPlace:
         _connect(organization, workspace, suite, built, _version(organization))
         response = auth_client.get(available)
         assert response.status_code == 200, response.content
+
+    def test_its_versions_show_once_connected(
+        self, auth_client, settings, organization, workspace, suite, built
+    ):
+        settings.HARNESS_VERSIONING_ENABLED = True
+        versions = f"/simulate/api/harness-environments/{built.id}/versions/"
+        assert auth_client.get(versions).status_code == 404
+        assert serialize_job(built)["versioning"]["enabled"] is False
+        _connect(organization, workspace, suite, built, _version(organization))
+        built.refresh_from_db()
+        assert versioning_flags(built)["enabled"] is True
+        listed = auth_client.get(versions)
+        assert listed.status_code == 200, listed.content
+        assert len(listed.json()["environment"]) == 1
+        assert len(listed.json()["suite"]) == 1
+        # Another agent on the same releases finds the same versions again.
+        _connect(
+            organization, workspace, suite, built, _version(organization), "agent_other"
+        )
+        again = auth_client.get(versions).json()
+        assert [one["id"] for one in again["suite"]] == [
+            one["id"] for one in listed.json()["suite"]
+        ]
+
+    def test_a_customize_copy_shows_no_versions(self, settings, built):
+        settings.HARNESS_VERSIONING_ENABLED = True
+        built.payload["metadata"]["customization"] = {"change": "add a refund tool"}
+        built.save(update_fields=["payload"])
+        assert serialize_job(built)["versioning"]["enabled"] is False
+
+    def test_a_connected_design_drops_scenarios_its_suite_no_longer_has(
+        self, settings, organization, workspace, suite, built
+    ):
+        # A real design arrives with numbered rows from its build, one the suite has
+        # since dropped included.
+        HostedHarnessScenario.no_workspace_objects.bulk_create(
+            [
+                HostedHarnessScenario(job=built, scenario_key=key, number=number)
+                for number, key in enumerate(("refund", "late", "dropped"), start=1)
+            ]
+        )
+        settings.HARNESS_VERSIONING_ENABLED = True
+        _connect(organization, workspace, suite, built, _version(organization))
+        built.refresh_from_db()
+        pair = default_pair(built)
+        assert pair is not None
+        assert sorted(pair.suite.members.values_list("scenario_key", flat=True)) == [
+            "late",
+            "refund",
+        ]
 
     def test_no_agent_is_connected_while_a_run_is_in_flight(
         self, organization, workspace, suite, built

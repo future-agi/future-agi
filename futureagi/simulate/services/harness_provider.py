@@ -886,7 +886,7 @@ def serialize_job(
             if conversation is not None
             else None
         ),
-        "versioning": versioning_flags(),
+        "versioning": versioning_flags(job),
     }
 
 
