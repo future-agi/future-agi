@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm, useFormContext } from "react-hook-form";
 import { enqueueSnackbar } from "notistack";
-import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -24,9 +24,12 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { useAgentVersion } from "src/api/agents/agentDetail";
 import ContentSkeleton from "src/components/content-skeleton";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import { harnessIdempotencyKey } from "src/api/harness/harness";
+import {
+  cancelHarnessJob,
+  harnessIdempotencyKey,
+} from "src/api/harness/harness";
 import { useConnectAgentInPlace } from "src/api/harness/releases";
-import { paths } from "src/routes/paths";
+import { refreshFollowers } from "src/api/simulate-environments/versions";
 import AgentVersionSelect from "src/sections/agent-playground/connected/detail/AgentVersionSelect";
 import Iconify from "src/components/iconify";
 import SideDrawer from "../../components/SideDrawer";
@@ -54,6 +57,7 @@ import {
 } from "../../buildDrawer/starts/useAgentFit";
 import WorldFitReport from "../../buildDrawer/starts/WorldFitReport";
 import { pairedRows, pairingOf } from "../../buildDrawer/starts/worldFit";
+import ConnectReview from "./ConnectReview";
 
 // LiveKit and phone agents have no tools of their own to pair with a world's.
 const NO_TOOLS = new Set(["livekit", "phone"]);
@@ -413,9 +417,11 @@ const refusalCopy = (error, word) =>
 
 /**
  * Connect agent on an environment built from a design: pick a connected agent
- * and the version to test, and Use it here connects it onto this environment,
- * then opens the connection's review. Connecting a new agent in the second
- * drawer is still UI only: it adds a sample agent, which can't be used yet.
+ * and the version to test, and Use it here starts connecting it onto this
+ * environment. The check, the review and Connect follow in this same drawer,
+ * which closes on the environment once the agent is on it. Connecting a new
+ * agent in the second drawer is still UI only: it adds a sample agent, which
+ * can't be used yet.
  */
 export default function ConnectAgentDrawer({ open, env, onClose }) {
   const reduce = usePrefersReducedMotion();
@@ -473,8 +479,10 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
         [worldTool]: agentTool,
       },
     }));
-  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const connect = useConnectAgentInPlace();
+  // { jobId, agent, approved } once Use X here has started a connect.
+  const [connection, setConnection] = useState(null);
   // One key per attempt: sending the same pick again is the same connection.
   const [key, setKey] = useState(harnessIdempotencyKey);
   // A refusal is about the pick it was sent with.
@@ -502,9 +510,11 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
       },
       {
         onSuccess: (created) =>
-          navigate(
-            paths.dashboard.simulate.environments.detail(created.job.job_id),
-          ),
+          setConnection({
+            jobId: created.job.job_id,
+            agent: picked,
+            approved: false,
+          }),
         onError: (error) => {
           if (error?.error === "idempotency_conflict")
             setKey(harnessIdempotencyKey());
@@ -568,6 +578,28 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
     setConnecting(null);
     onClose();
   };
+  // A connect not yet approved has no way back once the drawer lets it go, so leaving it stops it.
+  const leaveConnection = () => {
+    if (connection && !connection.approved)
+      cancelHarnessJob(connection.jobId).catch(() => {});
+    setConnection(null);
+    setKey(harnessIdempotencyKey());
+  };
+  const closeDrawer = () => {
+    if (connection && !connection.approved) leaveConnection();
+    onClose();
+  };
+  const onConnected = useCallback(() => {
+    refreshFollowers(queryClient, env.id);
+    queryClient.invalidateQueries({ queryKey: ["harness-jobs"] });
+    enqueueSnackbar(`${connection?.agent.name} is connected to ${env.name}.`, {
+      variant: "success",
+    });
+    setConnection(null);
+    setKey(harnessIdempotencyKey());
+    reset(NO_PICK);
+    onClose();
+  }, [queryClient, env.id, env.name, connection?.agent.name, reset, onClose]);
 
   return (
     <ConnectNewAgentContext.Provider value={connectApi}>
@@ -575,117 +607,145 @@ export default function ConnectAgentDrawer({ open, env, onClose }) {
           connected; closing either closes both. */}
       <SideDrawer
         open={open && !connecting}
-        onClose={onClose}
+        onClose={closeDrawer}
         width={480}
         hideClose
       >
         <Stack sx={{ height: "100%", minHeight: 0 }}>
           <Header
             title={connectTitleFor(modality)}
-            subtitle={`This is a ${word} environment, so it tests a ${word} agent.`}
-            onClose={onClose}
+            subtitle={
+              !connection
+                ? `This is a ${word} environment, so it tests a ${word} agent.`
+                : connection.approved
+                  ? "You can close this. Connecting carries on."
+                  : "Nothing changes here until you connect."
+            }
+            onClose={closeDrawer}
           />
-          <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
-            {/* Enter in the search box must not submit the page. */}
-            <FormProvider
-              methods={methods}
-              onSubmit={(event) => event.preventDefault()}
-            >
-              <PickAgent
-                modality={modality}
-                samples={samples}
-                picked={picked}
-                onPick={setPicked}
-                onConnectNew={() => setConnecting({})}
-              />
-            </FormProvider>
-            <Collapse
-              in={Boolean(fitVersionId)}
-              timeout={reduce ? 0 : "auto"}
-              unmountOnExit
-            >
-              <Box ref={fitRef} sx={{ pt: 2.5, scrollMarginBottom: 16 }}>
-                {fitQuery.error ? (
-                  <Alert
-                    severity="error"
-                    sx={T12}
-                    action={
-                      <Button
-                        size="small"
-                        color="inherit"
-                        onClick={() => fitQuery.retry()}
-                      >
-                        Retry
-                      </Button>
-                    }
-                  >
-                    {errorMessage(fitQuery.error)}
-                  </Alert>
-                ) : fit ? (
-                  <WorldFitReport
-                    agentName={picked.name}
-                    fit={fit}
-                    counting={!fitQuery.counted}
-                    onPair={pair}
-                  />
-                ) : (
-                  <ContentSkeleton
-                    rows={3}
-                    label="Reading your agent's tools"
-                  />
-                )}
-              </Box>
-            </Collapse>
-          </Box>
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="flex-end"
-            spacing={1}
-            sx={{
-              px: 2.5,
-              py: 1.5,
-              borderTop: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            {footerNote && (
-              <Fade in key={footerNote.text} timeout={reduce ? 0 : undefined}>
-                <Typography
-                  role={footerNote.error ? "alert" : undefined}
-                  sx={{
-                    ...T12,
-                    flex: 1,
-                    color: footerNote.error ? "error.main" : "text.secondary",
-                  }}
-                >
-                  {footerNote.text}
-                </Typography>
-              </Fade>
-            )}
-            <Button
-              size="small"
-              onClick={onClose}
-              sx={{ ...BTN_SX, color: "text.secondary" }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              disabled={!ready}
-              onClick={submit}
-              startIcon={
-                connect.isPending ? (
-                  <CircularProgress size={14} color="inherit" />
-                ) : null
+          {connection ? (
+            <ConnectReview
+              jobId={connection.jobId}
+              agent={connection.agent}
+              envId={env.id}
+              envName={env.name}
+              onBack={leaveConnection}
+              onApproved={() =>
+                setConnection((was) => was && { ...was, approved: true })
               }
-              sx={BTN_SX}
-            >
-              {picked ? `Use ${picked.name} here` : "Pick an agent"}
-            </Button>
-          </Stack>
+              onConnected={onConnected}
+            />
+          ) : (
+            <>
+              <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2.5 }}>
+                {/* Enter in the search box must not submit the page. */}
+                <FormProvider
+                  methods={methods}
+                  onSubmit={(event) => event.preventDefault()}
+                >
+                  <PickAgent
+                    modality={modality}
+                    samples={samples}
+                    picked={picked}
+                    onPick={setPicked}
+                    onConnectNew={() => setConnecting({})}
+                  />
+                </FormProvider>
+                <Collapse
+                  in={Boolean(fitVersionId)}
+                  timeout={reduce ? 0 : "auto"}
+                  unmountOnExit
+                >
+                  <Box ref={fitRef} sx={{ pt: 2.5, scrollMarginBottom: 16 }}>
+                    {fitQuery.error ? (
+                      <Alert
+                        severity="error"
+                        sx={T12}
+                        action={
+                          <Button
+                            size="small"
+                            color="inherit"
+                            onClick={() => fitQuery.retry()}
+                          >
+                            Retry
+                          </Button>
+                        }
+                      >
+                        {errorMessage(fitQuery.error)}
+                      </Alert>
+                    ) : fit ? (
+                      <WorldFitReport
+                        agentName={picked.name}
+                        fit={fit}
+                        counting={!fitQuery.counted}
+                        onPair={pair}
+                      />
+                    ) : (
+                      <ContentSkeleton
+                        rows={3}
+                        label="Reading your agent's tools"
+                      />
+                    )}
+                  </Box>
+                </Collapse>
+              </Box>
+              <Stack
+                direction="row"
+                alignItems="center"
+                justifyContent="flex-end"
+                spacing={1}
+                sx={{
+                  px: 2.5,
+                  py: 1.5,
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                {footerNote && (
+                  <Fade
+                    in
+                    key={footerNote.text}
+                    timeout={reduce ? 0 : undefined}
+                  >
+                    <Typography
+                      role={footerNote.error ? "alert" : undefined}
+                      sx={{
+                        ...T12,
+                        flex: 1,
+                        color: footerNote.error
+                          ? "error.main"
+                          : "text.secondary",
+                      }}
+                    >
+                      {footerNote.text}
+                    </Typography>
+                  </Fade>
+                )}
+                <Button
+                  size="small"
+                  onClick={closeDrawer}
+                  sx={{ ...BTN_SX, color: "text.secondary" }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!ready}
+                  onClick={submit}
+                  startIcon={
+                    connect.isPending ? (
+                      <CircularProgress size={14} color="inherit" />
+                    ) : null
+                  }
+                  sx={BTN_SX}
+                >
+                  {picked ? `Use ${picked.name} here` : "Pick an agent"}
+                </Button>
+              </Stack>
+            </>
+          )}
         </Stack>
       </SideDrawer>
       <SideDrawer open={!!connecting} onClose={closeAll} width={640} hideClose>

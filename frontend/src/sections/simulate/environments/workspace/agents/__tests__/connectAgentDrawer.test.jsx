@@ -40,14 +40,24 @@ vi.mock("src/api/agents/agentConnect", () => ({
     isError: false,
   }),
 }));
-// Connecting answers with the adaptation job whose review opens next.
+// Connecting answers with the adaptation job whose check and review follow in the drawer.
 const connectInPlace = vi.hoisted(() => vi.fn());
+const designOf = vi.hoisted(() => vi.fn());
+const approve = vi.hoisted(() => vi.fn());
 vi.mock("src/api/harness/releases", async () => {
-  const { useMutation } = await import("@tanstack/react-query");
+  const { useMutation, useQuery } = await import("@tanstack/react-query");
   return {
     useConnectAgentInPlace: () => useMutation({ mutationFn: connectInPlace }),
+    useHarnessAdaptationDesign: (id) =>
+      useQuery({ queryKey: ["design", id], queryFn: () => designOf(id) }),
+    approveHarnessAdaptation: approve,
   };
 });
+vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/api/harness/harness", () => ({
+  harnessIdempotencyKey: () => "key-1",
+  cancelHarnessJob: vi.fn(() => Promise.resolve()),
+}));
 vi.mock(
   "src/sections/agent-playground/connected/detail/AgentVersionSelect",
   () => ({ default: ({ value }) => <div>{`version ${value}`}</div> }),
@@ -67,7 +77,7 @@ const render = (ui) =>
   );
 
 describe("ConnectAgentDrawer", () => {
-  it("searches long lists on the server, and connects the picked agent's production version in place", async () => {
+  it("searches long lists on the server, and connects the picked agent's production version in place from the drawer", async () => {
     agents.list = [1, 2, 3].map(agent);
     fitOf.fit = {
       total: 1,
@@ -80,8 +90,24 @@ describe("ConnectAgentDrawer", () => {
     connectInPlace
       .mockRejectedValueOnce({ error: "environment_run_in_progress" })
       .mockResolvedValueOnce({ job: { job_id: "adapt-1" } });
+    const review = {
+      state: "awaiting_approval",
+      composition_id: null,
+      scenarios: [{ key: "a", title: "a" }],
+      fit: { rows: fitOf.fit.rows, unmeasured: [] },
+      conflicts: { checked: true, conflicts: [] },
+      world: { rules: [] },
+      check: null,
+    };
+    designOf.mockResolvedValueOnce(review).mockResolvedValue({
+      ...review,
+      state: "ready",
+      composition_id: "env-1",
+    });
+    approve.mockResolvedValue({});
+    const onClose = vi.fn();
     const { unmount } = render(
-      <ConnectAgentDrawer open env={env} onClose={vi.fn()} />,
+      <ConnectAgentDrawer open env={env} onClose={onClose} />,
     );
     expect(screen.queryByPlaceholderText("Search")).toBeNull();
     const row = screen.getByRole("radio", { name: "Agent 2" });
@@ -95,7 +121,16 @@ describe("ConnectAgentDrawer", () => {
       await screen.findByText(/A run of this environment is still going/),
     ).toBeInTheDocument();
     await userEvent.click(use);
-    await waitFor(() => expect(window.location.pathname).toMatch(/adapt-1/));
+    // The review opens in the drawer; Connect approves it and the drawer closes on the environment.
+    expect(await screen.findByText("Ready to connect")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 of 1 cases can be measured."),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Connect Agent 2" }),
+    );
+    expect(approve).toHaveBeenCalledWith("adapt-1");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(connectInPlace.mock.lastCall[0]).toEqual(
       expect.objectContaining({
         environment_id: "env-1",
