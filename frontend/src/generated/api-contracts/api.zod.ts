@@ -44773,7 +44773,6 @@ export const modelHubSkillsPublishCreateBodyLabelsMax = 20;
 export const modelHubSkillsPublishCreateBodyTagsItemRegExp = new RegExp(
   "^[a-z0-9][a-z0-9._-]{0,39}$",
 );
-export const modelHubSkillsPublishCreateBodyTagsDefault = [];
 export const modelHubSkillsPublishCreateBodyTagsMax = 20;
 
 export const modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault = false;
@@ -44813,7 +44812,7 @@ export const ModelHubSkillsPublishCreateBody = zod.object({
       zod.string().min(1).regex(modelHubSkillsPublishCreateBodyTagsItemRegExp),
     )
     .max(modelHubSkillsPublishCreateBodyTagsMax)
-    .default(modelHubSkillsPublishCreateBodyTagsDefault),
+    .optional(),
   acknowledge_warnings: zod
     .boolean()
     .default(modelHubSkillsPublishCreateBodyAcknowledgeWarningsDefault),
