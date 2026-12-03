@@ -118,6 +118,7 @@ _runtime_numeric_settings = _load_numeric_settings(
 )
 del _runtime_numeric_setting_specs
 _validate_runtime_numeric_settings(_runtime_numeric_settings)
+TRACER_SPAN_EXPORT_MAX_ROWS: int  # Populated from the validated specs below.
 globals().update(_runtime_numeric_settings)
 
 # B10 resolves the current source policy through the maintained optional-EE

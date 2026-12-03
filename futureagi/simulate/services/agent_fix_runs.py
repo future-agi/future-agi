@@ -28,7 +28,10 @@ from simulate.pydantic_schemas.agent_fix import (
 )
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    SplitHistory,
+    carried_held_back_keys,
     default_max_minutes,
+    environment_split_history,
     eval_review,
     fewest_failing_cases,
     held_back_keys,
@@ -73,9 +76,15 @@ logger = structlog.get_logger(__name__)
 
 
 def locked_test_keys(source_run: HostedHarnessJob) -> frozenset[str]:
-    """The run's scenarios in its locked version's test split, or off one, those an
-    earlier lock tested."""
-    return run_test_keys(source_run, run_locked_version(source_run))
+    """The run's scenarios that may never be must-pass: its locked version's test split,
+    or off a locked version, cases an earlier lock tested or earlier Epochs on this
+    environment held back."""
+    locked_version = run_locked_version(source_run)
+    if locked_version is not None:
+        return locked_version.test_keys
+    return run_test_keys(source_run, None) | carried_held_back_keys(
+        source_run.environment_id
+    )
 
 
 def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
@@ -91,6 +100,21 @@ def all_in_test_split(cases: int, *, picked: bool = True) -> HostedHarnessError:
     )
     return HostedHarnessError(
         "fix_targets_all_test", message, status_code=422, details={"cases": cases}
+    )
+
+
+def all_held_back(cases: int) -> HostedHarnessError:
+    """The refusal of an unlocked fix whose every failing case was held back by an earlier
+    Epoch on this environment: it would have nothing unseen to learn from."""
+    subject = (
+        "The only failing case was" if cases == 1 else f"All {cases} failing cases were"
+    )
+    return HostedHarnessError(
+        "fix_targets_held_back",
+        f"{subject} held back by an earlier Epoch on this environment, so this Epoch"
+        " has nothing to learn from.",
+        status_code=422,
+        details={"cases": cases},
     )
 
 
@@ -162,6 +186,18 @@ def launch_fix_run(
             " them.",
             status_code=422,
         )
+    history = (
+        environment_split_history(source_run.environment_id)
+        if locked_version is None
+        else SplitHistory()
+    )
+    if locked_version is None and set(protected_scenario_keys) & history.carried:
+        raise HostedHarnessError(
+            "fix_protected_in_held_back",
+            "Cases held back by an earlier Epoch on this environment can't be"
+            " must-pass: the Epoch would learn from them.",
+            status_code=422,
+        )
     by_scenario = {key: ran[key].failing_sub_goals for key in target_scenario_keys}
     failing = list(
         dict.fromkeys(name for names in by_scenario.values() for name in names)
@@ -173,11 +209,23 @@ def launch_fix_run(
             status_code=422,
         )
     failing_cases = sum(1 for names in by_scenario.values() if names)
-    held_back = held_back_keys(source_run, by_scenario, locked_version)
+    held_back = held_back_keys(
+        source_run,
+        by_scenario,
+        locked_version,
+        history=history,
+        earlier_tested=tested if locked_version is None else None,
+    )
     # Refused when every failing case is a test case, not by the count held back: off a
     # lock, split_held_back's sample is no test split.
     if all(key in tested for key, names in by_scenario.items() if names):
         raise all_in_test_split(failing_cases)
+    if locked_version is None and all(
+        key in tested or key in history.carried
+        for key, names in by_scenario.items()
+        if names
+    ):
+        raise all_held_back(failing_cases)
     # Below the floor the fix first writes variations of each failing case.
     variations = failing_cases < settings.AGENT_FIX_MIN_FAILING_CASES
     if failing_cases < fewest_failing_cases():
