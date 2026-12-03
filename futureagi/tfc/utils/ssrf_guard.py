@@ -14,7 +14,7 @@ import time
 from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit
 
 import certifi
 import urllib3
@@ -432,10 +432,9 @@ def safe_fetch(
             else _resolve_before_deadline(host, deadline, allow_private)
         )
 
-        path = parsed.path or "/"
-        # urlparse splits ";params" off the last path segment; send it as given.
-        if parsed.params:
-            path = f"{path};{parsed.params}"
+        # urlsplit keeps ";params" in the path as given; urlparse splits them
+        # off the last segment and loses a bare trailing ';'.
+        path = urlsplit(current_url).path or "/"
         if parsed.query:
             path = f"{path}?{parsed.query}"
 

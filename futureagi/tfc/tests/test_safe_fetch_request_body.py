@@ -66,14 +66,25 @@ def test_get_without_body_passes_no_body(pinned_pool):
     assert response.content == b"ok"
 
 
-def test_path_parameters_are_kept_in_the_request_target(pinned_pool):
+@pytest.mark.parametrize(
+    ("url", "target"),
+    [
+        (
+            "https://api.example.com/v1/items;format=json?x=1",
+            "/v1/items;format=json?x=1",
+        ),
+        ("https://api.example.com/v1/items;?x=1", "/v1/items;?x=1"),
+        ("https://api.example.com/lookup/a;", "/lookup/a;"),
+    ],
+)
+def test_path_parameters_are_kept_in_the_request_target(pinned_pool, url, target):
     _, open_pool = pinned_pool
     open_pool.return_value.request.return_value = _upstream(200, b"ok")
 
-    safe_fetch("https://api.example.com/v1/items;format=json?x=1", method="GET")
+    safe_fetch(url, method="GET")
 
     call = open_pool.return_value.request.call_args
-    assert call.args == ("GET", "/v1/items;format=json?x=1")
+    assert call.args == ("GET", target)
 
 
 def test_failed_lookup_raises_host_not_resolved():

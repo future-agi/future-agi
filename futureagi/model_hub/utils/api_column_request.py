@@ -44,6 +44,12 @@ INVALID_CONFIG_MESSAGE = "Invalid API call configuration."
 INVALID_URL_MESSAGE = "The API URL must be an http or https address with a host."
 INVALID_HEADER_MESSAGE = "A header name or value contains a line break."
 _BREAKS = re.compile(r"[\r\n\x00]")
+# Characters URL parsers treat differently: a backslash ends the host part
+# for urllib3 but not for urllib.parse, and urllib.parse drops tabs and line
+# breaks that other parsers keep. Any whitespace or control character counts.
+_PARSER_SPLIT_CHARS = re.compile(r"[\\\s\x00-\x1f\x7f-\x9f]")
+# A host name every URL parser reads the same way.
+_PLAIN_HOST = re.compile(r"[A-Za-z0-9._-]+")
 # A {{column}} variable in an API-call config, filled in per row.
 _VARIABLE = re.compile(r"\{\{.*?\}\}")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
@@ -78,24 +84,24 @@ def dataset_for_cell(cell):
 
 def scoped_secrets(dataset):
     """Secrets ``dataset`` may use: its organization's, limited to its
-    workspace when it has one (a default workspace also sees secrets of the
-    organization's default workspace and organization-wide ones). A dataset
-    with no workspace sees only organization-wide secrets, those with no
-    workspace."""
+    workspace when it is not the default one. A dataset in the default
+    workspace, or with no workspace, sees the secrets of the organization's
+    default workspace and those with no workspace (the rows a default-workspace
+    member sees); a dataset in another workspace sees only that workspace's."""
     organization_id = getattr(dataset, "organization_id", None)
     if not organization_id:
         return SecretModel.no_workspace_objects.none()
     secrets = SecretModel.no_workspace_objects.filter(organization_id=organization_id)
+    default_workspace = Q(
+        workspace__is_default=True, workspace__organization_id=organization_id
+    )
+    shared = default_workspace | Q(workspace__isnull=True)
     if not dataset.workspace_id:
-        return secrets.filter(workspace__isnull=True)
+        return secrets.filter(shared)
     workspace = dataset.workspace
     if not workspace.is_default:
         return secrets.filter(workspace_id=workspace.id)
-    return secrets.filter(
-        Q(workspace_id=workspace.id)
-        | Q(workspace__is_default=True, workspace__organization_id=organization_id)
-        | Q(workspace__isnull=True)
-    )
+    return secrets.filter(Q(workspace_id=workspace.id) | shared)
 
 
 def resolve_secret_value(secret_id, dataset):
@@ -158,15 +164,45 @@ def ascii_host_url(url):
     return urlunsplit(parts._replace(netloc=netloc))
 
 
-def url_address_error(url):
+def _plain_host(host: str) -> bool:
+    """True when ``host`` is an IPv6 literal without a zone, or holds only
+    letters, digits, '-', '.' and '_'; every URL parser reads such a host the
+    same way."""
+    if ":" in host:
+        if "%" in host:
+            return False
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            return False
+        return True
+    return _PLAIN_HOST.fullmatch(host) is not None
+
+
+def url_address_error(url, *, strict=True):
     """The 400 message for a URL a dataset column connects to, or None. Makes
     no DNS lookup: http or https with a host, no user name or password, and
     not a metadata or localhost name or a non-public IP literal. A non-ASCII
-    host name is checked in the ASCII form the connection uses."""
+    host name is checked in the ASCII form the connection uses.
+
+    ``strict`` is for URLs handed to a vendor client, which parses them
+    itself: the URL may not hold a backslash, whitespace or a control
+    character, its port must be a number, and its host must be plain
+    (``_plain_host``), so the client reads the same host as this check.
+    API-call URLs pass ``strict=False``: ``send_api_request`` quotes such
+    characters, and ``safe_fetch`` connects to the host it parsed and checked
+    itself, so a space or backslash in their path keeps working."""
     if not isinstance(url, str):
         return INVALID_URL_MESSAGE
+    text = url.strip()
+    # Checked on the raw text: urlsplit drops tabs and line breaks.
+    if strict and _PARSER_SPLIT_CHARS.search(text):
+        return INVALID_URL_MESSAGE
     try:
-        parsed = urlsplit(url.strip())
+        parsed = urlsplit(text)
+        if strict:
+            # Raises ValueError for a port that is not a number.
+            parsed.port  # noqa: B018
     except ValueError:
         return INVALID_URL_MESSAGE
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -179,6 +215,8 @@ def url_address_error(url):
         return INVALID_URL_MESSAGE
     if refused_host(host):
         return ADDRESS_REFUSED_MESSAGE
+    if strict and not _plain_host(host):
+        return INVALID_URL_MESSAGE
     return None
 
 
@@ -193,7 +231,7 @@ def api_url_error(url):
     text = url.strip()
     variable = _VARIABLE.search(text)
     if variable is None:
-        return url_address_error(text)
+        return url_address_error(text, strict=False)
     literal = text[: variable.start()]
     scheme, separator, rest = literal.partition("://")
     if not separator:
@@ -202,7 +240,7 @@ def api_url_error(url):
             return INVALID_URL_MESSAGE
         return None
     if any(mark in rest for mark in "/?#"):
-        return url_address_error(literal)
+        return url_address_error(literal, strict=False)
     if scheme.lower() not in ("http", "https"):
         return INVALID_URL_MESSAGE
     if "@" in rest:
@@ -235,8 +273,9 @@ def api_config_error(config, dataset):
 
 def vector_db_config_error(config):
     """The 400 message for a vector-DB column config, or None. Qdrant and
-    Weaviate connect to the URL the user sets, so it gets the same checks as
-    an API-call URL; Pinecone takes only a key and an index name."""
+    Weaviate connect to the URL the user sets, so it gets the checks of an
+    API-call URL and the stricter ones for a URL a vendor client parses
+    (``url_address_error``); Pinecone takes only a key and an index name."""
     if not isinstance(config, dict):
         return None
     sub_type = config.get("sub_type")

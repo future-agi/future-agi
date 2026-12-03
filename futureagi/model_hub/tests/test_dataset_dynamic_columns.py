@@ -2281,10 +2281,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         return Dataset.no_workspace_objects.get(id=dataset.id)
 
     def test_secret_scope_follows_the_dataset_workspace(self):
-        """A dataset in the default workspace sees that workspace's secrets and
-        organization-wide ones; a dataset in another workspace sees only that
-        workspace's; a dataset with no workspace sees only organization-wide
-        ones. The lookup runs with no workspace bound, as in a worker."""
+        """A dataset in the default workspace, or with no workspace, sees the
+        default workspace's secrets and those with no workspace; a dataset in
+        another workspace sees only that workspace's. The lookup runs with no
+        workspace bound, as in a worker."""
         second = self._second_workspace()
         secrets = [
             self._secret_in("default", self.workspace),
@@ -2294,7 +2294,7 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         expected = {
             "Default": {"default-value", "shared-value"},
             "Second": {"second-value"},
-            "No workspace": {"shared-value"},
+            "No workspace": {"default-value", "shared-value"},
         }
         datasets = [
             self._dataset_in("Default", self.workspace),
@@ -2312,6 +2312,29 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                     except ApiColumnError as exc:
                         assert str(exc) == SECRET_NOT_FOUND_MESSAGE
                 assert found == expected[dataset.name]
+
+    def test_dataset_without_a_workspace_sees_no_other_workspace_secret(self):
+        """A dataset with no workspace sees neither a secret of another
+        workspace of its organization nor one of another organization's
+        default workspace; both read like a missing secret."""
+        second = self._second_workspace()
+        hidden = [
+            self._secret_in("second", second),
+            self._other_organization_secret(),
+        ]
+        dataset = self._dataset_in("No workspace", None)
+        clear_workspace_context()
+
+        for secret in hidden:
+            with self.subTest(secret=secret.name):
+                with pytest.raises(ApiColumnError) as missing:
+                    resolve_secret_value(secret.id, dataset)
+                assert str(missing.value) == SECRET_NOT_FOUND_MESSAGE
+                config = self._config(
+                    "https://api.example.com/data",
+                    headers=self._secret_header(secret.id),
+                )
+                assert api_config_error(config, dataset) == SECRET_NOT_FOUND_MESSAGE
 
     def test_other_workspace_secret_reads_as_missing_at_run_time(self):
         second = self._second_workspace()
@@ -2462,6 +2485,12 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
         "http://169.254.169.254:6333",
         "https://metadata.google.internal",
         "http://127.0.0.1:6333",
+    ]
+    # URLs a vendor client's parser could split at another place than the
+    # check's: a literal backslash, and a control character inside the host.
+    split_urls = [
+        "https://public.example\\127.0.0.1/",
+        "https://public\x01.example:6333",
     ]
     # The older copies in develop_dataset may also run in a worker.
     views = (AddVectorDBColumnView, develop_dataset_views.AddVectorDBColumnView)
@@ -2833,6 +2862,46 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
             dataset=dataset, name__startswith="Older"
         ).exists()
 
+    def test_older_views_refuse_parser_split_urls_at_save(self):
+        dataset, columns, _ = self.create_test_dataset()
+        older = develop_dataset_views
+        target = self.split_urls[0]
+        cases = [
+            (
+                older.AddVectorDBColumnView,
+                "add_vector_db_column_async",
+                {
+                    **self._config("qdrant", target, uuid.uuid4()),
+                    "column_id": str(columns[0].id),
+                    "new_column_name": "Older vector",
+                },
+            ),
+            (
+                older.ConditionalColumnView,
+                "conditional_column_async",
+                {
+                    "new_column_name": "Older conditional",
+                    "config": self._retrieval_branches(target, columns[0].id),
+                },
+            ),
+        ]
+
+        for view_class, task_name, data in cases:
+            request = Mock(data=data, organization=self.organization.id)
+            with (
+                self.subTest(view=view_class.__name__),
+                patch.object(older, task_name) as task,
+            ):
+                response = view_class().post(request, str(dataset.id))
+
+                assert response.status_code == status.HTTP_400_BAD_REQUEST
+                assert INVALID_URL_MESSAGE in str(response.data)
+                task.delay.assert_not_called()
+
+        assert not Column.objects.filter(
+            dataset=dataset, name__startswith="Older"
+        ).exists()
+
     def test_name_resolving_to_internal_address_is_refused_before_the_client(self):
         """Covers configs saved before the save-time check, and a public-looking
         name that resolves to a private address (only seen when resolved)."""
@@ -3007,6 +3076,97 @@ class TestVectorDbOutbound(DynamicColumnsBaseTestCase):
                     assert vector_db_config_error(config) == ADDRESS_REFUSED_MESSAGE
 
         resolve.assert_not_called()
+
+    @patch("model_hub.views.dynamic_columns.add_vector_db_column_async.delay")
+    def test_url_with_parser_split_characters_is_refused_at_save(self, mock_task):
+        dataset, columns, _ = self.create_test_dataset()
+        secret = self._secret()
+        url = reverse("add_vector_db_column", kwargs={"dataset_id": str(dataset.id)})
+
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            for sub_type in ("qdrant", "weaviate"):
+                for index, target in enumerate(self.split_urls):
+                    with self.subTest(sub_type=sub_type, target=target):
+                        response = self.client.post(
+                            url,
+                            data={
+                                "column_id": str(columns[0].id),
+                                "new_column_name": f"{sub_type} {index}",
+                                **self._config(sub_type, target, secret.id),
+                            },
+                            format="json",
+                        )
+                        assert response.status_code == status.HTTP_400_BAD_REQUEST
+                        assert INVALID_URL_MESSAGE in json.dumps(response.json())
+
+        resolve.assert_not_called()
+        mock_task.assert_not_called()
+        assert not Column.objects.filter(
+            dataset=dataset, source=SourceChoices.VECTOR_DB.value
+        ).exists()
+
+    def test_url_a_client_could_read_another_way_is_refused_without_a_lookup(self):
+        """A backslash, whitespace or control character anywhere in a client
+        URL, a host with other characters than a plain name or IPv6 literal,
+        or a port that is not a number is refused, at save and when the
+        client is about to be built, so the client cannot read another host
+        than the one that was checked."""
+        cases = [
+            ("qdrant", "https://public.example\\127.0.0.1/"),
+            ("qdrant", "https://public\t.example:6333"),
+            ("qdrant", "https://public\x01.example:6333"),
+            ("qdrant", "https://public.example\xa0/collections"),
+            ("qdrant", "https://public.example%2f127.0.0.1:6333"),
+            ("qdrant", "https://public.example:63x3"),
+            ("weaviate", "https://public.example\\127.0.0.1/"),
+            ("weaviate", "public.example\\127.0.0.1"),
+            ("weaviate", "public\x7f.example"),
+            ("weaviate", "https://public.example%2f127.0.0.1"),
+        ]
+
+        with patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve:
+            for sub_type, target in cases:
+                with self.subTest(sub_type=sub_type, target=target):
+                    config = {"sub_type": sub_type, "url": target}
+                    assert vector_db_config_error(config) == INVALID_URL_MESSAGE
+                    with pytest.raises(ApiColumnError) as refused:
+                        check_client_address(target)
+                    assert str(refused.value) == INVALID_URL_MESSAGE
+
+        resolve.assert_not_called()
+
+    def test_url_with_parser_split_characters_is_refused_before_the_client(self):
+        dataset, _, _ = self.create_test_dataset(num_rows=1)
+        secret = self._secret()
+
+        for view_class in self.views:
+            for sub_type in ("qdrant", "weaviate"):
+                for target in self.split_urls:
+                    config = self._config(sub_type, target, secret.id)
+                    with (
+                        self.subTest(
+                            view=view_class.__module__,
+                            sub_type=sub_type,
+                            target=target,
+                        ),
+                        patch("tfc.utils.ssrf_guard.socket.getaddrinfo") as resolve,
+                        patch("tfc.utils.lazy_extras.load_extra") as load_extra,
+                    ):
+                        with pytest.raises(ApiColumnError) as refused:
+                            self._query(view_class(), sub_type, config, dataset)
+
+                        assert str(refused.value) == INVALID_URL_MESSAGE
+                        resolve.assert_not_called()
+                        load_extra.return_value.QdrantClient.assert_not_called()
+                        load_extra.return_value.connect_to_wcs.assert_not_called()
+
+
+def test_api_call_url_path_may_hold_a_space_or_backslash():
+    """An API-call request quotes its URL and checks the host it connects to
+    itself, so the vendor-client character rule does not apply to it."""
+    assert api_url_error("https://api.example.com/search?q=a b") is None
+    assert api_url_error("https://api.example.com/files\\report") is None
+    assert api_url_error("https://api.example.com/a b/{{x}}") is None
 
 
 @patch("model_hub.utils.api_column_request.safe_fetch")
