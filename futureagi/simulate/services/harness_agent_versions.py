@@ -3565,7 +3565,9 @@ def _stored_values(
         except HostedHarnessError:
             continue
         except Exception as exc:
-            logger.warning(
+            # Best effort: an unreadable stored value is skipped, and the build is
+            # refused later as credential_unavailable if nothing else supplies it.
+            logger.exception(
                 "harness_credentials_unreadable job=%s alias=%s error=%s",
                 job.id,
                 alias,
@@ -3630,14 +3632,15 @@ def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[An
         try:
             secret_values = {
                 **(
-                    _flat_values(credential_set(runtime), {})
-                    if not legacy
-                    else _stored_values(job, refs)
+                    _stored_values(job, refs)
+                    if legacy or runtime is None
+                    else _flat_values(credential_set(runtime), {})
                 ),
                 **_row_values(row),
             }
         except Exception as exc:
-            logger.warning(
+            # Best effort: a source that cannot be read lends nothing.
+            logger.exception(
                 "harness_credentials_unreadable version=%s source=%s error=%s",
                 version.id,
                 version_id,
@@ -3655,7 +3658,8 @@ def _borrow_sources(job: HostedHarnessJob, version: AgentVersion) -> Iterable[An
         try:
             secret_values = _row_values(definition_row)
         except Exception as exc:
-            logger.warning(
+            # Best effort: an unreadable agent credential lends nothing.
+            logger.exception(
                 "harness_credentials_unreadable version=%s source=definition:%s error=%s",
                 version.id,
                 version.agent_definition_id,
@@ -3697,7 +3701,7 @@ def borrowed_credential_values(
     loose = wanted - set(hashing.PROVIDER_CREDENTIAL_ALIASES)
     borrowed_secrets: dict[str, str] = {}
     for source, destination, secret_values in _borrow_sources(job, version):
-        taken = []
+        taken: list[str] = []
         for provider, needed in list(families.items()):
             if needed <= secret_values.keys() and _same_destination(run, destination):
                 taken.extend(needed)
