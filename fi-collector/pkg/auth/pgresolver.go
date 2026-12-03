@@ -849,10 +849,10 @@ func (r *PGResolver) ReadProjectPIIRedaction(ctx context.Context, ids []string) 
 
 // ReadProjectPIIRedactionIfIdle is ReadProjectPIIRedaction for the background
 // refresh. The write pool is small and shared with project auto-create, so it
-// does not wait in line for it. It takes an idle connection when there is one,
-// with no liveness ping: a dead connection fails the statement instead. With
-// none idle and the pool below capacity, it opens a connection within
-// piiStatementTimeout. Only with the pool at capacity and nothing idle does it
+// does not wait in line for it. It takes an idle connection when there is one
+// (after pgxpool's usual liveness ping), or with none idle and the pool below
+// capacity opens one, both within piiStatementTimeout so a slow ping or
+// connect is not mistaken for a busy pool. Only with the pool at capacity and nothing idle does it
 // return errPIIPoolBusy, having sent nothing; a failure to open a connection
 // is returned as an error. Its statements run under piiStatementTimeout.
 func (r *PGResolver) ReadProjectPIIRedactionIfIdle(ctx context.Context, ids []string) (map[string]PIIRead, error) {
@@ -869,24 +869,19 @@ func (r *PGResolver) ReadProjectPIIRedactionIfIdle(ctx context.Context, ids []st
 // acquireForPIIRefresh takes one write-pool connection for the background
 // refresh, as ReadProjectPIIRedactionIfIdle describes.
 func (r *PGResolver) acquireForPIIRefresh(ctx context.Context) (*pgxpool.Conn, error) {
-	// AcquireAllIdle runs no liveness ping, unlike Acquire, so a slow ping
-	// can neither close a shared connection nor count as a busy pool. The
-	// connections it takes beyond the first go straight back.
-	if idle := r.write.AcquireAllIdle(ctx); len(idle) > 0 {
-		for _, extra := range idle[1:] {
-			extra.Release()
-		}
-		return idle[0], nil
-	}
+	// Busy only when every connection is taken and the pool is at capacity;
 	// TotalConns counts connections being opened too.
-	if stat := r.write.Stat(); stat.TotalConns() >= stat.MaxConns() {
+	if stat := r.write.Stat(); stat.IdleConns() == 0 && stat.TotalConns() >= stat.MaxConns() {
 		return nil, errPIIPoolBusy
 	}
-	// Below capacity, so Acquire opens a connection, and its budget is sized
-	// for a connect. It waits in line only if other callers fill the pool
-	// between the check above and this call. The open is bounded: pgxpool
-	// never holds more than MaxConns, this runs once per refresh tick with no
-	// retry loop, so a tick opens at most one connection and waits at most
+	// An idle connection is handed over after pgxpool's liveness ping, and
+	// below capacity a new one is opened; the budget is sized for a connect
+	// or a slow ping, so neither is mistaken for a busy pool. Only the one
+	// connection used is touched, so the others keep their idle times. It
+	// waits in line only if other callers fill the pool between the check
+	// above and this call. The open is bounded: pgxpool never holds more
+	// than MaxConns, this runs once per refresh tick with no retry loop, so a
+	// tick opens at most one connection and waits at most
 	// piiStatementTimeout, and each replica runs one refresh loop.
 	acquireCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
 	defer cancel()
