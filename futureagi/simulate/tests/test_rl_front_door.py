@@ -93,6 +93,10 @@ class FakeSandbox:
         self.seen_queries = []
         # The tool calls this sandbox's world received.
         self.calls = []
+        # The simulated customer's tokens each answer reports as `futureagi_usage`, when set.
+        self.usage = None
+        # Whether the terminal answer says the episode was graded.
+        self.graded = True
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
@@ -140,14 +144,20 @@ class FakeSandbox:
             name = json.loads(body)["name"]
             self.calls.append(json.loads(body))
             finished = name == "end_conversation"
+            metadata = (
+                {"futureagi_grading": {"graded": self.graded}} if finished else {}
+            )
+            if self.usage is not None:
+                metadata["futureagi_usage"] = {
+                    "action": "text_call",
+                    "amount": self.usage,
+                }
             result = {
                 "ok": True,
                 "output": {
                     "blocks": [{"type": "text", "text": "done"}],
-                    "metadata": {"futureagi_grading": {"graded": True}}
-                    if finished
-                    else None,
-                    "reward": 1.0 if finished else None,
+                    "metadata": metadata or None,
+                    "reward": 1.0 if finished and self.graded else None,
                     "finished": finished,
                 },
             }
@@ -236,7 +246,10 @@ def provider(monkeypatch):
         body = data if json is None else __import__("json").dumps(json)
         # A call reaches the sandbox its bearer belongs to, as each real sandbox has its own address.
         bearer = (headers or {}).get("Authorization", "")
-        server = next((one for one in fake.servers if bearer == f"Bearer {one.token}"), fake.server)
+        server = next(
+            (one for one in fake.servers if bearer == f"Bearer {one.token}"),
+            fake.server,
+        )
         return server.handle(method, url, headers or {}, body or b"")
 
     monkeypatch.setattr(
@@ -494,10 +507,18 @@ class TestStockClientFlow:
         assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
         provider.server.seen_queries.clear()
         listing = trainer.get(
-            f"{BASE}/task_tools", {"format": "openai", "api_key": "leak"}, HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
+            f"{BASE}/task_tools",
+            {"format": "openai", "api_key": "leak"},
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=ENV,
         )
         assert listing.status_code == 200
-        trainer.get(f"{BASE}/prompt", {"format": "openai"}, HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV)
+        trainer.get(
+            f"{BASE}/prompt",
+            {"format": "openai"},
+            HTTP_X_SESSION_ID=sid,
+            HTTP_X_DEPLOYMENT=ENV,
+        )
         assert provider.server.seen_queries == ["format=openai", ""]
 
     def test_env_prefixed_routes_work_too(self, trainer, lock, provider):
@@ -815,21 +836,51 @@ class TestBootLimits:
     def test_two_sessions_changing_one_record_each_reach_only_their_own_world(
         self, trainer, lock, provider
     ):
-        """RL-2 at the platform: each session boots its own sandbox (its own world, seeded fresh by
-        the release), and a session's calls reach only that sandbox, so two sessions writing the
-        same record ID never see each other's write. Inside one sandbox, agent-learning-kit's
-        test_two_episodes_on_one_task_share_no_world proves the world itself is per episode."""
+        """Each session boots its own sandbox (its own world, seeded fresh by the release), and a
+        session's calls reach only that sandbox, so two sessions writing the same record ID never
+        see each other's write."""
         first, second = _open(trainer), _open(trainer)
-        assert _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
-        assert _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
-        _content(_call(trainer, "post", "/call", first, {"name": "lookup_order", "input": {"order_id": "O1"}}))
-        _content(_call(trainer, "post", "/call", second, {"name": "lookup_order", "input": {"order_id": "O1"}}))
-        _content(_call(trainer, "post", "/call", first, {"name": "lookup_order", "input": {"order_id": "O1", "write": 1}}))
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                first,
+                {"name": "lookup_order", "input": {"order_id": "O1"}},
+            )
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                second,
+                {"name": "lookup_order", "input": {"order_id": "O1"}},
+            )
+        )
+        _content(
+            _call(
+                trainer,
+                "post",
+                "/call",
+                first,
+                {"name": "lookup_order", "input": {"order_id": "O1", "write": 1}},
+            )
+        )
 
         assert len(provider.sandboxes) == 2 and len(provider.servers) == 2
         one, two = provider.servers
         assert one.token != two.token
-        assert [call["input"] for call in one.calls] == [{"order_id": "O1"}, {"order_id": "O1", "write": 1}]
+        assert [call["input"] for call in one.calls] == [
+            {"order_id": "O1"},
+            {"order_id": "O1", "write": 1},
+        ]
         assert [call["input"] for call in two.calls] == [{"order_id": "O1"}]
         records = {
             str(row.id): row.provider_ref

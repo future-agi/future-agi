@@ -854,9 +854,18 @@ def test_out_of_credits_never_starts_a_run(trainer, chat_agent, started, monkeyp
 
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(
-        harness_usage, "check_harness_action", lambda organization_id, action: {"allowed": False, "reason": "used up"}
+        harness_usage,
+        "check_harness_action",
+        lambda organization_id, action: {"allowed": False, "reason": "used up"},
     )
-    response = _start(trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]})
+    response = _start(
+        trainer, {"trials": 1, "task_specs": _train_tasks(chat_agent)[:1]}
+    )
     assert response.status_code == 402
-    assert (response.json()["error"], response.json()["retryable"]) == ("out_of_credits", False)
-    assert not HostedHarnessJob.no_workspace_objects.filter(payload__metadata__has_key="policy_endpoint").exists()
+    assert (response.json()["error"], response.json()["retryable"]) == (
+        "out_of_credits",
+        False,
+    )
+    assert not HostedHarnessJob.no_workspace_objects.filter(
+        payload__metadata__has_key="policy_endpoint"
+    ).exists()

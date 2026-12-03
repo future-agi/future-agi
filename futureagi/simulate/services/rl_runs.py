@@ -164,7 +164,7 @@ def start_run(
     environment = lock.environment
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
-    require_rl_credits(environment)
+    require_rl_credits(environment.organization_id)
     secret = HostedHarnessSecret.no_workspace_objects.create(
         organization=environment.organization,
         name=f"{_POLICY_SECRET_PREFIX}{uuid.uuid4()}",

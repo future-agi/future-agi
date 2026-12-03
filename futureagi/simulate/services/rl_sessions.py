@@ -325,7 +325,7 @@ def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
     require_admissions_open()
-    require_rl_credits(playable.lock.environment)
+    require_rl_credits(request_organization(request).id)
     now = timezone.now()
     return RlSession.no_workspace_objects.create(
         organization=playable.lock.environment.organization,
@@ -471,7 +471,7 @@ def ensure_booting(session: RlSession) -> bool:
     if session.state == RlSession.State.OPEN:
         require_admissions_open()
         _require_sandbox_capacity(session)
-        require_rl_credits(session.locked_version.environment)
+        require_rl_credits(session.organization_id)
     claimed = RlSession.no_workspace_objects.filter(
         id=session.id, state=RlSession.State.OPEN
     ).update(state=RlSession.State.STARTING, boot_started_at=timezone.now())
@@ -603,7 +603,12 @@ def sweep_sessions() -> dict[str, int]:
         .order_by("ended_at")
         .values_list("id", flat=True)[:_SWEEP_BATCH]
     )
-    deleted = sum(_delete_sandbox(session_id) for session_id in pending)
+    deleted = abandoned = 0
+    for session_id in pending:
+        if _delete_sandbox(session_id):
+            deleted += 1
+            # The sandbox is cleaned up once per session, so an abandoned episode is billed once.
+            abandoned += charge_abandoned_episode(session_id)
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
@@ -611,6 +616,7 @@ def sweep_sessions() -> dict[str, int]:
         "cancelled_unlocked": unlocked,
         "sandboxes_deleted": deleted,
         "delete_failures": len(pending) - deleted,
+        "abandoned_charged": abandoned,
     }
 
 
@@ -998,13 +1004,21 @@ async def _chunks(
 
 
 def relay(
-    session: RlSession, method: str, path: str, body: bytes, *, accept: str = "*/*", query: str = ""
+    session: RlSession,
+    method: str,
+    path: str,
+    body: bytes,
+    *,
+    accept: str = "*/*",
+    query: str = "",
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
     comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
     answer is also kept on the session's record once it has been sent. ``query`` is the
     already-vetted query string, if any (the tools listing's ``format``)."""
-    upstream = _upstream(session, method, path, body, stream=True, accept=accept, query=query)
+    upstream = _upstream(
+        session, method, path, body, stream=True, accept=accept, query=query
+    )
     if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
         upstream.close()
         raise _too_large()
@@ -1106,6 +1120,10 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         else None,
         "at": timezone.now().isoformat(),
     }
+    used = _usage_amount((output.get("metadata") or {}).get("futureagi_usage") or {})
+    if used:
+        # The episode's use so far, so an episode abandoned before the terminal tool is billed for what ran.
+        move["usage"] = used
     with transaction.atomic():
         session = RlSession.no_workspace_objects.select_for_update().get(id=session_id)
         moves = list(session.moves or [])
@@ -1124,27 +1142,74 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
         RlSession.no_workspace_objects.filter(id=session_id).update(**fields)
 
 
-def _charge_episode(session: RlSession, usage: Mapping[str, Any], grading: Mapping[str, Any]) -> None:
-    """Bill a finished episode as a chat simulation is billed, once the record is saved. Only the
-    sandbox's own count of the simulated people's tokens is charged; a session that never
-    finished an episode reports none and costs nothing, as a call that never ran."""
-    if usage.get("action") != "text_call":
-        return
+def _usage_amount(usage: Mapping[str, Any]) -> int:
+    """The simulated people's tokens a sandbox reported as ``text_call`` usage, or 0."""
+    if not isinstance(usage, Mapping) or usage.get("action") != "text_call":
+        return 0
     try:
-        amount = int(usage.get("amount") or 0)
+        return max(int(usage.get("amount") or 0), 0)
     except (TypeError, ValueError):
+        return 0
+
+
+def _charge_episode(
+    session: RlSession, usage: Mapping[str, Any], grading: Mapping[str, Any]
+) -> None:
+    """Bill a finished episode as a chat simulation is billed, once the record is saved. Only the
+    sandbox's own count of the simulated people's tokens is charged.
+
+    An episode we failed to grade is not charged: as with a simulation's call ended by a platform
+    failure, a failure on our side is never billed, and the session reads "not scored"."""
+    if not grading.get("graded"):
         return
+    amount = _usage_amount(usage)
     if amount <= 0:
         return
+    _emit_charge(session, amount, "completed")
+
+
+def _emit_charge(session: RlSession, amount: int, outcome: str) -> None:
     values = {
         "organization_id": str(session.organization_id),
         "workspace_id": str(session.workspace_id) if session.workspace_id else None,
         "session_id": str(session.id),
         "task": session.task,
         "amount": amount,
-        "outcome": "completed" if grading.get("graded") else "failed",
+        "outcome": outcome,
     }
     transaction.on_commit(lambda: emit_rl_usage(**values))
+
+
+# Sessions a trainer, its key, an unlock or idleness ended: the episode's moves ran on the
+# customer's side, so what they used is billed. A failed session (boot or sandbox lost) is ours.
+_ABANDONED_BILLABLE = (RlSession.State.CLOSED, RlSession.State.EXPIRED)
+
+
+def charge_abandoned_episode(session_id) -> bool:
+    """Bill an episode that ended without the terminal tool for the use its moves reported,
+    once, when its sandbox is cleaned up. Returns whether a charge was made.
+
+    The charge shares the finished episode's event id, so a session is never billed twice."""
+    session = RlSession.no_workspace_objects.get(id=session_id)
+    if (
+        session.finished_at is not None
+        or session.state not in _ABANDONED_BILLABLE
+        or not session.task
+    ):
+        return False
+    amount = max(
+        (
+            int(move.get("usage") or 0)
+            for move in session.moves or []
+            if isinstance(move, dict)
+        ),
+        default=0,
+    )
+    if amount <= 0:
+        return False
+    with transaction.atomic():
+        _emit_charge(session, amount, "abandoned")
+    return True
 
 
 def session_view(session: RlSession) -> dict[str, Any]:
