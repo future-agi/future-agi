@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from django.utils import timezone
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -765,12 +767,18 @@ class TestHarnessImageWorldAPI:
         release_entry = owner_digests[release_digest]
         assert release_entry["system"] is False
         assert release_entry["suites"] == []
+        insp_record = HarnessImageWorldInspection.no_workspace_objects.get(
+            id=inspection_id
+        )
         assert release_entry["container_image"] == {
             "image_ref": PINNED_IMAGE,
             "resolved_image_digest": RESOLVED_DIGEST,
             "runtime": "sqlite_mcp",
-            "inspected_at": body["inspected_at"],
+            "inspected_at": insp_record.inspected_at.isoformat(),
         }
+        assert datetime.fromisoformat(
+            release_entry["container_image"]["inspected_at"]
+        ) == datetime.fromisoformat(body["inspected_at"])
 
         other_org, _other_ws, other_client = _other_org_client()
         try:
@@ -1598,9 +1606,16 @@ class TestHarnessImageWorldAPI:
         comp_job = HostedHarnessJob.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
-            kind=HostedHarnessJob.Kind.AUTHORING,
+            run_id=uuid.uuid4(),
             state=HostedHarnessJob.State.COMPLETED,
             idempotency_key=f"container-img-overview-{uuid.uuid4().hex}",
+            request_digest="sha256:" + "d" * 64,
+            schema_version="1.6",
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
             payload={
                 "source": {"kind": "release"},
                 "agent": {"connector": "hosted_agent"},
@@ -1644,9 +1659,16 @@ class TestHarnessImageWorldAPI:
         plain_job = HostedHarnessJob.no_workspace_objects.create(
             organization=organization,
             workspace=workspace,
-            kind=HostedHarnessJob.Kind.AUTHORING,
+            run_id=uuid.uuid4(),
             state=HostedHarnessJob.State.COMPLETED,
             idempotency_key=f"plain-overview-{uuid.uuid4().hex}",
+            request_digest="sha256:" + "f" * 64,
+            schema_version="1.6",
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
             payload={"source": {"kind": "github"}, "agent": {"connector": "http"}},
         )
         plain_detail = harness_environment.environment_detail(plain_job)
@@ -1755,12 +1777,12 @@ class TestHarnessImageWorldAPI:
             {
                 "image_ref": PINNED_IMAGE,
                 "runtime": "postgres_rest",
-                "registry_auth": {"username": "bot", "token": "tok\n"},
+                "registry_auth": {"username": "bot", "token": "secret_nl_val_999\n"},
             },
             format="json",
         )
         assert bad_nl.status_code == 400, bad_nl.content
-        assert "tok" not in bad_nl.content.decode("utf-8")
+        assert "secret_nl_val_999" not in bad_nl.content.decode("utf-8")
 
         # Whitespace-only token returns 400.
         bad_ws = auth_client.post(
