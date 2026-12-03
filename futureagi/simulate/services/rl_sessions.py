@@ -855,6 +855,7 @@ def _upstream(
     *,
     stream: bool,
     accept: str = "*/*",
+    query: str = "",
 ) -> requests.Response:
     """One call to the session's sandbox. Only the protocol's own headers go upstream: the
     trainer's API key and cookies never leave Platform."""
@@ -864,7 +865,7 @@ def _upstream(
         preview = _preview(session.provider_ref)
         upstream = requests.request(
             method,
-            target_url(preview.url, path, ""),
+            target_url(preview.url, path, query),
             headers={
                 "Accept": accept,
                 "Accept-Encoding": "identity",
@@ -995,12 +996,13 @@ async def _chunks(
 
 
 def relay(
-    session: RlSession, method: str, path: str, body: bytes, *, accept: str = "*/*"
+    session: RlSession, method: str, path: str, body: bytes, *, accept: str = "*/*", query: str = ""
 ) -> StreamingHttpResponse:
     """Forward a protocol call to the session's sandbox and stream its answer back as it
     comes, so a long tool call's SSE reaches the trainer chunk by chunk. A tool call's
-    answer is also kept on the session's record once it has been sent."""
-    upstream = _upstream(session, method, path, body, stream=True, accept=accept)
+    answer is also kept on the session's record once it has been sent. ``query`` is the
+    already-vetted query string, if any (the tools listing's ``format``)."""
+    upstream = _upstream(session, method, path, body, stream=True, accept=accept, query=query)
     if int(upstream.headers.get("Content-Length") or 0) > MAX_RESPONSE_BYTES:
         upstream.close()
         raise _too_large()

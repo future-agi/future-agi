@@ -90,10 +90,12 @@ class FakeSandbox:
         self.created = None
         self.sessions = {}
         self.seen_headers = []
+        self.seen_queries = []
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
-        path = url.removeprefix(self.URL + "/")
+        path, _, query = url.removeprefix(self.URL + "/").partition("?")
+        self.seen_queries.append(query)
         # ALK's sandbox serves /health without the token; every other route needs it.
         if path == "health":
             return _Response(200, {"status": "ok"})
@@ -477,6 +479,17 @@ class TestStockClientFlow:
         assert session.state == RlSession.State.CLOSED
         assert session.sandbox_deleted_at is not None
         assert provider.deleted == ["sbx-0"]
+
+    def test_only_the_tools_format_reaches_the_sandbox(self, trainer, lock, provider):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        provider.server.seen_queries.clear()
+        listing = trainer.get(
+            f"{BASE}/task_tools", {"format": "openai", "api_key": "leak"}, HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV
+        )
+        assert listing.status_code == 200
+        trainer.get(f"{BASE}/prompt", {"format": "openai"}, HTTP_X_SESSION_ID=sid, HTTP_X_DEPLOYMENT=ENV)
+        assert provider.server.seen_queries == ["format=openai", ""]
 
     def test_env_prefixed_routes_work_too(self, trainer, lock, provider):
         sid = _open(trainer)

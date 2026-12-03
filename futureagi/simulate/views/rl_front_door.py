@@ -10,6 +10,7 @@ stay out of the generated API contract; path B's runs routes are this API's own 
 from __future__ import annotations
 
 import json
+from urllib.parse import urlencode
 
 from django.http import HttpResponse, JsonResponse
 from rest_framework.negotiation import BaseContentNegotiation
@@ -191,12 +192,15 @@ class EpisodeRelayView(_OrsView):
         if session.state != RlSession.State.READY:
             return rl_sessions.starting_response()
         name = rl_sessions.served_releases(session.locked_version)[0].name
+        # Only the tools listing takes a query, and only its format; nothing else reaches the sandbox.
+        fmt = request.GET.get("format") if route in ("tools", "task_tools") else None
         return rl_sessions.relay(
             session,
             request.method,
             f"{name}/{route}",
             request_body(request) if request.method == "POST" else b"",
             accept=request.headers.get("Accept", "*/*"),
+            query=urlencode({"format": fmt}) if fmt else "",
         )
 
     def get(self, request, route, env_name=None):
