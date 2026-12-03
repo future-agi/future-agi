@@ -1716,7 +1716,10 @@ class TestTestExecutionRuntimeContracts:
 
         test_execution.status = TestExecution.ExecutionStatus.CANCELLING
         test_execution.completed_at = None
-        test_execution.save(update_fields=["status", "completed_at"])
+        test_execution.picked_up_by_executor = True
+        test_execution.save(
+            update_fields=["status", "completed_at", "picked_up_by_executor"]
+        )
 
         result = TestExecutor(initialize_voice_service=False).cancel_test(
             test_execution_id=str(test_execution.id)
