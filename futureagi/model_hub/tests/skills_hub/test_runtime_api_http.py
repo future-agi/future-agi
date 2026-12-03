@@ -794,6 +794,50 @@ def test_context_comparison_excludes_denied_via(
         assert after_traces() == expected, denylist
 
 
+def test_context_comparison_fallback_links_are_empty_cohorts():
+    from django.core.cache import cache
+
+    from tracer.services.clickhouse.query_builders.base import _unix_microseconds
+
+    project, second = str(uuid4()), str(uuid4())
+    facts = SimpleNamespace(
+        query={"_context_comparison": True},
+        resource=SimpleNamespace(pk=uuid4(), kind="agent_context"),
+        start=START,
+        end=END,
+        projects={project: "First", second: "Second"},
+        configs={},
+        evals=[],
+        metrics=lambda rows: {"traces": len(rows), "failed_requests": None},
+        root_failed=lambda project_id, trace_id: False,
+    )
+    latency = [_unix_microseconds(START), _unix_microseconds(END)]
+
+    def cohort(link):
+        (item,) = link["filters"]
+        assert item["column_id"] == "skill.trace_cohort"
+        return cache.get(f"runtime-cohort:{item['filter_config']['filter_value']}")
+
+    loads = [
+        {"project_id": project, "trace_id": str(uuid4())},
+        {"project_id": second, "trace_id": str(uuid4())},
+    ]
+    # No members, and the multi-project wrapper: neither may fall back to a
+    # raw fi.context.id filter, which the B7 denylist does not judge.
+    for rows in ([], loads):
+        links = runtime_api.RuntimeFacts.links(facts, rows)
+        assert links["project_id"] is None
+        for kind in ("all", "failed", "slowest"):
+            value = cohort(links[kind])
+            expected = latency if kind == "slowest" else None
+            assert value["traces"] == [] and value.get("latency_window") == expected
+    # Each project still gets its own members.
+    assert {
+        option["projectId"]: cohort(option["link"])["traces"]
+        for option in links["all"]["projects"]
+    } == {row["project_id"]: [row["trace_id"]] for row in loads}
+
+
 def landing_ids(client, link, candidates):
     """Exercise the same serializer and bounded trace-list query as Observe."""
     from tracer.serializers.filters import FilterListField
