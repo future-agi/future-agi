@@ -219,6 +219,124 @@ describe("AskTrialsComposer", () => {
     await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
   });
 
+  it("sends a retried launch with the check's launch key, and a new check mints a new one", async () => {
+    launchAsk
+      .mockRejectedValueOnce({ message: "Network Error" })
+      .mockRejectedValueOnce({
+        code: "cost_changed",
+        message: "The price changed. Check the new one.",
+      });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    // Lost: the person presses again, and the same ask is asked for.
+    await user.click(evaluateButton());
+    await screen.findByTestId("ask-error", {}, SLOW);
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    await waitFor(() => expect(launchAsk).toHaveBeenCalledTimes(2), SLOW);
+    const keyOf = (n) => launchAsk.mock.calls[n][2].launchKey;
+    expect(keyOf(1)).toBe(keyOf(0));
+
+    // Out of date: a new check, so a new ask.
+    await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    await waitFor(() => expect(launchAsk).toHaveBeenCalledTimes(3), SLOW);
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("launches once when Evaluate is pressed twice", async () => {
+    let finish;
+    launchAsk.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    // The second press lands on a disabled button, which user-event would refuse.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const { onLaunched } = renderComposer();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    await user.click(evaluateButton());
+    finish({ id: "ask-new", status: "running" });
+
+    await waitFor(
+      () => expect(onLaunched).toHaveBeenCalledWith("ask-new"),
+      SLOW,
+    );
+    expect(launchAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks again from the error when a check fails", async () => {
+    checkAsk.mockRejectedValueOnce({ message: "Network Error" });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      "Network Error",
+    );
+    expect(evaluateButton()).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  // An ask gives up to 1,000 answers (trials times questions): 300 trials
+  // take 3 questions.
+  it("offers only as many questions as the answer cap leaves", async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      calls: { ...CALLS, count: 300, complete: false },
+    });
+
+    expect(screen.getByText(/Up to 3 for 300 trials/)).toBeInTheDocument();
+    const add = screen.getByRole("button", { name: "Add another question" });
+    await user.click(add);
+    await user.click(add);
+    expect(
+      screen.getAllByRole("textbox", { name: /^Question \d$/ }),
+    ).toHaveLength(3);
+    expect(
+      screen.queryByRole("button", { name: "Add another question" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says a category question asked again comes without its definitions", () => {
+    renderComposer({
+      initial: {
+        note: "",
+        questions: [
+          {
+            name: "How did it end?",
+            answer_type: "category",
+            labels: ["Resolved", "Other"],
+            kinds: ["transcript"],
+          },
+        ],
+      },
+    });
+    expect(screen.getByTestId("ask-again-definitions")).toHaveTextContent(
+      "Category definitions aren't kept with a result",
+    );
+  });
+
   it("says why a viewer can't ask, and checks nothing", async () => {
     const user = userEvent.setup();
     renderComposer({

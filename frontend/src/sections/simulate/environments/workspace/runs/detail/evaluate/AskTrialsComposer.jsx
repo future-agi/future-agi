@@ -23,6 +23,7 @@ import {
   validateInstantEval,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
 import {
+  MAX_ASK_ANSWERS,
   MAX_ASK_CALLS,
   MAX_ASK_CATEGORIES,
   MAX_ASK_QUESTIONS,
@@ -66,6 +67,10 @@ const errorOf = (one) =>
 function draftOf(initial) {
   const asked = initial?.questions || [];
   return {
+    // A saved result keeps its categories but not their definitions.
+    definitionsDropped: asked.some(
+      (one) => one.answer_type === ANSWER_TYPES.CATEGORY,
+    ),
     questions: asked.length
       ? asked.slice(0, MAX_ASK_QUESTIONS).map((one) =>
           blank({
@@ -119,18 +124,24 @@ export default function AskTrialsComposer({
   );
   const requested = options.find((one) => one.value === scope)?.n ?? 0;
   const overLimit = requested > MAX_ASK_CALLS;
+  // The questions the answer cap leaves for this many trials (5 up to 200).
+  const questionCap = Math.max(
+    1,
+    Math.min(
+      MAX_ASK_QUESTIONS,
+      Math.floor(MAX_ASK_ANSWERS / Math.max(1, requested)),
+    ),
+  );
 
   const ready = questions.filter(typed);
   const invalid = questions.some((one) => !!errorOf(one));
   const kinds = READS.find((one) => one.value === reads)?.kinds;
-  const body = useMemo(() => {
-    const label = SCOPES.find((one) => one.value === scope)?.label;
-    const selection =
+  const label = SCOPES.find((one) => one.value === scope)?.label;
+  const bodyKey = JSON.stringify(
+    askBody(
       scope === "all"
         ? { kind: "runs" }
-        : { kind: "calls", callIds: scopeIds[scope], note: label };
-    return askBody(
-      selection,
+        : { kind: "calls", callIds: scopeIds[scope], note: label },
       ready.map((one) => {
         const labels =
           one.answerType === ANSWER_TYPES.CATEGORY
@@ -144,16 +155,18 @@ export default function AskTrialsComposer({
           kinds,
         };
       }),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(ready), scope, kinds, calls]);
-  const bodyKey = JSON.stringify(body);
+    ),
+  );
+  // The same request object for as long as its contents stay the same, so a
+  // check is sent only when what would be asked changes.
+  const body = useMemo(() => JSON.parse(bodyKey), [bodyKey]);
   const canCheck =
     !!executionId &&
     ready.length > 0 &&
     !invalid &&
     requested > 0 &&
     !overLimit &&
+    ready.length <= questionCap &&
     !disabledReason;
 
   // Any change throws the last check away, and the new one is sent once the
@@ -183,8 +196,7 @@ export default function AskTrialsComposer({
       }
     }, CHECK_DELAY_MS);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bodyKey, canCheck, executionId, recheck]);
+  }, [body, canCheck, executionId, recheck]);
 
   const edit = (index, next) => {
     setNotice(null);
@@ -289,7 +301,14 @@ export default function AskTrialsComposer({
           />
         ))}
 
-        {questions.length < MAX_ASK_QUESTIONS && (
+        {start.definitionsDropped && (
+          <Alert severity="info" data-testid="ask-again-definitions">
+            Category definitions aren&apos;t kept with a result. Add them again
+            where a category&apos;s name alone doesn&apos;t make it clear.
+          </Alert>
+        )}
+
+        {questions.length < questionCap && (
           <Stack direction="row" alignItems="center" spacing={1}>
             <Button
               variant="outlined"
@@ -301,7 +320,9 @@ export default function AskTrialsComposer({
               Add another question
             </Button>
             <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-              Up to {MAX_ASK_QUESTIONS} in one pass
+              {questionCap < MAX_ASK_QUESTIONS
+                ? `Up to ${questionCap} for ${requested} trials (one ask gives up to ${MAX_ASK_ANSWERS.toLocaleString("en-US")} answers)`
+                : `Up to ${MAX_ASK_QUESTIONS} in one pass`}
             </Typography>
           </Stack>
         )}
@@ -374,8 +395,27 @@ export default function AskTrialsComposer({
             {check.refusal.message}
           </Alert>
         )}
+        {ready.length > questionCap && (
+          <Alert severity="warning" data-testid="ask-over-answers">
+            {`One ask gives up to ${MAX_ASK_ANSWERS.toLocaleString("en-US")} answers: ${requested} trials take up to ${questionCap} ${questionCap === 1 ? "question" : "questions"}. Remove one or pick fewer trials.`}
+          </Alert>
+        )}
         {(notice || error) && (
-          <Alert severity="error" data-testid="ask-error">
+          <Alert
+            severity="error"
+            data-testid="ask-error"
+            action={
+              error && !notice ? (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => setRecheck((n) => n + 1)}
+                >
+                  Check again
+                </Button>
+              ) : undefined
+            }
+          >
             {notice || error}
           </Alert>
         )}
