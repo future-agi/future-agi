@@ -6,12 +6,14 @@ alerting channel's url. For guardrail checks built from organization settings
 also replaces a config string written whole as "${NAME}" with its own
 environment value (guardrails/external/external.go:246,
 guardrails/futureagi/futureagi.go:490). An organization may point a guardrail
-check at an https endpoint on a public host, and may not write a string in that
-form. The Future AGI check may call only this platform's own hosts.
+check or an alerting channel at an https endpoint on port 443 or 8443 of a
+public host, and may not write a string in that form. Custom headers are
+allowed, but no header name or value may be written that way either. The
+Future AGI check may call only this platform's own hosts.
 
 Every function reads only Django settings, the environment and DNS, and returns
 a reason naming the field path, or None. A reason never contains the submitted
-value.
+value, nor the name of a header the gateway sends.
 """
 
 import ipaddress
@@ -46,6 +48,8 @@ _FUTUREAGI_CHECK_NAME = "futureagi-eval"
 
 URL_KEYS = frozenset({"url", "base_url", "endpoint", "webhook_url", "api_base"})
 SLACK_HOSTS = frozenset({"hooks.slack.com"})
+# The ports an outbound URL may name; None is https's default, 443.
+_ALLOWED_PORTS = frozenset({None, 443, 8443})
 # Last labels a host or cluster resolver answers itself.
 _INTERNAL_LABELS = frozenset(
     {"localhost", "internal", "local", "svc", "cluster", "default", "localdomain"}
@@ -201,8 +205,9 @@ def url_error(value, hosts=None, *, resolve=True, lookups=None):
 
     The URL must be https with no user information, and its host a DNS name.
     With ``hosts``, the host must be one of them; without, a public name. The
-    port must be 443. With ``resolve``, every address the host resolves to
-    must be public as well, looked up within ``lookups``' deadline.
+    port must be 443 or 8443. With ``resolve``, every address the host
+    resolves to must be public as well, looked up within ``lookups``'
+    deadline.
     """
     if not isinstance(value, str):
         return "must be an https URL"
@@ -220,8 +225,8 @@ def url_error(value, hosts=None, *, resolve=True, lookups=None):
         return "must not contain user information"
     if _is_address_literal(host):
         return "must use a host name, not an address"
-    if port not in (None, 443):
-        return "must not set a port other than 443"
+    if port not in _ALLOWED_PORTS:
+        return "must not set a port other than 443 or 8443"
     if hosts is not None:
         if host not in hosts:
             return "must use an allowed host"
@@ -236,8 +241,25 @@ def _is_env_reference(value):
     return isinstance(value, str) and value.startswith("${") and value.endswith("}")
 
 
+def _is_headers_key(key):
+    return isinstance(key, str) and key.lower() == "headers"
+
+
+def _is_check_entry(value):
+    """Whether ``value`` is a check as stored, with a config of its own.
+
+    The gateway reads a check's addresses only from its config
+    (tenant.GuardrailCheck), so a ``headers`` value that is not a check is
+    custom headers, whatever its values are.
+    """
+    return isinstance(value, dict) and isinstance(value.get("config"), dict)
+
+
 def env_reference_error(value, path):
-    """Reason a string anywhere in ``value`` refers to an environment value."""
+    """Reason a string anywhere in ``value`` refers to an environment value.
+
+    Under a ``headers`` key the reason names only that field, never a header.
+    """
     if _is_env_reference(value):
         return f"{path} must not be written as '${{NAME}}'"
     if isinstance(value, list):
@@ -248,7 +270,11 @@ def env_reference_error(value, path):
         for key, item in value.items():
             if _is_env_reference(key):
                 return f"{path} must not have a key written as '${{NAME}}'"
-            if reason := env_reference_error(item, f"{path}.{key}"):
+            child = f"{path}.{key}"
+            if _is_headers_key(key):
+                if env_reference_error(item, child):
+                    return f"{child} must not contain a '${{NAME}}' name or value"
+            elif reason := env_reference_error(item, child):
                 return reason
     return None
 
@@ -302,8 +328,14 @@ def _guardrail_key_error(value, path, platform, names=(), lookups=None):
         child = f"{path}.{key}"
         name = key.lower() if isinstance(key, str) else key
         absent = item is None or item == "" or defaults.get(key) == item
-        if name == "headers" and item not in (None, {}, []):
-            return f"{child} is not supported"
+        if name == "headers" and not _is_check_entry(item):
+            # Custom headers name no address: the gateway sends only their
+            # string values and never reads a URL from them
+            # (guardrails/webhook/webhook.go), so a header called, say, "url"
+            # is not read as one, whatever the values are. env_reference_error
+            # has checked them. A check stored under the name "headers" is
+            # checked as usual.
+            continue
         if name in URL_KEYS and not absent:
             if name == "base_url" and futureagi:
                 # The platform's hosts are a fixed list, so they are not
@@ -416,12 +448,11 @@ def alerting_settings_error(value, path="alerting", lookups=None):
     else:
         entries = []
     for child, channel in entries:
+        # A channel's headers are allowed; env_reference_error has checked
+        # them. The gateway never follows a redirect from a channel's url, so
+        # they reach only that url's host.
         if not isinstance(channel, dict):
             continue
-        # The gateway sends a channel's headers with its call, and keeps them
-        # if the call is redirected.
-        if channel.get("headers"):
-            return f"{child}.headers must not be set"
         if channel.get("url") in (None, ""):
             continue
         url = channel["url"]

@@ -47,6 +47,7 @@ ANSWERS = {
 }
 NOT_PUBLIC = "must resolve only to public addresses"
 NOT_LOCAL = "must not resolve to a loopback, link-local or metadata address"
+PORT = "must not set a port other than 443 or 8443"
 
 
 @pytest.fixture(autouse=True)
@@ -194,8 +195,8 @@ REFUSED = [
     ),
     (
         "guardrails",
-        _hook({"webhook_url": "https://api.lakera.ai:8443/"}),
-        "8443",
+        _hook({"webhook_url": "https://api.lakera.ai:8080/"}),
+        "8080",
         f"{HOOK}.webhook_url",
     ),
     (
@@ -206,8 +207,8 @@ REFUSED = [
     ),
     (
         "guardrails",
-        _hook({"headers": {"X-Synthetic": "synthetic-header-value"}}),
-        "synthetic-header-value",
+        _hook({"headers": {"X-SYNTHETIC": "${SYNTHETIC}"}}),
+        "SYNTHETIC",
         f"{HOOK}.headers",
     ),
     (
@@ -320,15 +321,17 @@ REFUSED = [
     ),
     (
         "alerting",
-        _channel(type="slack", url="https://hooks.slack.com:8443/services/a"),
-        "8443",
+        _channel(type="slack", url="https://hooks.slack.com:8080/services/a"),
+        "8080",
         f"{CHANNEL}.url",
     ),
     (
         "alerting",
-        _channel(url="https://example.com/hook", headers={"X-Key": "${SYNTHETIC}"}),
+        _channel(
+            url="https://example.com/hook", headers={"X-SYNTHETIC": "${SYNTHETIC}"}
+        ),
         "SYNTHETIC",
-        f"{CHANNEL}.headers.X-Key",
+        f"{CHANNEL}.headers",
     ),
 ]
 
@@ -357,7 +360,8 @@ def _assert_refused(response, path, leaf):
         ("https://3221225985/", "must use a host name, not an address"),
         ("https://127.1/", "must use a host name, not an address"),
         ("https://0x7f.1/", "must use a host name, not an address"),
-        ("https://api.lakera.ai:444/", "must not set a port other than 443"),
+        ("https://api.lakera.ai:444/", PORT),
+        ("https://api.lakera.ai:8080/", PORT),
         ("https://a@api.lakera.ai/", "must not contain user information"),
         ("http://api.lakera.ai/", "must be an https URL"),
         ("https://api.lakera.ai\\@example.com/", "must be an https URL"),
@@ -378,7 +382,12 @@ def test_guardrail_url_outside_the_allowlist_is_refused():
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "value", ["https://api.lakera.ai/v2/guard", "https://api.lakera.ai:443/"]
+    "value",
+    [
+        "https://api.lakera.ai/v2/guard",
+        "https://api.lakera.ai:443/",
+        "https://api.lakera.ai:8443/v2/guard",
+    ],
 )
 def test_guardrail_url_allowed(value):
     assert url_error(value, frozenset({"api.lakera.ai"})) is None
@@ -389,7 +398,12 @@ def test_guardrail_url_allowed(value):
     "key", ["url", "base_url", "endpoint", "webhook_url", "api_base", "Endpoint"]
 )
 @pytest.mark.parametrize(
-    "value", [CUSTOM_ENDPOINT, "https://contoso-guard.example.com:443/v1/guard"]
+    "value",
+    [
+        CUSTOM_ENDPOINT,
+        "https://contoso-guard.example.com:443/v1/guard",
+        "https://contoso-guard.example.com:8443/v1/guard",
+    ],
 )
 def test_customer_endpoint_on_a_public_host_is_accepted(key, value):
     presidio = _hook({"provider": "presidio", key: value})
@@ -444,10 +458,8 @@ def test_customer_endpoint_that_does_not_resolve_is_refused(value):
         ("https://guard.localhost/", "must use a public host name"),
         ("https://localhost/", "must use a public host name"),
         ("https://guardhost/", "must use a public host name"),
-        (
-            "https://contoso-guard.example.com:8443/",
-            "must not set a port other than 443",
-        ),
+        ("https://contoso-guard.example.com:8080/", PORT),
+        ("https://contoso-guard.example.com:80/", PORT),
         ("http://contoso-guard.example.com/", "must be an https URL"),
         (
             "https://user@contoso-guard.example.com/",
@@ -770,14 +782,77 @@ def test_alert_hosts_must_resolve_to_public_addresses(dns):
 
 
 @pytest.mark.unit
-def test_alert_channels_use_port_443_and_no_headers(dns):
-    assert alerting_settings_error(_channel(url="https://example.com:8443/a")) == (
-        f"{CHANNEL}.url must not set a port other than 443"
+def test_alert_channels_use_port_443_or_8443(dns):
+    assert alerting_settings_error(_channel(url="https://example.com:8443/a")) is None
+    assert alerting_settings_error(_channel(url="https://example.com:443/a")) is None
+    assert alerting_settings_error(_channel(url="https://example.com:8080/a")) == (
+        f"{CHANNEL}.url {PORT}"
     )
-    with_headers = _channel(url="https://example.com/a", headers={"X-Synthetic": "a"})
-    assert alerting_settings_error(with_headers) == f"{CHANNEL}.headers must not be set"
+
+
+SYNTHETIC_HEADERS = {
+    "Authorization": "Bearer synthetic-token",
+    "X-Synthetic": "prefix ${SYNTHETIC} suffix",
+    # A header named like an address key is a header, not an address.
+    "url": "https://outbound.example.com/",
+}
+
+
+@pytest.mark.unit
+def test_custom_headers_are_allowed(dns):
+    channel = _channel(url="https://example.com/a", headers=SYNTHETIC_HEADERS)
+    assert alerting_settings_error(channel) is None
     no_headers = _channel(url="https://example.com/a", headers={})
     assert alerting_settings_error(no_headers) is None
+    hook = _hook({"url": CUSTOM_ENDPOINT, "headers": SYNTHETIC_HEADERS})
+    assert guardrail_settings_error(hook) is None
+    assert guardrail_settings_error(hook, stored=True) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"url": "https://10.0.0.5/", "X-Retry": 3},
+        {"url": ["https://10.0.0.5/"], "X-Synthetic": None},
+        {"endpoint": {"url": "https://10.0.0.5/"}},
+    ],
+)
+def test_headers_with_values_of_any_type_are_not_addresses(dns, headers):
+    # The gateway drops header values that are not strings and never reads
+    # a URL from headers, so none of these is checked as an address.
+    hook = _hook({"url": CUSTOM_ENDPOINT, "headers": headers})
+    for stored in (False, True):
+        assert guardrail_settings_error(hook, stored=stored) is None
+    channel = _channel(url="https://example.com/a", headers=headers)
+    assert alerting_settings_error(channel) is None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"X-SYNTHETIC-NAME": "${SYNTHETIC_VALUE}"},
+        {"${SYNTHETIC_NAME}": "SYNTHETIC_VALUE"},
+        {"X-SYNTHETIC-NAME": ["${SYNTHETIC_VALUE}"]},
+    ],
+)
+def test_header_written_as_a_reference_is_refused_by_path_only(dns, headers):
+    reason = "must not contain a '${NAME}' name or value"
+    channel = _channel(url="https://example.com/a", headers=headers)
+    assert alerting_settings_error(channel) == f"{CHANNEL}.headers {reason}"
+    hook = _hook({"url": CUSTOM_ENDPOINT, "headers": headers})
+    for stored in (False, True):
+        refused = guardrail_settings_error(hook, stored=stored)
+        assert refused == f"{HOOK}.headers {reason}"
+        assert "SYNTHETIC" not in refused
+
+
+@pytest.mark.unit
+def test_a_check_named_headers_is_still_checked():
+    named = _named("headers", {"url": "https://outbound.example.com/"})
+    path = "guardrails.checks.headers.config.url"
+    assert guardrail_settings_error(named) == f"{path} {NOT_PUBLIC}"
 
 
 @pytest.mark.unit
@@ -1124,8 +1199,8 @@ def test_check_left_off_is_checked_again_when_turned_on(push, auth_client, user)
             "checks[0].config.api_key",
         ),
         (
-            {"headers": {"Host": "synthetic-host-value"}},
-            "synthetic-host-value",
+            {"headers": {"X-SYNTHETIC": "${SYNTHETIC}"}},
+            "SYNTHETIC",
             "checks[0].config.headers",
         ),
     ],
@@ -1332,6 +1407,32 @@ def test_allowed_vendor_host_is_accepted(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
+def test_port_8443_and_custom_headers_are_saved(auth_client, user):
+    endpoint = "https://contoso-guard.example.com:8443/v1/guard"
+    guardrails = _azure({"endpoint": endpoint})
+    alerting = _channel(
+        url="https://example.com:8443/hook", headers={"x-synthetic": "synthetic"}
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    with patch("agentcc.views.gateway.push_org_config", return_value=True):
+        response = auth_client.post(
+            "/agentcc/gateways/default/update-config/",
+            {"guardrails": guardrails, "alerting": alerting},
+            format="json",
+        )
+    assert response.status_code == 200, response.json()
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    checks = config.guardrails["checks"]
+    assert checks["azure-content-safety"]["config"]["endpoint"] == endpoint
+    assert config.alerting == alerting
+
+
+@pytest.mark.integration
+@pytest.mark.api
 def test_settings_save_looks_each_host_up_once(auth_client, user, looked_up):
     # The guardrails, the alerting channels and the stored org checks of one
     # save share one set of lookups.
@@ -1460,8 +1561,12 @@ def test_update_config_checks_only_the_sections_it_changes(push, auth_client, us
             f"{CHANNEL}.url",
         ),
         (
-            {"alerting": _channel(url="https://example.com/a", headers={"X-A": "b"})},
-            "X-A",
+            {
+                "alerting": _channel(
+                    url="https://example.com/a", headers={"X-SYNTHETIC": "${B}"}
+                )
+            },
+            "X-SYNTHETIC",
             f"{CHANNEL}.headers",
         ),
     ],
