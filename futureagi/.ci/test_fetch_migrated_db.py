@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -83,6 +84,35 @@ class EligibleRunTest(unittest.TestCase):
                 fetcher.eligible(run_row(1, **change), "owner/repo"), change
             )
 
+    def test_each_refusal_is_named_and_agrees_with_eligible(self):
+        self.assertEqual(fetcher.rejected(run_row(1), "owner/repo"), [])
+        fork = "fork or other repository"
+        for change, reasons in (
+            ({"event": "pull_request"}, ["not a push"]),
+            ({"event": "workflow_dispatch"}, ["not a push"]),
+            ({"head_branch": "main"}, ["not dev"]),
+            ({"conclusion": "failure"}, ["run not successful"]),
+            ({"conclusion": None}, ["run not successful"]),
+            ({"path": ".github/workflows/other.yml"}, ["other workflow"]),
+            ({"head_repository": {"full_name": "fork/repo"}}, [fork]),
+            ({"head_repository": None}, [fork]),
+            ({"repository": {"full_name": "other/repo"}}, ["other repository"]),
+            (
+                {"event": "pull_request", "head_branch": "main", "conclusion": None},
+                ["not a push", "not dev", "run not successful"],
+            ),
+        ):
+            run = run_row(1, **change)
+            with self.subTest(change=change):
+                self.assertEqual(fetcher.rejected(run, "owner/repo"), reasons)
+                self.assertFalse(fetcher.eligible(run, "owner/repo"))
+        # Another workflow's dumps: the same rule, with its own path.
+        e2e = ".github/workflows/e2e-ci.yml"
+        self.assertEqual(fetcher.rejected(run_row(1, path=e2e), "owner/repo", e2e), [])
+        self.assertEqual(
+            fetcher.rejected(run_row(1), "owner/repo", e2e), ["other workflow"]
+        )
+
 
 class UnpackTest(unittest.TestCase):
     def setUp(self):
@@ -129,6 +159,8 @@ class AnotherWorkflowTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.target = Path(tmp.name) / "record"
         self.enterContext(mock.patch.dict("os.environ", GITHUB_REPOSITORY="owner/repo"))
+        # The plan job runs these tests: keep misses out of its real summary.
+        os.environ.pop("GITHUB_STEP_SUMMARY", None)
         # A given name is used as it is: the backend's key tool is not asked.
         self.tool = self.enterContext(mock.patch.object(fetcher.subprocess, "run"))
 
@@ -173,8 +205,15 @@ class AnotherWorkflowTest(unittest.TestCase):
         self.assertFalse(fetcher.eligible(run_row(1), "owner/repo", self.E2E))
         # A backend dev push saved it: not a dump the E2E control checked.
         self.serve(run_row(301))
-        with self.assertRaises(fetcher.FetchError):
+        with self.assertRaises(fetcher.MissError) as caught:
             fetcher.fetch(self.target, workflow=self.E2E, name=self.E2E_NAME)
+        # The report judges by, and names, the workflow that was asked for.
+        report = caught.exception.summary
+        self.assertIn(f"none eligible for `{self.E2E_NAME}`", report)
+        self.assertIn(
+            "| 31 | 301 | push | dev | - | success | other workflow |", report
+        )
+        self.assertIn(f"successful `{self.E2E}` dev push", report)
 
     def test_the_command_line_takes_both_and_keeps_the_backend_defaults(self):
         self.serve(run_row(301, path=self.E2E))
@@ -196,6 +235,8 @@ class FetchTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.target = Path(tmp.name) / "migrated-db"
         self.enterContext(mock.patch.dict("os.environ", GITHUB_REPOSITORY="owner/repo"))
+        # The plan job runs these tests: keep misses out of its real summary.
+        os.environ.pop("GITHUB_STEP_SUMMARY", None)
         self.enterContext(
             mock.patch.object(
                 fetcher.subprocess,
@@ -203,6 +244,17 @@ class FetchTest(unittest.TestCase):
                 return_value=mock.Mock(stdout=NAME + "\n"),
             )
         )
+
+    def summary_file(self):
+        path = self.target.parent / "summary.md"
+        os.environ["GITHUB_STEP_SUMMARY"] = str(path)
+        return path
+
+    def main(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fetcher.main(self.target)
+        return code, out.getvalue()
 
     def serve(self, responses):
         calls = []
@@ -288,9 +340,20 @@ class FetchTest(unittest.TestCase):
             }
         )
         calls = self.serve(responses)
-        with self.assertRaisesRegex(fetcher.FetchError, "no dump"):
+        with self.assertRaisesRegex(fetcher.FetchError, "no dump") as caught:
             fetcher.fetch(self.target)
         self.assertNotIn(f"{API}/runs/100", calls)
+        # Still reported, from the listing alone: no lookup is spent on it.
+        report = caught.exception.summary
+        self.assertIn(f"{fetcher.CANDIDATES + 1} candidate artifacts", report)
+        self.assertIn(
+            "| 30 | 300 | push | dev | - | failure | run not successful |", report
+        )
+        self.assertIn(
+            "| 10 | 100 | - | dev | - | - | not looked up: older than the newest"
+            f" {fetcher.CANDIDATES} |",
+            report,
+        )
         big = artifact(10, 100, good, 1, size_in_bytes=fetcher.MAX_BYTES + 1)
         self.serve({LISTING: {"artifacts": [big]}, f"{API}/runs/100": run_row(100)})
         with self.assertRaisesRegex(fetcher.FetchError, "too large"):
@@ -306,8 +369,280 @@ class FetchTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(fetcher.main(self.target), 1)
-        self.assertIn("::notice title=Database dump::no dump", out.getvalue())
+        self.assertEqual(
+            out.getvalue(),
+            f"::notice title=Database dump::no dump for `{NAME}`: 1 candidate"
+            " artifact, none eligible; shards migrate from zero\n",
+        )
         self.assertFalse(self.target.exists())
+
+    def test_no_artifact_for_the_key_at_all_is_its_own_reason(self):
+        calls = self.serve({LISTING: {"total_count": 0, "artifacts": []}})
+        summary = self.summary_file()
+        self.assertEqual(
+            self.main(),
+            (
+                1,
+                f"::notice title=Database dump::no dump for `{NAME}`: no artifact"
+                " for this key; shards migrate from zero\n",
+            ),
+        )
+        self.assertEqual(calls, [LISTING])
+        self.assertEqual(
+            summary.read_text(),
+            f"### Database dump: no artifact for `{NAME}`\n\n"
+            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n",
+        )
+        self.assertFalse(self.target.exists())
+
+    def test_candidates_found_but_none_eligible_each_say_why(self):
+        raw = record()
+        fork = {
+            "id": 99,
+            "head_branch": "dev",
+            "repository_id": 7,
+            "head_repository_id": 8,
+        }
+        calls = self.serve(
+            {
+                LISTING: {
+                    "total_count": 7,
+                    "artifacts": [
+                        artifact(9, 99, raw, 6, workflow_run=fork),
+                        artifact(10, 100, raw, 3),
+                        artifact(12, 102, raw, 5),
+                        artifact(8, 98, raw, 2, expired=True),
+                        artifact(11, 101, raw, 4),
+                    ],
+                },
+                # Still running, red, and a dispatch from another repository.
+                f"{API}/runs/102": run_row(102, status="in_progress", conclusion=None),
+                f"{API}/runs/101": run_row(
+                    101, status="completed", conclusion="failure"
+                ),
+                f"{API}/runs/100": run_row(
+                    100,
+                    event="workflow_dispatch",
+                    status="completed",
+                    repository={"full_name": "other/repo"},
+                ),
+            }
+        )
+        summary = self.summary_file()
+        self.assertEqual(
+            self.main(),
+            (
+                1,
+                f"::notice title=Database dump::no dump for `{NAME}`: 5 candidate"
+                " artifacts, none eligible; shards migrate from zero\n",
+            ),
+        )
+        # The report reuses what was read: no extra API call.
+        self.assertEqual(
+            calls,
+            [LISTING, f"{API}/runs/102", f"{API}/runs/101", f"{API}/runs/100"],
+        )
+        self.assertEqual(
+            summary.read_text(),
+            f"### Database dump: none eligible for `{NAME}`\n"
+            "\n"
+            "5 candidate artifacts under these migrate inputs; none accepted as a"
+            " successful `.github/workflows/backend-ci.yml` dev push of this"
+            " repository. Shards migrate from zero.\n"
+            "2 more under this key were not listed: only the first page is read.\n"
+            "\n"
+            "| artifact | run | event | branch | status | conclusion"
+            " | refused because |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| 12 | 102 | push | dev | in_progress | - | run not successful |\n"
+            "| 11 | 101 | push | dev | completed | failure | run not successful |\n"
+            "| 10 | 100 | workflow_dispatch | dev | completed | success"
+            " | not a push, other repository |\n"
+            "| 9 | 99 | - | dev | - | - | fork or other repository |\n"
+            "| 8 | 98 | - | dev | - | - | expired |\n"
+            "\n",
+        )
+        self.assertFalse(self.target.exists())
+
+    def test_the_report_repeats_no_text_from_the_api(self):
+        raw, hostile = record(), "dev`|<b>x</b>\n::error::pwned"
+        fork = {
+            "id": 99,
+            "head_branch": hostile,
+            "repository_id": 7,
+            "head_repository_id": 8,
+        }
+        self.serve(
+            {
+                LISTING: {
+                    "artifacts": [
+                        artifact(9, 99, raw, 2, workflow_run=fork),
+                        artifact(10, 100, raw, 1),
+                    ]
+                },
+                f"{API}/runs/100": run_row(
+                    100,
+                    event=hostile,
+                    head_branch=hostile,
+                    status=hostile,
+                    conclusion=hostile,
+                ),
+            }
+        )
+        summary = self.summary_file()
+        code, out = self.main()
+        self.assertEqual(code, 1)
+        report = summary.read_text()
+        for text in (out, report):
+            self.assertNotIn("pwned", text)
+            self.assertNotIn("<b>", text)
+        self.assertEqual(out.count("\n"), 1)
+        self.assertIn(
+            "| 10 | 100 | other | other | other | other"
+            " | not a push, not dev, run not successful |",
+            report,
+        )
+        self.assertIn(
+            "| 9 | 99 | - | other | - | - | not dev, fork or other repository |",
+            report,
+        )
+
+    def test_other_names_and_ids_that_are_not_ints_are_reported_safely(self):
+        raw = record()
+        self.serve(
+            {
+                LISTING: {
+                    "artifacts": [
+                        artifact(12, 102, raw, 3),
+                        artifact(18, 107, raw, 4, name=NAME + "0"),
+                        # A digit string and a bool: neither is shown as an id.
+                        artifact("77", True, raw, 2, expired=True),
+                        artifact(True, "707", raw, 1, expired=True),
+                    ]
+                },
+                f"{API}/runs/102": run_row(102, conclusion="failure"),
+            }
+        )
+        summary = self.summary_file()
+        self.assertEqual(
+            self.main(),
+            (
+                1,
+                f"::notice title=Database dump::no dump for `{NAME}`: 4 candidate"
+                " artifacts, none eligible; shards migrate from zero\n",
+            ),
+        )
+        self.assertEqual(
+            summary.read_text(),
+            f"### Database dump: none eligible for `{NAME}`\n"
+            "\n"
+            "4 candidate artifacts under these migrate inputs; none accepted as a"
+            " successful `.github/workflows/backend-ci.yml` dev push of this"
+            " repository. Shards migrate from zero.\n"
+            "\n"
+            "| artifact | run | event | branch | status | conclusion"
+            " | refused because |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| 12 | 102 | push | dev | - | failure | run not successful |\n"
+            "| 18 | 107 | - | dev | - | - | other name |\n"
+            "| - | - | - | dev | - | - | expired |\n"
+            "| - | - | - | dev | - | - | expired |\n"
+            "\n",
+        )
+
+    def test_a_key_or_workflow_outside_the_shown_set_is_a_dash(self):
+        name, workflow = "a b`|", ".github/workflows/e2e ci.yml"
+        self.serve({f"{API}/artifacts?name={name}&per_page=100": {"artifacts": []}})
+        summary = self.summary_file()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(fetcher.main(self.target, workflow, name), 1)
+        self.assertEqual(
+            out.getvalue(),
+            "::notice title=Database dump::no dump for `-`: no artifact for this"
+            " key; shards migrate from zero\n",
+        )
+        self.assertEqual(
+            summary.read_text(),
+            "### Database dump: no artifact for `-`\n\n"
+            "No `-` dev push has saved a dump under these migrate inputs, or it"
+            " was deleted. Shards migrate from zero.\n\n",
+        )
+
+    def test_misses_in_one_step_append_to_its_summary_in_order(self):
+        # E2E fetches once per stack in one step, so one summary file.
+        summary = self.summary_file()
+        summary.write_text("earlier\n")
+        self.serve({LISTING: {"artifacts": []}})
+        self.assertEqual(self.main()[0], 1)
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
+                f"{API}/runs/102": run_row(102, conclusion="failure"),
+            }
+        )
+        self.assertEqual(self.main()[0], 1)
+        self.assertEqual(
+            summary.read_text(),
+            "earlier\n"
+            f"### Database dump: no artifact for `{NAME}`\n\n"
+            "No `.github/workflows/backend-ci.yml` dev push has saved a dump under"
+            " these migrate inputs, or it was deleted. Shards migrate from zero.\n\n"
+            f"### Database dump: none eligible for `{NAME}`\n"
+            "\n"
+            "1 candidate artifact under these migrate inputs; none accepted as a"
+            " successful `.github/workflows/backend-ci.yml` dev push of this"
+            " repository. Shards migrate from zero.\n"
+            "\n"
+            "| artifact | run | event | branch | status | conclusion"
+            " | refused because |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| 12 | 102 | push | dev | - | failure | run not successful |\n"
+            "\n",
+        )
+
+    def test_a_missing_or_unwritable_summary_keeps_stdout_and_exit_code(self):
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(12, 102, record(), 3)]},
+                f"{API}/runs/102": run_row(102, conclusion="failure"),
+            }
+        )
+        unset = self.main()
+        # A folder cannot be appended to: the write fails and is let go.
+        os.environ["GITHUB_STEP_SUMMARY"] = str(self.target.parent)
+        self.assertEqual(self.main(), unset)
+        self.assertEqual(
+            unset,
+            (
+                1,
+                f"::notice title=Database dump::no dump for `{NAME}`: 1 candidate"
+                " artifact, none eligible; shards migrate from zero\n",
+            ),
+        )
+
+    def test_a_hit_or_an_api_error_writes_no_summary(self):
+        good = record()
+        self.serve(
+            {
+                LISTING: {"artifacts": [artifact(10, 100, good, 1)]},
+                f"{API}/runs/100": run_row(100),
+                f"{API}/artifacts/10/zip": good,
+            }
+        )
+        summary = self.summary_file()
+        code, out = self.main()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Saved database dump from dev run `100`", out)
+        self.assertFalse(summary.exists())
+
+        def api(endpoint):
+            raise fetcher.subprocess.CalledProcessError(1, "gh")
+
+        self.enterContext(mock.patch.object(fetcher, "api", api))
+        self.assertEqual(self.main()[0], 1)
+        self.assertFalse(summary.exists())
 
     def test_an_api_error_does_not_leak_its_body(self):
         def api(endpoint):
