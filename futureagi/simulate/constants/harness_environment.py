@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Literal
 
 # The list's status-pill states; the pipeline's finer stage travels alongside as ``stage``.
-# An adaptation in review is awaiting approval until the person approves its design.
+STATUS_READING = "reading"
+# A design waits for a person: the design review's, or an adaptation's in review, until it is approved.
 STATUS_AWAITING_APPROVAL = "awaiting_approval"
 # How agent-learning-kit's adaptation workbench opens its approval question (`approval_question`).
-# The question being open is what "awaiting approval" means: before it, the mapping is still
-# being checked and there is nothing to approve.
+# The question being open is what "awaiting approval" means for an adaptation: before it, the mapping
+# is still being checked and there is nothing to approve.
 ADAPTATION_APPROVAL_PREFIX = "Use this binding for "
 # The answers that workbench takes as yes (`_YES`); any other keeps the binding open.
 ADAPTATION_APPROVALS = frozenset({"yes", "y", "true", "approve", "approved", "ok"})

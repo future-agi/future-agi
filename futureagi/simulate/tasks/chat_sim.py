@@ -42,6 +42,9 @@ from simulate.services.scoring_status import (
 from simulate.services.test_executor import (
     TestExecutor,
     _run_simulate_evaluations_task,
+    emit_text_call_usage,
+    text_call_emission_scope,
+    text_call_usage_totals,
 )
 from simulate.utils.chat_simulation import (
     _aggregate_chat_metrics,
@@ -216,8 +219,9 @@ def store_chat_messages(
             # Aggregate metrics from all chat messages for this call execution
             _aggregate_chat_metrics(call_execution)
 
-            # cut cost for chat sim
-            TestExecutor._deduct_call_cost(call_execution)
+            # cut cost for chat sim: this attempt's messages only, as a rerun
+            # keeps the earlier attempts' messages
+            TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
             logger.info(f"Successfully deducted cost for chat call {call_execution.id}")
 
             # Update CallExecution status to COMPLETED
@@ -718,6 +722,137 @@ def process_prompt_based_chat_simulations():
         return 0
 
 
+def _prompt_chat_outcome(status: str) -> str:
+    """The ``outcome`` of an attempt whose conversation returned without its
+    completed charge, read from the call's status.
+
+    ANALYZING or COMPLETED means the chat ended (chat-ended store or
+    finalize step) but that step's charge was not emitted here: the store,
+    or the finalize step's metrics step, raised first ("store_error" covers
+    both). FAILED is a failed conversation; anything else (cancelled, reset
+    by a rerun, or still ongoing) is a chat stopped from elsewhere."""
+    if status == CallExecution.CallStatus.FAILED:
+        return "failed"
+    if status in (
+        CallExecution.CallStatus.ANALYZING,
+        CallExecution.CallStatus.COMPLETED,
+    ):
+        return "store_error"
+    return "stopped"
+
+
+def _charge_unbilled_prompt_chat(
+    call_execution_id: str,
+    emitted: set[str],
+    *,
+    started_at: Any,
+    outcome: str | None = None,
+    until: Any = None,
+) -> None:
+    """Charge the tokens a prompt-chat attempt used so far, unless its TEXT_CALL
+    event was already emitted in this attempt.
+
+    ``started_at`` is the attempt's own start, as its run wrote it: the
+    charge counts the messages stored since then, and its event id is keyed
+    on it, as the completed charge's is. The row is not read for it, since a
+    rerun may reset or rewrite it while the attempt runs. Without a start
+    datetime nothing is charged. With an ``until`` datetime, messages stored
+    after it are not counted.
+
+    ``emitted`` is the attempt's ``text_call_emission_scope``: the chat-ended
+    store and the finalize step both run synchronously in this thread, so a
+    completed charge of this attempt is always recorded there, whatever
+    status the call shows afterwards (a finalize error after its charge
+    turns ANALYZING into FAILED). The event uses the attempt's event id, so
+    a charge this attempt could not see (made in another process) is still
+    one charge to the consumer. ``outcome`` defaults to the one read from
+    the call's status. No tokens, no event: an amount of 0 is not usage.
+    Never raises."""
+    if not isinstance(started_at, datetime):
+        return
+    try:
+        call_execution = CallExecution.objects.select_related(
+            "test_execution__run_test"
+        ).get(id=call_execution_id)
+        if str(call_execution.id) in emitted:
+            return
+        # Not saved: keys the totals and the event id to this attempt.
+        call_execution.started_at = started_at
+        turns, total_tokens = text_call_usage_totals(
+            call_execution, since_start=True, until=until
+        )
+        emit_text_call_usage(
+            call_execution,
+            org_id=str(call_execution.test_execution.run_test.organization_id),
+            total_tokens=total_tokens,
+            turns=turns,
+            outcome=outcome or _prompt_chat_outcome(call_execution.status),
+        )
+    except Exception:
+        logger.exception(
+            "prompt_chat_partial_usage_event_failed",
+            call_execution_id=call_execution_id,
+        )
+
+
+def _charge_interrupted_prompt_chat(
+    call_execution: CallExecution, read_at: datetime
+) -> None:
+    """Charge an earlier run of this activity for the call that stopped
+    without charging: its worker died, or it outran the time limit, and
+    Temporal runs the activity again.
+
+    Runs whatever the call's status: while the earlier run was dead, a stop
+    (CANCELLED), the chat timeout monitor (FAILED) or its own chat-ended
+    store (ANALYZING) may have moved the call out of ONGOING, and this run
+    returns at the ONGOING check without starting. The messages stored since
+    the row's ``started_at`` are that earlier attempt's. They are charged
+    under its event id (keyed on that ``started_at``, as its completed
+    charge was) before this attempt moves ``started_at``: if the earlier
+    attempt did charge, this is the same event id, which the consumer
+    de-duplicates. On a first run ``started_at`` is the registration time
+    (or unset) and no message is stored after it, so nothing is sent. Its
+    own emission scope: this charge is not the new attempt's.
+
+    ``read_at`` is a time taken before ``call_execution`` was read: only
+    messages stored by then are counted. A run still live (the retry
+    replaced it after a time-out) may write a new ``started_at`` after this
+    read and store messages under it; those are its own attempt's, charged
+    under its id, not under the start read here."""
+    with text_call_emission_scope() as earlier:
+        _charge_unbilled_prompt_chat(
+            str(call_execution.id),
+            earlier,
+            started_at=call_execution.started_at,
+            outcome="failed",
+            until=read_at,
+        )
+
+
+def _claim_prompt_chat_attempt(call_execution: CallExecution) -> bool:
+    """Start this attempt: write a new ``started_at`` if the call is still
+    ONGOING with the start this run read. False when another run moved
+    either first.
+
+    The check and the write are one UPDATE, so two runs that read the same
+    row (a Temporal retry and the run it replaced) cannot both start, and a
+    run whose earlier attempt charged after the read (it leaves ONGOING
+    first) does not start a second conversation."""
+    seen = call_execution.started_at
+    started_at = timezone.now()
+    claim = CallExecution.objects.filter(
+        id=call_execution.id, status=CallExecution.CallStatus.ONGOING
+    )
+    if seen is None:
+        claim = claim.filter(started_at__isnull=True)
+    else:
+        claim = claim.filter(started_at=seen)
+    if not claim.update(started_at=started_at):
+        return False
+    call_execution.started_at = started_at
+    return True
+
+
 @temporal_activity(
     time_limit=1800,
     queue="tasks_l",
@@ -729,17 +864,37 @@ def run_single_prompt_chat(call_execution_id: str):
     This activity:
     1. Initiates the chat session
     2. Runs the full conversation loop
+    3. Charges the attempt exactly once: a completed chat by its chat-ended
+       store or finalize step, a failed, stopped or store-errored one here,
+       for the tokens it used so far
     """
+    with text_call_emission_scope() as emitted:
+        return _run_single_prompt_chat(call_execution_id, emitted)
+
+
+def _run_single_prompt_chat(call_execution_id: str, emitted: set[str]):
     # Lazy import: simulate.services.chat_sim imports from this module (circular)
     from simulate.services.chat_sim import initiate_chat, run_prompt_based_conversation
 
+    # Set once this attempt has claimed the call: only then can it have used
+    # tokens. attempt_start is the start its messages and event id are keyed on.
+    attempt_started = False
+    attempt_start = None
     try:
+        # Before the read: bounds the catch-up charge below to the messages
+        # stored by the time this run saw the row.
+        read_at = timezone.now()
         call_execution = CallExecution.objects.select_related(
             "test_execution",
             "test_execution__run_test",
             "test_execution__run_test__organization",
             "scenario",
         ).get(id=call_execution_id)
+
+        # A run of this activity that stopped before charging (a retry is
+        # running now): charge its tokens before the status check or a
+        # blocked usage check returns, or this attempt moves started_at.
+        _charge_interrupted_prompt_chat(call_execution, read_at)
 
         # Only process calls claimed by the dispatcher (ONGOING)
         if call_execution.status != CallExecution.CallStatus.ONGOING:
@@ -775,12 +930,23 @@ def run_single_prompt_chat(call_execution_id: str):
             call_execution_id=call_execution_id,
         )
 
-        # Record start time for duration calculation
-        call_execution.started_at = timezone.now()
-        call_execution.save(update_fields=["started_at"])
+        # Record start time for duration calculation, claiming the attempt
+        if not _claim_prompt_chat_attempt(call_execution):
+            logger.info(
+                "prompt_chat_attempt_not_claimed",
+                call_execution_id=call_execution_id,
+            )
+            return False
+        attempt_started = True
+        attempt_start = call_execution.started_at
 
         # Step 1: Initiate the chat
-        initiate_chat(call_execution, organization, workspace)
+        try:
+            initiate_chat(call_execution, organization, workspace)
+        finally:
+            # initiate_chat writes its own start before its first message;
+            # the conversation may reload the row, so keep it here.
+            attempt_start = call_execution.started_at
 
         # Step 2: Run the full conversation
         success = run_prompt_based_conversation(
@@ -790,42 +956,13 @@ def run_single_prompt_chat(call_execution_id: str):
             max_turns=10,
         )
 
-        try:
-            call_execution.refresh_from_db()
-            from django.db.models import Sum
-
-            from simulate.models import ChatMessageModel
-
-            try:
-                from ee.usage.schemas.events import UsageEvent
-            except ImportError:
-                UsageEvent = None
-            try:
-                from ee.usage.services.emitter import emit
-            except ImportError:
-                emit = None
-
-            total_tokens = (
-                ChatMessageModel.objects.filter(
-                    call_execution=call_execution
-                ).aggregate(total=Sum("tokens"))["total"]
-                or 0
-            )
-
-            emit(
-                UsageEvent(
-                    org_id=str(organization.id),
-                    event_type=BillingEventType.TEXT_CALL,
-                    amount=total_tokens,
-                    properties={
-                        "source": "simulate_prompt_chat",
-                        "source_id": str(call_execution.id),
-                        "total_tokens": total_tokens,
-                    },
-                )
-            )
-        except Exception:
-            pass  # Metering failure must not break the action
+        # A completed conversation was charged, with its TEXT_CALL event, by
+        # TestExecutor._deduct_call_cost (from the chat-ended store or the
+        # finalize step). A failed, stopped or store-errored one is charged
+        # here for the tokens used so far, only if that did not happen.
+        _charge_unbilled_prompt_chat(
+            call_execution_id, emitted, started_at=attempt_start
+        )
 
         logger.info(
             "prompt_chat_simulation_completed",
@@ -841,15 +978,23 @@ def run_single_prompt_chat(call_execution_id: str):
         )
         # Mark as failed if not already
         try:
-            call_execution = CallExecution.objects.get(id=call_execution_id)
-            if call_execution.status not in [
+            current = CallExecution.objects.get(id=call_execution_id)
+            if current.status not in [
                 CallExecution.CallStatus.COMPLETED,
                 CallExecution.CallStatus.FAILED,
                 CallExecution.CallStatus.CANCELLED,
             ]:
-                call_execution.status = CallExecution.CallStatus.FAILED
-                call_execution.ended_reason = str(e)
-                call_execution.save(update_fields=["status", "ended_reason"])
+                current.status = CallExecution.CallStatus.FAILED
+                current.ended_reason = str(e)
+                current.save(update_fields=["status", "ended_reason"])
         except Exception:
             pass
+        if attempt_started:
+            # The attempt failed, whichever status the save above left.
+            _charge_unbilled_prompt_chat(
+                call_execution_id,
+                emitted,
+                started_at=attempt_start,
+                outcome="failed",
+            )
         return False
