@@ -2032,6 +2032,27 @@ class TestABrowserAgentRunsOnlyWithSites:
         # early check needs no reading.
         assert reads.call_count == 2
 
+    def test_the_pair_is_checked_before_the_lock_when_readiness_cannot_be_read(
+        self, user, workspace, storage, monkeypatch
+    ):
+        # With no readiness plan the pins still resolve before the lock, so the pair is
+        # refused there, as the values gate refuses, not left to a recheck under the lock.
+        from simulate.services import hosted_harness
+
+        environment = _environment(user, workspace, "pk-browser-no-plan", storage)
+
+        def unreadable(*_args, **_kwargs):
+            raise HostedHarnessError(
+                "readiness_unavailable", "readiness could not be read", status_code=503
+            )
+
+        monkeypatch.setattr(hosted_harness, "_readiness_plan", unreadable)
+
+        with _reads_as_browser(environment.agent_version_id):
+            refusal = _refusal(environment, None)
+
+        assert refusal.code == "browser_environment_required"
+
     def test_the_run_preview_is_refused_as_the_run_would_be(
         self, user, workspace, storage
     ):
