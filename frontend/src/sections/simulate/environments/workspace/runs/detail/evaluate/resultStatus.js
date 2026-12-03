@@ -73,5 +73,6 @@ export function statusDotOf(status) {
   return { status: status || "completed", role: "neutral" };
 }
 
+// The guide for this tab.
 export const DOCS_HREF =
-  "https://docs.futureagi.com/docs/observe/features/instant-eval";
+  "https://docs.futureagi.com/docs/environments/guides/ask-about-a-run";
