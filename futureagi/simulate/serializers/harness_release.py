@@ -96,6 +96,15 @@ class HarnessReleaseSourceSerializer(serializers.Serializer):
     title = serializers.CharField(allow_null=True)
 
 
+class HarnessReleaseContainerImageSerializer(serializers.Serializer):
+    """Pinned container image provenance when a release was built from a container image."""
+
+    image_ref = serializers.CharField(allow_null=True)
+    resolved_image_digest = serializers.CharField(allow_null=True)
+    runtime = serializers.CharField(allow_null=True)
+    inspected_at = serializers.CharField(allow_null=True)
+
+
 class HarnessReleaseSerializer(serializers.Serializer):
     """An environment release an organization may compose: a system release or its own."""
 
@@ -115,6 +124,11 @@ class HarnessReleaseSerializer(serializers.Serializer):
     derived_from = HarnessReleaseSourceSerializer(
         allow_null=True,
         help_text="For a private copy, the ready environment it was customized from.",
+    )
+    container_image = HarnessReleaseContainerImageSerializer(
+        allow_null=True,
+        required=False,
+        help_text="Pinned container image provenance when built from a container image.",
     )
 
 

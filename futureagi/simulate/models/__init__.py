@@ -23,6 +23,7 @@ from .harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
 )
+from .harness_image_world import HarnessImageWorldInspection
 from .harness_release import (
     HarnessAgentBinding,
     HarnessDesignDocument,
@@ -105,6 +106,7 @@ __all__ = [
     "ComponentEvaluation",
     "HarnessCredentialFile",
     "HarnessEnvironmentCredentials",
+    "HarnessImageWorldInspection",
     "HarnessAgentBinding",
     "HarnessDesignDocument",
     "HarnessEnvironmentRelease",

@@ -22,7 +22,7 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -429,9 +429,28 @@ def list_releases(organization) -> list[dict[str, Any]]:
                     "catalogue"
                 ),
                 "derived_from": _derived_from(organization, environment),
+                "container_image": container_image_provenance(manifest),
             }
         )
     return results
+
+
+def container_image_provenance(
+    manifest: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Container-image provenance for a release sealed from a pinned container image, else None."""
+    metadata = (manifest or {}).get("metadata")
+    if (
+        not isinstance(metadata, Mapping)
+        or metadata.get("source_kind") != "container_image"
+    ):
+        return None
+    return {
+        "image_ref": metadata.get("image_ref") or None,
+        "resolved_image_digest": metadata.get("resolved_image_digest") or None,
+        "runtime": metadata.get("runtime") or None,
+        "inspected_at": metadata.get("inspected_at") or None,
+    }
 
 
 def _lineage(environment: HarnessEnvironmentRelease) -> str:
@@ -581,6 +600,47 @@ def scenario_documents(
     ]
 
 
+def register_environment_release(
+    environment_dir: Path, *, organization=None
+) -> HarnessEnvironmentRelease:
+    """Store one sealed environment release without a suite.
+
+    Recomputes the release digest, verifies every file against `release.json`, resolves an
+    extension's parent, uploads its archive, and creates or reuses the
+    `HarnessEnvironmentRelease` row scoped to `organization` (`None` for a system release).
+    """
+    environment_dir = Path(environment_dir)
+    release = _verified(environment_dir, "release.json")
+    if release.get("schema_version") != ENVIRONMENT_RELEASE_SCHEMA:
+        raise _error("release_invalid", "release.json is not an environment release")
+    parent = None
+    if release.get("extends"):
+        parent = _visible(
+            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
+        )
+        if parent is None:
+            raise _error("release_parent_missing", "register the parent release first")
+
+    with _owned_by(organization), transaction.atomic():
+        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
+            organization=organization, digest=release["digest"]
+        ).first()
+        if environment is None:
+            object_key = _key(organization, "environment", release["digest"])
+            _upload(object_key, _archive(environment_dir))
+            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
+                organization=organization,
+                digest=release["digest"],
+                name=release["name"],
+                parent=parent,
+                object_key=object_key,
+                manifest=release,
+                tools=_read(environment_dir, "tools.json"),
+                policy=_read(environment_dir, "policy.json"),
+            )
+        return environment
+
+
 def register_release(
     environment_dir: Path, suite_dir: Path, *, organization=None, expected_design=None
 ) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
@@ -612,31 +672,11 @@ def register_release(
                 "The sealed releases do not match the approved source review.",
                 409,
             )
-    parent = None
-    if release.get("extends"):
-        parent = _visible(
-            HarnessEnvironmentRelease, organization, release["extends"]["digest"]
-        )
-        if parent is None:
-            raise _error("release_parent_missing", "register the parent release first")
 
     with _owned_by(organization), transaction.atomic():
-        environment = HarnessEnvironmentRelease.no_workspace_objects.filter(
-            organization=organization, digest=release["digest"]
-        ).first()
-        if environment is None:
-            object_key = _key(organization, "environment", release["digest"])
-            _upload(object_key, _archive(environment_dir))
-            environment = HarnessEnvironmentRelease.no_workspace_objects.create(
-                organization=organization,
-                digest=release["digest"],
-                name=release["name"],
-                parent=parent,
-                object_key=object_key,
-                manifest=release,
-                tools=_read(environment_dir, "tools.json"),
-                policy=_read(environment_dir, "policy.json"),
-            )
+        environment = register_environment_release(
+            environment_dir, organization=organization
+        )
         return environment, _store_suite(
             organization, suite_dir, suite, personas, environment
         )

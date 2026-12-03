@@ -1376,6 +1376,12 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
+# Container-image world inspection/proof/sealing ("World from your image"). Off by
+# default until execution moves from in-process web workers to hosted sandbox jobs
+# (`python -m fi.alk.harness.container_image`).
+HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
+    "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
+).lower() in ("1", "true", "yes")
 # How long one reading of an agent, or one scan for the agents in a source, may run.
 ALK_HOSTED_READING_TIMEOUT = int(os.getenv("ALK_HOSTED_READING_TIMEOUT", "2400"))
 

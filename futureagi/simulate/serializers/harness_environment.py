@@ -297,6 +297,7 @@ class HarnessEnvironmentOverviewSerializer(HarnessEnvironmentFieldsSerializer):
     evaluations_count = serializers.IntegerField()
     run = HarnessEnvironmentRunLinkSerializer()
     agent = HarnessEnvironmentAgentSerializer(allow_null=True)
+    container_image = serializers.DictField(allow_null=True, required=False)
 
 
 class HarnessEnvironmentAddEvaluationSerializer(serializers.Serializer):

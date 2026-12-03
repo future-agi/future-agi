@@ -71,6 +71,7 @@ vi.mock("src/api/agents/connectedAgents", () => ({
 }));
 
 vi.mock("src/api/harness/releases", () => ({
+  HARNESS_RELEASES_KEY: ["harness-releases"],
   useHarnessReleases: () => ({
     data: [
       {
@@ -156,6 +157,7 @@ const connect = (name) =>
   fireEvent.click(screen.getByRole("button", { name: `Connect ${name}` }));
 
 beforeEach(() => {
+  delete window.__FUTURE_AGI_CONFIG__;
   scan.data = null;
   sessionStorage.clear();
   resetEnvironmentsStore();
@@ -334,11 +336,35 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(screen.queryByRole("listitem", { name: "Returns chat" })).toBeNull();
   });
 
-  it("hides Build from code", () => {
-    render();
+  it("always shows Build from code and gates From your container image behind CONTAINER_IMAGE_WORLDS_ENABLED", () => {
+    const first = render();
+    const fromCodeRow = row("Build from code");
+    expect(within(fromCodeRow).queryByText("UI only")).toBeNull();
     expect(
-      screen.queryByRole("listitem", { name: "Build from code" }),
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
+    ).toBeEnabled();
+    expect(
+      screen.queryByRole("listitem", { name: "From your container image" }),
     ).toBeNull();
+    first.unmount();
+
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_CONTAINER_IMAGE_WORLDS_ENABLED: "true",
+    };
+    render();
+    expect(row("Build from code")).toBeInTheDocument();
+    const imageRow = row("From your container image");
+    expect(within(imageRow).queryByText("UI only")).toBeNull();
+    expect(
+      within(imageRow).getByRole("button", { name: "Inspect an image" }),
+    ).toBeEnabled();
+  });
+
+  it("ignores container-image deep links while CONTAINER_IMAGE_WORLDS_ENABLED is off", () => {
+    const onWayChange = vi.fn();
+    render({ way: "container-image", onWayChange });
+    expect(screen.queryByText("World from your image")).toBeNull();
+    expect(onWayChange).toHaveBeenLastCalledWith("");
   });
 
   it("closes from its own close button", () => {
