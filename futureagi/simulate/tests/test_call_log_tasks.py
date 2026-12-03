@@ -677,7 +677,7 @@ class TestCallExecutionLogsViewEmpty:
                 "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
             ) as apply_async,
             patch(
-                "simulate.services.agent_definition.resolve_api_key_for_version",
+                "simulate.views.run_test.resolve_api_key_for_version",
                 return_value="fixture-provider-key",
             ) as resolve_key,
         ):
