@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -49,10 +50,31 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
   }),
 }));
 
+const auth = vi.hoisted(() => ({ role: "Owner" }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
+
+const mockLinkMutate = vi.fn();
+const mockObsMutate = vi.fn();
+const mockFetchDetailRaw = vi.fn();
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => ({
   ...(await importOriginal()),
+  fetchAgentDetailRaw: (...args) => mockFetchDetailRaw(...args),
   useAgentVersion: () => ({ data: undefined }),
   useBuildPreflight: () => preflight.current,
+  useLinkObserveProject: () => ({ mutate: mockLinkMutate, isPending: false }),
+  useSetObservability: () => ({ mutate: mockObsMutate, isPending: false }),
+}));
+
+vi.mock("src/api/project/observe-project-list", () => ({
+  fetchAllObserveProjects: () =>
+    Promise.resolve([
+      { id: "p-free", name: "unlinked-proj", linked_agent: null },
+      {
+        id: "p-owned",
+        name: "other-proj",
+        linked_agent: { id: "a-other", name: "Other bot" },
+      },
+    ]),
 }));
 
 const mintKey = vi.fn(() => "key-1");
@@ -61,10 +83,22 @@ vi.mock("src/api/harness/harness", () => ({
   harnessIdempotencyKey: () => mintKey(),
 }));
 
-const AGENT = { id: "a1", name: "Support", activeVersionId: "v1" };
+const AGENT = {
+  id: "a1",
+  name: "Support",
+  activeVersionId: "v1",
+  observeProject: { id: "p-1", name: "support" },
+};
 
-const renderDialog = (onClose = vi.fn()) => {
-  render(<BuildEnvironmentDialog agent={AGENT} open onClose={onClose} />);
+const renderDialog = (onClose = vi.fn(), agent = AGENT) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <BuildEnvironmentDialog agent={agent} open onClose={onClose} />
+    </QueryClientProvider>,
+  );
   return onClose;
 };
 
@@ -76,7 +110,11 @@ beforeEach(() => {
   versionsPage.fetchNextPage = vi.fn();
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
+  auth.role = "Owner";
   mockCreateJob.mockReset();
+  mockLinkMutate.mockReset();
+  mockObsMutate.mockReset();
+  mockFetchDetailRaw.mockReset();
   mintKey.mockClear();
 });
 
@@ -298,5 +336,80 @@ describe("BuildEnvironmentDialog", () => {
 
     expect(versionsPage.fetchNextPage).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("build-env-version")).toHaveValue("v1");
+  });
+
+  it("blocks building when unlinked and resolves the real server-assigned project after inline create (including -2 suffix)", async () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    mockFetchDetailRaw.mockResolvedValue({
+      id: "a1",
+      agent_name: "Support",
+      observe_project: {
+        id: "11111111-2222-3333-4444-555555555555",
+        name: "support-2",
+        has_traces: false,
+      },
+    });
+    const unlinked = { ...AGENT, observeProject: null };
+    renderDialog(vi.fn(), unlinked);
+
+    expect(buildButton()).toBeDisabled();
+    expect(screen.getByTestId("build-env-reason")).toHaveTextContent(
+      "Link a tracing project first",
+    );
+    expect(screen.getByTestId("agent-project-note")).toHaveTextContent(
+      "Support has no tracing project",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Create support" }));
+    expect(mockLinkMutate).toHaveBeenCalledWith(
+      { reserveProject: true, projectName: "support" },
+      expect.any(Object),
+    );
+    await act(async () => {
+      // Backend PUT /edit/ returns { message, agent } without observe_project.
+      await mockLinkMutate.mock.calls[0][1].onSuccess({
+        data: { message: "ok", agent: { id: "a1" } },
+      });
+    });
+
+    expect(mockFetchDetailRaw).toHaveBeenCalledWith("a1");
+    expect(buildButton()).toBeEnabled();
+    expect(screen.getByTestId("agent-project-linked")).toHaveTextContent(
+      "Traces go to support-2",
+    );
+  });
+
+  it("fails closed on write controls when auth role is undefined or viewer", () => {
+    auth.role = undefined;
+    preflight.current = { data: { ok: true, checks: [] } };
+    renderDialog(vi.fn(), { ...AGENT, observeProject: null });
+    expect(
+      screen.getByRole("button", { name: "Create support" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Pick existing" }),
+    ).toBeDisabled();
+  });
+
+  it("offers an optional observability switch for linked hosted Vapi/Retell agents with observability off", () => {
+    preflight.current = { data: { ok: true, checks: [] } };
+    const hostedOff = {
+      ...AGENT,
+      source: "vapi",
+      provider: "vapi",
+      observabilityEnabled: false,
+      observeProject: { id: "p-vapi", name: "support-calls" },
+    };
+    renderDialog(vi.fn(), hostedOff);
+
+    expect(buildButton()).toBeEnabled();
+    const note = screen.getByTestId("agent-project-pull");
+    expect(note).toHaveTextContent("Pull its Vapi calls into support-calls");
+
+    fireEvent.click(within(note).getByRole("checkbox"));
+    expect(mockObsMutate).toHaveBeenCalledWith(
+      { enabled: true },
+      expect.any(Object),
+    );
   });
 });
