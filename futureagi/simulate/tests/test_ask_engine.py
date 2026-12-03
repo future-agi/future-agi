@@ -619,6 +619,32 @@ def test_credits_that_run_out_stop_the_ask_and_cancel_what_has_not_run(
 
 
 @pytest.mark.django_db
+def test_a_rate_limit_closes_only_the_grading_it_stopped(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    from tfc.utils.evaluation_denials import EvaluationRateLimited
+
+    ask = _launch(selection, organization, workspace, user)
+    first, second = _rows(ask)
+    with patch(
+        "simulate.services.ask_engine.run_eval_func",
+        side_effect=EvaluationRateLimited(details={"window": "minute"}),
+    ):
+        assert grade_row(str(first.id)) == "done"
+
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.state, first.cause) == (STATE.GRADING_ERROR, "rate_limited")
+    assert (second.state, second.claimed_at) == (STATE.PENDING, None)
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+    # The window resets by itself: the next grading goes through.
+    assert grade_row(str(second.id)) == "done"
+    second.refresh_from_db()
+    assert second.state == STATE.ANSWERED
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("status", ["insufficient_credits", "resource_limit"])
 def test_a_usage_log_that_refuses_for_credits_stops_the_ask_too(
     organization,
@@ -1274,6 +1300,76 @@ def test_one_rows_database_error_does_not_leave_the_ask_unsettled(
     second.refresh_from_db()
     assert second.state == STATE.ANSWERED
     assert settled == [str(ask.id)]
+
+
+@pytest.mark.django_db
+def test_an_error_inside_the_job_leaves_its_rows_for_the_next_delivery(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    ask = _launch(selection, organization, workspace, user)
+
+    with (
+        patch.object(engine, "_grade_one", side_effect=RuntimeError("database lost")),
+        pytest.raises(RuntimeError),
+    ):
+        _run_ask(ask)
+
+    # Nothing was closed, so the delivery that follows has rows to grade.
+    assert {(r.state, r.claimed_at) for r in _rows(ask)} == {(STATE.PENDING, None)}
+    ask.refresh_from_db()
+    assert (ask.status, ask.stop_cause) == (SimulateAsk.Status.RUNNING, "")
+    _run_ask(ask)
+    assert {r.state for r in _rows(ask)} == {STATE.ANSWERED}
+    ask.refresh_from_db()
+    assert ask.status == SimulateAsk.Status.FINISHED
+
+
+@pytest.mark.django_db
+def test_a_write_that_fails_once_is_tried_again_and_the_answer_is_kept(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    from django.db import OperationalError
+
+    ask = _launch(selection, organization, workspace, user)
+    first = _rows(ask)[0]
+    real = engine._update_claimed
+    attempts = []
+
+    def fails_once(row, claimed, fields):
+        attempts.append(row.id)
+        if len(attempts) == 1:
+            raise OperationalError("connection lost")
+        return real(row, claimed, fields)
+
+    with patch.object(engine, "_update_claimed", side_effect=fails_once):
+        assert grade_row(str(first.id)) == "done"
+
+    first.refresh_from_db()
+    assert first.state == STATE.ANSWERED
+    assert len(attempts) == 2
+    assert len(decision_model.requests) == 1
+
+
+@pytest.mark.django_db
+def test_a_write_that_fails_twice_is_raised_and_the_row_stays_claimed(
+    organization, workspace, user, selection, gate_passes, queued, decision_model
+):
+    from django.db import OperationalError
+
+    ask = _launch(selection, organization, workspace, user)
+    first = _rows(ask)[0]
+
+    with (
+        patch.object(
+            engine, "_update_claimed", side_effect=OperationalError("connection lost")
+        ) as update,
+        pytest.raises(OperationalError),
+    ):
+        grade_row(str(first.id))
+
+    assert update.call_count == 2
+    first.refresh_from_db()
+    assert (first.state, first.claimed_at is not None) == (STATE.PENDING, True)
 
 
 @pytest.mark.django_db

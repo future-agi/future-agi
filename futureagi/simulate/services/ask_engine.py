@@ -45,7 +45,7 @@ from enum import StrEnum
 from typing import Any
 
 import structlog
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Case, Count, Q, Value, When
 from django.utils import timezone
 
@@ -76,9 +76,9 @@ from simulate.services.call_evidence import (
     read_call_evidence,
     storable_note,
 )
-from tfc.temporal.drop_in import temporal_activity
 from tfc.ee_gates import describe_jev_error
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.temporal.drop_in import temporal_activity
+from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 
 logger = structlog.get_logger(__name__)
 
@@ -793,32 +793,33 @@ def _queue_settle(ask_id, *, follow_up: bool = False) -> None:
 def run_ask(ask_id: str) -> None:
     """Grade every row of one ask nobody has taken, then close the ask. A row whose
     worker died is closed as an infrastructure error and not run again."""
-    try:
-        pending = list(
-            _results()
-            .filter(ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True)
-            .order_by("created_at", "id")
-            .values_list("id", flat=True)
-        )
-        deadline = time.monotonic() + RUN_TIME_LIMIT_SECONDS - JOB_CLOSE_SECONDS
-        if GRADING_THREADS <= 1:
-            for row_id in pending:
-                _grade_one(str(row_id), deadline)
-        else:
-            from concurrent.futures import ThreadPoolExecutor
+    pending = list(
+        _results()
+        .filter(ask_id=ask_id, state=RESULT.PENDING, claimed_at__isnull=True)
+        .order_by("created_at", "id")
+        .values_list("id", flat=True)
+    )
+    deadline = time.monotonic() + RUN_TIME_LIMIT_SECONDS - JOB_CLOSE_SECONDS
+    if GRADING_THREADS <= 1:
+        for row_id in pending:
+            _grade_one(str(row_id), deadline)
+    else:
+        from concurrent.futures import ThreadPoolExecutor
 
-            with ThreadPoolExecutor(max_workers=GRADING_THREADS) as pool:
-                list(
-                    pool.map(
-                        lambda row_id: _in_thread(_grade_one, str(row_id), deadline),
-                        pending,
-                    )
+        with ThreadPoolExecutor(max_workers=GRADING_THREADS) as pool:
+            list(
+                pool.map(
+                    lambda row_id: _in_thread(_grade_one, str(row_id), deadline),
+                    pending,
                 )
-    finally:
-        # Rows still waiting for a free place when the job's time ran out are not
-        # run by anyone; claimed rows of another delivery are left to it.
-        _close_unrun(ask_id, "not_run")
-        settle_ask(ask_id, follow_up=True)
+            )
+    # Reached only when every row was graded or the job's time ran out. An error
+    # inside the job, or a worker stopped under it, leaves the rows for the job's
+    # next delivery; the settle queued at launch closes what is still left then.
+    # Rows still waiting for a free place when the time ran out are not run by
+    # anyone; claimed rows of another delivery are left to it.
+    _close_unrun(ask_id, "not_run")
+    settle_ask(ask_id, follow_up=True)
 
 
 def settle_ask(ask_id, *, follow_up: bool = False) -> None:
@@ -1044,6 +1045,14 @@ def grade_row(row_id: str) -> str:
         return claimed
     try:
         fields = _grade(row)
+    except EvaluationRateLimited:
+        # A rolling window that resets by itself. Nothing was charged, and the
+        # other rows may well go through: only this grading is closed.
+        fields = {
+            "state": RESULT.GRADING_ERROR,
+            "cause": "rate_limited",
+            "reason": _RATE_LIMITED,
+        }
     except EvaluationDenied as denied:
         _stop(row, claimed, "credits" if is_usage_limit(denied) else "denied")
         return "done"
@@ -1317,6 +1326,7 @@ _UNMEASURED_CODES = {
     "JEV_MISSING_VARIABLE": "input_missing",
 }
 _GRADING_FAILED = "The evaluator couldn't finish this grading."
+_RATE_LIMITED = "The evaluator's rate limit was reached. Ask again in a little while."
 
 
 def _failure(failed: Exception) -> dict[str, Any]:
@@ -1338,12 +1348,25 @@ def _failure(failed: Exception) -> dict[str, Any]:
     }
 
 
-def _write(row, claimed, **fields) -> None:
-    written = (
+def _update_claimed(row, claimed, fields) -> int:
+    return (
         _results()
         .filter(id=row.id, state=RESULT.PENDING, claimed_at=claimed)
         .update(**fields, finished_at=timezone.now())
     )
+
+
+def _write(row, claimed, **fields) -> None:
+    try:
+        written = _update_claimed(row, claimed, fields)
+    except DatabaseError:
+        # The grading was charged: its answer is written once more, on a fresh
+        # connection if the first was lost. The update names the row's claim and
+        # only a pending row, so a second try can never overwrite a closed one.
+        logger.warning("simulate_ask_result_write_retried", row_id=str(row.id))
+        if not connection.in_atomic_block:
+            connection.close_if_unusable_or_obsolete()
+        written = _update_claimed(row, claimed, fields)
     if not written:
         # Closed as a dead worker's row meanwhile; that row stands, but it names
         # the evaluator's log row, since this grading was charged.
