@@ -1279,20 +1279,29 @@ def _changed(auth_client, definition_id, body):
     }
 
 
+def _without_names(outcomes):
+    return [{**one, "names": None} for one in outcomes]
+
+
 @pytest.mark.parametrize(
-    ("kind", "body"),
+    ("kind", "body", "typed"),
     [
-        ("vapi", {"kind": "sync"}),
+        ("vapi", {"kind": "sync"}, []),
         (
             "vapi",
             {"kind": "credentials", "secret_values": {"VAPI_API_KEY": "val-vapi-2"}},
+            ["VAPI_API_KEY"],
         ),
-        ("livekit_bridge", {"kind": "manual", "prompt": "Greet callers warmly."}),
+        (
+            "livekit_bridge",
+            {"kind": "manual", "prompt": "Greet callers warmly."},
+            [],
+        ),
     ],
     ids=["sync", "credentials", "manual"],
 )
 def test_a_change_after_a_recorded_build_is_made_as_on_an_agent_never_built(
-    auth_client, client, user, workspace, gates, kind, body
+    auth_client, client, user, workspace, gates, kind, body, typed
 ):
     recorded = _model_version(user, workspace, kind)
     never_built = _model_version(user, workspace, kind)
@@ -1310,7 +1319,10 @@ def test_a_change_after_a_recorded_build_is_made_as_on_an_agent_never_built(
                 ]
             )
 
-    assert outcomes[0] == outcomes[1]
+    # The same change, save for the keys: a row a build recorded lends a version made
+    # from it no value, so that version holds only the names the change typed.
+    assert _without_names(outcomes[0]) == _without_names(outcomes[1])
+    assert [one["names"] for one in outcomes[0]] == [typed, typed]
     first, again = outcomes[0]
     assert (first["created"], again["created"]) == (True, False)
     assert first["owner"] == "connected"
@@ -1364,7 +1376,11 @@ def test_a_version_made_from_a_recorded_parent_starts_as_from_no_row(user, works
     assert RECORDED_AT_BUILD not in runtime.agent_payload
     assert runtime.parent_id is None
     assert runtime.diff is None
-    assert set(runtime.credential_fingerprints) == {"VAPI_API_KEY"}
+    # The recorded row lends the version made from it no value: it holds only what is
+    # typed for it, here nothing.
+    assert runtime.credential_fingerprints == {}
+    row = ProviderCredentials.objects.filter(agent_version=child).first()
+    assert row is None or not (row.api_key or row.api_secret or row.server_url)
 
 
 PINS_A_PROFILE = "simulate.services.harness_design_review._pins_a_profile"

@@ -572,12 +572,21 @@ class TestSeededProviderBuild:
             agent_version=version,
         )
 
-        with patch(
-            "simulate.services.hosted_harness_gateway._provider_profile_bytes",
-            return_value=b"{}\n",
-        ) as profile:
+        # No database here: the version's key is not withheld from this job, which
+        # test_recorded_build_values checks against real rows.
+        with (
+            patch(
+                "simulate.services.hosted_harness_gateway._profile_withheld",
+                return_value=False,
+            ) as withheld,
+            patch(
+                "simulate.services.hosted_harness_gateway._provider_profile_bytes",
+                return_value=b"{}\n",
+            ) as profile,
+        ):
             assert _seed_profile_for(job) == b"{}\n"
 
+        withheld.assert_called_once_with(job, version)
         profile.assert_called_once_with(version)
 
     def test_a_code_build_hands_no_profile(self):

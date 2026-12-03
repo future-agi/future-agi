@@ -359,6 +359,10 @@ def create_hosted_job(
             max_artifact_bytes=normalized["artifacts"]["max_artifact_bytes"],
             deadline_at=now + timedelta(seconds=duration),
             content_updated_at=now,
+            # Never taken from a payload or another job: only the creation of a build
+            # made from a row recorded at build time marks it, in its ``on_create``.
+            recorded_build_runtime=None,
+            recorded_build_digest=None,
         )
         normalized["job_id"] = str(job.id)
         job.payload = normalized

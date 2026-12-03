@@ -727,29 +727,213 @@ def pinned_credential_values(job: HostedHarnessJob) -> dict[str, str] | None:
         # With versioning off an environment's own jobs read its stored refs, as its
         # unpinned runs do; a run pinned before reads the names-only refs it holds.
         return None
-    return _version_values(job.organization_id, job.agent_version_id)
+    return _version_values(job.organization_id, job.agent_version_id, job=job)
 
 
-def _version_values(organization_id: Any, version_id: Any) -> dict[str, str] | None:
-    runtime = (
+def values_row(
+    organization_id: Any, version_id: Any
+) -> HarnessAgentVersionRuntime | None:
+    """The side row of a version of the organization, as the value readers load it."""
+    return (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version_id=version_id,
             organization_id=organization_id,
         )
-        .only("id", "agent_version_id", "credential_blob")
+        .only("id", "agent_version_id", "agent_payload", "credential_blob")
         .first()
     )
+
+
+def _version_values(
+    organization_id: Any, version_id: Any, *, job: HostedHarnessJob | None = None
+) -> dict[str, str] | None:
+    """``version_values_for`` of a version of the organization; ``None`` when it has no
+    credential set of its own. Without ``job`` a recorded row's values are withheld;
+    a redactor reads ``redaction_values_for``."""
+    runtime = values_row(organization_id, version_id)
     if runtime is None or not runtime.credential_blob:
         return None
-    secret_set = credential_set(runtime)
+    pinned_secrets = version_values_for(runtime, version_id, job=job)
+    return pinned_secrets
+
+
+# --- the one read of a version's values ---------------------------------------------
+
+# The agent settings a build recorded at build time is sealed with: what reaches the
+# agent, never the names its values are read under.
+RECORDED_DIGEST_FIELDS = ("connector", "config", "mode", "call_direction")
+
+
+def recorded_build_digest(payload: Mapping[str, Any] | None) -> str:
+    """The canonical digest of a job's agent settings: sha256 of the sorted-key JSON of
+    ``RECORDED_DIGEST_FIELDS`` of ``payload.agent``, ``secret_refs`` left out."""
+    agent = (payload or {}).get("agent") or {}
+    fields = {name: agent.get(name) for name in RECORDED_DIGEST_FIELDS}
+    text = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def built_from(job: HostedHarnessJob | None, runtime: Any) -> bool:
+    """Whether the creation marked ``job`` as the build made from side row
+    ``runtime``: the job's own column, never its payload."""
+    if job is None or runtime is None:
+        return False
+    stamped = getattr(job, "recorded_build_runtime_id", None)
+    return stamped is not None and str(stamped) == str(runtime.id)
+
+
+def _recorded_reader(
+    runtime: HarnessAgentVersionRuntime, job: HostedHarnessJob | None
+) -> bool:
+    """Whether ``job`` is the build the server made from ``runtime``, a row recorded
+    at build time, with the settings it was built with, while recording is on."""
+    if not built_from(job, runtime) or not recorded_at_build(runtime):
+        return False
+    payload = job.payload or {}
+    if (payload.get("source") or {}).get("kind") != "provider":
+        return False
+    digest = getattr(job, "recorded_build_digest", None)
+    if not digest or recorded_build_digest(payload) != digest:
+        return False
+    return recording_at_build_enabled()
+
+
+def _values_withheld(
+    runtime: HarnessAgentVersionRuntime | None, job: HostedHarnessJob | None
+) -> bool:
+    """Whether a side row yields no values to this reader: a row recorded at build
+    time, or the row a job was built from as one, read by anything but that build."""
+    if runtime is None:
+        return False
+    recorded = recorded_at_build(runtime) or built_from(job, runtime)
+    return recorded and not _recorded_reader(runtime, job)
+
+
+def _withheld_logged(
+    runtime: HarnessAgentVersionRuntime, version_id: Any, job: HostedHarnessJob | None
+) -> None:
+    logger.info(
+        "harness_recorded_values_withheld runtime=%s version=%s job=%s",
+        runtime.id,
+        version_id,
+        getattr(job, "id", None),
+    )
+
+
+def _recorded_row_hidden(version_id: Any) -> bool:
+    """Whether a version with no live side row had one recorded at build time: a
+    deleted row still withholds, so the rule does not rest on the row staying live."""
+    if version_id is None:
+        return False
+    return any(
+        recorded_at_build(one)
+        for one in HarnessAgentVersionRuntime._base_manager.filter(
+            agent_version_id=version_id
+        ).only("id", "agent_payload")
+    )
+
+
+def _version_secret_parts(
+    runtime: HarnessAgentVersionRuntime | None,
+    version_id: Any,
+    *,
+    job: HostedHarnessJob | None,
+    masking: bool = False,
+) -> tuple[CredentialSet, dict[str, str]]:
+    """The set and the provider keys of ``version_values_for``, apart. With
+    ``masking`` the job the server built from a recorded row reads its values for
+    redaction alone (``redaction_values_for``)."""
+    lent = masking and built_from(job, runtime)
+    if not lent and _values_withheld(runtime, job):
+        _withheld_logged(runtime, version_id, job)
+        return CredentialSet(), {}
+    if runtime is None and _recorded_row_hidden(version_id):
+        logger.info(
+            "harness_recorded_values_withheld runtime=deleted version=%s job=%s",
+            version_id,
+            getattr(job, "id", None),
+        )
+        return CredentialSet(), {}
+    secret_set = (
+        credential_set(runtime)
+        if runtime is not None and runtime.credential_blob
+        else CredentialSet()
+    )
     try:
         # The version's own provider row only: a definition's legacy row is not its.
-        pinned_secrets = _flat_values(
-            secret_set, _row_values(_own_provider_row(version_id))
-        )
+        provider_secrets = _row_values(_own_provider_row(version_id))
+    except Exception:  # noqa: BLE001 - nothing of a value may reach the error
+        raise _credential_unavailable() from None
+    return secret_set, provider_secrets
+
+
+def version_values_for(
+    runtime: HarnessAgentVersionRuntime | None,
+    version_id: Any,
+    *,
+    job: HostedHarnessJob | None,
+) -> dict[str, str]:
+    """Every value a version holds, by name: its side row's set and its own provider
+    row's keys. The only read of both; every reader of a version's values comes here.
+
+    A side row recorded at build time (it carries ``recorded_at_build``) yields its
+    values only to the build the server made from it: ``job`` is that job's database
+    row, never request data, and all of these hold:
+
+    - ``job.recorded_build_runtime_id`` is ``runtime.id``, set by the creation alone;
+    - the row still carries the marker;
+    - the job's source kind is ``provider``;
+    - ``recorded_build_digest(job.payload)`` equals ``job.recorded_build_digest``;
+    - recording at build is on (``recording_at_build_enabled``).
+
+    Otherwise it yields ``{}`` and logs ``harness_recorded_values_withheld`` with ids
+    only. A reader with no job (``job=None``: releases, adaptations, a version's own
+    check, a version made from it) always gets ``{}`` from such a row, and a job built
+    from a row that no longer carries the marker reads nothing of it either.
+    ``runtime`` None (a version with no live side row) yields the version's own
+    provider row's keys alone, unless a deleted side row of it carried the marker.
+    A redactor reads through ``redaction_values_for`` instead.
+    """
+    secret_set, provider_secrets = _version_secret_parts(runtime, version_id, job=job)
+    try:
+        pinned_secrets = _flat_values(secret_set, provider_secrets)
     except Exception:  # noqa: BLE001 - nothing of a value may reach the error
         raise _credential_unavailable() from None
     return pinned_secrets
+
+
+def redaction_values_for(
+    organization_id: Any, version_id: Any, *, environment: HostedHarnessJob
+) -> dict[str, str] | None:
+    """The values a redactor masks in ``environment``'s texts, kept in memory and
+    never handed to a job: ``_version_values``, except that a row recorded at build
+    time lends them to the environment the server built from it whatever its settings
+    or the switch are now, as its sandbox may hold them. Any other environment gets
+    ``{}`` from such a row, as it never held them. ``None`` when the version has no
+    credential set of its own."""
+    runtime = values_row(organization_id, version_id)
+    if runtime is None or not runtime.credential_blob:
+        return None
+    secret_set, provider_secrets = _version_secret_parts(
+        runtime, version_id, job=environment, masking=True
+    )
+    try:
+        masked_secrets = _flat_values(secret_set, provider_secrets)
+    except Exception:  # noqa: BLE001 - nothing of a value may reach the error
+        raise _credential_unavailable() from None
+    return masked_secrets
+
+
+def recorded_values_withheld(job: HostedHarnessJob, version_id: Any) -> bool:
+    """Whether ``job`` may not read the provider of ``version_id`` with its key: the
+    version's side row was recorded at build time and ``job`` is not the build the
+    server made from it (``version_values_for``'s rule), or that row was deleted."""
+    if version_id is None:
+        return False
+    runtime = values_row(job.organization_id, version_id)
+    if runtime is None:
+        return _recorded_row_hidden(version_id)
+    return _values_withheld(runtime, job)
 
 
 def _flat_values(
@@ -1024,6 +1208,30 @@ def _voice_version_plan(source, label, config, supplied, *, explicit_provider):
             status_code=422,
         )
     return plan
+
+
+def _without_parent_keys(plan: Any, supplied: Mapping[str, str]) -> None:
+    """Leave out of a voice copy every key its parent's row lent it: a field whose
+    alias was not typed afresh is left blank, and the row is then no binding."""
+    if not plan.row_values:
+        return
+    provider_type = plan.row_values.get("provider_type")
+    if provider_type == ProviderType.LIVEKIT:
+        fields = (
+            ("api_key", "LIVEKIT_API_KEY"),
+            ("api_secret", "LIVEKIT_API_SECRET"),
+            ("server_url", "LIVEKIT_URL"),
+        )
+    else:
+        alias = _PROVIDER_ALIASES.get(provider_type, ("VAPI_API_KEY",))[0]
+        fields = (("api_key", alias), ("api_secret", None))
+    left_out = False
+    for name, alias in fields:
+        if plan.row_values.get(name) and (alias is None or alias not in supplied):
+            plan.row_values[name] = ""
+            left_out = True
+    if left_out:
+        plan.stamp = False
 
 
 def _store_provider_credentials(
@@ -1308,6 +1516,9 @@ def create_agent_version(
                 status_code=422,
             )
         parent_runtime = _side_row(parent.id, blob=True) if parent else None
+        # A row recorded at build time lends no value to a version made from it,
+        # whoever asks for it: the child holds only what is typed for it.
+        values_withheld = _values_withheld(parent_runtime, None)
         if (
             parent_runtime is not None
             and env is None
@@ -1374,6 +1585,8 @@ def create_agent_version(
                 supplied,
                 explicit_provider=bool(connector),
             )
+            if values_withheld:
+                _without_parent_keys(voice_plan, supplied)
             proven_parent = isinstance(source_tuple.provenance(), tuple)
             # With re-entry off, the parent's own unstamped key is carried as
             # before, so its fingerprint is the parent's too.
@@ -1386,7 +1599,10 @@ def create_agent_version(
         else:
             parent_row = _own_provider_row(getattr(parent, "id", None))
         replaced_names: set[str] = set()
-        if parent_runtime is None:
+        if values_withheld:
+            # Nothing of the recorded row is read: neither its set nor its keys.
+            secret_set, provider_secrets = CredentialSet(), {}
+        elif parent_runtime is None:
             secret_set, provider_secrets = CredentialSet(), _row_values(parent_row)
         elif legacy_parent and env is not None:
             skipped = replaced
@@ -1612,7 +1828,7 @@ def create_agent_version(
                     template,
                     provider_secrets,
                     family,
-                    keep_keys=not legacy_parent,
+                    keep_keys=not legacy_parent and not values_withheld,
                 )
             # Read again: the first snapshot cached the version as having no provider
             # row.
@@ -2007,8 +2223,9 @@ def preflight_agent_version(
     if runtime.preflight_status != Status.PENDING:
         return PreflightResult(runtime.preflight_status, runtime.preflight_report)
     try:
-        secret_set = credential_set(runtime)
-        provider_secrets = _row_values(_own_provider_row(version.id))
+        secret_set, provider_secrets = _version_secret_parts(
+            runtime, version.id, job=None
+        )
     except HostedHarnessError as exc:
         passed, report = False, _report([], [], [], exc.code)
     except Exception:  # noqa: BLE001 - nothing of a value may reach the report
@@ -3098,8 +3315,10 @@ def version_build_refusal(
         HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
     ):
         return None
-    if recorded_at_build(runtime) and recording_at_build_enabled():
-        return None
+    if recorded_at_build(runtime):
+        # Decided here, whatever the agent became since: with recording off a row a
+        # build recorded is refused, as its version was before.
+        return None if recording_at_build_enabled() else VERSION_UNOWNED
     if connected_agent(definition_id) or environment_owned(definition_id):
         return None
     return VERSION_UNOWNED
@@ -3420,6 +3639,70 @@ def record_version_at_build(
     return runtime
 
 
+def _recorded_build_refused(reason: str) -> HostedHarnessError:
+    return HostedHarnessError(
+        "version_not_buildable",
+        "This agent version can't be built from here",
+        status_code=409,
+        details={"reason": reason},
+    )
+
+
+def stamp_recorded_build(
+    job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime
+) -> None:
+    """Mark a new job as the build made from ``runtime``, a row recorded at build
+    time, inside the job's creation and under the agent's lock, as the record took it:
+    the row must still be the version's, carry the marker and be buildable, and the
+    agent must still be neither connected nor made by environments. Refused with 409
+    ``version_not_buildable`` otherwise. The only writer of the job's provenance."""
+    locked = (
+        AgentDefinition.no_workspace_objects.select_for_update()
+        .filter(id=runtime.agent_definition_id, deleted=False)
+        .first()
+    )
+    version_live = AgentVersion.no_workspace_objects.filter(
+        id=runtime.agent_version_id, deleted=False
+    ).exists()
+    if locked is None or not version_live:
+        raise _recorded_build_refused(VERSION_UNCHECKED)
+    current = _side_row(runtime.agent_version_id)
+    if current is None or current.id != runtime.id or not recorded_at_build(current):
+        raise _recorded_build_refused(VERSION_UNCHECKED)
+    if not recording_at_build_enabled():
+        raise _recorded_build_refused(VERSION_UNOWNED)
+    if connected_agent(locked.id) or environment_owned(locked.id):
+        raise _recorded_build_refused(VERSION_UNOWNED)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        recorded_build_runtime=current, recorded_build_digest=None
+    )
+    job.recorded_build_runtime_id = current.id
+    job.recorded_build_digest = None
+
+
+def seal_recorded_build(job: HostedHarnessJob) -> None:
+    """Seal a job ``stamp_recorded_build`` marked with the digest of its agent
+    settings as they stand once its creation is done (``recorded_build_digest``): a
+    later change of them leaves the job reading no value of the row."""
+    if job.recorded_build_runtime_id is None:
+        return
+    payload = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id)
+        .values_list("payload", flat=True)
+        .first()
+    )
+    digest = recorded_build_digest(payload)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        recorded_build_digest=digest
+    )
+    job.recorded_build_digest = digest
+    logger.info(
+        "harness_recorded_build_sealed job=%s runtime=%s",
+        job.id,
+        job.recorded_build_runtime_id,
+    )
+
+
 def agent_definition_owner(job: HostedHarnessJob) -> str:
     """``environment`` for an agent made with the environment, else ``legacy``."""
     metadata = (job.payload or {}).get("metadata") or {}
@@ -3470,7 +3753,8 @@ def make_production(
     """Make a connected agent's version its production one: the active version the
     Agents page shows and the one following environments move to. With
     ``only_if_none`` an agent that already has one keeps it, unless it was made
-    before versions were checked and so can't be built; with ``only_from`` only
+    before versions were checked and so can't be built, or only a build recorded it
+    (a change of the agent is made as on an agent never built); with ``only_from`` only
     while that version is production (or there is none); with ``once`` not when it
     was production before, so a late second activation undoes no choice made since;
     a discarded version never becomes production."""
@@ -3481,7 +3765,14 @@ def make_production(
             agent_definition_id=version.agent_definition_id,
             status=Statuses.ACTIVE,
         ).exclude(id=version.id)
-        if only_if_none and others.filter(harness_runtime__isnull=False).exists():
+        # A row only a build recorded marks no production of the agent's own. The
+        # containment is false, never NULL, for a row without the key: a key lookup
+        # would be NULL there, and NOT NULL would drop every ordinary row too.
+        recorded = {RECORDED_AT_BUILD: True}
+        checked = others.filter(harness_runtime__isnull=False).exclude(
+            harness_runtime__agent_payload__contains=recorded
+        )
+        if only_if_none and checked.exists():
             return "has_production"
         if only_from is not None and others.exclude(id=only_from).exists():
             return "has_production"
@@ -3844,7 +4135,7 @@ def environment_credential_values(job: HostedHarnessJob) -> dict[str, str] | Non
         )
     if version_id is None:
         return None
-    return _version_values(job.organization_id, version_id)
+    return _version_values(job.organization_id, version_id, job=job)
 
 
 def submitted_credentials(
@@ -4300,6 +4591,15 @@ def _bind_connected_agent(
     from simulate.services.agent_connect import require_found_check
 
     runtime = _side_row(version.id)
+    # A row a build recorded binds only the build the server made from it. Anything
+    # else is told so here (409), or, for an agent reused on its source or key, binds
+    # no name of it, as before the row was recorded: its values are withheld at the
+    # read either way (``version_values_for``).
+    lent = not recorded_at_build(runtime) or built_from(job, runtime)
+    if not lent and not reused:
+        raise _recorded_build_refused(
+            version_build_refusal(definition.id, runtime) or VERSION_UNCHECKED
+        )
     if not reused:
         require_found_check(definition)
         _require_ready(runtime)
@@ -4319,7 +4619,7 @@ def _bind_connected_agent(
                 if access.get(name)
             },
         }
-    names = version_credential_names(runtime) if runtime is not None else []
+    names = version_credential_names(runtime) if runtime is not None and lent else []
     metadata.update(
         agent_definition_owner=CONNECTED_OWNER,
         agent_definition_id=str(definition.id),

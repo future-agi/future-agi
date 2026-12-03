@@ -1814,6 +1814,24 @@ def _with_design_review(on_create, runtime, contract, moved=False):
     return make
 
 
+def _with_recorded_build(on_create, runtime):
+    """The creation of a build made from ``runtime``, a row recorded at build time:
+    the job is marked as built from it under the agent's lock before anything else
+    runs, and sealed with the digest of its agent settings once all of it has."""
+    from simulate.services.harness_agent_versions import (
+        seal_recorded_build,
+        stamp_recorded_build,
+    )
+
+    def make(job) -> None:
+        stamp_recorded_build(job, runtime)
+        if on_create is not None:
+            on_create(job)
+        seal_recorded_build(job)
+
+    return make
+
+
 # TODO: delete with the HARNESS_VERSIONING_ENABLED kill switch.
 def _secret_ref_minter(secret_values):
     """A hook storing the values after the request digest, so a replay mints none."""
@@ -2426,6 +2444,9 @@ class HostedHarnessProvider:
         workspace = request_workspace(request)
         version_bound = False
         agent_reused = False
+        # The row recorded at build time this creation is built from, if it is: only
+        # the record branch below sets it, and only its job reads that row's values.
+        recorded_build = None
         try:
             connected_runtime = _connected_build_runtime(
                 organization.id, getattr(workspace, "id", None), payload
@@ -2479,6 +2500,7 @@ class HostedHarnessProvider:
             if recorded is not None:
                 payload["source"] = _connected_build_source(recorded, payload)
                 connected_runtime = recorded
+                recorded_build = recorded
         connected_build = connected_runtime is not None
         source = payload.get("source") or {}
         if (
@@ -2664,6 +2686,10 @@ class HostedHarnessProvider:
                         None if design_moved else review_contract,
                         design_moved,
                     )
+                if recorded_build is not None:
+                    # Outermost: marked before the bind reads it, sealed after every
+                    # step of the creation has written the job's agent settings.
+                    on_create = _with_recorded_build(on_create, recorded_build)
                 job, created = create_hosted_job(
                     organization,
                     payload,

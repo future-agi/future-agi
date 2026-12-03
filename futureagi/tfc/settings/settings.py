@@ -1294,7 +1294,8 @@ HARNESS_VERSIONING_ENABLED = os.getenv("HARNESS_VERSIONING_ENABLED", "").lower()
 # A build naming an agent version that has no version record yet (one made by the older
 # create or new-version forms) checks the version then and records it, so it builds.
 # Takes effect only while HARNESS_VERSIONING_ENABLED is on. Set to false to refuse those
-# builds as before; versions recorded meanwhile are refused again until it is back on.
+# builds as before; versions recorded meanwhile are refused again, and their keys are
+# read by no job, until it is back on.
 HARNESS_RECORD_VERSION_AT_BUILD = os.getenv(
     "HARNESS_RECORD_VERSION_AT_BUILD", "true"
 ).lower() in ("1", "true", "yes")
