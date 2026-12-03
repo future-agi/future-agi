@@ -17,7 +17,11 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgentsInfinite: listAgents,
 }));
 // The agent's production version is v1; its paged select has its own tests.
+// agent-9 is an agent the workspace already has, saved again under another name.
 vi.mock("src/api/agents/agentDetail", () => ({
+  useAgentDetail: (id) => ({
+    data: id === "agent-9" ? { name: "Returns desk" } : undefined,
+  }),
   useAgentVersion: (id, versionId) => ({
     data: id && versionId ? { label: versionId.replace("ver-", "v") } : null,
   }),
@@ -66,7 +70,12 @@ vi.mock("src/sections/agent-playground/connect/PlatformConnectFlow", () => ({
     <button
       type="button"
       onClick={() =>
-        onConnected({ id: "agent-9", name: "Returns line", modality: "text" })
+        onConnected({
+          id: "agent-9",
+          name: "Returns line",
+          modality: "text",
+          source: null,
+        })
       }
     >{`Connect on ${platform} as ${agentType}`}</button>
   ),
@@ -215,6 +224,9 @@ describe("ConnectAgentDrawer", () => {
     expect(connectInPlace.mock.lastCall[0]).toEqual(
       expect.objectContaining({ agent_version_id: "ver-1" }),
     );
+    // The card names the agent the server kept and the platform it came from.
+    expect(screen.getByText("Returns desk")).toBeInTheDocument();
+    expect(screen.getByText("Retell · Chat")).toBeInTheDocument();
     fitOf.fit = null;
   });
 

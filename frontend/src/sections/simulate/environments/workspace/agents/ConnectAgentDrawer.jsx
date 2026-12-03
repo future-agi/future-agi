@@ -22,7 +22,7 @@ import {
 } from "@mui/material";
 import FormProvider from "src/components/hook-form";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
-import { useAgentVersion } from "src/api/agents/agentDetail";
+import { useAgentDetail, useAgentVersion } from "src/api/agents/agentDetail";
 import ContentSkeleton from "src/components/content-skeleton";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
@@ -628,6 +628,14 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   // decide; otherwise the fit is brought to the top so the person sees what needs them.
   const [fresh, setFresh] = useState(null);
   const freshPicked = Boolean(fresh && fresh === picked?.id);
+  // A repository or folder already connected comes back as that agent, so show its own name.
+  const [savedId, setSavedId] = useState(null);
+  const savedName = useAgentDetail(savedId).data?.name;
+  useEffect(() => {
+    const agent = getValues("agent");
+    if (savedName && agent?.id === savedId && agent.name !== savedName)
+      methods.setValue("agent", { ...agent, name: savedName });
+  }, [savedName, savedId, getValues, methods]);
   const settled = Boolean(
     fitQuery.error ||
       version.isError ||
@@ -709,10 +717,11 @@ export default function ConnectAgentDrawer({ open, env, resumeWay, onClose }) {
   // A real agent comes back picked in the list, as a sample one does.
   const onLiveConnected = (saved) => {
     setFresh(saved.id);
-    // The saved agent doesn't say where it came from; the card shows it.
+    setSavedId(saved.id);
+    // A saved agent may not say where it came from; the card and Sync need it.
     const agent = {
-      source: LIVE_SOURCE[liveFlow.kind] || liveFlow.platform,
       ...saved,
+      source: saved.source || LIVE_SOURCE[liveFlow.kind] || liveFlow.platform,
     };
     connecting?.onConnected?.(agent);
     setConnecting(null);
