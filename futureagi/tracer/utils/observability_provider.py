@@ -1245,18 +1245,29 @@ def _export_provider_call_to_collector(
             if is_marked_span_attributes(attrs)
             else None
         )
+        workspace_id = str(project.workspace_id) if project.workspace_id else None
+        # Send with the project's own workspace key: the org's system key
+        # can name another workspace, where the collector would file the
+        # call under (or create) a project of the same name.
+        if resource_attributes:
+            return emit_spans_to_collector(
+                [span_dict],
+                project_name=project.name,
+                project_type=project.trace_type,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                service_name="fi-provider",
+                workspace_key=True,
+                resource_attributes=resource_attributes,
+            )
         return emit_spans_to_collector(
             [span_dict],
             project_name=project.name,
             project_type=project.trace_type,
             organization_id=organization_id,
-            workspace_id=str(project.workspace_id) if project.workspace_id else None,
+            workspace_id=workspace_id,
             service_name="fi-provider",
-            # Send with the project's own workspace key: the org's system key
-            # can name another workspace, where the collector would file the
-            # call under (or create) a project of the same name.
             workspace_key=True,
-            resource_attributes=resource_attributes,
         )
         # collectTrace is sole `traces` writer (derives it from this root span); no app-side mirror, a second row would never merge.
     except Exception as exc:
@@ -1745,11 +1756,15 @@ def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
     if not organization_id or not candidate_ids:
         return {}
     try:
+        org_uuid = uuid.UUID(organization_id)
+    except (ValueError, TypeError, AttributeError):
+        return {}
+    try:
         from simulate.models.test_execution import CallExecution
 
         rows = (
             CallExecution.objects.filter(
-                test_execution__run_test__organization_id=organization_id,
+                test_execution__run_test__organization_id=org_uuid,
             )
             .filter(
                 Q(customer_call_id__in=candidate_ids)

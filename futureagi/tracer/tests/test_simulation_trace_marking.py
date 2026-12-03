@@ -390,7 +390,7 @@ def test_provider_poller_marks_simulated_call_even_with_pii_scrub_and_leaves_pro
     spans_3, kw_3 = emitted_calls[3]
     assert RESOURCE_MARK_KEY not in spans_3[0]["attributes"]
     assert SIMULATION_MARK_KEY not in spans_3[0]["attributes"]
-    assert kw_3["resource_attributes"] is None
+    assert kw_3.get("resource_attributes") is None
 
 
 # ---------------------------------------------------------------------------
