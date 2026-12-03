@@ -92,7 +92,7 @@ NEVER = ("FI_API_KEY", "FI_SECRET_KEY", "INTERNAL_API_SECRET")
 NEVER_HOSTED = (*NEVER, "AGENTCC_INTERNAL_API_KEY")
 # The hosted deployments the sweep runs on.
 HOSTED_DEPLOYMENTS = ("US",)
-LIVEKIT =("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+LIVEKIT = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 # Each configured dialer name, with the name the sandbox receives its value under.
 DIALER = {
     "LIVEKIT_OUTBOUND_TRUNK_ID": "SIP_OUTBOUND_TRUNK_ID",
@@ -540,14 +540,9 @@ def test_a_dialing_job_gets_the_fallback_dialer_names(kind, fallback_dialer):
     }
 
 
-@pytest.mark.parametrize(
-    "connector, names",
-    [("vapi", LIVEKIT), ("retell", LIVEKIT), ("livekit", ()), ("auto", ())],
-)
-def test_an_auto_job_follows_the_connector_it_resolves_to(connector, names):
-    sent = sandbox_phone_telephony({"agent": _AGENTS["auto"]}, connector=connector)
-
-    assert sent == {name: SENTINELS[name] for name in names}
+def test_an_auto_job_gets_no_platform_telephony():
+    # Only a declared connector counts, never one inferred from credential names.
+    assert sandbox_phone_telephony({"agent": _AGENTS["auto"]}) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +558,7 @@ def _launch(
     *,
     mode: str = "normal",
     provider: str = "recording",
+    secrets: dict[str, str] | None = None,
 ) -> _Handed:
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
     settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
@@ -583,6 +579,11 @@ def _launch(
         "simulate.services.harness_capacity.configured_capacity",
         lambda *_args, **_kwargs: _CAPACITY,
     )
+    if secrets is not None:
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+            lambda _self, _job: dict(secrets),
+        )
     job, _ = create_hosted_job(
         organization,
         _payload(kind, **metadata),
@@ -614,6 +615,21 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
     # A job whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", ["VAPI_API_KEY", "RETELL_API_KEY"])
+def test_an_auto_launch_with_a_provider_named_secret_gets_no_platform_telephony(
+    organization, settings, monkeypatch, name
+):
+    # A customer names its own secrets: a code agent with a secret named like a
+    # voice provider's key still gets no platform LiveKit or dialer values.
+    handed = _launch(
+        organization, settings, monkeypatch, "auto", secrets={name: "customer-value"}
+    )
+
+    _assert_absent(handed, NEVER_HOSTED)
+    _assert_absent(handed, set(TELEPHONY))
 
 
 @pytest.mark.django_db

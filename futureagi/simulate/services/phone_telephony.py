@@ -67,9 +67,7 @@ def uses_platform_phone_telephony(payload: Mapping[str, Any]) -> bool:
     )
 
 
-def sandbox_phone_telephony(
-    payload: Mapping[str, Any], *, connector: str | None = None
-) -> dict[str, str]:
+def sandbox_phone_telephony(payload: Mapping[str, Any]) -> dict[str, str]:
     """The platform telephony values one hosted job's sandbox needs, and no others.
 
     Send only the credentials each job needs. The LiveKit values go to a job whose
@@ -77,15 +75,16 @@ def sandbox_phone_telephony(
     Retell voice target. The trunk and caller ID go only to a job that dials a number.
     A LiveKit target brings its own project, and a text target needs none of them.
 
-    ``connector`` is the job's resolved connector when the caller has resolved ``auto``
-    from the job's credentials; otherwise the payload's own connector is used.
+    Only the job's declared connector counts: an ``auto`` job gets none of these,
+    whatever its credentials are named.
     """
-    # Interim: a Vapi or Retell voice job gets the platform LiveKit pair because the
-    # runtime's call runner needs it to place those calls. It goes away once those
-    # calls are brokered by the backend.
+    # Interim, all of it: the phone and Vapi/Retell voice jobs get the platform LiveKit
+    # pair, and a dialling job the trunk and caller ID, because the runtime's call
+    # runner needs them to place those calls. They go away once calls are brokered by
+    # the backend.
     agent = payload.get("agent")
     agent = agent if isinstance(agent, Mapping) else {}
-    resolved = str(connector or agent.get("connector") or "").strip().lower()
+    resolved = str(agent.get("connector") or "").strip().lower()
     names: list[str] = []
     if resolved in _PLATFORM_LIVEKIT_CONNECTORS:
         names.extend(PLATFORM_LIVEKIT_NAMES)

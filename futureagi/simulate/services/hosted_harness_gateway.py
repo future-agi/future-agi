@@ -3312,11 +3312,7 @@ class HostedHarnessGateway:
 
         # Platform telephony only for a job whose simulated caller uses it. Added before
         # the egress list and the job document are derived from these values.
-        simulator_env.update(
-            sandbox_phone_telephony(
-                payload, connector=_effective_connector(payload, secrets_map)
-            )
-        )
+        simulator_env.update(sandbox_phone_telephony(payload))
         authoring_target_secrets, _authoring_connector = (
             _provider_import_authoring_material(job, payload)
             if authoring_archive is None
