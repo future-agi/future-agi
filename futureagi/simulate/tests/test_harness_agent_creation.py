@@ -37,6 +37,7 @@ from simulate.services.harness_agent_versions import (
     CreationCheck,
     SubmittedCredentials,
     agent_version_secret_ref,
+    create_agent_version,
     ensure_environment_agent,
     submitted_credentials,
 )
@@ -1454,6 +1455,21 @@ class TestOneAgentPerRepository:
         # Its LiveKit agent is named on its own provider row, as without a repository.
         row = ProviderCredentials.objects.get(agent_version=job.agent_version)
         assert row.agent_name == "lk-agent"
+
+        # A later version the environment makes without a source (a key change)
+        # keeps the agent's name and is not refused.
+        child = create_agent_version(
+            definition,
+            parent=job.agent_version,
+            env=job,
+            trigger="credentials",
+            secret_values={
+                "LIVEKIT_API_KEY": "val-lk-key-2",
+                "LIVEKIT_API_SECRET": "val-lk-secret-2",
+            },
+        )
+        child_row = ProviderCredentials.objects.get(agent_version=child)
+        assert child_row.agent_name == "lk-agent"
 
     def test_a_connector_build_of_a_connected_repository_keeps_its_own_agent(
         self, client, user, workspace, gates
