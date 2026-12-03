@@ -11,6 +11,7 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.project import Project
 from tracer.models.saved_view import SavedView
+from tracer.models.trace import Trace
 
 
 IMAGINE_ANALYSIS_PATH = "/tracer/imagine-analysis/"
@@ -19,6 +20,25 @@ IMAGINE_ANALYSIS_PATH = "/tracer/imagine-analysis/"
 def result(response):
     body = response.json()
     return body.get("result", body)
+
+
+def create_trace(project, name="Imagine Trace"):
+    return Trace.objects.create(
+        project=project,
+        name=name,
+        input={"prompt": "synthetic input"},
+        output={"response": "synthetic output"},
+    )
+
+
+def create_project(organization, workspace, name):
+    return Project.no_workspace_objects.create(
+        name=name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
 
 
 def create_imagine_saved_view(project, workspace, user, name="Imagine View"):
@@ -44,7 +64,7 @@ def test_imagine_analysis_trigger_poll_and_cached_result(
     monkeypatch,
 ):
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
-    trace_id = str(uuid.uuid4())
+    trace_id = str(create_trace(observe_project).id)
     workflow_calls = []
 
     def fake_start_imagine_analysis(**kwargs):
@@ -88,6 +108,7 @@ def test_imagine_analysis_trigger_poll_and_cached_result(
             "trace_id": trace_id,
             "org_id": str(organization.id),
             "prompt": "Summarize this trace.",
+            "project_id": str(observe_project.id),
         }
     ]
 
@@ -133,7 +154,7 @@ def test_imagine_analysis_trigger_failure_persists_failed_status(
     monkeypatch,
 ):
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
-    trace_id = str(uuid.uuid4())
+    trace_id = str(create_trace(observe_project).id)
 
     def fail_start_imagine_analysis(**_kwargs):
         raise RuntimeError("temporal unavailable in test")
@@ -259,3 +280,146 @@ def test_imagine_analysis_routes_hide_out_of_scope_saved_views_and_results(
         analysis.refresh_from_db()
         assert analysis.status == "completed"
         assert analysis.content == "hidden content"
+
+
+@pytest.fixture
+def workflow_calls(monkeypatch):
+    calls = []
+
+    def fake_start_imagine_analysis(**kwargs):
+        calls.append(kwargs)
+        return "workflow-imagine-test"
+
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        fake_start_imagine_analysis,
+    )
+    return calls
+
+
+def post_trigger(client, saved_view, trace_id):
+    return client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(saved_view.id),
+            "trace_id": trace_id,
+            "project_id": str(saved_view.project_id),
+            "widgets": [{"widget_id": "summary", "prompt": "Summarize this trace."}],
+        },
+        format="json",
+    )
+
+
+def assert_refused(response, saved_view, workflow_calls):
+    # Refused at the trace check, after the saved view itself was accepted.
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert "Trace not found" in str(response.json())
+    assert workflow_calls == []
+    analyses = ImagineAnalysis.no_workspace_objects.filter(saved_view=saved_view)
+    assert not analyses.exists()
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_refuses_trace_from_another_project(
+    auth_client,
+    observe_project,
+    organization,
+    workspace,
+    user,
+    workflow_calls,
+):
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    other_project = create_project(organization, workspace, "Imagine Sibling Project")
+    other_trace = create_trace(other_project)
+
+    response = post_trigger(auth_client, saved_view, str(other_trace.id))
+    assert_refused(response, saved_view, workflow_calls)
+
+    response = post_trigger(auth_client, saved_view, str(uuid.uuid4()))
+    assert_refused(response, saved_view, workflow_calls)
+
+    response = post_trigger(auth_client, saved_view, "not-a-trace-id")
+    assert_refused(response, saved_view, workflow_calls)
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_poll_hides_rows_for_trace_from_another_project(
+    auth_client,
+    observe_project,
+    organization,
+    workspace,
+    user,
+):
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    other_project = create_project(organization, workspace, "Imagine Poll Sibling")
+    other_trace = create_trace(other_project)
+    ImagineAnalysis.no_workspace_objects.create(
+        saved_view=saved_view,
+        project=observe_project,
+        organization=organization,
+        widget_id="summary",
+        trace_id=str(other_trace.id),
+        prompt="earlier prompt",
+        content="earlier content",
+        status="completed",
+    )
+
+    response = auth_client.get(
+        IMAGINE_ANALYSIS_PATH,
+        data={"saved_view_id": str(saved_view.id), "trace_id": str(other_trace.id)},
+    )
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert "Trace not found" in str(response.json())
+    assert "earlier content" not in str(response.json())
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_refuses_trace_from_another_workspace(
+    auth_client,
+    observe_project,
+    organization,
+    workspace,
+    user,
+    workflow_calls,
+):
+    other_workspace = Workspace.no_workspace_objects.create(
+        name="Imagine Second Workspace",
+        organization=organization,
+        is_active=True,
+        created_by=user,
+    )
+    other_project = create_project(
+        organization, other_workspace, "Imagine Second Workspace Project"
+    )
+    other_trace = create_trace(other_project)
+
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    response = post_trigger(auth_client, saved_view, str(other_trace.id))
+    assert_refused(response, saved_view, workflow_calls)
+
+    # A view kept in the caller's workspace but pointing at a project of the
+    # other workspace still does not reach that project's traces.
+    crossed_view = create_imagine_saved_view(other_project, workspace, user)
+    response = post_trigger(auth_client, crossed_view, str(other_trace.id))
+    assert_refused(response, crossed_view, workflow_calls)
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_starts_for_trace_in_view_project(
+    auth_client,
+    observe_project,
+    workspace,
+    user,
+    workflow_calls,
+):
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    trace = create_trace(observe_project)
+
+    response = post_trigger(auth_client, saved_view, str(trace.id))
+
+    assert response.status_code == status.HTTP_200_OK
+    assert result(response)["analyses"][0]["status"] == "running"
+    assert len(workflow_calls) == 1
+    assert workflow_calls[0]["trace_id"] == str(trace.id)
+    assert workflow_calls[0]["project_id"] == str(observe_project.id)

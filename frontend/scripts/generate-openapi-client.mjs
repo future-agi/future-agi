@@ -441,6 +441,8 @@ function normalizeManagementSpec(spec) {
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
+          // A populated evaluation graph bucket may have no resolved verdict.
+          name === "FetchGraphResponse" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
           // Only an agent whose model is set by a setting has one, so most send null;

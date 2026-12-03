@@ -5,8 +5,12 @@
 # their result:
 #
 #   schedule, workflow_dispatch, push to dev   both, always
-#   pull request into main        both (a release)
 #   label update-rehearsal        both (ask for them on any pull request)
+#   pull request into main,       neither: it changes release metadata only, and
+#   proven                        an earlier run passed both on the same tree
+#                                 with the current latest release
+#                                 (scripts/update-rehearsal-proven.sh)
+#   pull request into main        both (a release)
 #   update tooling changed        both
 #   what the images build and     latest-stable -> PR only: it builds the pull
 #   boot changed (migrations,     request and boots it on real data; a-b-c installs
@@ -16,6 +20,9 @@
 #
 # Inputs, from the workflow: EVENT_NAME, BASE_REF, and for a pull request
 # LABELLED, TOOLING_CHANGED and BUILT_CHANGED, each "true" or "false".
+# Optional for a pull request: PROVEN, "true" or "false" (unset or empty means
+# false; older workflows do not pass it), and PROVEN_RUN, the run id of that
+# proof, used only in the reason text.
 set -euo pipefail
 
 upgrade=false
@@ -38,8 +45,24 @@ case "${EVENT_NAME:?EVENT_NAME is required}" in
           ;;
       esac
     done
+    proven=${PROVEN:-false}
+    case "$proven" in
+      true | false) ;;
+      *)
+        echo "PROVEN must be true or false for a pull request, got '$proven'" >&2
+        exit 1
+        ;;
+    esac
+    proof="an earlier run"
+    if [[ ${PROVEN_RUN:-} =~ ^[0-9]{1,20}$ ]]; then proof="run $PROVEN_RUN"; fi
     if [[ "${BASE_REF:-}" == main ]]; then
-      upgrade=true abc=true why="pull request into main"
+      if [[ "$LABELLED" == true ]]; then
+        upgrade=true abc=true why="label update-rehearsal"
+      elif [[ "$proven" == true ]]; then
+        why="release metadata only; rehearsals proven by $proof for this tree and the current latest release"
+      else
+        upgrade=true abc=true why="pull request into main"
+      fi
     elif [[ "$LABELLED" == true ]]; then
       upgrade=true abc=true why="label update-rehearsal"
     elif [[ "$TOOLING_CHANGED" == true ]]; then
