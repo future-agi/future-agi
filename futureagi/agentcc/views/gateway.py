@@ -1090,8 +1090,8 @@ class AgentccGatewayViewSet(ViewSet):
             invalid = _invalid_threshold_field(guardrail_config)
             if invalid:
                 return self._gm.bad_request(f"{invalid} must be a number from 0 to 1")
-            # The payload and the merged entry share one deadline, and each
-            # host is looked up once.
+            # Each host is looked up once across the payload and the merged
+            # entry.
             lookups = Lookups()
             reason = guardrail_settings_error(
                 guardrail_config,
@@ -1103,6 +1103,11 @@ class AgentccGatewayViewSet(ViewSet):
                 return self._gm.bad_request(reason)
 
             def updater(cfg):
+                # The merged entry's deadline starts once the row lock is
+                # held, so a wait for the lock does not use it up. Hosts the
+                # payload named keep their answers.
+                merged_lookups = Lookups()
+                merged_lookups.reasons.update(lookups.reasons)
                 guardrails = cfg.guardrails or {}
                 checks = _guardrail_checks_map(guardrails)
                 if checks is not None:
@@ -1115,7 +1120,7 @@ class AgentccGatewayViewSet(ViewSet):
                         **_guardrail_check_fields(guardrail_config),
                     }
                     _require_runnable_check(
-                        checks[key], f"guardrails.checks.{key}", key, lookups
+                        checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
                     cfg.guardrails = guardrails
                     return

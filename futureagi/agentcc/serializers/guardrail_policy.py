@@ -11,7 +11,10 @@ from agentcc.guardrail_config_validation import (
 )
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
-from agentcc.services.outbound_settings import guardrail_settings_error
+from agentcc.services.outbound_settings import (
+    env_reference_error,
+    guardrail_settings_error,
+)
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)
@@ -316,16 +319,20 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("checks must be a JSON array")
         data = getattr(self, "initial_data", {})
         # An inactive policy's checks do not run. A save that makes the
-        # policy active again checks its stored checks then.
+        # policy active again checks its stored checks then. Secret keys are
+        # stored encrypted, so that later check cannot see a "${NAME}" value:
+        # it is refused here, active or not.
         inactive = (
             data.get("is_active", self.instance.is_active if self.instance else True)
             is False
         )
-        if not inactive and (
-            reason := guardrail_settings_error(
+        if inactive:
+            reason = env_reference_error(value, "checks")
+        else:
+            reason = guardrail_settings_error(
                 value, path="checks", lookups=self.context.get("lookups")
             )
-        ):
+        if reason:
             raise serializers.ValidationError(reason)
         strict = not self._is_org_config_row()
         scope = data.get("scope", self.instance.scope if self.instance else "global")

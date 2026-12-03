@@ -367,10 +367,14 @@ def guardrail_settings_error(value, path="guardrails", check_name=None, lookups=
     """Reason guardrail settings or checks may not be saved, or None.
 
     Pass ``check_name`` when ``value`` is one check stored under that name.
-    ``value`` may also be a list of checks or a guardrails section. A check
+    ``value`` may also be a list of checks or a guardrails section. Every
+    entry is checked for "${NAME}" strings, as secret keys are stored
+    encrypted and a later turn-on sees only a placeholder. Otherwise a check
     or rule stored with enabled false is not checked. Pass one ``Lookups``
     to every check a save makes.
     """
+    if reason := env_reference_error(value, path):
+        return reason
     names = (check_name,) if isinstance(check_name, str) and check_name else ()
     if names:
         if _is_turned_off(value):
@@ -382,9 +386,7 @@ def guardrail_settings_error(value, path="guardrails", check_name=None, lookups=
         # (services/config_push.py), so it never skips the checks.
         value = _with_entries_turned_on(value, ("checks", "rules"))
     lookups = Lookups() if lookups is None else lookups
-    return env_reference_error(value, path) or _guardrail_key_error(
-        value, path, platform_hosts(), names, lookups
-    )
+    return _guardrail_key_error(value, path, platform_hosts(), names, lookups)
 
 
 def alerting_settings_error(value, path="alerting", lookups=None):

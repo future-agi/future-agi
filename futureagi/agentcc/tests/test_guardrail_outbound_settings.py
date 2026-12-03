@@ -19,6 +19,7 @@ from agentcc.services.outbound_settings import (
 )
 from agentcc.services.url_safety import ALLOW_PRIVATE_PROVIDER_URLS_ENV
 from agentcc.tests.test_guardrail_key_policies_round5 import _key
+from agentcc.views.gateway import AgentccGatewayViewSet
 
 HOOK = "guardrails.checks.custom-hook.config"
 AZURE = "guardrails.checks.azure-content-safety.config"
@@ -589,8 +590,6 @@ def test_entries_stored_turned_off_are_not_checked():
     assert guardrail_settings_error({"rules": [rule]}) is None
     assert guardrail_settings_error([rule], path="checks") is None
     assert guardrail_settings_error(off, "config", "lakera-guard") is None
-    reference = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
-    assert guardrail_settings_error({"checks": {"custom-hook": reference}}) is None
     channel = _channel(url="https://hookhost/a", enabled=False)
     assert alerting_settings_error(channel) is None
     # The entries left on keep their field paths.
@@ -605,6 +604,32 @@ def test_entries_stored_turned_off_are_not_checked():
     assert alerting_settings_error({"channels": channels}) == (
         "alerting.channels[1].url must use a public host name"
     )
+
+
+@pytest.mark.unit
+def test_env_reference_in_an_entry_turned_off_is_refused(looked_up):
+    # A secret key is stored encrypted, so a later turn-on sees only a
+    # placeholder; the value is checked while it is still visible.
+    reference = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+    refused = "must not be written as '${NAME}'"
+    assert guardrail_settings_error({"checks": {"custom-hook": reference}}) == (
+        f"{HOOK}.api_key {refused}"
+    )
+    rule = {"name": "custom-hook", **reference}
+    assert guardrail_settings_error({"rules": [rule]}) == (
+        f"guardrails.rules[0].config.api_key {refused}"
+    )
+    assert guardrail_settings_error([rule], path="checks") == (
+        f"checks[0].config.api_key {refused}"
+    )
+    assert guardrail_settings_error(reference, "config", "custom-hook") == (
+        f"config.config.api_key {refused}"
+    )
+    # An address in an entry turned off is still neither refused nor
+    # looked up.
+    off = {"enabled": False, "config": {"api_key": "a", "endpoint": OUTBOUND_ENDPOINT}}
+    assert guardrail_settings_error({"checks": {"lakera-guard": off}}) is None
+    assert looked_up == []
 
 
 @pytest.mark.unit
@@ -1451,3 +1476,175 @@ def test_older_version_with_only_entries_turned_off_is_activated(auth_client, us
     assert response.status_code == 200, response.json()
     old.refresh_from_db()
     assert old.is_active
+
+
+# A check saved turned off whose secret key names an environment value.
+REFERENCE_OFF = {"enabled": False, "config": {"api_key": "${SYNTHETIC_NAME}"}}
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_settings_save_refuses_env_reference_in_a_check_turned_off(auth_client, user):
+    guardrails = {"checks": {"lakera-guard": REFERENCE_OFF}}
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
+    ) as push:
+        response = auth_client.post(
+            "/agentcc/org-configs/", {"guardrails": guardrails}, format="json"
+        )
+    _assert_refused(
+        response, "guardrails.checks.lakera-guard.config.api_key", "SYNTHETIC_NAME"
+    )
+    push.assert_not_called()
+    assert _versions(user) == []
+    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=user.organization
+    ).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "route,payload,path",
+    [
+        (
+            "update-config",
+            {"guardrails": {"checks": {"lakera-guard": REFERENCE_OFF}}},
+            "guardrails.checks.lakera-guard.config.api_key",
+        ),
+        (
+            "update-guardrail",
+            {"name": "lakera-guard", "config": REFERENCE_OFF},
+            "config.config.api_key",
+        ),
+    ],
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_gateway_routes_refuse_env_reference_in_a_check_turned_off(
+    push, auth_client, user, route, payload, path
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    response = auth_client.post(
+        f"/agentcc/gateways/default/{route}/", payload, format="json"
+    )
+    _assert_refused(response, path, "SYNTHETIC_NAME")
+    push.assert_not_called()
+    assert _versions(user) == [(1, True)]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "enabled,is_active", [(False, True), (True, False), (False, False)]
+)
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_policy_refuses_env_reference_in_checks_that_do_not_run(
+    sync, push, auth_client, user, enabled, is_active
+):
+    checks = [
+        {
+            "name": "lakera-guard",
+            "enabled": enabled,
+            "config": {"api_key": "${SYNTHETIC_NAME}"},
+        }
+    ]
+    created = auth_client.post(
+        "/agentcc/guardrail-policies/",
+        {
+            "name": "synthetic-policy",
+            "scope": "global",
+            "is_active": is_active,
+            "checks": checks,
+        },
+        format="json",
+    )
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="synthetic-saved",
+        checks=[],
+        is_active=is_active,
+    )
+    patched = auth_client.patch(
+        f"/agentcc/guardrail-policies/{policy.id}/", {"checks": checks}, format="json"
+    )
+    for response in (created, patched):
+        _assert_refused(response, "checks[0].config.api_key", "SYNTHETIC_NAME")
+    policy.refresh_from_db()
+    assert policy.checks == []
+    assert not AgentccGuardrailPolicy.no_workspace_objects.filter(
+        organization=user.organization, name="synthetic-policy"
+    ).exists()
+    push.assert_not_called()
+    sync.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_guardrail_lookup_time_starts_after_the_row_lock(
+    push, auth_client, user, monkeypatch
+):
+    stored = _check(
+        {"enabled": False, "config": {"endpoint": "https://api.lakera.ai/v2/guard"}}
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={"checks": {"lakera-guard": stored}},
+    )
+    monkeypatch.setattr(outbound_settings, "RESOLVE_TIMEOUT_SECONDS", 0.5)
+    update_org_config = AgentccGatewayViewSet._update_org_config
+
+    def after_a_wait(self, *args, **kwargs):
+        # Another save for the same organization holds the row lock for
+        # longer than one lookup deadline.
+        time.sleep(0.8)
+        return update_org_config(self, *args, **kwargs)
+
+    monkeypatch.setattr(AgentccGatewayViewSet, "_update_org_config", after_a_wait)
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-guardrail/",
+        {"name": "lakera-guard", "config": {"enabled": True}},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert config.guardrails["checks"]["lakera-guard"]["enabled"] is True
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_key_policy_activation_looks_each_stored_host_up_once(
+    sync, push, auth_client, user, looked_up
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    key = _key(user.organization)
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="synthetic-key-policy",
+        scope="key",
+        applied_keys=[str(key.id)],
+        is_active=False,
+        checks=[
+            {
+                "name": "azure-content-safety",
+                "enabled": True,
+                "config": {"endpoint": CUSTOM_ENDPOINT},
+            }
+        ],
+    )
+    response = auth_client.patch(
+        f"/agentcc/guardrail-policies/{policy.id}/", {"is_active": True}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    assert looked_up == ["contoso-guard.example.com"]
