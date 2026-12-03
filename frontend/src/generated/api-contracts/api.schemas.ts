@@ -26773,6 +26773,13 @@ export interface AgentFixFlakyProtectedApi {
   runs: number;
 }
 
+export interface AgentFixStoppedAtBudgetApi {
+  /** @minimum 0 */
+  tried: number;
+  /** @minimum 0 */
+  of: number;
+}
+
 export interface AgentFixEngineReportApi {
   /**
    * @minLength 1
@@ -26791,6 +26798,7 @@ export interface AgentFixEngineReportApi {
   /** @maxItems 50 */
   lost_models?: string[];
   last_error?: string;
+  stopped_at_budget?: AgentFixStoppedAtBudgetApi;
 }
 
 export interface AgentFixEngineStateApi {
@@ -26856,6 +26864,7 @@ export interface AgentFixFailureApi {
   code: string;
   /** @minLength 1 */
   message: string;
+  conflicting_files?: string[];
 }
 
 export interface AgentFixIssueBaselineApi {
@@ -27395,6 +27404,7 @@ export interface AgentFixIssueRunApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number | null;
+  notify_me?: boolean;
   /**
    * The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.
    * @minItems 1
@@ -27496,6 +27506,17 @@ export interface AgentFixVerifyChangeSpecApi {
   number?: number;
 }
 
+export interface AgentFixRecheckSpecApi {
+  source_fix_run_id: string;
+  source_fix_run_number?: number | null;
+  source_candidate_id: string;
+  target_agent_version_id: string;
+  target_version_number?: number | null;
+  reused_baseline_run_id?: string | null;
+  rebased_candidate_version_id?: string | null;
+  rebased_base_commit?: string;
+}
+
 export type AgentFixRequestApiVariationParents = { [key: string]: string };
 
 export interface AgentFixRequestApi {
@@ -27518,6 +27539,9 @@ export interface AgentFixRequestApi {
   measured_automatically?: boolean;
   outside_candidate?: AgentFixOutsideCandidateApi | null;
   verify_change?: AgentFixVerifyChangeSpecApi | null;
+  recheck?: AgentFixRecheckSpecApi | null;
+  continued_from_budget_credits?: number | null;
+  lineage_budget_credits?: number | null;
   diagnosis_override?: string | null;
 }
 
@@ -27526,6 +27550,13 @@ export interface AgentFixReportApi {
   summary: string;
   winner_candidate_id: string | null;
   flaky_protected?: AgentFixFlakyProtectedApi[];
+  stopped_at_budget?: AgentFixStoppedAtBudgetApi | null;
+}
+
+export interface HarnessVersionPersonApi {
+  /** @minLength 1 */
+  id: string;
+  name: string;
 }
 
 export interface AgentFixEpochIssueApi {
@@ -27555,12 +27586,6 @@ export const AgentFixCandidateApiOutcome = {
   finalist: "finalist",
   winner: "winner",
 } as const;
-
-export interface HarnessVersionPersonApi {
-  /** @minLength 1 */
-  id: string;
-  name: string;
-}
 
 export interface AgentFixOverrideApi {
   allowed: boolean;
@@ -27616,6 +27641,16 @@ export interface AgentFixRunApi {
   failure: AgentFixFailureApi | null;
   retried_from_id: string | null;
   readonly retryable?: boolean;
+  readonly continuable?: boolean;
+  readonly lineage_spent_credits?: number;
+  readonly lineage_budget_credits?: number;
+  readonly estimated_seconds_remaining?: number | null;
+  readonly notify_me?: boolean;
+  readonly agent_moved_on?: boolean;
+  current_agent_version?: AgentFixCheckedVersionApi | null;
+  readonly closed_as?: "superseded" | "dismissed" | null;
+  closed_at: string | null;
+  closed_by: HarnessVersionPersonApi | null;
   attempt_of_id: string | null;
   readonly counted?: boolean | null;
   readonly limited_validation?: boolean;
@@ -27705,6 +27740,7 @@ export interface AgentFixLaunchApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number;
+  notify_me?: boolean;
 }
 
 /**
@@ -27867,6 +27903,7 @@ export interface AgentFixLaunchBlockedApi {
   code: string;
   /** @minLength 1 */
   message: string;
+  conflicting_files?: string[];
   cluster_id: string | null;
 }
 
@@ -28022,6 +28059,19 @@ export interface AgentFixEvalWarningApi {
   base_trials: number;
 }
 
+export interface AgentFixRecheckPreviewApi {
+  reuses_baseline: boolean;
+  baseline_run_id: string | null;
+  baseline_run_number: number | null;
+  /** @minimum 1 */
+  steps: number;
+  /** @minimum 0 */
+  scenario_count: number;
+  /** @minimum 0 */
+  estimated_credits: number;
+  target_agent_version: AgentFixCheckedVersionApi;
+}
+
 export interface AgentFixRunDetailApi {
   readonly id?: string;
   number: number | null;
@@ -28053,6 +28103,16 @@ export interface AgentFixRunDetailApi {
   failure: AgentFixFailureApi | null;
   retried_from_id: string | null;
   readonly retryable?: boolean;
+  readonly continuable?: boolean;
+  readonly lineage_spent_credits?: number;
+  readonly lineage_budget_credits?: number;
+  readonly estimated_seconds_remaining?: number | null;
+  readonly notify_me?: boolean;
+  readonly agent_moved_on?: boolean;
+  current_agent_version?: AgentFixCheckedVersionApi | null;
+  readonly closed_as?: "superseded" | "dismissed" | null;
+  closed_at: string | null;
+  closed_by: HarnessVersionPersonApi | null;
   attempt_of_id: string | null;
   readonly counted?: boolean | null;
   readonly limited_validation?: boolean;
@@ -28070,6 +28130,7 @@ export interface AgentFixRunDetailApi {
   readonly eval_grading?: AgentFixRunDetailApiEvalGrading;
   readonly flaky_protected_text?: readonly string[];
   readonly scenario_names?: AgentFixRunDetailApiScenarioNames;
+  recheck_preview?: AgentFixRecheckPreviewApi | null;
 }
 
 export interface AgentFixShipApi {
@@ -28085,6 +28146,31 @@ export interface AgentFixMakeDefaultApi {
 export interface AgentFixPullRequestApi {
   /** @minLength 1 */
   pull_request_url: string;
+}
+
+export interface AgentFixContinueApi {
+  /**
+   * @minimum 1
+   * @maximum 50000
+   */
+  budget_credits: number;
+  notify_me?: boolean;
+}
+
+export interface AgentFixDispositionApi {
+  closed_as: "superseded" | "dismissed" | null;
+}
+
+export interface AgentFixNotifyApi {
+  enabled?: boolean | null;
+}
+
+export interface AgentFixNotifyResponseApi {
+  notify_me: boolean;
+}
+
+export interface AgentFixRecheckRequestApi {
+  notify_me?: boolean;
 }
 
 export type AgentFixAttemptVerdictApiState =
@@ -35514,6 +35600,7 @@ export interface EvidenceImportRunEpochApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number | null;
+  notify_me?: boolean;
   /**
    * The import's drafted cases to keep; every other case of the import is discarded.
    * @minItems 1
