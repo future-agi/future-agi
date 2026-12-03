@@ -259,7 +259,6 @@ test(
       expect(await asksHolding()).toEqual([]);
     });
 
-    await actor.api.post(asks(runId), { ...checkBody, launch_key: globalThis.crypto.randomUUID(), accepted: { requested: checkResult.requested, credits_estimate: checkResult.credits_estimate ?? null } });
     // Step 8.
     const launchSeen = page.waitForResponse(postTo(asks(runId)), { timeout: UI_READY });
     await page.getByRole('button', { name: EVALUATE_2, exact: true }).click({ timeout: UI_READY });
