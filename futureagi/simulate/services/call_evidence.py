@@ -1027,10 +1027,20 @@ _SECRET_KEY_WORDS = frozenset({"passwd", "pwd", "auth", "pin", "passcode", "otp"
 # not into a count (``token_limit``), and may have an ``is`` before the separator
 # (``the password is: ...``). Every part is bounded, so each start is read in constant
 # time.
+# The names the text pattern looks for are the key check's own: ``_SECRET_KEY_MARKERS``
+# (the word anywhere in a name; ``api_key`` also as ``api key`` or ``api-key``) and
+# ``_SECRET_KEY_WORDS`` (only as a word of the name, so ``login_pin`` or ``dbPwd`` but
+# never ``author`` or ``spinning``). One list, so a name masked under a key is masked in
+# text, and the other way. ``pass`` alone is read in text only: ``passed`` is not a name.
+_MARKER_NAMES = "|".join(
+    dict.fromkeys(re.sub(r"[_-]", "[ _-]?", marker) for marker in _SECRET_KEY_MARKERS)
+)
+_WORD_NAMES = "|".join(sorted(_SECRET_KEY_WORDS, key=len, reverse=True))
 _SECRET_NAME = re.compile(
     r"""(?ix)
     (?P<open>\\{0,15}["'])?
-    (?P<word>authorization|api[ _-]?key|secret|token|passwd|password|passphrase
+    (?P<word>__MARKERS__
+        |(?-i:(?<![A-Za-z0-9])|(?<=[a-z])(?=[A-Z]))(?:__WORDS__)(?![a-z0-9])
         |(?<![a-z])pass(?![a-z0-9_-]))
     (?:[_-](?!(?:count|max|min|limit|length|size|total|used)\b)[a-z0-9]{1,24}){0,4}
     (?P<close>\\{0,15}["'])?
@@ -1038,7 +1048,7 @@ _SECRET_NAME = re.compile(
     (?:[ \t]{0,64}\r?\n){0,2}[ \t]{0,64}
     (?P<sep>[:=])
     (?:[ \t]{0,64}\r?\n){0,2}[ \t]{0,64}
-    """
+    """.replace("__MARKERS__", _MARKER_NAMES).replace("__WORDS__", _WORD_NAMES)
 )
 # What may stand before a name at the start of its line: indent, a list or heading
 # mark, and the rest of the key's own name (``GITHUB_``, ``X-Api-``).

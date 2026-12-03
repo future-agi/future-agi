@@ -2502,6 +2502,11 @@ def test_a_short_secret_key_name_masks_the_text_under_it(key):
 
 
 _PLAIN_TEXT = [
+    "The pinned: item stays on top",
+    "spinning: round and round",
+    "authored: by the team",
+    "otpu: not a code",
+    "authority: the manager",
     "max_tokens=100",
     "total_tokens: 512",
     "token_count: 12",
@@ -2626,3 +2631,53 @@ def test_the_reader_has_no_cut_that_no_caller_asks_for():
     assert not hasattr(reader, "_cut_turns")
     assert not hasattr(reader, "_cut_list")
     assert not hasattr(reader, "_instructions_too_large")
+
+
+# --- the text pattern and the key check read one list of names -----------------------
+
+_EVERY_NAME = [*reader._SECRET_KEY_MARKERS, *sorted(reader._SECRET_KEY_WORDS)]
+FAKE_ARG = "mq4" + "v8" * 4
+
+
+@pytest.mark.parametrize("name", _EVERY_NAME)
+def test_a_name_masked_as_a_key_is_masked_in_text_too(name):
+    as_key, _ = reader._masked({name: FAKE_ARG})
+    as_text, _ = _text_masked(f'{{"{name}": "{FAKE_ARG}"}}')
+    as_pair, _ = _text_masked(f"{name}={FAKE_ARG}")
+
+    assert FAKE_ARG not in json.dumps(as_key)
+    assert FAKE_ARG not in as_text
+    assert FAKE_ARG not in as_pair
+
+
+def _masked_arguments(call):
+    return reader._masked(call)[0]["arguments"]
+
+
+@pytest.mark.parametrize("name", _EVERY_NAME)
+def test_a_secret_inside_a_tool_calls_arguments_stored_as_json_text_is_masked(name):
+    arguments = json.dumps({"order": 7, name: FAKE_ARG, "note": "ok"})
+    call = {"tool": "lookup", "arguments": arguments}
+    wrapped = {"tool_calls": [{"function": {"name": "lookup", "arguments": arguments}}]}
+
+    for record in (call, wrapped, json.dumps(wrapped)):
+        masked, marks = reader._masked(record)
+
+        assert FAKE_ARG not in json.dumps(masked)
+        assert marks == (reader.SECRETS_MASKED,)
+    assert "order" in _masked_arguments(call)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "pinned: the top note",
+        "spinning=fast",
+        "dbpinned: x",
+        "authorship: Ada",
+        "otpu: abc",
+        '{"pinned": "top", "author": "Ada", "spinning": "yes"}',
+    ],
+)
+def test_text_holding_only_a_short_secret_word_inside_another_word_is_kept(said):
+    assert _text_masked(said) == (said, ())
