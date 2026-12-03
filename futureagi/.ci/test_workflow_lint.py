@@ -58,7 +58,11 @@ class WorkflowLintTest(unittest.TestCase):
     def test_no_comment_reads_as_a_shellcheck_directive(self):
         # ShellCheck parses a comment starting with "shellcheck" as a directive;
         # a malformed one (SC1073) stops it checking the rest of the script.
-        self.assertEqual(re.findall(r"^\s*#\s*shellcheck\b.*$", WORKFLOW, re.M), [])
+        # Real directives (`# shellcheck disable=SC2086`) stay allowed.
+        prose = re.compile(r"^\s*#\s*shellcheck\b(?!\s+\w+=).*$", re.M)
+        self.assertEqual(prose.findall(WORKFLOW), [])
+        self.assertIsNone(prose.search("  # shellcheck disable=SC2086"))
+        self.assertIsNotNone(prose.search("  # shellcheck findings in run: blocks"))
 
     def test_pr_controlled_paths_never_reach_a_sed_script(self):
         lint = WORKFLOW.split("- name: Lint the changed files", 1)[1]
