@@ -81,6 +81,7 @@ from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import (
     Lookups,
     alerting_settings_error,
+    env_reference_error,
     guardrail_settings_error,
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
@@ -672,13 +673,21 @@ class AgentccGatewayViewSet(ViewSet):
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
+                    # What the request sends is refused if it holds a
+                    # "${NAME}" string, turned off or not. The merged section
+                    # also holds stored values, so an entry it keeps turned off
+                    # never blocks turning a check off or another change.
+                    submitted = value
                     if isinstance(existing, dict) and isinstance(value, dict):
                         value = _deep_merge(existing, value)
                     if field == "guardrails" and isinstance(value, dict):
                         # A patched value is a new write: refuse ambiguous settings.
                         value = normalize_guardrail_settings(value)
                     if field == "guardrails":
-                        reason = guardrail_settings_error(value, lookups=lookups)
+                        reason = env_reference_error(submitted, "guardrails")
+                        reason = reason or guardrail_settings_error(
+                            value, lookups=lookups, stored=True
+                        )
                     elif field == "alerting":
                         reason = alerting_settings_error(value, lookups=lookups)
                     else:

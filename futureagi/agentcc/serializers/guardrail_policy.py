@@ -192,8 +192,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         # Saving any active policy pushes its stored checks (a global one
         # through the global sync), so outbound addresses and environment
         # values are checked for every scope, the org config row included.
+        # A stored check turned off does not run, and every turn-on checks it
+        # again, so it never blocks this save.
         if reason := guardrail_settings_error(
-            instance.checks, path="checks", lookups=self.context.get("lookups")
+            instance.checks,
+            path="checks",
+            lookups=self.context.get("lookups"),
+            stored=True,
         ):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
@@ -201,7 +206,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
-            self.validate_checks(instance.checks)
+            self.validate_checks(instance.checks, stored=True)
             self._validate_builtin_checks_before_running(attrs, instance.checks)
         except serializers.ValidationError as e:
             details = (
@@ -314,26 +319,32 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             and data.get("name", instance.name) == instance.name
         )
 
-    def validate_checks(self, value):
+    def validate_checks(self, value, *, stored: bool = False):
+        # With ``stored``, ``value`` is the row's saved checks, whose outbound
+        # settings _validate_stored_checks_before_running has checked already,
+        # leaving out the checks turned off.
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
         data = getattr(self, "initial_data", {})
-        # An inactive policy's checks do not run. A save that makes the
-        # policy active again checks its stored checks then. Secret keys are
-        # stored encrypted, so that later check cannot see a "${NAME}" value:
-        # it is refused here, active or not.
-        inactive = (
-            data.get("is_active", self.instance.is_active if self.instance else True)
-            is False
-        )
-        if inactive:
-            reason = env_reference_error(value, "checks")
-        else:
-            reason = guardrail_settings_error(
-                value, path="checks", lookups=self.context.get("lookups")
+        if not stored:
+            # An inactive policy's checks do not run. A save that makes the
+            # policy active again checks its stored checks then. Secret keys
+            # are stored encrypted, so that later check cannot see a "${NAME}"
+            # value: it is refused here, active or not.
+            inactive = (
+                data.get(
+                    "is_active", self.instance.is_active if self.instance else True
+                )
+                is False
             )
-        if reason:
-            raise serializers.ValidationError(reason)
+            if inactive:
+                reason = env_reference_error(value, "checks")
+            else:
+                reason = guardrail_settings_error(
+                    value, path="checks", lookups=self.context.get("lookups")
+                )
+            if reason:
+                raise serializers.ValidationError(reason)
         strict = not self._is_org_config_row()
         scope = data.get("scope", self.instance.scope if self.instance else "global")
         for i, check in enumerate(value):

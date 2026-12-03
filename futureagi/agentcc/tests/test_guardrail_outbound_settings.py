@@ -145,6 +145,15 @@ def _stored_lakera(enabled):
     return {"checks": {"lakera-guard": lakera}}
 
 
+# The field path of the endpoint _stored_reference holds.
+REFERENCE_PATH = "guardrails.checks.lakera-guard.config.endpoint"
+
+
+def _stored_reference(enabled):
+    """A check holding a "${NAME}" value in plain form, as older saves kept."""
+    return {"enabled": enabled, "config": {"endpoint": "${SYNTHETIC_NAME}"}}
+
+
 # (field, submitted value, a part of it no error may repeat, field path)
 REFUSED = [
     (
@@ -629,6 +638,27 @@ def test_env_reference_in_an_entry_turned_off_is_refused(looked_up):
     # looked up.
     off = {"enabled": False, "config": {"api_key": "a", "endpoint": OUTBOUND_ENDPOINT}}
     assert guardrail_settings_error({"checks": {"lakera-guard": off}}) is None
+    assert looked_up == []
+
+
+@pytest.mark.unit
+def test_stored_entry_turned_off_is_not_refused_for_env_reference(looked_up):
+    # A stored or merged value holds what earlier saves kept. An entry in it
+    # turned off does not run, and every turn-on checks it again.
+    refused = "must not be written as '${NAME}'"
+    off = _stored_reference(enabled=False)
+    section = {"checks": {"lakera-guard": off}}
+    rule = {"name": "lakera-guard", **off}
+    assert guardrail_settings_error(section, stored=True) is None
+    assert guardrail_settings_error({"rules": [rule]}, stored=True) is None
+    assert guardrail_settings_error([rule], path="checks", stored=True) is None
+    entry = guardrail_settings_error(off, "config", "lakera-guard", stored=True)
+    assert entry is None
+    # What a request submits is still refused turned off, and a stored entry
+    # turned on is refused.
+    assert guardrail_settings_error(section) == f"{REFERENCE_PATH} {refused}"
+    on = {"checks": {"lakera-guard": _stored_reference(enabled=True)}}
+    assert guardrail_settings_error(on, stored=True) == f"{REFERENCE_PATH} {refused}"
     assert looked_up == []
 
 
@@ -1579,6 +1609,129 @@ def test_policy_refuses_env_reference_in_checks_that_do_not_run(
     ).exists()
     push.assert_not_called()
     sync.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "enabled,payload",
+    [
+        (True, {"guardrails": {"checks": {"lakera-guard": {"enabled": False}}}}),
+        (False, {"guardrails": {"fail_open": True}}),
+    ],
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_config_saves_with_a_stored_reference_left_off(
+    push, auth_client, user, enabled, payload
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={"checks": {"lakera-guard": _stored_reference(enabled)}},
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-config/", payload, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    config = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    assert config.version == 2
+    assert config.guardrails["checks"]["lakera-guard"]["enabled"] is False
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "route,payload",
+    [
+        (
+            "update-config",
+            {"guardrails": {"checks": {"lakera-guard": {"enabled": True}}}},
+        ),
+        ("update-guardrail", {"name": "lakera-guard", "config": {"enabled": True}}),
+        ("toggle-guardrail", {"name": "lakera-guard", "enabled": True}),
+    ],
+)
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_stored_reference_left_off_is_refused_when_turned_on(
+    push, auth_client, user, route, payload
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={"checks": {"lakera-guard": _stored_reference(False)}},
+    )
+    response = auth_client.post(
+        f"/agentcc/gateways/default/{route}/", payload, format="json"
+    )
+    _assert_refused(response, REFERENCE_PATH, "SYNTHETIC_NAME")
+    push.assert_not_called()
+    assert _versions(user) == [(1, True)]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+def test_older_version_with_a_reference_left_off_is_activated(auth_client, user):
+    off = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=False,
+        guardrails={"checks": {"lakera-guard": _stored_reference(False)}},
+    )
+    on = AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=2,
+        is_active=False,
+        guardrails={"checks": {"lakera-guard": _stored_reference(True)}},
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=3, is_active=True
+    )
+    with patch(
+        "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway",
+        return_value=True,
+    ):
+        refused = auth_client.post(f"/agentcc/org-configs/{on.id}/activate/")
+        activated = auth_client.post(f"/agentcc/org-configs/{off.id}/activate/")
+    _assert_refused(refused, REFERENCE_PATH, "SYNTHETIC_NAME")
+    assert activated.status_code == 200, activated.json()
+    assert sorted(_versions(user)) == [(1, True), (2, False), (3, False)]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("scope", ["global", "key"])
+@patch("agentcc.views.guardrail_policy.push_org_config", return_value=True)
+@patch("agentcc.views.guardrail_policy.sync_guardrail_policies", return_value=False)
+def test_stored_policy_with_a_reference_left_off_still_saves(
+    sync, push, auth_client, user, scope
+):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization, version=1, is_active=True
+    )
+    key = _key(user.organization)
+    checks = [{"name": "lakera-guard", **_stored_reference(False)}]
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="saved-before-checks",
+        scope=scope,
+        applied_keys=[str(key.id)] if scope == "key" else [],
+        is_active=True,
+        checks=checks,
+    )
+    url = f"/agentcc/guardrail-policies/{policy.id}/"
+    patched = auth_client.patch(url, {"description": "synthetic"}, format="json")
+    assert patched.status_code == 200, patched.json()
+    applied = auth_client.post(
+        f"{url}apply/", {"key_ids": [str(key.id)]}, format="json"
+    )
+    assert applied.status_code == 200, applied.json()
+    policy.refresh_from_db()
+    assert (policy.description, policy.scope) == ("synthetic", "key")
+    assert policy.checks == checks
 
 
 @pytest.mark.integration

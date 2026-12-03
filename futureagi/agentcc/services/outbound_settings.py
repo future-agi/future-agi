@@ -363,17 +363,24 @@ def _with_entries_turned_on(value, keys):
     }
 
 
-def guardrail_settings_error(value, path="guardrails", check_name=None, lookups=None):
+def guardrail_settings_error(
+    value, path="guardrails", check_name=None, lookups=None, *, stored: bool = False
+):
     """Reason guardrail settings or checks may not be saved, or None.
 
     Pass ``check_name`` when ``value`` is one check stored under that name.
-    ``value`` may also be a list of checks or a guardrails section. Every
-    entry is checked for "${NAME}" strings, as secret keys are stored
-    encrypted and a later turn-on sees only a placeholder. Otherwise a check
-    or rule stored with enabled false is not checked. Pass one ``Lookups``
-    to every check a save makes.
+    ``value`` may also be a list of checks or a guardrails section. A check or
+    rule stored with enabled false is not checked for addresses. Pass one
+    ``Lookups`` to every check a save makes.
+
+    By default ``value`` is what a request submits, and every entry, turned
+    off or not, is checked for "${NAME}" strings, as secret keys are stored
+    encrypted and a later turn-on sees only a placeholder. Pass ``stored``
+    when ``value`` is a stored or merged value instead: an entry turned off
+    is then not checked at all, so turning a check off or changing other
+    settings is never refused for it. Every turn-on checks it again.
     """
-    if reason := env_reference_error(value, path):
+    if not stored and (reason := env_reference_error(value, path)):
         return reason
     names = (check_name,) if isinstance(check_name, str) and check_name else ()
     if names:
@@ -385,6 +392,8 @@ def guardrail_settings_error(value, path="guardrails", check_name=None, lookups=
         # The section's own "enabled" is not a gateway setting
         # (services/config_push.py), so it never skips the checks.
         value = _with_entries_turned_on(value, ("checks", "rules"))
+    if stored and (reason := env_reference_error(value, path)):
+        return reason
     lookups = Lookups() if lookups is None else lookups
     return _guardrail_key_error(value, path, platform_hosts(), names, lookups)
 

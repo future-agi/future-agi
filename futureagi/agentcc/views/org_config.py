@@ -244,10 +244,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             org = instance.organization
             # A version saved before outbound addresses were checked must not
-            # go live again with them.
+            # go live again with them. Its entries turned off do not run, and
+            # every turn-on checks them again.
             lookups = Lookups()
             reason = guardrail_settings_error(
-                instance.guardrails or {}, lookups=lookups
+                instance.guardrails or {}, lookups=lookups, stored=True
             )
             reason = reason or alerting_settings_error(
                 instance.alerting or {}, lookups=lookups
