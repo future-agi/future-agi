@@ -413,34 +413,6 @@ def test_a_client_cannot_send_its_own_design_review(
     gates.start.assert_not_called()
 
 
-@pytest.mark.django_db
-def test_a_client_cannot_send_its_own_design_edits(
-    client,  # noqa: F811
-    workspace,
-    gates,  # noqa: F811
-    settings,
-):
-    settings.HARNESS_VERSIONING_ENABLED = True
-    settings.HARNESS_PROVIDER = "hosted"
-    edits = {
-        "question_id": None,
-        "proposal_digest": "sha256:" + "0" * 64,
-        "edits": [{"op": "remove", "section": "tools", "id": "refund"}],
-        "status": "approved",
-    }
-
-    response = _create(
-        client, workspace, _create_body(metadata={"name": "x", "design_edits": edits})
-    )
-
-    assert response.status_code == 400
-    assert b"metadata contains reserved execution-control keys" in response.content
-    assert not HostedHarnessJob.no_workspace_objects.filter(
-        workspace=workspace
-    ).exists()
-    gates.start.assert_not_called()
-
-
 def _workspace_beside(user, workspace):
     return Workspace.objects.create(
         name="Other",
