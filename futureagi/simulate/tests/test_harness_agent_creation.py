@@ -1430,12 +1430,11 @@ class TestOneAgentPerRepository:
         assert AgentVersion.objects.count() == 1
         _no_values(json.dumps(other_values.payload))
 
-    def test_a_livekit_build_from_a_repository_keeps_a_voice_agent_of_its_own(
+    def test_a_livekit_build_from_a_repository_makes_its_agent_voice(
         self, client, user, workspace, gates
     ):
-        # The repository's connected agent is a text agent: a LiveKit build bound to
-        # it failed scenario provisioning ("modality does not match") on every attempt.
-        # The suite's connected LiveKit agent, built from the repository's code.
+        # A GitHub build's agent is its repository's, whatever the connector; one made
+        # by a LiveKit build is a voice agent.
         body = _livekit()
         body["source"] = _repo()["source"]
         body["metadata"] = {"name": "Harbor"}
@@ -1444,16 +1443,15 @@ class TestOneAgentPerRepository:
 
         definition = job.agent_version.agent_definition
         assert definition.agent_type == "voice"
-        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
-        assert _side(job.agent_version_id).agent_payload["definition_owner"] == (
-            "environment"
-        )
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        again = _job(_post(client, workspace, body))
+        assert again.agent_version.agent_definition_id == definition.id
 
-    def test_a_connector_build_of_a_connected_repository_keeps_its_own_agent(
+    def test_a_connector_build_of_a_connected_repository_reuses_its_agent(
         self, client, user, workspace, gates
     ):
-        # Reuse is decided before the creation's transaction: a build through a
-        # connector must not take the repository's agent (or its source) there either.
+        # A GitHub build is keyed by its repository, never by a LiveKit agent: one
+        # through a connector reuses the repository's connected agent, with its type.
         connected = _connected_from_agents_page(user, workspace)
         body = _repo(values=VALUES)
         # No agent name, so no LiveKit agent key: only the repository could be reused.
@@ -1474,13 +1472,11 @@ class TestOneAgentPerRepository:
 
         job = _job(_post(client, workspace, body))
 
-        assert job.agent_version_id != connected.version.id
+        assert job.agent_version_id == connected.version.id
         definition = job.agent_version.agent_definition
-        assert definition.id != connected.definition.id
-        assert definition.agent_type == "voice"
-        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
-        assert "commit_sha" not in job.payload["source"]
-        gates.probe.assert_called()
+        assert definition.id == connected.definition.id
+        assert definition.agent_type == "text"
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
 
     @pytest.mark.parametrize("frozen_connector", [None, "livekit"])
     def test_a_repository_agent_authored_as_voice_provisions_as_voice(
@@ -1571,7 +1567,7 @@ class TestOneAgentPerRepository:
             )
 
         assert refused.value.code == "scenario_provision_failed"
-        assert "authored as voice" in refused.value.message
+        assert "is a voice agent" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "voice"
 
@@ -1581,14 +1577,16 @@ class TestOneAgentPerRepository:
     def test_an_agents_page_agent_is_never_retyped(
         self, client, user, workspace, gates, kind
     ):
-        # Only a repository agent a build made, and no reading has typed, follows its
-        # authored modality; an agent made or read on the Agents page keeps its type.
+        # Only a repository agent no reading has typed follows its authored modality;
+        # a read agent, or one not connected from a repository, keeps its type.
         job = _job(_post(client, workspace, _repo(values=VALUES)))
         version_id = job.agent_version_id
         definition_id = job.agent_version.agent_definition_id
         if kind == "read_on_agents_page":
             AgentVersionSetup.no_workspace_objects.create(
-                agent_version_id=version_id, status=AgentVersionSetup.Status.STORED
+                agent_version_id=version_id,
+                status=AgentVersionSetup.Status.STORED,
+                origin=AgentVersionSetup.Origin.READING,
             )
         else:
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
@@ -1602,7 +1600,7 @@ class TestOneAgentPerRepository:
         with pytest.raises(HostedHarnessError) as refused:
             provision_scenarios(attempt, _voice_provision())
 
-        assert "modality does not match" in refused.value.message
+        assert "is a chat agent" in refused.value.message
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "text"
         version = AgentVersion._base_manager.get(id=version_id)
@@ -1623,7 +1621,7 @@ class TestOneAgentPerRepository:
             provision_scenarios(attempt, _voice_provision())
 
         assert refused.value.code == "scenario_provision_failed"
-        assert "modality does not match" in refused.value.message
+        assert "is a chat agent" in refused.value.message
 
         definition = AgentDefinition.no_workspace_objects.get(id=definition_id)
         assert definition.agent_type == "text"

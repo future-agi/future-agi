@@ -301,10 +301,12 @@ def connect_checked_source(
     secret_files: list | None = None,
     queue_check: bool = True,
     source_fingerprint: str | None = None,
+    agent_type: str = AgentDefinition.AgentTypeChoices.TEXT,
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead. Without ``queue_check`` the version's check is left to the caller."""
+    instead, whatever its type. Without ``queue_check`` the version's check is left to
+    the caller."""
     workspace_id = getattr(workspace, "id", None)
     with transaction.atomic():
         advisory_xact_lock(connect_lock_name(organization.id, workspace_id, source))
@@ -315,7 +317,7 @@ def connect_checked_source(
             organization=organization,
             workspace=workspace,
             agent_name=str(name).strip()[:255],
-            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+            agent_type=agent_type,
             inbound=True,
             description="",
         )

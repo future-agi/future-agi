@@ -3667,7 +3667,7 @@ def _shared_key(payload: Mapping[str, Any]) -> AgentKey | None:
     environment has its own agent."""
     agent = payload.get("agent") or {}
     connector = str(agent.get("connector") or "")
-    if str((payload.get("source") or {}).get("kind") or "") == "remote":
+    if str((payload.get("source") or {}).get("kind") or "") in {"remote", "github"}:
         return None
     if connector == "livekit":
         config = agent.get("config") or {}
@@ -4017,12 +4017,84 @@ def _bind_connected_agent(
 
 
 def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
-    """Whether a build's agent is its repository's own code (connector ``auto``), so
-    it shares the repository's connected agent. A build that reaches its agent
-    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
-    own, typed for that connector. Reuse and binding both decide with this."""
+    """Whether a build shares its repository's connected agent: any GitHub build,
+    whatever its connector, and any other build on connector ``auto``. A GitHub
+    agent is its repository, folder, branch and entry, never a LiveKit agent name.
+    Reuse and binding both decide with this."""
+    if str((payload.get("source") or {}).get("kind") or "") == "github":
+        return True
     agent = payload.get("agent") or {}
     return str(agent.get("connector") or "auto").strip().lower() == "auto"
+
+
+def align_repo_agent_type(definition_id: Any, modality: str) -> bool:
+    """Give a repository agent the type its code was authored as, while nothing has
+    fixed it yet: no reading of it is stored and no call has run on it. True when the
+    agent has that type now. A reading sets the type itself; a provider agent, an
+    environment's own agent, a read agent or one that has run calls keeps its type,
+    so a run of another type is refused."""
+    from django.db.models import JSONField
+    from django.db.models.expressions import RawSQL
+
+    from simulate.models import CallExecution
+    from simulate.models.agent_setup import AgentVersionSetup
+
+    Types = AgentDefinition.AgentTypeChoices
+    wanted = {"voice": Types.VOICE, "text": Types.TEXT}.get(modality)
+    if wanted is None:
+        return False
+    with transaction.atomic():
+        definition = (
+            AgentDefinition.no_workspace_objects.select_for_update()
+            .filter(id=definition_id, deleted=False)
+            .only("id", "agent_type", "provider")
+            .first()
+        )
+        if definition is None:
+            return False
+        if definition.agent_type == wanted:
+            return True
+        repository_agent = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition_id=definition.id,
+            trigger=Trigger.CONNECT,
+            source_kind__in=(
+                HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            ),
+            agent_payload__definition_owner=CONNECTED_OWNER,
+        ).exists()
+        if definition.provider or not repository_agent:
+            return False
+        if AgentVersionSetup.all_objects.filter(
+            agent_version__agent_definition_id=definition.id,
+            status=AgentVersionSetup.Status.STORED,
+            origin=AgentVersionSetup.Origin.READING,
+        ).exists():
+            return False
+        if CallExecution.all_objects.filter(
+            test_execution__agent_definition_id=definition.id
+        ).exists():
+            return False
+        AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+            agent_type=wanted, updated_at=timezone.now()
+        )
+        AgentVersion.no_workspace_objects.filter(
+            agent_definition_id=definition.id,
+            configuration_snapshot__has_key="agent_type",
+        ).update(
+            configuration_snapshot=RawSQL(
+                "jsonb_set(configuration_snapshot, '{agent_type}', %s::jsonb)",
+                (json.dumps(str(wanted)),),
+                output_field=JSONField(),
+            )
+        )
+    logger.info(
+        "harness_agent_type_aligned definition=%s from=%s to=%s",
+        definition.id,
+        definition.agent_type,
+        wanted,
+    )
+    return True
 
 
 def reused_agent_runtime(
@@ -4136,6 +4208,9 @@ def _bind_source_agent(
         secret_values={**submitted.secret_set.env, **submitted.provider_secrets},
         secret_files=list(submitted.secret_set.files.values()),
         queue_check=False,
+        agent_type=_connector_agent_type(
+            str((payload.get("agent") or {}).get("connector") or "auto")
+        ),
     )
     if connected.created:
         if check.required_variable_names is None:
