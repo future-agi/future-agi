@@ -22,6 +22,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import { fToNow } from "src/utils/format-time";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import CapabilityGate from "src/components/capability-gate";
 import {
   useDebugAnalysis,
   useRunDetail,
@@ -81,6 +82,7 @@ import useCallListNavigation from "./useCallListNavigation";
 import { trialsOf } from "./trialsOf";
 import useOpenCallParam from "./useOpenCallParam";
 import EvaluateTab from "./evaluate/EvaluateTab";
+import RunInsightsTab from "./insights/RunInsightsTab";
 import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
@@ -673,6 +675,7 @@ export default function RunDetail({
             )}
             <Tab value="analytics" label="Analytics" />
             {backed && <Tab value="evaluate" label="Evaluate" />}
+            {backed && <Tab value="insights" label="Insights" />}
             {env?.composition && <Tab value="report" label="Report" />}
           </CustomTabs>
 
@@ -786,6 +789,54 @@ export default function RunDetail({
               canStop={!!access.canRun}
               onOpenCall={(callId) => openById(callId)}
             />
+          )}
+
+          {/* Reports on this run's saved calls, as Observe's Insights. A
+              licensed feature, as on Observe: without it the tab shows the
+              upgrade gate. Mounted only while open, so its reads wait for it.
+              A finding's Improve agent opens the Launch fix dialog on the
+              finding's scenarios, the finding as its opening note. */}
+          {tab === "insights" && backed && (
+            <CapabilityGate feature={CAPABILITY.INSIGHTS} label="Insights">
+              <RunInsightsTab
+                executionId={executionId}
+                runLabel={
+                  fixRun
+                    ? `Check run ${fixRun.label}`
+                    : identity
+                      ? `Run ${identity.ordinal}`
+                      : "This run"
+                }
+                disabledReason={
+                  !access.canRun
+                    ? "You don't have permission to run reports on this run."
+                    : live
+                      ? "Wait for this run to finish before reporting on its trials."
+                      : null
+                }
+                onOpenCall={(callId) => openById(callId)}
+                onShowCalls={(callIds) =>
+                  openCallsWith({ callExecutionId: callIds })
+                }
+                onImproveAgent={
+                  canOfferEpoch && access.canRun
+                    ? ({ scenarioKeys, brief }) => {
+                        const known = new Set(
+                          (fixOptions?.scenarios ?? []).map((one) => one.key),
+                        );
+                        const keys = scenarioKeys.filter((key) =>
+                          known.has(key),
+                        );
+                        setFixTargets({
+                          keys: keys.length ? keys : undefined,
+                          note: brief || undefined,
+                        });
+                        setFixLaunching(true);
+                      }
+                    : undefined
+                }
+              />
+            </CapabilityGate>
           )}
 
           {tab === "report" && env?.composition && (

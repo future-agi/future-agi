@@ -78,10 +78,16 @@ const useSelfImprovementOpen = vi.fn();
 const fixMyAgentAllowed = vi.fn();
 // The deployment's coding-agent setting, as the capabilities read carries it.
 const codingAgentOn = vi.fn();
+// Insights is a licensed feature; the tab's gate reads it from the
+// capabilities read.
+const insightsAllowed = vi.fn();
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useCapabilities: () => ({
-    data: { coding_agent_attempts_enabled: codingAgentOn() },
+    data: {
+      coding_agent_attempts_enabled: codingAgentOn(),
+      features: { insights: { allowed: insightsAllowed() } },
+    },
     isLoading: false,
     isError: false,
   }),
@@ -313,6 +319,12 @@ vi.mock("../RunAnalytics", () => ({ default: RunAnalyticsStub }));
 vi.mock("../evaluate/EvaluateTab", () => ({
   default: () => <div>evaluate tab</div>,
 }));
+vi.mock("../insights/RunInsightsTab", () => ({
+  default: () => <div>insights tab</div>,
+}));
+vi.mock("src/components/oss-upgrade-gate", () => ({
+  default: ({ feature }) => <div>upgrade gate:{feature}</div>,
+}));
 
 function CallDrawerStub({
   task,
@@ -535,6 +547,7 @@ beforeEach(() => {
   fixLaunchOptions.mockReturnValue({ options: undefined });
   useSelfImprovementOpen.mockReturnValue(true);
   fixMyAgentAllowed.mockReturnValue(true);
+  insightsAllowed.mockReturnValue(false);
   codingAgentOn.mockReturnValue(false);
   enqueueSnackbar.mockReset();
   runEvaluationsAgain.mockReset();
@@ -1925,6 +1938,30 @@ describe("RunDetail", () => {
     await user.click(screen.getByRole("tab", { name: "Evaluate" }));
 
     expect(screen.getByText("evaluate tab")).toBeInTheDocument();
+  });
+
+  // Insights stays licensed, as on Observe: without the feature the tab
+  // shows the upgrade gate and none of its reads start.
+  it("keeps Insights behind its licence, as on Observe", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("tab", { name: "Insights" }));
+
+    expect(
+      await screen.findByText("upgrade gate:insights"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("insights tab")).not.toBeInTheDocument();
+  });
+
+  it("opens Insights where the organisation has it", async () => {
+    insightsAllowed.mockReturnValue(true);
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("tab", { name: "Insights" }));
+
+    expect(screen.getByText("insights tab")).toBeInTheDocument();
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {
