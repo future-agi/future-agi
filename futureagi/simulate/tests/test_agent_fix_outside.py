@@ -3278,8 +3278,10 @@ READS_OF_NO_CASE = {
     "get_workspace": "one workspace",
     "get_epoch_candidate_patch": "a candidate's change to the agent's own files",
     # A sample pick is an Observe trace or session by id (SamplePick); importing one a
-    # held-back case came from makes a case of the same source, which the import reads
-    # leave out, linked or not.
+    # held-back case came from makes a case holding its evidence, under the kind the
+    # plan names or another (one trace of a held-back session, imported as a trace),
+    # which the import reads leave out, linked or not
+    # (TestATraceOfAHeldBackSession).
     "get_issue_epoch_plan": "the issue's sampled traces by id and a count of its cases",
     "list_issue_epochs": "each job's phase, counts and Epoch state",
     "get_debug_failures": "checked in tracer/tests/test_debug_failures_held_back.py",
@@ -3616,7 +3618,8 @@ class TestACaseACodingAgentReadsBeforeItIsAdded:
     ):
         """It reads a person's import, and another import of theirs repeats that case.
         The first import is discarded, so the repeat waits in its place: once added, it
-        is not held back, as the sign-in already read its conversation."""
+        is not held back, as the sign-in already read its conversation. The repeat is
+        stored before the read: one stored after it is not marked (import_readable)."""
         imports = (
             f"/simulate/api/harness-environments/{environment.id}/evidence-imports/"
         )
@@ -4172,6 +4175,54 @@ def _observe(found):
     )
 
 
+def _exchanges(source_id, *said):
+    """What Observe holds for ``source_id``: one exchange for each of ``said``, each
+    a trace of its own."""
+    turns = tuple(
+        Turn("user", text, False, f"{source_id}-{number}", None)
+        for number, text in enumerate(said)
+    )
+    return SourceEvidence(
+        source_id=source_id,
+        trace_ids=tuple(turn.trace_id for turn in turns),
+        started_at=None,
+        ended_at=None,
+        turns=turns,
+        turns_truncated=False,
+        turns_omitted=0,
+        transcript_unreadable=False,
+        tool_calls=(),
+        tool_calls_truncated=False,
+        labels=(),
+    )
+
+
+def _in_sessions(sessions):
+    """Observe puts each trace of ``sessions`` (trace id: session id) in its session,
+    and every other trace in none."""
+
+    def lookup(project_id, trace_ids, session_ids):
+        return {
+            (trace, sessions[trace])
+            for trace in trace_ids
+            if sessions.get(trace) in session_ids
+        }
+
+    return patch(
+        "simulate.selectors.evidence_import.traces_in_sessions", side_effect=lookup
+    )
+
+
+def _observe_project(user, workspace, name):
+    return Project.objects.create(
+        name=name,
+        organization=user.organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+
+
 class TestAnImportOfTheSourceOfAHeldBackCase:
     """A case of the same Observe session as a case added as HELD, which the
     environment holds back, is left out of an epoch-only sign-in's reads even when no
@@ -4220,12 +4271,10 @@ class TestAnImportOfTheSourceOfAHeldBackCase:
                 import_id=str(import_id),
             )
 
-    def _imported_again_is_left_out(self, user, workspace, environment, project, found):
-        """The sign-in imports the sessions in ``found`` again: the import stores a
-        case with no link to any other, and neither its reply nor a later read shows
-        it."""
+    def _signed_in(self, user, workspace, environment, project, found):
+        """The sign-in's import of the sessions in ``found``: its reply."""
         with _observe(found):
-            body = _tool(
+            return _tool(
                 user,
                 workspace,
                 "create_evidence_import",
@@ -4235,6 +4284,12 @@ class TestAnImportOfTheSourceOfAHeldBackCase:
                 source_kind="session",
                 ids=list(found),
             )
+
+    def _imported_again_is_left_out(self, user, workspace, environment, project, found):
+        """The sign-in imports the sessions in ``found`` again: the import stores a
+        case with no link to any other, and neither its reply nor a later read shows
+        it."""
+        body = self._signed_in(user, workspace, environment, project, found)
         case = EvidenceImportCase.no_workspace_objects.get(
             evidence_import_id=body["id"]
         )
@@ -4334,6 +4389,297 @@ class TestAnImportOfTheSourceOfAHeldBackCase:
         assert [str(one["id"]) for one in read["cases"]] == [str(added.id)]
         environment.refresh_from_db()
         assert scenario_key_for(later) in held_back(environment).seen_keys
+
+    def test_a_session_merged_into_a_held_back_case_imported_again(
+        self, user, workspace, environment, project
+    ):
+        """A person's import of two sessions: the second case merged into the first,
+        which is added as HELD. A new case of the second session is tied to it one step
+        past the merged case: through that case's session."""
+        kept, merged = str(uuid4()), str(uuid4())
+        made = self._persons(
+            user,
+            environment,
+            project,
+            {
+                kept: _session(kept, "Where is my red parcel"),
+                merged: _session(merged, "Where is my green parcel"),
+            },
+        )
+        first, second = made.cases.order_by("position")
+        _added_as_held(first)
+        _set_case(
+            second, status=EvidenceImportCase.Status.MERGED, merged_into_id=first.id
+        )
+        again = {merged: _session(merged, self.SAID)}
+
+        self._imported_again_is_left_out(user, workspace, environment, project, again)
+
+    def test_a_transcript_imported_again_after_its_held_variant_was_discarded(
+        self, user, workspace, environment
+    ):
+        """A transcript has no source to match: a new import of the same text is tied
+        to the variant added as HELD only through its source's conversation."""
+        name = "chat about a late parcel"
+        made = _transcripts(
+            user, environment, [name], goal=EvidenceImport.Goal.VARIANTS
+        )
+        _added_as_held(made.cases.get(variant=1))
+        discard_evidence_import(made)
+        again = _transcripts(user, environment, [name])
+        case = again.cases.get()
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown, full = (
+            _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(again.id),
+            )
+            for scopes in (_grant(), None)
+        )
+
+        assert shown["cases"] == []
+        assert name not in json.dumps(shown, default=str)
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    def test_only_the_case_of_the_held_back_session_is_left_out(
+        self, user, workspace, environment, project
+    ):
+        """The sign-in imports the held-back session again with another session of
+        the project, and the same session from another project: only the case of
+        the held-back session is left out, and each other case is marked as shown."""
+        source, other = str(uuid4()), str(uuid4())
+        before = {source: _session(source, "Where is my red parcel")}
+        _added_as_held(self._persons(user, environment, project, before).cases.get())
+        elsewhere = _observe_project(user, workspace, "Billing agent")
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+
+        found = {
+            source: _session(source, self.SAID),
+            other: _session(other, "Can I change my address"),
+        }
+        again = {source: _session(source, "Where is my yellow parcel")}
+
+        here = self._signed_in(user, workspace, environment, project, found)
+        there = self._signed_in(user, workspace, environment, elsewhere, again)
+
+        held, shown = EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import_id=here["id"]
+        ).order_by("position")
+        moved = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=there["id"]
+        )
+
+        assert held.source_id == source
+        assert [str(one["id"]) for one in here["cases"]] == [str(shown.id)]
+        assert [str(one["id"]) for one in there["cases"]] == [str(moved.id)]
+        assert self.SAID not in json.dumps(here, default=str)
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) - seen == {
+            scenario_key_for(shown),
+            scenario_key_for(moved),
+        }
+
+
+class TestATraceOfAHeldBackSession:
+    """One Observe conversation imported under two kinds: as a session, and one of its
+    traces or calls on its own. Neither names the other's source and their
+    conversations differ, so only Observe can say the trace is in the session. Either
+    case is left out of an epoch-only sign-in's reads, and is not marked as shown,
+    when the other is added as HELD, which the environment holds back. A trace of
+    another session, of none, or of another project stays shown and is marked."""
+
+    FIRST = "Where is my blue parcel"
+    SECOND = "It was due on Monday"
+
+    @pytest.fixture(autouse=True)
+    def held(self, environment):
+        _key_holds_back(environment, [HELD])
+
+    @pytest.fixture
+    def project(self, user, workspace):
+        return _observe_project(user, workspace, "Support agent")
+
+    @pytest.fixture
+    def ids(self):
+        return SimpleNamespace(
+            session=str(uuid4()), first=str(uuid4()), second=str(uuid4())
+        )
+
+    def _persons(self, user, environment, project, kind, found):
+        """A person's import of the sources in ``found``, as ``kind``."""
+        with _observe(found):
+            made, _ = create_evidence_import(
+                environment=environment,
+                project=project,
+                source_kind=kind,
+                source_ids=list(found),
+                user=user,
+                evidence=found,
+            )
+        return made
+
+    def _held_session(self, user, environment, project, ids):
+        """A person's case of the session with both exchanges, added as HELD."""
+        found = {ids.session: _exchanges(ids.session, self.FIRST, self.SECOND)}
+        made = self._persons(user, environment, project, "session", found)
+        _added_as_held(made.cases.get())
+
+    def _signed_in(self, user, workspace, environment, project, kind, found):
+        """The sign-in's import of the sources in ``found``, as ``kind``: its reply."""
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "create_evidence_import",
+                _grant(),
+                id=str(environment.id),
+                project_id=str(project.id),
+                source_kind=kind,
+                ids=list(found),
+            )
+
+    def _read(self, user, workspace, environment, import_id, scopes, found):
+        with _observe(found):
+            return _tool(
+                user,
+                workspace,
+                "get_evidence_import",
+                scopes,
+                id=str(environment.id),
+                import_id=str(import_id),
+            )
+
+    def _left_out(self, user, workspace, environment, project, kind, found):
+        """The sign-in imports ``found`` as ``kind``: the import stores a case with no
+        link to any other, and neither its reply nor a later read shows it or the
+        exchange the held-back case holds too."""
+        body = self._signed_in(user, workspace, environment, project, kind, found)
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert case.status == EvidenceImportCase.Status.PENDING
+        assert case.duplicate_of_id is None
+
+        shown = self._read(user, workspace, environment, body["id"], _grant(), found)
+        full = self._read(user, workspace, environment, body["id"], None, found)
+
+        for read in (body, shown):
+            assert read["cases"] == []
+            assert self.FIRST not in json.dumps(read, default=str)
+        # A person's read shows it: the case is really there to leave out.
+        assert [str(one["id"]) for one in full["cases"]] == [str(case.id)]
+        assert self.FIRST in json.dumps(full, default=str)
+        environment.refresh_from_db()
+        assert scenario_key_for(case) not in held_back(environment).seen_keys
+
+    @pytest.mark.parametrize("kind", ["trace", "call"])
+    def test_a_trace_of_a_held_back_session_imported_on_its_own(
+        self, user, workspace, environment, project, ids, kind
+    ):
+        """The session is added as HELD, and one of its traces is imported by id, as
+        an issue's sample names it."""
+        self._held_session(user, environment, project, ids)
+        found = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with _in_sessions({ids.first: ids.session}):
+            self._left_out(user, workspace, environment, project, kind, found)
+
+    @pytest.mark.parametrize("kind", ["trace", "call"])
+    def test_a_session_holding_a_held_back_trace(
+        self, user, workspace, environment, project, ids, kind
+    ):
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        _added_as_held(
+            self._persons(user, environment, project, kind, trace).cases.get()
+        )
+        found = {ids.session: _exchanges(ids.session, self.FIRST, self.SECOND)}
+
+        with _in_sessions({ids.first: ids.session}):
+            self._left_out(user, workspace, environment, project, "session", found)
+
+    def test_a_trace_of_another_session_or_of_none_stays_shown(
+        self, user, workspace, environment, project, ids
+    ):
+        self._held_session(user, environment, project, ids)
+        environment.refresh_from_db()
+        seen = set(held_back(environment).seen_keys)
+        found = {
+            ids.first: _exchanges(ids.first, "Is my green parcel late"),
+            ids.second: _exchanges(ids.second, "Can I change my address"),
+        }
+
+        with _in_sessions({ids.first: str(uuid4())}) as lookup:
+            body = self._signed_in(
+                user, workspace, environment, project, "trace", found
+            )
+
+        cases = EvidenceImportCase.no_workspace_objects.filter(
+            evidence_import_id=body["id"]
+        ).order_by("position")
+        assert [str(one["id"]) for one in body["cases"]] == [
+            str(case.id) for case in cases
+        ]
+        # Observe was asked: the environment holds both kinds of case of the project.
+        assert lookup.called
+        environment.refresh_from_db()
+        assert set(held_back(environment).seen_keys) - seen == {
+            scenario_key_for(case) for case in cases
+        }
+
+    def test_a_trace_of_the_held_back_session_in_another_project_stays_shown(
+        self, user, workspace, environment, project, ids
+    ):
+        self._held_session(user, environment, project, ids)
+        elsewhere = _observe_project(user, workspace, "Billing agent")
+        found = {ids.first: _exchanges(ids.first, self.FIRST)}
+
+        with _in_sessions({ids.first: ids.session}) as lookup:
+            body = self._signed_in(
+                user, workspace, environment, elsewhere, "trace", found
+            )
+
+        case = EvidenceImportCase.no_workspace_objects.get(
+            evidence_import_id=body["id"]
+        )
+        assert [str(one["id"]) for one in body["cases"]] == [str(case.id)]
+        # No session's case of that project: Observe is not asked.
+        lookup.assert_not_called()
+        environment.refresh_from_db()
+        assert scenario_key_for(case) in held_back(environment).seen_keys
+
+    def test_a_read_is_refused_while_observe_cannot_say(
+        self, user, workspace, environment, project, ids
+    ):
+        """Which session a trace is in cannot be read: the read is refused, rather
+        than shown without the cases that tie would hide, and marks nothing."""
+        self._held_session(user, environment, project, ids)
+        trace = {ids.first: _exchanges(ids.first, self.FIRST)}
+        made = self._persons(user, environment, project, "trace", trace)
+        environment.refresh_from_db()
+        before = held_back(environment)
+
+        with (
+            patch(
+                "simulate.selectors.evidence_import.traces_in_sessions",
+                side_effect=RuntimeError("unreachable"),
+            ),
+            pytest.raises(APIExecutionError) as refused,
+        ):
+            self._read(user, workspace, environment, made.id, _grant(), trace)
+
+        assert refused.value.status_code == 503
+        assert "evidence_sources_unreadable" in json.dumps(refused.value.data)
+        environment.refresh_from_db()
+        assert held_back(environment) == before
 
 
 def _lock(environment, *, test, train):

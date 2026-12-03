@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Literal, cast
 from uuid import UUID
 
+import structlog
 from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.db.models.fields.json import KeyTextTransform
 
@@ -43,6 +44,7 @@ from tracer.selectors.observe_evidence import (
     ToolCall,
     Turn,
     observe_evidence,
+    traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import (
     PiiFinding,
@@ -51,6 +53,8 @@ from tracer.utils.pii_scrubber import (
     find_pii_basic,
     redact,
 )
+
+logger = structlog.get_logger(__name__)
 
 # Sources an Error Feed issue's import or a transcript import may hold.
 MAX_SOURCES = 20
@@ -350,10 +354,11 @@ def open_evidence_imports(
     """The environment's imports a person can still finish, newest first: those
     with a case to draft, add or retry, or being drafted. An Error Feed issue's
     import is finished on its epoch's page, so it is not listed. Read from what the
-    import stores only: no source is read again and nothing is redacted.
-    ``readable``: for a coding agent, as import_bundle; which imports are listed, and
-    their counts, statuses and names, leave out the cases it may not read
-    (readable_import_cases). A transcript import is named to it only by a case added
+    import stores only: no source is read again and nothing is redacted (for a coding
+    agent, Observe may be asked which session an imported call or trace is in, as
+    unreadable_case_ids does). ``readable``: for a coding agent, as import_bundle;
+    which imports are listed, and their counts, statuses and names, leave out the
+    cases it may not read (readable_import_cases). A transcript import is named to it only by a case added
     to the suite: listing marks no case as shown (import_readable), so a waiting
     case's name stays unread until it reads the import."""
     hidden = (
@@ -909,12 +914,20 @@ def tied_case_ids(
       or dataset, and source id) or the same conversation (a content digest), as an
       import tells a repeat, whatever its status or variant and however stale its
       fingerprint: an import does not link every such case, so no stored link is
-      needed.
+      needed;
+    - any Observe case of the environment reading one of its traces under another
+      kind, whatever its status: a session's case, and the case of a call or trace
+      in that session imported on its own (_SessionTraces). Neither names the
+      other's source, and their digests differ.
 
     Never passes through a case in ``apart``. Read from the database, so a case the
-    caller leaves out of its own list is still followed."""
+    caller leaves out of its own list is still followed, and from Observe only to
+    tell which session a call or trace is in, when the environment holds the cases
+    of both kinds in one project. Refused (503) when Observe cannot say: a smaller
+    set would let a read show a case it should hide."""
     found = list(cases.exclude(id__in=apart).values_list(*_TIE_FIELDS))
     tied: set[UUID] = set()
+    traces = _SessionTraces(environment_id)
     while found:
         ids = {row[0] for row in found}
         tied |= ids
@@ -926,7 +939,7 @@ def tied_case_ids(
             | Q(id__in=sources | repeated)
             | Q(variant_of_id__in=sources)
         )
-        same = _same_evidence(environment_id, found)
+        same = _same_evidence(environment_id, found, traces)
         if same:
             links |= same
         found = list(
@@ -937,10 +950,11 @@ def tied_case_ids(
     return frozenset(tied)
 
 
-def _same_evidence(environment_id, found: list[tuple]) -> Q:
+def _same_evidence(environment_id, found: list[tuple], traces: _SessionTraces) -> Q:
     """The environment's cases with the source or the conversation of a case in
-    ``found`` (rows of _TIE_FIELDS); empty when none of them names either. A
-    transcript has no source to name, and a blank digest says nothing."""
+    ``found`` (rows of _TIE_FIELDS), or one of its traces (``traces``); empty when
+    none of them names any. A transcript has no source to name, and a blank digest
+    says nothing."""
     by_scope: dict[tuple[str, str, UUID], set[str]] = defaultdict(set)
     digests: set[str] = set()
     for row in found:
@@ -962,9 +976,112 @@ def _same_evidence(environment_id, found: list[tuple]) -> Q:
             source_id__in=source_ids,
             **{field: scope},
         )
+    same |= traces.tied(found)
     if not same:
         return same
     return same & Q(evidence_import__environment_id=environment_id)
+
+
+# The Observe kinds read as one trace each; a session is read as every trace in it.
+_TRACE_KINDS = (EvidenceImport.SourceKind.CALL, EvidenceImport.SourceKind.TRACE)
+
+
+class _SessionTraces:
+    """Which Observe cases of an environment read one trace under two kinds: a
+    session's case, and the case of a call or trace in that session imported on its
+    own. Observe is asked which session each such trace is in once per project, and
+    only when the environment holds a session's case and a call's or trace's case of
+    that project, whatever their status or import."""
+
+    def __init__(self, environment_id) -> None:
+        self.environment_id = environment_id
+        # (trace, session) of each such pair, as their cases name them, by project.
+        self._pairs: dict[UUID, set[tuple[str, str]]] = {}
+
+    def tied(self, found: list[tuple]) -> Q:
+        """The cases reading a trace of a case in ``found`` (rows of _TIE_FIELDS)
+        under the other kind: for a session's case, those of its calls and traces;
+        for a call's or trace's case, those of its session. Empty when none does."""
+        sessions: dict[UUID, set[str]] = defaultdict(set)
+        traces: dict[UUID, set[str]] = defaultdict(set)
+        for row in found:
+            source_id, kind, project_id = row[3], row[5], row[6]
+            if project_id is None:
+                continue
+            if kind == EvidenceImport.SourceKind.SESSION:
+                sessions[project_id].add(source_id)
+            elif kind in _TRACE_KINDS:
+                traces[project_id].add(source_id)
+        same = Q()
+        for project_id in sessions.keys() | traces.keys():
+            pairs = self._of(project_id)
+            in_sessions = {
+                trace for trace, session in pairs if session in sessions[project_id]
+            }
+            of_traces = {
+                session for trace, session in pairs if trace in traces[project_id]
+            }
+            if in_sessions:
+                same |= Q(
+                    evidence_import__source_kind__in=_TRACE_KINDS,
+                    evidence_import__project_id=project_id,
+                    source_id__in=in_sessions,
+                )
+            if of_traces:
+                same |= Q(
+                    evidence_import__source_kind=EvidenceImport.SourceKind.SESSION,
+                    evidence_import__project_id=project_id,
+                    source_id__in=of_traces,
+                )
+        return same
+
+    def _of(self, project_id: UUID) -> set[tuple[str, str]]:
+        """Each call or trace of a case of ``project_id`` in the environment that is
+        in the session of another of its cases, with that session; none without
+        cases of both kinds."""
+        if project_id in self._pairs:
+            return self._pairs[project_id]
+        held = (
+            EvidenceImportCase.no_workspace_objects.filter(
+                evidence_import__environment_id=self.environment_id,
+                evidence_import__project_id=project_id,
+                evidence_import__source_kind__in=(
+                    EvidenceImport.SourceKind.SESSION,
+                    *_TRACE_KINDS,
+                ),
+            )
+            .order_by()
+            .values_list("evidence_import__source_kind", "source_id")
+            .distinct()
+        )
+        sessions: set[str] = set()
+        traces: set[str] = set()
+        for kind, source_id in held:
+            if kind == EvidenceImport.SourceKind.SESSION:
+                sessions.add(source_id)
+            else:
+                traces.add(source_id)
+        pairs: set[tuple[str, str]] = set()
+        if sessions and traces:
+            try:
+                pairs = traces_in_sessions(
+                    str(project_id), sorted(traces), sorted(sessions)
+                )
+            except Exception as exc:
+                from simulate.services.hosted_harness import HostedHarnessError
+
+                logger.warning(
+                    "evidence_trace_sessions_unreadable",
+                    environment_id=str(self.environment_id),
+                    error_type=type(exc).__name__,
+                )
+                raise HostedHarnessError(
+                    "evidence_sources_unreadable",
+                    "Could not read the sessions of the imported traces; try again",
+                    status_code=503,
+                ) from exc
+        self._pairs[project_id] = pairs
+        return pairs
 
 
 def _provenance(

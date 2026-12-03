@@ -184,13 +184,15 @@ def import_readable(
     (scenario_key_for), so the first read marks it: the create that made it, or a read
     of a person's import. Every case not added yet that holds the same evidence as one
     it reads, added or not, in any import (tied_case_ids, as the read hides them), is
-    marked too. With no suite version nothing can be marked, so the read is
-    refused."""
+    marked too: those stored by the time of the read. A case of the same evidence
+    stored after it is not marked by this read. With no suite version nothing can be
+    marked, so the read is refused."""
     if coding_agent_reader(request) is None:
         return None
     # A case tied to a held-back one (a variant of its source, a repeat, a case
-    # merged into it, the same source or conversation) is never shown, so it is
-    # never marked either: marking it would make it readable once it is added.
+    # merged into it, the same source or conversation, or one of its traces read
+    # under another kind) is never shown, so it is never marked either: marking it
+    # would make it readable once it is added.
     hidden = unreadable_case_ids(
         environment.id, frozenset(require_held_back(environment).seen_keys)
     )
