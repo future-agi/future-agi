@@ -19,6 +19,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
+import { visuallyHidden } from "@mui/utils";
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -142,6 +143,65 @@ const fmtMs = (ms) => {
 };
 
 // ---------------------------------------------------------------------------
+// Collapsed graphs — the producer caps the visible nodes at graph_node_limit
+// and folds the rest into one "Other nodes" node (is_aggregate, member_count).
+// The limit is a cap, not the number of nodes drawn.
+// ---------------------------------------------------------------------------
+const isCount = (value, min) => Number.isInteger(value) && value >= min;
+
+export const collapsedGraphNotice = (data) => {
+  if (data?.graph_collapsed !== true) return null;
+  const limit = data.graph_node_limit;
+  const omitted = data.omitted_node_count;
+  if (!isCount(limit, 1) || !isCount(omitted, 1)) {
+    return 'This graph is incomplete. Some nodes are grouped into "Other nodes".';
+  }
+  // The limit already counts the "Other nodes" node itself.
+  const omittedText =
+    omitted === 1 ? "1 more node" : `${omitted.toLocaleString()} more nodes`;
+  return (
+    `This graph is incomplete. It is limited to ${limit.toLocaleString()} ` +
+    `nodes, including "Other nodes", which groups ${omittedText}.`
+  );
+};
+
+// Count chip on the folded node, kept outside the truncated name label so the
+// number is never cut off. Screen readers get the full description from the
+// hidden text; the visible number is hidden from them.
+export const AggregateMemberCount = ({ data }) => {
+  if (data?.is_aggregate !== true || !isCount(data.member_count, 1)) {
+    return null;
+  }
+  const count = data.member_count;
+  const noun = count === 1 ? "node" : "nodes";
+  const description = `${count.toLocaleString()} ${noun} grouped here`;
+  return (
+    <Box
+      component="span"
+      sx={{
+        position: "relative",
+        flexShrink: 0,
+        px: 0.5,
+        borderRadius: "8px",
+        border: "1px solid",
+        borderColor: "divider",
+        color: "text.secondary",
+        fontSize: 12,
+        fontWeight: 600,
+        lineHeight: 1.2,
+      }}
+    >
+      <span aria-hidden="true">{count.toLocaleString()}</span>
+      <Box component="span" sx={visuallyHidden}>
+        {description}
+      </Box>
+    </Box>
+  );
+};
+
+AggregateMemberCount.propTypes = { data: PropTypes.object };
+
+// ---------------------------------------------------------------------------
 // Custom node — shows icon + name + span count, rich tooltip on hover
 // ---------------------------------------------------------------------------
 const handleStyle = {
@@ -151,7 +211,7 @@ const handleStyle = {
   height: 1,
 };
 
-const AgentNode = ({ data }) => {
+export const AgentNode = ({ data }) => {
   const color = getColor(data.type);
   const isSentinel = data.type === "start" || data.type === "end";
   const isStart = data.type === "start";
@@ -550,18 +610,21 @@ const AgentNode = ({ data }) => {
             color={color.text}
           />
           <Box sx={{ overflow: "hidden" }}>
-            <Typography
-              noWrap
-              sx={{
-                fontWeight: 600,
-                fontSize: isSentinel ? 10 : 12,
-                color: color.text,
-                lineHeight: 1.2,
-                maxWidth: 100,
-              }}
-            >
-              {data.name}
-            </Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <Typography
+                noWrap
+                sx={{
+                  fontWeight: 600,
+                  fontSize: isSentinel ? 10 : 12,
+                  color: color.text,
+                  lineHeight: 1.2,
+                  maxWidth: 100,
+                }}
+              >
+                {data.name}
+              </Typography>
+              <AggregateMemberCount data={data} />
+            </Box>
             {/* Show span count directly on the node for non-sentinel */}
             {!isSentinel && data.span_count > 0 && (
               <Typography
@@ -1155,6 +1218,8 @@ const AgentGraphInner = ({
     );
   }
 
+  const collapsedNotice = collapsedGraphNotice(data);
+
   return (
     <Box
       sx={{
@@ -1185,6 +1250,30 @@ const AgentGraphInner = ({
           }}
         >
           {AGGREGATION_POLLING_PAUSED_MESSAGE}
+        </Typography>
+      )}
+      {collapsedNotice && (
+        <Typography
+          role="note"
+          variant="caption"
+          color="text.secondary"
+          sx={{
+            position: "absolute",
+            zIndex: 2,
+            // Let hovers, clicks and drags reach the nodes underneath.
+            pointerEvents: "none",
+            bottom: 4,
+            left: 8,
+            maxWidth: "calc(100% - 16px)",
+            bgcolor: "background.paper",
+            border: "1px solid",
+            borderColor: "divider",
+            px: 1,
+            py: 0.25,
+            borderRadius: "4px",
+          }}
+        >
+          {collapsedNotice}
         </Typography>
       )}
       <ReactFlow
