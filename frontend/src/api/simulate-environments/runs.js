@@ -106,6 +106,11 @@ export function executionToRun(raw) {
     // from a server that only counts calls.
     scenarioPassRate: raw.scenario_pass_rate ?? null,
     scenarioCounts: scenarioCountsOf(raw),
+    // The change from the run before it, as the server reads it: points of
+    // scenario pass and flaky scenarios; null for the first run.
+    previousRunId: raw.previous_run_id ?? null,
+    deltaScenarioPassRate: raw.delta_scenario_pass_rate ?? null,
+    deltaFlaky: raw.delta_flaky ?? null,
     // The run's lifecycle for the Status column — `status` above is a verdict
     // (passed/failed), this is where the run is (queued/running/completed).
     runState: runStateFor(raw.status, raw.stop),

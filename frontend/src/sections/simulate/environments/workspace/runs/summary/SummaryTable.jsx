@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { fDateTime, formatDuration } from "src/utils/format-time";
 import CustomTooltip from "src/components/tooltip";
+import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { STATUS_META, runColor } from "../runs.constants";
 import StatusChip from "../StatusChip";
@@ -25,6 +26,54 @@ import { format } from "../detail/analytics/DashboardCharts";
 
 // The dashed cell a run with no value for a column shows.
 const DASH = "-";
+
+// A value's change from the previous run: an arrow for the direction, green
+// when it got better and red when worse. Nothing when it didn't move.
+function Change({ delta, unit = "", higherIsBetter = true, vs }) {
+  if (!delta) return null;
+  const up = delta > 0;
+  const color =
+    up === higherIsBetter ? "status.success.fg" : "status.danger.fg";
+  const text = `${up ? "+" : "−"}${Math.abs(Math.round(delta))}${unit}`;
+  return (
+    <CustomTooltip show title={`${text} vs ${vs}`} placement="top" arrow>
+      <Box
+        component="span"
+        tabIndex={0}
+        aria-label={`${text} vs ${vs}`}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          verticalAlign: "middle",
+          ml: 0.75,
+          color,
+        }}
+      >
+        <Iconify
+          icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
+          width={12}
+        />
+        <Typography
+          component="span"
+          sx={{
+            typography: "s3",
+            fontWeight: "fontWeightSemiBold",
+            color: "inherit",
+          }}
+        >
+          {text}
+        </Typography>
+      </Box>
+    </CustomTooltip>
+  );
+}
+
+Change.propTypes = {
+  delta: PropTypes.number,
+  unit: PropTypes.string,
+  higherIsBetter: PropTypes.bool,
+  vs: PropTypes.string,
+};
 
 // The run comparison table. Real columns (pass, avg duration) plus the derived
 // eval columns render live values; Tokens and Cost have no field on the runs
@@ -98,6 +147,10 @@ export default function SummaryTable({
               <SummaryRow
                 key={r.id}
                 row={r}
+                previousLabel={
+                  rows.find((one) => one.executionId === r.previousRunId)
+                    ?.label ?? "the previous run"
+                }
                 evals={evals}
                 onOpenRun={onOpenRun}
                 scenarioCols={scenarioCols}
@@ -126,6 +179,7 @@ SummaryTable.propTypes = {
 
 function SummaryRow({
   row,
+  previousLabel,
   evals,
   onOpenRun,
   scenarioCols = false,
@@ -283,6 +337,11 @@ function SummaryRow({
                     {`${row.scenarioCounts.passed ?? 0}/${row.scenarioCounts.scored}`}
                   </Typography>
                 ) : null}
+                <Change
+                  delta={row.deltaScenarioPassRate}
+                  unit=" pts"
+                  vs={previousLabel}
+                />
               </>
             ) : (
               DASH
@@ -305,7 +364,20 @@ function SummaryRow({
       />
       {scenarioCols && (
         <NumCell
-          value={row.scenarioCounts ? row.scenarioCounts.flaky ?? 0 : DASH}
+          value={
+            row.scenarioCounts ? (
+              <>
+                {row.scenarioCounts.flaky ?? 0}
+                <Change
+                  delta={row.deltaFlaky}
+                  higherIsBetter={false}
+                  vs={previousLabel}
+                />
+              </>
+            ) : (
+              DASH
+            )
+          }
           muted={!row.scenarioCounts?.flaky}
         />
       )}
@@ -330,6 +402,7 @@ function SummaryRow({
 
 SummaryRow.propTypes = {
   row: PropTypes.object.isRequired,
+  previousLabel: PropTypes.string,
   evals: PropTypes.array.isRequired,
   onOpenRun: PropTypes.func,
   scenarioCols: PropTypes.bool,

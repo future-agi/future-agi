@@ -43,6 +43,42 @@ describe("SummaryTable Pass column", () => {
   });
 });
 
+describe("SummaryTable change from the previous run", () => {
+  it("marks scenario pass and flaky against the run before, by the server's change", () => {
+    const counts = { passed: 6, flaky: 2, failed: 2, scored: 10 };
+    render(
+      <SummaryTable
+        evals={[]}
+        rows={[
+          {
+            id: "b",
+            executionId: "ex-2",
+            label: "Run 2",
+            scenarioPassRate: 60,
+            scenarioCounts: counts,
+            previousRunId: "ex-1",
+            deltaScenarioPassRate: 12,
+            deltaFlaky: -1,
+          },
+          {
+            id: "a",
+            executionId: "ex-1",
+            label: "Run 1",
+            scenarioPassRate: 48,
+            scenarioCounts: counts,
+            previousRunId: null,
+            deltaScenarioPassRate: null,
+            deltaFlaky: null,
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByLabelText("+12 pts vs Run 1")).toBeInTheDocument();
+    expect(screen.getByLabelText("−1 vs Run 1")).toBeInTheDocument();
+    expect(screen.getAllByLabelText(/ vs /)).toHaveLength(2);
+  });
+});
+
 describe("SummaryTable split runs", () => {
   it("tags a run of a split with its own locked version and split", () => {
     render(
