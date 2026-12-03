@@ -250,6 +250,24 @@ describe("UseEvaluationComposer", () => {
     expect(checkAsk).toHaveBeenCalledTimes(2);
   });
 
+  // The screen keys on a refusal's code, whichever way it comes back: a coded
+  // refusal says why and is not offered again as it stands.
+  it("shows a coded refusal from the check with no Check again", async () => {
+    checkAsk.mockRejectedValueOnce({
+      code: "AGENT_EVALUATOR_UNAVAILABLE",
+      message: "This install can't run configured evaluations.",
+    });
+    renderComposer();
+
+    expect(await screen.findByTestId("eval-error", {}, SLOW)).toHaveTextContent(
+      "can't run configured evaluations",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
+    expect(evaluateButton()).toBeDisabled();
+  });
+
   it("calls Cancel without checking or launching anything more", async () => {
     const user = userEvent.setup();
     const { onCancel, onLaunched } = renderComposer();

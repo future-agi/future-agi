@@ -114,6 +114,9 @@ export default function UseEvaluationComposer({
   const [check, setCheck] = useState(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState(null);
+  // A failed check with no code (the network, a timeout) may pass if sent
+  // again; a coded refusal says why and stands until something changes.
+  const [errorCoded, setErrorCoded] = useState(false);
   const [notice, setNotice] = useState(null);
   const [recheck, setRecheck] = useState(0);
   const [launching, setLaunching] = useState(false);
@@ -188,8 +191,10 @@ export default function UseEvaluationComposer({
         if (request === requestRef.current)
           setCheck({ ...result, launchKey: uuidv4() });
       } catch (failure) {
-        if (request === requestRef.current)
+        if (request === requestRef.current) {
           setError(failure?.message || "Couldn't check these trials");
+          setErrorCoded(!!failure?.code);
+        }
       } finally {
         if (request === requestRef.current) setChecking(false);
       }
@@ -424,7 +429,7 @@ export default function UseEvaluationComposer({
               severity="error"
               data-testid="eval-error"
               action={
-                error && !notice ? (
+                error && !notice && !errorCoded ? (
                   <Button
                     color="inherit"
                     size="small"
