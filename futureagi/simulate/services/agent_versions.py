@@ -969,7 +969,7 @@ def build_preflight(
     runtime = _runtime(version)
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
-    if refusal is not None:
+    if refusal is not None or runtime is None:
         reason = (
             "it was made before agent versions were checked"
             if refusal == VERSION_UNCHECKED
