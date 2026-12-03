@@ -3,7 +3,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0123_harness_locked_version"),
+        ("simulate", "0128_legacy_insert_db_defaults"),
     ]
 
     operations = [
