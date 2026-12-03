@@ -91,6 +91,8 @@ class FakeSandbox:
         self.sessions = {}
         self.seen_headers = []
         self.seen_queries = []
+        # The tool calls this sandbox's world received.
+        self.calls = []
 
     def handle(self, method, url, headers, body):
         self.seen_headers.append(dict(headers))
@@ -136,6 +138,7 @@ class FakeSandbox:
             return _Response(200, [{"type": "text", "text": "Hi, my order is late."}])
         if path == f"{env}/call":
             name = json.loads(body)["name"]
+            self.calls.append(json.loads(body))
             finished = name == "end_conversation"
             result = {
                 "ok": True,
@@ -165,6 +168,8 @@ class FakeProvider:
     def __init__(self):
         self.sandboxes = {}
         self.server = None
+        # Every sandbox started, each with its own world and token; `server` is the latest.
+        self.servers = []
         self.deleted = []
         self.fail_delete = False
         self.launch_env = None
@@ -180,6 +185,7 @@ class FakeProvider:
         def execute_session_command(name, request):
             provider.launch_env = dict(request.env)
             provider.server = FakeSandbox(request.env["ALK_SANDBOX_TOKEN"])
+            provider.servers.append(provider.server)
 
         sandbox.fs = SimpleNamespace(
             upload_file=lambda body, path: self.uploads.__setitem__(path, body)
@@ -228,7 +234,10 @@ def provider(monkeypatch):
 
     def call(method, url, headers=None, data=b"", json=None, **_kwargs):
         body = data if json is None else __import__("json").dumps(json)
-        return fake.server.handle(method, url, headers or {}, body or b"")
+        # A call reaches the sandbox its bearer belongs to, as each real sandbox has its own address.
+        bearer = (headers or {}).get("Authorization", "")
+        server = next((one for one in fake.servers if bearer == f"Bearer {one.token}"), fake.server)
+        return server.handle(method, url, headers or {}, body or b"")
 
     monkeypatch.setattr(
         rl_sessions.requests,
@@ -802,6 +811,31 @@ class TestBootLimits:
         assert response.status_code == 402
         assert provider.server is None
         assert RlSession.no_workspace_objects.get(id=sid).state == RlSession.State.OPEN
+
+    def test_two_sessions_changing_one_record_each_reach_only_their_own_world(
+        self, trainer, lock, provider
+    ):
+        """RL-2 at the platform: each session boots its own sandbox (its own world, seeded fresh by
+        the release), and a session's calls reach only that sandbox, so two sessions writing the
+        same record ID never see each other's write. Inside one sandbox, agent-learning-kit's
+        test_two_episodes_on_one_task_share_no_world proves the world itself is per episode."""
+        first, second = _open(trainer), _open(trainer)
+        assert _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        assert _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        _content(_call(trainer, "post", "/call", first, {"name": "lookup_order", "input": {"order_id": "O1"}}))
+        _content(_call(trainer, "post", "/call", second, {"name": "lookup_order", "input": {"order_id": "O1"}}))
+        _content(_call(trainer, "post", "/call", first, {"name": "lookup_order", "input": {"order_id": "O1", "write": 1}}))
+
+        assert len(provider.sandboxes) == 2 and len(provider.servers) == 2
+        one, two = provider.servers
+        assert one.token != two.token
+        assert [call["input"] for call in one.calls] == [{"order_id": "O1"}, {"order_id": "O1", "write": 1}]
+        assert [call["input"] for call in two.calls] == [{"order_id": "O1"}]
+        records = {
+            str(row.id): row.provider_ref
+            for row in RlSession.no_workspace_objects.filter(id__in=[first, second])
+        }
+        assert records[first] != records[second]
 
     def test_an_organization_holds_a_bounded_number_of_sandboxes(
         self, trainer, lock, provider, settings
