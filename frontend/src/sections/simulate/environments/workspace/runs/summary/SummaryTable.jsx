@@ -42,9 +42,10 @@ function Change({ delta, unit = "", higherIsBetter = true, vs }) {
         tabIndex={0}
         aria-label={`${text} vs ${vs}`}
         sx={{
+          // On the number's baseline, as the counts beside it sit.
           display: "inline-flex",
-          alignItems: "center",
-          verticalAlign: "middle",
+          alignItems: "baseline",
+          gap: 0.25,
           ml: 0.75,
           color,
         }}
@@ -52,6 +53,7 @@ function Change({ delta, unit = "", higherIsBetter = true, vs }) {
         <Iconify
           icon={up ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
           width={12}
+          sx={{ alignSelf: "center" }}
         />
         <Typography
           component="span"

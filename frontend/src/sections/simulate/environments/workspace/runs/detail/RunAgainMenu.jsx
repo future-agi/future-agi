@@ -15,7 +15,11 @@ import { flakyTrialsOf } from "../../scenarios/trialsLimits";
 
 const itemText = {
   primaryTypographyProps: { typography: "s2", fontWeight: 500 },
-  secondaryTypographyProps: { typography: "s3", color: "text.tertiary" },
+  secondaryTypographyProps: {
+    typography: "s3",
+    color: "text.tertiary",
+    sx: { whiteSpace: "normal" },
+  },
 };
 
 /**
@@ -61,7 +65,7 @@ export default function RunAgainMenu({
         onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{ paper: { sx: { mt: 0.5, width: 300 } } }}
+        slotProps={{ paper: { sx: { mt: 0.5, width: 340 } } }}
       >
         {counts.failed > 0 && (
           <MenuItem onClick={pick(() => onRerun("failed", runTrials))}>
