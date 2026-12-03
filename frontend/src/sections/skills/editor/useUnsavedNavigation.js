@@ -48,13 +48,23 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
       pending.current = next;
       setBlocked(true);
     };
+    // A same-view step taken while the leave prompt is open means the author stayed in the editor. Drop the
+    // prompt (as Stay would) so a blocked Back/Forward's relative step is never resumed from another entry.
+    const stay = () => {
+      if (!pending.current) return;
+      pending.current = null;
+      setBlocked(false);
+    };
     ["push", "replace", "go"].forEach((method) => {
       originals[method] = navigator[method];
       wrappers[method] = (...args) => {
         const next = () => originals[method].apply(navigator, args);
         const stays = method !== "go" && sameView(here.current, toPath(args[0]), owned.current);
         if (dirty.current && !bypass.current && !stays) block(next);
-        else next();
+        else {
+          if (stays) stay();
+          next();
+        }
       };
       navigator[method] = wrappers[method];
     });
@@ -68,8 +78,13 @@ export default function useUnsavedNavigation(unsaved, { ownedParams = [] } = {})
         block(resumePop);
         return;
       }
-      if (!dirty.current || bypass.current) return;
-      if (page.current && sameView(page.current, window.location, owned.current)) return;
+      if (bypass.current) return;
+      // Checked before `dirty`: an autosave that lands while the prompt is open must still drop it here.
+      if (page.current && sameView(page.current, window.location, owned.current)) {
+        stay();
+        return;
+      }
+      if (!dirty.current) return;
       const target = event.state?.idx;
       // Only intercept entries owned by BrowserRouter; document exits use beforeunload.
       if (typeof target !== "number" || typeof index.current !== "number") return;

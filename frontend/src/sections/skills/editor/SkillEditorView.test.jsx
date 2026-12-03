@@ -374,6 +374,18 @@ vi.mock("src/api/skills/testing", () => ({ useSkillV11Scope: () => ({ identity: 
    expect(api.save).not.toHaveBeenCalled();
  });
 
+ it('opens assistance from a failed run over unsaved edits without asking to leave', async () => {
+   // A save that never lands keeps the guard armed while assist, run and case change in one step.
+   api.save.mockImplementation(() => new Promise(() => {}));
+   mount('/dashboard/skills/skill-id/edit?tab=tests');
+   fireEvent.change(await screen.findByLabelText('File content'), { target: { value: 'Unsaved' } });
+   fireEvent.click(screen.getByRole('button', { name: 'Improve selection' }));
+   await screen.findByText('Draft assistance: description');
+   expect(api.assist.sourceRunId).toBe('failed-run');
+   expect(screen.queryByText('Leave with unsaved changes?')).not.toBeInTheDocument();
+   expect(screen.getByLabelText('File content')).toHaveValue('Unsaved');
+ });
+
  it('reinitializes the session rather than retaining private local files across a scope switch', async () => {
    const view = mount();
    await screen.findByLabelText('File content');
