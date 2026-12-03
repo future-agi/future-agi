@@ -3224,6 +3224,146 @@ def test_agent_text_follows_nested_fields_in_one_pass(monkeypatch):
     assert passes == [] and checks == []
 
 
+@pytest.mark.parametrize(
+    ("value", "reply"),
+    [
+        (
+            '{"input": "Q", "chat_history": [{"role": "user", "content": "Q"}],'
+            ' "output": null}',
+            "",
+        ),
+        (
+            '{"input": "Q", "output": {"history": [{"role": "user",'
+            ' "content": "Q"}], "score": 1}}',
+            '{"history": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "state": {"memory": {"turns": [{"role": "user",'
+            ' "content": "Q"}]}}, "status": "ok"}',
+            '{"state": {"memory": {"turns": []}}, "status": "ok"}',
+        ),
+        (
+            '{"input": "Q", "state": {"memory": {"turns": [{"role": "user",'
+            ' "content": "Q"}, {"role": "assistant", "content": "A"},'
+            ' {"role": "tool", "content": "T"}]}}, "status": "ok"}',
+            '{"state": {"memory": {"turns": [{"role": "assistant", "content":'
+            ' "A"}, {"role": "tool", "content": "T"}]}}, "status": "ok"}',
+        ),
+        (
+            '{"input": "Q", "last": {"role": "user", "content": "Q"}, "score": 1}',
+            '{"score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": {"steps": [{"role": "user",'
+            ' "parts": [{"text": "Q"}]}]}, "score": 1}',
+            '{"trace": {"steps": []}, "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": {"steps": [{"type": "human",'
+            ' "content": "Q"}]}, "score": 1}',
+            '{"trace": {"steps": []}, "score": 1}',
+        ),
+        (
+            '{"input": "Q", "trace": [{"lc": 1, "type": "constructor", "id":'
+            ' ["langchain", "schema", "messages", "HumanMessage"],'
+            ' "kwargs": {"content": "Q"}}], "score": 1}',
+            '{"trace": [], "score": 1}',
+        ),
+        (
+            '{"input": "Q", "team": [{"name": "Ada", "role": "User"}]}',
+            '{"team": [{"name": "Ada", "role": "User"}]}',
+        ),
+    ],
+    ids=[
+        "question-beside-user-history",
+        "user-history-in-agent-field",
+        "user-message-three-levels-deep",
+        "agent-and-tool-messages-kept",
+        "user-message-as-a-field",
+        "user-message-with-parts",
+        "langchain-human-nested",
+        "constructor-human-nested",
+        "record-with-capitalised-user-role-kept",
+    ],
+)
+def test_agent_text_raw_reply_drops_messages_from_the_user(value, reply):
+    """The JSON shown when nothing reads as the reply leaves out messages
+    from the user at any depth, under any key, matched by role alone and
+    exactly; messages from the agent or a tool, and a record whose ``role``
+    is not a message role, are kept as written."""
+    found = rows_service.agent_text(value)
+
+    assert found == reply
+    assert "Q" not in found
+
+
+def test_agent_text_shows_an_agent_message_holding_a_question_as_written():
+    """An agent message's content is its reply as written, even when it is
+    an object holding ``input``: only the raw fallback drops the question."""
+    value = '{"role": "assistant", "content": {"input": "Q", "output": "A"}}'
+
+    assert rows_service.agent_text(value) == '{"input": "Q", "output": "A"}'
+
+
+def test_agent_text_drops_user_messages_in_one_pass(monkeypatch):
+    """Dropping messages from the user reads each part of the output a fixed
+    number of times, by its role fields only, however deep the history and
+    the message parts nest; no part is read as a message by its content."""
+    history = {"role": "tool", "content": "T"}
+    for level in range(60):
+        key = "chat_history" if level % 2 else "history"
+        history = {key: [{"role": "user", "content": "Q"}, history]}
+    parts = [{"type": "text", "content": "A"}]
+    for _ in range(60):
+        parts = [{"role": "assistant", "parts": parts}]
+    output = json.dumps({"input": "Q", "trace": history, "steps": parts})
+    nodes, stack = 0, [json.loads(output)]
+    while stack:
+        item = stack.pop()
+        nodes += 1
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    passes, checks, messages, parts_read = [], [], [], []
+    holding, from_user = rows_service._holding, rows_service._from_user
+    as_message, parts_content = rows_service._as_message, rows_service._parts_content
+
+    def counted_holding(root):
+        passes.append(1)
+        return holding(root)
+
+    def counted_from_user(node):
+        checks.append(1)
+        return from_user(node)
+
+    def counted_as_message(item):
+        messages.append(1)
+        return as_message(item)
+
+    def counted_parts_content(found):
+        parts_read.append(1)
+        return parts_content(found)
+
+    monkeypatch.setattr(rows_service, "_holding", counted_holding)
+    monkeypatch.setattr(rows_service, "_from_user", counted_from_user)
+    monkeypatch.setattr(rows_service, "_as_message", counted_as_message)
+    monkeypatch.setattr(rows_service, "_parts_content", counted_parts_content)
+
+    reply = rows_service.agent_text(output)
+
+    # A nested part dropped by mistake, or a walk too deep to finish, would
+    # lose the tool's and the agent's text.
+    assert "Q" not in reply
+    assert '"T"' in reply and '"A"' in reply
+    assert len(passes) == 1
+    # Each part is checked once while values are worked out and once while
+    # the JSON is written; a check per level of what lies below goes past
+    # that, and reading parts as messages goes past the fixed few reads.
+    assert len(checks) <= 2 * nodes
+    assert len(messages) < 10 and len(parts_read) < 10
+
+
 @pytest.mark.django_db
 def test_history_counts_a_legacy_row_settled_only_once_every_question_answered(
     observe_project, yes_no, category
