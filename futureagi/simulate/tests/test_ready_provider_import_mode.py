@@ -12,6 +12,11 @@ from simulate.services.harness_agent_versions import apply_agent_version
 def test_connected_provider_version_keeps_ready_world_import(connector, kind):
     target_key = "assistant_id" if connector == "vapi" else "agent_id"
     runtime = SimpleNamespace(
+        agent_version=SimpleNamespace(
+            id="connected-version",
+            agent_definition_id="connected-agent",
+            configuration_snapshot={"version": 1},
+        ),
         agent_payload={
             "connector": connector,
             "mode": "connect_only",
@@ -33,8 +38,20 @@ def test_connected_provider_version_keeps_ready_world_import(connector, kind):
 
     if kind == "adaptation":
         from simulate.services.harness_provider import _connected_build_source
+        from simulate.services.harness_releases import agent_reference
 
+        original_reference = agent_reference(
+            runtime.agent_version, connector, payload["agent"]["config"]
+        )
+        payload["metadata"][kind]["agent"] = original_reference
         _connected_build_source(runtime, payload)
+        assert payload["metadata"][kind]["agent"] == agent_reference(
+            runtime.agent_version, connector, payload["agent"]["config"]
+        )
+        assert (
+            payload["metadata"][kind]["agent"]["agent_config_digest"]
+            != original_reference["agent_config_digest"]
+        )
     else:
         apply_agent_version(payload, runtime)
 
