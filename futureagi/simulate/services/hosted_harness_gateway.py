@@ -89,6 +89,7 @@ from simulate.services.hosted_harness import (
     NothingToLaunch,
     activate_attempt_capability,
     current_run_receipts,
+    build_lost,
     design_ignored,
     executions_without_result,
     fail_ignored_design,
@@ -5846,7 +5847,7 @@ class HostedHarnessGateway:
                 )
                 return None
         exit_code = observation["exit_code"]
-        if exit_code is None and design_ignored(attempt):
+        if exit_code is None and (design_ignored(attempt) or build_lost(attempt)):
             return self._delete_and_record(attempt)
         if exit_code is None:
             attempt.heartbeat_at = timezone.now()
