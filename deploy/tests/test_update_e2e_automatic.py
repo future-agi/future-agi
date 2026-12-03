@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from deploy.tests.update_e2e import harness as e2e
 from deploy.tests.update_e2e.real_automatic import (
-    CRON_PERIOD_SECONDS, FAULT_SEAM, PRE_COLD_SOURCE_OBSERVATIONS, SETUP_PROBE_TIMEOUT_SECONDS,
+    BIN_UPDATE_SECONDS, CRON_PERIOD_SECONDS, FAULT_SEAM, PRE_COLD_SOURCE_OBSERVATIONS, SETUP_PROBE_TIMEOUT_SECONDS,
     acceptance_policy, acceptance_reserve_seconds, policy_cli_arguments,
     pending_migration_names, read_attempt_ledger, read_event_records, scheduler_wait_budget,
     replacement_tolerant, scheduler_history, setup_timeout_seconds,
@@ -33,6 +33,10 @@ from deploy.update.enrollment import AUTOMATIC_UPDATE_DISCLOSURE
 from deploy.update.host_facts import selected_store
 from deploy.update.scheduler_install import inspect_activation
 from deploy.update.enrollment import load_setup_configuration
+
+# The success-path scheduler history sample runs before deactivation. It is
+# taken only while the deactivation budget plus this margin still fits.
+SUCCESS_HISTORY_RESERVE_SECONDS = BIN_UPDATE_SECONDS + 300
 
 
 @unittest.skipUnless(os.environ.get("FUTURE_AGI_UPDATE_E2E") == "1", "real E2E opt-in required")
@@ -299,6 +303,25 @@ class AutomaticLifecycleE2E(unittest.TestCase):
                 witness_counts={label: len(rows) for label, rows in checkout._witness_generations.items()},
                 witness_gaps=checkout.corpus.get('witness_gaps', []),
                 witnesses_intact=True, product_acceptance=True))
+            # One best-effort history sample on success too, after every wait and
+            # while the installation is still active (finish_acceptance below
+            # deactivates it). A diagnostic can never turn a passing run red,
+            # and it is skipped when it could take time deactivation needs.
+            try:
+                if deadline-time.monotonic() >= SUCCESS_HISTORY_RESERVE_SECONDS:
+                    try:
+                        activation = inspect_activation(store, configuration.policy, **configuration.scheduler_options)
+                    except Exception:
+                        activation = None
+                    try:
+                        containers = checkout.containers()
+                    except Exception:
+                        containers = ()
+                    history = scheduler_history(store, destination, containers, activation=activation)
+                    history['sample'] = 'after_success'
+                    checkout.record('scheduler-history.json', history)
+            except Exception:
+                pass
         except BaseException as error:
             failure = error
             if store is not None and configuration is not None and row is not None:

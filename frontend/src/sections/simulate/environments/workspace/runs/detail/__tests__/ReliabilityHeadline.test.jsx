@@ -36,4 +36,15 @@ describe("ReliabilityHeadline", () => {
 
     expect(screen.getByText("1 trial")).toBeInTheDocument();
   });
+
+  it("labels the pooled trial count as reliability, never as the run's pass rate", () => {
+    serve({});
+    render(<ReliabilityHeadline executionId="execution-1" enabled />);
+
+    expect(
+      screen.getByText("Reliability (errors excluded)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    expect(screen.queryByText("Trials passed")).not.toBeInTheDocument();
+  });
 });

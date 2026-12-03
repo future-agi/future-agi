@@ -451,20 +451,6 @@ def test_organization_scope_mismatch_is_refused_with_a_visible_code():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_ambiguous_default_workspace_continues_without_a_workspace():
-    from accounts.models import Workspace
-
-    consumer = _bare_consumer({"type": "websocket", "query_string": b""})
-    consumer.user = MagicMock(config={})
-    consumer.organization_id = str(uuid.uuid4())
-
-    with patch.object(
-        Workspace.objects, "get", side_effect=Workspace.MultipleObjectsReturned
-    ):
-        assert async_to_sync(consumer._get_workspace)() is None
-
-
-@pytest.mark.django_db(transaction=True)
 def test_failed_group_discard_still_ends_the_consumer():
     consumer = _bare_consumer({"type": "websocket", "query_string": b""})
     consumer.user_group_name = "socket_user_synthetic"

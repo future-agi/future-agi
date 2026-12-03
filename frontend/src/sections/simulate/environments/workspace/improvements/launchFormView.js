@@ -3,6 +3,16 @@
 // hold a fix, and it stops at the limit with the best it found.
 import { formatCredits, formatMinutes } from "./fixRunView";
 
+// A bordered key-value sheet: the plan's rows read as one block.
+export const sheetSx = {
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  px: 1.5,
+  py: 0.5,
+  "& > *:first-of-type": { pt: 1 },
+};
+
 // Fewer failing cases than a fix needs: it first writes variations of each.
 export const needsVariations = (picked, limits) =>
   picked > 0 && picked < (limits?.cases_min ?? 0);

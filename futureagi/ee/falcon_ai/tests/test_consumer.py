@@ -382,6 +382,10 @@ class TestFalconAIConsumer:
         consumer.organization_id = str(org.id)
         consumer.workspace = workspace
         consumer.workspace_id = str(workspace.id)
+        # connect() sets the user; this test drives receive_json directly.
+        consumer.user = consumer.scope["user"]
+        # Conversation scoping has its own tests (test_workspace_memories.py).
+        consumer._owns_conversation = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(

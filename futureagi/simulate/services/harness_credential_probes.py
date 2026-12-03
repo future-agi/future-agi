@@ -379,6 +379,9 @@ def _request(
     if not base_name:
         return requests.request(method, url, timeout=timeout, **kwargs)
     try:
+        if method not in ("GET", "HEAD"):
+            # Only the headers are forwarded below; a body would be dropped.
+            raise ValueError(f"{method} is not sent to a configured base URL.")
         return safe_fetch(
             url,
             method=method,
