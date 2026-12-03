@@ -1,6 +1,6 @@
 """Regression guard: no new TTL DELETE and no new ClickHouse hard-delete code.
 
-Owner ruling (ch-opt): soft delete only. Customer data is never removed by a
+Owner ruling: soft delete only. Customer data is never removed by a
 table TTL or by a hard-delete statement. This test fails on any NEW occurrence of:
 
 * a table or column ``TTL`` rule whose action is ``DELETE`` or that names no
@@ -21,9 +21,10 @@ table TTL or by a hard-delete statement. This test fails on any NEW occurrence o
 Known blind spot: a keyword pair split across two string literals
 (``"DELETE " "FROM t"``, ``f"DROP " f"TABLE {t}"``, ``"ALTER " "TABLE t
 DELETE"``) is not detected; review catches that shape. Between the table and
-DELETE of an ALTER, literal joins, ``+`` concatenation and backslash line
-continuations are followed; before a TRUNCATE clause, only whitespace and a
-backslash line continuation are.
+DELETE of an ALTER, literal joins, ``+`` concatenation (Go raw strings
+included), an end-of-line ``#`` comment after a closing quote or a ``+`` operand
+and backslash line continuations are followed; before a TRUNCATE clause, only
+whitespace and a backslash line continuation are.
 
 The mutation allowlist is per occurrence: each grandfathered file lists how many
 statements of each kind it may hold, so a NEW delete inside a grandfathered file
@@ -40,6 +41,21 @@ TTLs on clusters where it ran. New schema files must stay clean.
 
 Allowlist entries carry a reason. GRANDFATHERED means "present before this guard
 and not yet ruled on by the owner": it blocks nothing new but is not an approval.
+A reason that cites an owner ruling records the owner's decision on that entry.
+
+Scope limits:
+
+* The count is per SQL text, not per call: a new call to an existing delete
+  helper adds no statement text and is not caught.
+* ``tracer/services/derived_metrics/snapshots.py`` and ``erasure.py`` are wholly
+  exempt (``ERASURE_EXEMPT_FILES``) as the customer-erasure path; nothing in
+  them is counted.
+* Only these roots are walked: ``*.py`` and ``*.sql`` under ``futureagi/`` (the
+  EE checkout at ``futureagi/ee/cloud/`` included when present, against
+  ceilings), ``*.go`` under ``fi-collector/``, ``*.sh`` anywhere in the
+  repository and ``*.yaml`` / ``*.yml`` / ``*.tpl`` under ``deploy/``. TTL
+  rules are also read from the v2 schema directory, which lies under
+  ``futureagi/``. Other file types and other roots are not scanned.
 
 This file lives under ``tracer/tests/`` on purpose: that directory is an exact
 reviewed test exclusion in ``deploy/update/clickhouse-sources.json``, and this
@@ -101,15 +117,15 @@ PY_TTL_ONLY_DROP_PARTS_ALLOWLIST = {
     ),
 }
 
-# Owner exception cos-1202-erasure-exempt: customer-requested erasure keeps
+# Owner exception: customer-requested erasure keeps
 # hard-deleting. These files are exempt from the occurrence count entirely
 # (paths from the repo root).
 ERASURE_EXEMPT_FILES = {
     "futureagi/tracer/services/derived_metrics/snapshots.py": (
-        "ERASURE EXEMPT (cos-1202-erasure-exempt): derived-metric snapshot purge"
+        "ERASURE EXEMPT (owner exception): derived-metric snapshot purge"
     ),
     "futureagi/tracer/services/derived_metrics/erasure.py": (
-        "ERASURE EXEMPT (cos-1202-erasure-exempt): derived-metric erasure; it "
+        "ERASURE EXEMPT (owner exception): derived-metric erasure; it "
         "deletes through snapshots.py and the retention helpers"
     ),
 }
@@ -162,7 +178,7 @@ MUTATION_ALLOWLIST = {
     "futureagi/agentic_eval/core/embeddings/embedding_manager.py": (
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: knowledge-base chunk delete (customer data); to move to "
-        "the existing soft_delete_vectors path (plan batch B4)",
+        "the existing soft_delete_vectors path",
     ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
     "futureagi/tracer/services/instant_eval_answers.py": (
@@ -175,23 +191,26 @@ MUTATION_ALLOWLIST = {
         "PostgreSQL: deletes delivered outbox and dead-letter scratch rows. "
         "DROP TABLE :523 (PostgreSQL, uninstall_capture) drops the CDC capture "
         "tables fi_cdc_outbox / fi_cdc_state / fi_cdc_deadletter. "
-        "PENDING OWNER REVIEW: DROP TABLE :1509 (ClickHouse, "
-        "take_over_from_peerdb) drops an inactive PeerDB's _peerdb_raw_* staging "
-        "tables",
+        "DROP TABLE :1509 (ClickHouse, take_over_from_peerdb) drops an inactive "
+        "PeerDB's _peerdb_raw_* staging tables; owner ruling 2026-12-03: "
+        "transient replication staging, allowed",
     ),
     # Table / database drops and TRUNCATE found once the guard counted those
-    # kinds. Present before the guard; not on the owner's lists.
+    # kinds. Present before the guard; each reason says whether the owner has
+    # ruled on it or the statement is text only.
     "futureagi/agentic_eval/core/database/ch_vector.py": (
         {_DROP_TABLE: 1},
-        "PENDING OWNER REVIEW: ClickHouse; drop_table drops a knowledge-base "
-        "vector table (embedding rows). Its only caller in this repository, "
-        "EmbeddingManager.delete_table, has no caller here",
+        "owner ruling 2026-12-03: dead knowledge-base table drop, to be removed "
+        "(customer data is never dropped); the removal lowers this count to 0. "
+        "ClickHouse; drop_table drops a knowledge-base vector table (embedding "
+        "rows). Its only caller in this repository, EmbeddingManager.delete_table, "
+        "has no caller here",
     ),
     _MIGRATE_LEGACY_CMD: (
         {_TRUNCATE: 2},
-        "PENDING OWNER REVIEW (text only, not executed): ClickHouse; the "
-        "command prints operator advice to TRUNCATE TABLE the replicated "
-        "target (:393 dry-run, :444 append-only refusal) before a re-run",
+        "text only, not executed: ClickHouse; the command prints operator "
+        "advice to TRUNCATE TABLE the replicated target (:393 dry-run, :444 "
+        "append-only refusal) before a re-run",
     ),
     "futureagi/scripts/sql_workbench/capability_check.py": (
         {_DROP_TABLE: 1},
@@ -206,13 +225,15 @@ MUTATION_ALLOWLIST = {
     ),
     "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
         {_DROP_TABLE: 4},
-        "PENDING OWNER REVIEW (text only, not executed): ClickHouse; backwards() "
-        "refuses and its error text lists manual DROP TABLE commands for "
-        "spans, spans_v2_dead_letter, backfill_checkpoints and schema_versions",
+        "text only, not executed: ClickHouse; backwards() refuses and its error "
+        "text lists manual DROP TABLE commands for spans, spans_v2_dead_letter, "
+        "backfill_checkpoints and schema_versions",
     ),
     "futureagi/tracer/services/clickhouse/schema.py": (
         {_DROP_TABLE: 2},
-        "PENDING OWNER REVIEW: ClickHouse. :2103 "
+        "owner ruling 2026-12-03: :2103 legacy CDC chain = replication objects, "
+        "allowed; :2184 full teardown = tests only, to be refused outside test "
+        "settings. ClickHouse. :2103 "
         "get_legacy_chain_drop_statements drops the legacy CDC chain tables "
         "(tracer_observation_span, tracer_trace, trace_session, tracer_enduser, "
         "span_metrics_hourly, eval_metrics_hourly), run by ch25_remove_pg. "
@@ -240,8 +261,7 @@ MUTATION_ALLOWLIST = {
     ),
     "futureagi/tracer/services/derived_metrics/span_sampling.py": (
         {_DROP_TABLE: 1},
-        "ClickHouse scratch: drops the span-sampling context temporary table "
-        "on exit",
+        "ClickHouse scratch: drops the span-sampling context temporary table on exit",
     ),
 }
 
@@ -260,15 +280,16 @@ EE_MUTATION_CEILINGS = {
     "futureagi/ee/cloud/tasks/retention.py": (
         {_DELETE_FROM: 1},
         "TEMPORARY (conflicts with the soft-delete ruling): PostgreSQL batched "
-        "delete in hard_delete_expired_data. future-agi/ee#287 turns it into a "
+        "delete in hard_delete_expired_data. A pending EE change turns it into a "
         "no-op; once it lands this ceiling drops to 0 in a follow-up",
     ),
     "futureagi/ee/cloud/internal/scripts/migrate-to-replicated.sh": (
         {_DROP_TABLE: 2},
-        "PENDING OWNER REVIEW: ClickHouse manual engine migration. :101 drops "
-        "a leftover <table>_replicated copy before re-creating it; :113 drops "
-        "the original data table (renamed <table>_old) after INSERT ... SELECT "
-        "and RENAME, with no row-count comparison first",
+        "owner ruling 2026-12-03: the original table must be kept for a manual "
+        "drop and the copy verified before the swap. ClickHouse manual engine "
+        "migration; one drop removes a leftover <table>_replicated copy before "
+        "re-creating it. The ceiling of 2 also covers the EE branch that still "
+        "drops <table>_old after the swap, until the fix there lands",
     ),
     "futureagi/ee/cloud/internal/scripts/test_cdc_e2e.py": (
         {_DELETE_FROM: 3},
@@ -278,10 +299,10 @@ EE_MUTATION_CEILINGS = {
     ),
     "futureagi/ee/cloud/internal/scripts/test_simulation_analytics.py": (
         {_DROP_TABLE: 2},
-        "PENDING OWNER REVIEW: ClickHouse; the simulation analytics script "
+        "owner ruling 2026-12-03: must refuse unless an explicit opt-in marks "
+        "the target as disposable. ClickHouse; the simulation analytics script "
         "drops every simulate_* table in the futureagi database before "
-        "creating it (:192) and in cleanup (:886), on whatever server "
-        "get_clickhouse_client is configured for",
+        "creating it (:192) and in cleanup (:886)",
     ),
 }
 
@@ -373,33 +394,50 @@ _SQL_TOKEN = r"(?:[^\s;{,]|" + _BRACED + r"|\{(?![^{}\n]{0,120}\}))+"
 # A Python operand joined into SQL with ``+``: a name or dotted name, with at
 # most one call or subscript (``t``, ``self.table``, ``_qualified(T, db)``).
 _PY_OPERAND = r"[\w.]+(?:\([^()\n]{0,80}\)|\[[^\[\]\n]{0,80}\])?"
+# An end-of-line ``#`` comment (``"ALTER TABLE "  # target`` with ``+ t`` on the
+# next line). It must run to the end of its line, so neither a DELETE nor a
+# ``+`` inside the comment text can be matched. Callers allow it only right
+# after a closing quote or a ``+`` operand, never after other code.
+_EOL_COMMENT = r"[ \t]*#[^\n]*(?=\n|\Z)"
 # A closing quote, one or more ``+ <operand>`` / ``+ "<name piece>"`` parts and
 # ``+`` plus the opening quote of the next literal: ``" + t + "``,
-# ``" + db + "." + t + "``, ``" + t + on_cluster + f"``. A name piece holds no
-# whitespace. It always starts and ends on a quote, so ``ts + INTERVAL 1 DAY``
-# (no quote before the ``+``) never matches it.
+# ``" + db + "." + t + "``, ``" + t + on_cluster + f"``. The quote may be a Go
+# raw-string backtick (``` ` + t + ` ```). A name piece holds no whitespace. An
+# end-of-line comment may follow the closing quote and each operand or name
+# piece. It always starts and ends on a quote, so ``ts + INTERVAL 1 DAY`` (no
+# quote before the ``+``) never matches it.
 _PY_CONCAT = (
-    r"""["'](?:\s*\+\s*(?:"""
+    r"""["'`](?:"""
+    + _EOL_COMMENT
+    + r""")?(?:\s*\+\s*(?:"""
     + _PY_OPERAND
-    + r"""|[rRbBuUfF]{0,2}["'][\w.`{}$]{0,120}["']))+\s*\+\s*[rRbBuUfF]{0,2}["']"""
+    + r"""|[rRbBuUfF]{0,2}["'`][\w.`{}$]{0,120}["'`])(?:"""
+    + _EOL_COMMENT
+    + r""")?)+\s*\+\s*[rRbBuUfF]{0,2}["'`]"""
 )
-# What may sit between two SQL words split across Python string literals:
-# whitespace, quotes, parentheses, a string prefix (``f``, ``rf``, ``fr``, ``r``,
-# ``b``) right before a quote, a ``+`` right before a quote (literal +
-# literal), a backslash line continuation and a quoted ``+`` concatenation
-# (_PY_CONCAT). A bare ``+`` is not part of it, so a TTL rule such as
-# ``ts + INTERVAL 1 DAY DELETE`` never joins up.
+# What may sit between two SQL words split across Python or Go string literals:
+# whitespace, quotes (a Go raw-string backtick included), parentheses, a string
+# prefix (``f``, ``rf``, ``fr``, ``r``, ``b``) right before a quote, a ``+``
+# right before a quote (literal + literal), a backslash line continuation, an
+# end-of-line ``#`` comment right after a quote and a quoted ``+``
+# concatenation (_PY_CONCAT). A bare ``+`` is not part of it, so a TTL rule
+# such as ``ts + INTERVAL 1 DAY DELETE`` never joins up, and a comment after a
+# parenthesis or a name does not join the next line.
 _STR_JOIN = (
-    r"""(?:[\s"'()]|[rRbBuUfF]{1,2}(?=["'])"""
-    + r"""|\+(?=\s*[rRbBuUfF]{0,2}["'])|\\(?=\r?\n)|"""
+    r"""(?:[\s"'()`]|[rRbBuUfF]{1,2}(?=["'])"""
+    + r"""|\+(?=\s*[rRbBuUfF]{0,2}["'`])|\\(?=\r?\n)"""
+    + r"""|(?<=["'`])"""
+    + _EOL_COMMENT
+    + r"|"
     + _PY_CONCAT
     + r")*"
 )
 
 # ALTER TABLE <t> [ON CLUSTER c | {on_cluster}] DELETE ...; <t> and the cluster
-# are a SQL token or a quoted ``+`` concatenation (_PY_CONCAT). Only
-# string-literal joins (_STR_JOIN) may sit between the parts, never a free
-# identifier, so ``MODIFY TTL ... DELETE`` and ``UPDATE`` mutations do not match.
+# are a SQL token (a backtick-quoted ```db`.`t``` included) or a quoted ``+``
+# concatenation (_PY_CONCAT). Only string-literal joins (_STR_JOIN) may sit
+# between the parts, never a free identifier, so ``MODIFY TTL ... DELETE`` and
+# ``UPDATE`` mutations do not match.
 _ALTER_DELETE_RE = re.compile(
     r"\bALTER\s+TABLE\b"
     + r"(?:\s+(?:IF\s+EXISTS\s+)?"
@@ -444,14 +482,14 @@ _DROP_TABLE_RE = re.compile(
 # placeholders and quoted identifiers without whitespace (``"public"."t"``).
 # ``TRUNCATE leaves no keys`` is prose; ``ON`` / ``OR`` are never the name
 # (``AFTER TRUNCATE ON t`` in trigger DDL). ``"TRUNCATE " + t`` and
-# ``"TRUNCATE IF EXISTS " + t`` (upper case, closing quote, ``+``) and the
-# implicit join ``"TRUNCATE " f"{t}"`` (a space before the closing quote; a
-# third quote, as in ``TRUNCATE """``, is the end of a triple-quoted string)
-# count too.
+# ``"TRUNCATE IF EXISTS " + t`` (upper case, a closing quote or Go raw-string
+# backtick, ``+``) and the implicit join ``"TRUNCATE " f"{t}"`` (a space before
+# the closing quote; a third quote, as in ``TRUNCATE """``, is the end of a
+# triple-quoted string) count too.
 _SQL_NAME = r"""(?=[\w`{$%"])(?:[\w.`$%]|""" + _BRACED + r"""|"[^"\s]{1,120}")+"""
 _TRUNCATE_RE = re.compile(
     r"\bTRUNCATE\s+(?:TABLE|DATABASE|ALL\s+TABLES|TEMPORARY\s+TABLE)\b"
-    + r"""|(?-i:\bTRUNCATE)(?:\s+IF\s+EXISTS)?(?:[ \t]*["']\s*\+"""
+    + r"""|(?-i:\bTRUNCATE)(?:\s+IF\s+EXISTS)?(?:[ \t]*["'`]\s*\+"""
     + r"""|[ \t]+["']\s*[rRbBuUfF]{0,2}["'](?!["']))"""
     + r"|(?-i:\bTRUNCATE)\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?!(?:ON|OR)\b)"
     + _SQL_NAME
@@ -746,16 +784,20 @@ def test_scanner_reads_python_ddl_strings():
 
 
 def test_scanner_flags_mutation_statements():
-    assert mutation_kinds("ALTER TABLE t DELETE WHERE x = 1")
-    assert mutation_kinds('f"ALTER TABLE {name}\n            DELETE WHERE x = 1"')
-    assert mutation_kinds("DELETE FROM t WHERE x = 1")
-    assert mutation_kinds("delete from t where x = 1")
-    assert mutation_kinds("Delete From t\n WHERE x = 1")
-    assert mutation_kinds('client.execute("delete from spans")')
-    assert mutation_kinds("DELETE FROM tracer_x a USING tracer_y b WHERE a.id=b.id")
-    assert mutation_kinds("alter table t delete where x = 1")
-    assert mutation_kinds("ALTER TABLE t DROP PARTITION 202401")
-    assert mutation_kinds("ALTER TABLE t APPLY DELETED MASK")
+    exact = [
+        ("ALTER TABLE t DELETE WHERE x = 1", _ALTER_DELETE),
+        ('f"ALTER TABLE {name}\n            DELETE WHERE x = 1"', _ALTER_DELETE),
+        ("DELETE FROM t WHERE x = 1", _DELETE_FROM),
+        ("delete from t where x = 1", _DELETE_FROM),
+        ("Delete From t\n WHERE x = 1", _DELETE_FROM),
+        ('client.execute("delete from spans")', _DELETE_FROM),
+        ("DELETE FROM tracer_x a USING tracer_y b WHERE a.id=b.id", _DELETE_FROM),
+        ("alter table t delete where x = 1", _ALTER_DELETE),
+        ("ALTER TABLE t DROP PARTITION 202401", _DROP_PARTITION),
+        ("ALTER TABLE t APPLY DELETED MASK", _APPLY_MASK),
+    ]
+    for text, kind in exact:
+        assert mutation_counts(text) == {kind: 1}, text
     assert mutation_kinds("ALTER TABLE t UPDATE deleted = 1 WHERE x = 1") == []
     assert mutation_kinds("rows are delete from the cache") == []
     assert mutation_kinds("table_name (str): the table to delete from") == []
@@ -872,6 +914,17 @@ def test_scanner_flags_alter_delete_forms():
         '"ALTER TABLE {t} " r"DELETE WHERE x = 1"',
         "f'ALTER TABLE {t} ' f'DELETE WHERE x = 1'",
         'rf"ALTER TABLE {t} ON CLUSTER {c} " rf"DELETE WHERE x = 1"',
+        # An end-of-line comment after a closing quote or a ``+`` operand.
+        'f"ALTER TABLE {t.name} "  # derived rows\n    f"DELETE WHERE x = 1"',
+        '("ALTER TABLE "  # target\n + t  # table\n + " DELETE WHERE 1")',
+        # Go raw strings joined with a spaced ``+``.
+        "`ALTER TABLE ` + t + ` DELETE WHERE 1`",
+        "`ALTER TABLE ` + db + `.` + t + ` DELETE WHERE 1`",
+        "`ALTER TABLE ` + t + ` ON CLUSTER ` + c + ` DELETE WHERE 1`",
+        "`ALTER TABLE t ` + `DELETE WHERE 1`",
+        # A backtick-quoted table is one SQL token.
+        "ALTER TABLE `db`.`t` DELETE WHERE 1",
+        "ALTER TABLE `db`.`t` ON CLUSTER c DELETE WHERE 1",
     ]
     for form in forms:
         assert mutation_counts(form) == {_ALTER_DELETE: 1}, form
@@ -887,6 +940,16 @@ def test_scanner_flags_alter_delete_forms():
         '"ALTER TABLE " + t + " UPDATE deleted = 1 WHERE x = 1"',
         '"ALTER TABLE " + t + " " + on_cluster + " UPDATE deleted = 1 WHERE 1"',
         "alter table settings, then delete the stale rows",
+        # A comment runs to its line end and joins only after a quote or a
+        # ``+`` operand that a ``+`` follows: a DELETE inside it, a comment
+        # after a parenthesis and an operand with no ``+`` after it do not join.
+        'q = "ALTER TABLE t "  # DELETE WHERE 1 runs later\nrun(q)',
+        '("ALTER TABLE t")  # c\n("DELETE WHERE 1")',
+        '("ALTER TABLE " + t  # table\n " DELETE WHERE 1")',
+        # Backticks: a TTL DELETE after a quoted table or a Go raw-string join is
+        # not an ALTER ... DELETE mutation.
+        "ALTER TABLE `db`.`t` MODIFY TTL ts + INTERVAL 1 DAY DELETE",
+        "`ALTER TABLE ` + t + ` MODIFY TTL ts + INTERVAL 1 DAY DELETE`",
     ):
         assert mutation_counts(text) == {}, text
     # Two separate strings: a keyword list, not one ALTER ... DELETE statement.
@@ -940,6 +1003,9 @@ def test_scanner_flags_truncate_forms():
         '"TRUNCATE " + table',
         '"TRUNCATE IF EXISTS " + t',
         '"TRUNCATE " f"{t}"',
+        # Go raw strings joined with a spaced ``+``.
+        "`TRUNCATE ` + t",
+        "`TRUNCATE IF EXISTS ` + t",
         # Shell and %s substitutions, quoted identifiers, PostgreSQL ONLY.
         'clickhouse-client -q "TRUNCATE ${TABLE}"',
         "TRUNCATE $TABLE;",
@@ -967,6 +1033,7 @@ def test_scanner_flags_truncate_forms():
         "truncate temporary files before upload",
         'msg = """Never TRUNCATE """',
         '"Never TRUNCATE ", "spans"',
+        "`TRUNCATE`, `OPTIMIZE`",
     ):
         assert mutation_counts(text) == {}, text
 
@@ -1020,7 +1087,9 @@ def test_scanner_strips_python_docstrings_only():
         '    q = f"""\n    ALTER TABLE {a}\n    DELETE WHERE 1\n    """\n'
         "    return q\n"
     )
-    assert mutation_counts(doc)  # the prose alone would be flagged
+    # Unstripped, the "delete from" prose that wraps onto "organization_id" in
+    # both docstrings counts, beside the one real ALTER ... DELETE.
+    assert mutation_counts(doc) == {_DELETE_FROM: 2, _ALTER_DELETE: 1}
     assert mutation_counts(_strip_py_docstrings(doc)) == {_ALTER_DELETE: 1}
     ddl_dict = 'ddl = {\n    "k":\n        """DELETE FROM t WHERE 1""",\n}\n'
     assert mutation_counts(_strip_py(ddl_dict)) == {_DELETE_FROM: 1}
@@ -1252,9 +1321,8 @@ def test_clickhouse_hard_deletes_stay_inside_the_allowlist():
 def test_allowlists_name_existing_files_and_give_reasons():
     for rel in (*MUTATION_ALLOWLIST, *ERASURE_EXEMPT_FILES):
         assert (REPO_ROOT / rel).is_file(), f"allowlisted file {rel} does not exist"
-    if (REPO_ROOT / EE_CLOUD_PREFIX).is_dir():
-        for rel in EE_MUTATION_CEILINGS:
-            assert (REPO_ROOT / rel).is_file(), f"EE ceiling file {rel} does not exist"
+    # EE ceiling files are not required to exist: other EE branches may lack
+    # them, and a missing file holds 0 deletes, which is within its ceiling.
     for _counts, reason in (
         *MUTATION_ALLOWLIST.values(),
         *EE_MUTATION_CEILINGS.values(),
