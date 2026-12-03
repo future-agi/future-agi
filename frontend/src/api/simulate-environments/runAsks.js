@@ -8,8 +8,10 @@ import axios, { endpoints } from "src/utils/axios";
 export const MAX_ASK_CALLS = 500;
 export const MAX_ASK_QUESTIONS = 5;
 export const MAX_ASK_CATEGORIES = 8;
+// An ask gives at most this many answers: its calls times its questions.
+export const MAX_ASK_ANSWERS = 1000;
 
-// An ask still answering is read again this often, until it finishes or stops.
+// An ask with answers still to land is read again this often.
 export const RUNNING_POLL_MS = 5000;
 
 export const runAsksKey = (executionId) => ["simulation-run-asks", executionId];
@@ -18,14 +20,32 @@ export const runAskKey = (executionId, askId) => [
   askId,
 ];
 
-const running = (ask) => ask?.status === "running";
+/**
+ * True while an ask still has answers to land: it is answering, or it stopped
+ * with claimed rows still pending. A stop leaves the rows already being answered
+ * to finish, so the page reads until `pending` (on the summary and the detail)
+ * is 0, not until the status leaves running.
+ */
+export const stillLanding = (ask) =>
+  ask?.status === "running" || (ask?.pending ?? 0) > 0;
+
+/** How often one ask's detail is read again: while it has answers to land. */
+export const askPollInterval = (ask) =>
+  stillLanding(ask) ? RUNNING_POLL_MS : false;
+
+/** How often the list is read again: while any shown ask has answers to land. */
+export const asksPollInterval = (data) =>
+  data?.pages?.some((page) => page.results.some(stillLanding))
+    ? RUNNING_POLL_MS
+    : false;
 
 // The page shows a failure where it happened, so the app-wide toast stays quiet.
 const QUIET = { errorHandled: true };
 
 /**
  * This run's asks, newest first, a page (20) at a time: `fetchNextPage` reads
- * the older ones. While any shown ask is running, the shown pages are read again.
+ * the older ones. While any shown ask has answers to land, the shown pages are
+ * read again.
  */
 export function useRunAsks(executionId, { enabled = true } = {}) {
   return useInfiniteQuery({
@@ -40,10 +60,7 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
     getNextPageParam: (last) =>
       last.current_page < last.total_pages ? last.current_page + 1 : undefined,
     enabled: !!executionId && enabled,
-    refetchInterval: (query) =>
-      query.state.data?.pages?.some((page) => page.results.some(running))
-        ? RUNNING_POLL_MS
-        : false,
+    refetchInterval: (query) => asksPollInterval(query.state.data),
     meta: QUIET,
   });
 }
@@ -57,8 +74,7 @@ export function useRunAsk(executionId, askId) {
         .get(endpoints.runResultsV3.askDetail(executionId, askId))
         .then((response) => response.data),
     enabled: !!executionId && !!askId,
-    refetchInterval: (query) =>
-      running(query.state.data) ? RUNNING_POLL_MS : false,
+    refetchInterval: (query) => askPollInterval(query.state.data),
     meta: QUIET,
   });
 }
