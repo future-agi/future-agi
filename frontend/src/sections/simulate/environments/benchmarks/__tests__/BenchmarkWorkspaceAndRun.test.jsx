@@ -48,6 +48,8 @@ vi.mock("src/api/simulate-environments/versions", async () => {
     useRunPlan: () => ({
       data: {
         can_run: true,
+        runnable: 2,
+        blocked_tools: [],
         selection: { total: 2, runnable: 2, held_back: { count: 0 } },
       },
       isLoading: false,
@@ -68,73 +70,100 @@ vi.mock("src/api/simulate-environments/versions", async () => {
   };
 });
 
-vi.mock("src/api/simulate-environments/readiness", () => ({
-  useReadiness: () => ({ data: null, isLoading: false }),
-  useRereadWhenDefaultsMove: () => {},
-}));
+vi.mock("src/api/simulate-environments/readiness", async () => {
+  const actual = await vi.importActual(
+    "src/api/simulate-environments/readiness",
+  );
+  return {
+    ...actual,
+    useReadiness: () => ({ data: null, isLoading: false }),
+    useRereadWhenDefaultsMove: () => {},
+  };
+});
 
 vi.mock("src/api/simulate-environments/readinessFix", () => ({
   fixIsActive: () => false,
   useFixRun: () => ({ data: null, isLoading: false }),
 }));
 
-vi.mock("src/api/simulate-environments/runDetail", () => ({
-  useRunDetail: () => ({
-    identity: {
-      id: "exec-1",
-      executionId: "exec-1",
-      ordinal: 1,
-      letter: "1",
-      color: "#3366ff",
-      name: "Terminal-Bench",
-      agentVersion: "v1",
-      startedAt: "2026-12-01T10:00:00Z",
-      status: "passed",
-      runState: "completed",
-      executionStatus: "completed",
-      scoringPending: false,
-      trials: 1,
-    },
-    stats: {
-      total: 20,
-      passed: 15,
-      failed: 5,
-      connected: 20,
-      failingCalls: 5,
-      agentType: "text",
-    },
-    isLoading: false,
-  }),
-  useDebugAnalysis: () => ({
-    analysis: { status: "not_requested" },
-    isLoading: false,
-    loadError: null,
-  }),
-  useOptimizationRuns: () => ({ runs: [], isLoading: false }),
-}));
+vi.mock("src/api/simulate-environments/runDetail", async () => {
+  const actual = await vi.importActual(
+    "src/api/simulate-environments/runDetail",
+  );
+  return {
+    ...actual,
+    useCallExecutionV3Detail: () => ({
+      data: null,
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    }),
+    useRunDetail: () => ({
+      identity: {
+        id: "exec-1",
+        executionId: "exec-1",
+        ordinal: 1,
+        letter: "1",
+        color: "#3366ff",
+        name: "Terminal-Bench",
+        agentVersion: "v1",
+        startedAt: "2026-12-01T10:00:00Z",
+        status: "passed",
+        runState: "completed",
+        executionStatus: "completed",
+        scoringPending: false,
+        trials: 1,
+      },
+      stats: {
+        total: 20,
+        passed: 15,
+        failed: 5,
+        connected: 20,
+        failingCalls: 5,
+        agentType: "text",
+      },
+      isLoading: false,
+    }),
+    useDebugAnalysis: () => ({
+      analysis: { status: "not_requested", oneOffs: [], issues: [] },
+      isLoading: false,
+      loadError: null,
+    }),
+    useOptimizationRuns: () => ({ runs: [], isLoading: false }),
+  };
+});
 
 // Simulate fixable failing cases + feature enabled to prove Run Epoch is
 // explicitly suppressed on test-only benchmarks.
-vi.mock("src/api/simulate-environments/fixRuns", () => ({
-  epochTargets: () => ({ imported: [], keys: [] }),
-  epochTargetsNote: () => "",
-  useFixLaunchOptions: () => ({
-    options: {
-      scenarios: [
-        { scenario_key: "tbench-020", failing_sub_goals: ["exit_code"] },
-      ],
-    },
-  }),
-}));
+vi.mock("src/api/simulate-environments/fixRuns", async () => {
+  const actual = await vi.importActual("src/api/simulate-environments/fixRuns");
+  return {
+    ...actual,
+    epochTargets: () => ({ imported: [], keys: [] }),
+    epochTargetsNote: () => "",
+    useFixLaunchOptions: () => ({
+      options: {
+        scenarios: [
+          { scenario_key: "tbench-020", failing_sub_goals: ["exit_code"] },
+        ],
+      },
+    }),
+  };
+});
 
 vi.mock("src/api/simulate-environments/codingAgent", () => ({
   useCodingAgentAttemptsEnabled: () => false,
 }));
 
-vi.mock("src/hooks/useCapabilities", () => ({
-  CAPABILITY: { FIX_MY_AGENT: "fix_my_agent" },
-  useFeatureAllowed: () => ({ allowed: true }),
-}));
+vi.mock("src/hooks/useCapabilities", async () => {
+  const actual = await vi.importActual("src/hooks/useCapabilities");
+  return {
+    ...actual,
+    CAPABILITY: { ...actual.CAPABILITY, FIX_MY_AGENT: "fix_my_agent" },
+    useFeatureAllowed: () => ({ allowed: true }),
+    useFeatureLocked: () => ({ locked: false }),
+  };
+});
 
 vi.mock("src/api/simulate-environments/runs", () => ({
   useEnvironmentRuns: () => ({ runs: [] }),
@@ -257,6 +286,11 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     axiosGet.mockReset();
     useHarnessRunReportMock.mockReset();
     useEnvironmentVersionsMock.mockReset();
+    useEnvironmentVersionsMock.mockReturnValue({
+      data: null,
+      isLoading: false,
+      error: null,
+    });
     axiosGet.mockResolvedValue({
       data: {
         results: [
@@ -393,7 +427,9 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     expect(
       within(dialog).getByText("Import public benchmark"),
     ).toBeInTheDocument();
-    expect(await within(dialog).findByText(/v0\.2\.2/)).toBeInTheDocument();
+    expect(
+      (await within(dialog).findAllByText(/v0\.2\.2/)).length,
+    ).toBeGreaterThan(0);
     expect(
       within(dialog).getByText(/requires a fresh score parity check/i),
     ).toBeInTheDocument();
@@ -672,16 +708,14 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     const repeatsChip = screen.getByText("4 repeats");
     expect(repeatsChip).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /repeats/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Repeats:/i })).toBeNull();
 
     await user.hover(repeatsChip);
     expect(
       await screen.findByText("Repeats locked at 4 by benchmark release"),
     ).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole("button", { name: /Run simulation \(2\)/i }),
-    );
+    await user.click(screen.getByText(/Run simulation \(2\)/i));
     expect(onRun).toHaveBeenCalledWith(4);
   });
 

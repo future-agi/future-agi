@@ -277,13 +277,16 @@ class TestBenchmarkCatalogAndOrgScopedPrivateRepos:
 
         # Org B NEVER sees Org A's private benchmark and gets 404 on probe
         org_b = Organization.objects.create(name="Org B")
-        ws_b = Workspace.no_workspace_objects.create(
-            name="Org B WS", organization=org_b, is_default=True
-        )
         user_b = User.objects.create_user(
             email=f"orgb-{uuid.uuid4().hex[:8]}@example.com",
             password="Password123!",
             organization=org_b,
+        )
+        ws_b = Workspace.no_workspace_objects.create(
+            name="Org B WS",
+            organization=org_b,
+            is_default=True,
+            created_by=user_b,
         )
         org_b_client = APIClient()
         org_b_client.force_authenticate(user=user_b)
@@ -894,8 +897,6 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
         )
         test_exec = TestExecution.no_workspace_objects.create(
             run_test=run_test,
-            organization=organization,
-            workspace=workspace,
             status="completed",
             total_scenarios=len(scenario_keys),
         )
@@ -958,9 +959,9 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
                 }
             call = CallExecution.no_workspace_objects.create(
                 test_execution=test_exec,
-                organization=organization,
-                workspace=workspace,
+                scenario_id=scenario.scenario_id,
                 status=CallExecution.CallStatus.COMPLETED,
+                simulation_call_type=CallExecution.SimulationCallType.TEXT,
                 call_metadata={
                     "harness_outcome_status": "passed",
                     "hosted_harness_receipt": {"status": "passed"},
@@ -1062,9 +1063,9 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
         # Direct call with terminal_task / grader_cmd NEVER executes shell and fails closed
         rce_call = CallExecution.no_workspace_objects.create(
             test_execution=test_exec,
-            organization=organization,
-            workspace=workspace,
+            scenario_id=scenarios[0].scenario_id,
             status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
             call_metadata={},
         )
         rce_verdict = grade_benchmark_trial(
@@ -1127,18 +1128,20 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
         retail_job = HostedHarnessJob.no_workspace_objects.get(
             id=retail_locked["environment_id"]
         )
+        first_retail_scenario = HostedHarnessScenario.no_workspace_objects.filter(
+            job=retail_job
+        ).first()
+        assert first_retail_scenario is not None
         test_exec = TestExecution.no_workspace_objects.create(
             run_test=retail_job.run_test,
-            organization=organization,
-            workspace=workspace,
             status="completed",
             total_scenarios=1,
         )
         call = CallExecution.no_workspace_objects.create(
             test_execution=test_exec,
-            organization=organization,
-            workspace=workspace,
+            scenario_id=first_retail_scenario.scenario_id,
             status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
             call_metadata={"harness_outcome_status": "passed"},
         )
         # 1. Real final_db mismatch against authoritative sealed expected_db for retail-1 -> FAIL
@@ -1202,8 +1205,7 @@ class TestOfficialBenchmarkScoreSeparationAndExactMath:
         )
         sdk_call = CallExecution.no_workspace_objects.create(
             test_execution=test_exec,
-            organization=organization,
-            workspace=workspace,
+            scenario_id=first_retail_scenario.scenario_id,
             status=CallExecution.CallStatus.PENDING,
             simulation_call_type=CallExecution.SimulationCallType.TEXT,
             call_metadata={},
@@ -1355,13 +1357,16 @@ class TestTenancyAndRBAC:
 
         # Org B cannot read or mutate Org A's import
         other_org = Organization.objects.create(name="Other Org")
-        other_ws = Workspace.no_workspace_objects.create(
-            name="Other WS", organization=other_org, is_default=True
-        )
         other_user = User.objects.create_user(
             email=f"other-{uuid.uuid4().hex[:8]}@example.com",
             password="Password123!",
             organization=other_org,
+        )
+        other_ws = Workspace.no_workspace_objects.create(
+            name="Other WS",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
         )
         other_client = APIClient()
         other_client.force_authenticate(user=other_user)
@@ -1391,7 +1396,10 @@ class TestTenancyAndRBAC:
 
         # Workspace B inside Org A cannot read Org A / Workspace A's import
         ws_b = Workspace.no_workspace_objects.create(
-            name="Workspace B", organization=organization, is_default=False
+            name="Workspace B",
+            organization=organization,
+            is_default=False,
+            created_by=user,
         )
         ws_b_client = APIClient()
         ws_b_client.force_authenticate(user=user)

@@ -2260,7 +2260,7 @@ def lock_benchmark_import(
 
     with transaction.atomic():
         locked_import = (
-            HarnessBenchmarkImport.no_workspace_objects.select_for_update()
+            HarnessBenchmarkImport.no_workspace_objects.select_for_update(of=("self",))
             .select_related("organization", "workspace", "supersedes_environment")
             .get(id=benchmark_import.id)
         )

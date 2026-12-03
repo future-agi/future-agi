@@ -681,6 +681,7 @@ import type {
   HarnessBenchmarkCatalogListApi,
   HarnessBenchmarkImportApi,
   HarnessBenchmarkImportCreateApi,
+  HarnessBenchmarkImportForbiddenApi,
   HarnessBenchmarkLockRequestApi,
   HarnessBenchmarkParityCheckRequestApi,
   HarnessBenchmarkParityFixRequestApi,
@@ -125207,7 +125208,7 @@ export type simulateApiHarnessBenchmarksImportsCreateResponse400 = {
 };
 
 export type simulateApiHarnessBenchmarksImportsCreateResponse403 = {
-  data: ApiTextErrorResponseApi;
+  data: HarnessBenchmarkImportForbiddenApi;
   status: 403;
 };
 

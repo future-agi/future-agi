@@ -6,6 +6,17 @@ from collections.abc import Mapping
 
 from rest_framework import serializers
 
+from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
+
+
+class HarnessBenchmarkImportForbiddenSerializer(ViewerReadOnlyErrorSerializer):
+    """A Viewer's refusal (``code``, ``detail``, ``action``), or a private-benchmark
+    access refusal (``error``, ``message``, ``retryable``)."""
+
+    detail = serializers.CharField(required=False, allow_blank=True)
+    error = serializers.CharField(required=False)
+    retryable = serializers.BooleanField(required=False)
+
 
 class HarnessBenchmarkTrialArtifactsSerializer(serializers.Serializer):
     """Strictly typed caller-observed trial artifacts for run-time benchmark grading.

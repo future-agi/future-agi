@@ -11,6 +11,7 @@ from accounts.authentication import viewer_denied
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkCatalogListSerializer,
     HarnessBenchmarkImportCreateSerializer,
+    HarnessBenchmarkImportForbiddenSerializer,
     HarnessBenchmarkImportSerializer,
     HarnessBenchmarkLockRequestSerializer,
     HarnessBenchmarkParityCheckRequestSerializer,
@@ -77,7 +78,7 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         responses={
             201: HarnessBenchmarkImportSerializer,
             400: ApiTextErrorResponseSerializer,
-            403: ApiTextErrorResponseSerializer,
+            403: HarnessBenchmarkImportForbiddenSerializer,
             404: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
