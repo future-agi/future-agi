@@ -428,6 +428,7 @@ jobs:
             -p 19000:9000 \
             -v "$PWD/.ci/clickhouse-test-config.xml:/etc/clickhouse-server/config.d/test-overrides.xml:ro" \
             -v "$PWD/.ci/clickhouse-storage-policy.xml:/etc/clickhouse-server/config.d/001_storage_policy.xml:ro" \
+            -v "$GITHUB_WORKSPACE/deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro" \
             clickhouse/clickhouse-server:25.3-alpine
 
           for i in {1..60}; do

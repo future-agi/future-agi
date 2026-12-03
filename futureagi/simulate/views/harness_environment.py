@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from django.conf import settings
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status, viewsets
@@ -17,12 +18,13 @@ from simulate.models import (
     EvidenceImport,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.evidence_import import DatasetColumns
+from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
     environment_jobs,
     owned_by,
+    owned_by_any,
 )
-from simulate.selectors.agent_fix_issue import issue_scenarios
+from simulate.selectors.agent_fix_issue import import_open_job, issue_scenarios
 from simulate.selectors.agent_fix_outside import cases_readable, import_readable
 from simulate.selectors.evidence_import import (
     environment_evidence_import,
@@ -30,6 +32,14 @@ from simulate.selectors.evidence_import import (
     evidence_project,
     import_bundle,
     open_evidence_imports,
+)
+from simulate.selectors.evidence_review import (
+    case_detail,
+    import_review,
+    is_agent_project,
+    linked_agent_ids,
+    peek,
+    review_import,
 )
 from simulate.selectors.held_back import (
     coding_agent_key,
@@ -49,10 +59,17 @@ from simulate.serializers.compare_runs import (
 from simulate.serializers.evidence_import import (
     EvidenceImportAddResponseSerializer,
     EvidenceImportAddSerializer,
+    EvidenceImportCaseDetailSerializer,
     EvidenceImportCreateSerializer,
     EvidenceImportDraftSerializer,
     EvidenceImportListItemSerializer,
+    EvidenceImportMergeSerializer,
+    EvidenceImportRejectSerializer,
+    EvidenceImportReviewSerializer,
+    EvidenceImportRunEpochSerializer,
     EvidenceImportSerializer,
+    EvidencePeekQuerySerializer,
+    EvidencePeekSerializer,
 )
 from simulate.serializers.harness_actors import (
     HarnessActorChangesSerializer,
@@ -71,6 +88,20 @@ from simulate.serializers.harness_actors import (
     HarnessEnvironmentFileUploadedSerializer,
     HarnessEnvironmentFileUploadSerializer,
     editor_problems,
+)
+from simulate.serializers.harness_design_review import (
+    DesignApproveRequestSerializer,
+    DesignEditRequestSerializer,
+    DesignImpactQuerySerializer,
+    DesignImpactSerializer,
+    DesignReviewSerializer,
+    DesignSourceRemoveRequestSerializer,
+    DesignSourcesSerializer,
+    ScratchDesignApproveRequestSerializer,
+    ScratchDesignEditRequestSerializer,
+    ScratchDesignEditsSerializer,
+    ScratchDesignImpactQuerySerializer,
+    ScratchDesignImpactSerializer,
 )
 from simulate.serializers.harness_environment import (
     HarnessAgentCredentialsResponseSerializer,
@@ -96,8 +127,12 @@ from simulate.serializers.harness_environment import (
     HarnessDraftValidateSerializer,
     HarnessEnvironmentAddEvaluationSerializer,
     HarnessEnvironmentAvailableEvalsSerializer,
+    HarnessEnvironmentBuildRetrySerializer,
+    HarnessEnvironmentDetailQuerySerializer,
     HarnessEnvironmentDetailSerializer,
+    HarnessEnvironmentDetailV2Serializer,
     HarnessEnvironmentEvalEditSerializer,
+    HarnessEnvironmentEvalRequirementSerializer,
     HarnessEnvironmentListQuerySerializer,
     HarnessEnvironmentListResponseSerializer,
     HarnessEnvironmentRenameSerializer,
@@ -148,6 +183,7 @@ from simulate.serializers.harness_environment import (
     HarnessVersionsSerializer,
 )
 from simulate.serializers.harness_job import (
+    HARNESS_OPERATION_KEY,
     HarnessRunCreateResponseSerializer,
     HarnessRunCreateSerializer,
 )
@@ -165,13 +201,19 @@ from simulate.services import (
     harness_file_roles,
 )
 from simulate.services.agent_fix_agents import with_epoch_pickable
+from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
+from simulate.services.evidence_drafts import start_drafting, stop_batches
 from simulate.services.evidence_import import (
+    ImportSettings,
     TranscriptInput,
     add_to_suite,
     create_dataset_import,
     create_evidence_import,
     create_transcript_import,
     discard_evidence_import,
+    merge_cases,
+    reject_cases,
+    selected_sources,
 )
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
@@ -200,7 +242,7 @@ from simulate.services.harness_verify import (
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError, VersionPicks
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
@@ -359,7 +401,28 @@ def _editable_import(job, identifier):
             " that epoch's page.",
             status_code=409,
         )
+    if import_open_job(evidence_import) is not None:
+        raise HostedHarnessError(
+            "evidence_import_in_epoch",
+            "Run Epoch already started from this import.",
+            status_code=409,
+        )
     return evidence_import
+
+
+class HarnessEnvironmentDetailAutoSchema(ManagementAPIAutoSchema):
+    def get_response_serializers(self):
+        return {
+            **super().get_response_serializers(),
+            200: HarnessEnvironmentDetailSerializer,
+        }
+
+    def get_responses(self):
+        responses = super().get_responses()
+        responses["200"]["x-contract-version-2"] = self.serializer_to_schema(
+            HarnessEnvironmentDetailV2Serializer()
+        )
+        return responses
 
 
 class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
@@ -411,7 +474,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if identifier is None:
             return None
         return (
-            self._queryset(request, designs=designs, adaptations=adaptations)
+            self._scoped_jobs(request, designs=designs, adaptations=adaptations)
             .filter(id=identifier)
             .first()
         )
@@ -830,6 +893,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         return Response(harness_actor_reads.read_actors(job))
 
+    @viewer_denied("change actors")
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
         responses={200: HarnessActorWrittenSerializer},
@@ -864,6 +928,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         )
 
+    @viewer_denied("change actors")
     @validated_request(
         request_serializer=HarnessActorWriteSerializer,
         responses={200: HarnessActorWrittenSerializer},
@@ -877,6 +942,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """Replace one actor in the draft, as a whole record or as changes to it; its id never changes."""
         return self._actor_edit(request, pk, op="replace", actor_id=actor_id)
 
+    @viewer_denied("change actors")
     @validated_request(
         query_serializer=HarnessActorDeleteQuerySerializer,
         responses={200: HarnessActorWrittenSerializer},
@@ -888,6 +954,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         """Take one actor out of the draft; refused while a scenario includes it."""
         return self._actor_edit(request, pk, op="delete", actor_id=actor_id)
 
+    @viewer_denied("change actors")
     @validated_request(
         request_serializer=HarnessActorValidateSerializer,
         responses={200: HarnessActorValidationSerializer},
@@ -928,6 +995,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         )
 
+    @viewer_denied("change actor limits")
     @validated_request(
         request_serializer=HarnessActorLimitsWriteSerializer,
         responses={200: HarnessActorListSerializer},
@@ -954,6 +1022,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         )
 
+    @viewer_denied("change actors")
     @validated_request(
         request_serializer=HarnessActorUnresolvedAcceptSerializer,
         responses={200: HarnessActorListSerializer},
@@ -1512,6 +1581,286 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @validated_request(
+        responses={200: DesignReviewSerializer},
+        operation_id="simulate_api_harness-environments_design_review",
+    )
+    @action(detail=True, methods=["get"], url_path="design-review")
+    def design_review(self, request, pk=None):
+        from simulate.services.harness_design_review import design_document
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(design_document(job))
+
+    @viewer_denied("change the environment's design")
+    @validated_request(
+        request_serializer=DesignEditRequestSerializer,
+        responses={200: DesignReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_review_edit",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/edits")
+    def add_design_edit(self, request, pk=None):
+        from simulate.services.harness_design_review import add_edit, design_document
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        job = add_edit(
+            job,
+            op=body["op"],
+            kind=body["kind"],
+            item_id=body["id"],
+            text=body.get("text"),
+            user=request.user,
+        )
+        return Response(design_document(job))
+
+    @viewer_denied("change the environment's design")
+    @swagger_auto_schema(
+        responses={200: DesignReviewSerializer},
+        operation_id="simulate_api_harness-environments_design_review_undo",
+    )
+    @action(
+        detail=True,
+        methods=["delete"],
+        url_path=r"design-review/edits/(?P<edit_id>[0-9a-f]{32})",
+    )
+    def undo_design_edit(self, request, pk=None, edit_id=None):
+        from simulate.services.harness_design_review import design_document, undo_edit
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        job = undo_edit(job, edit_id, user=request.user)
+        return Response(design_document(job))
+
+    @validated_request(
+        query_serializer=DesignImpactQuerySerializer,
+        responses={200: DesignImpactSerializer},
+        operation_id="simulate_api_harness-environments_design_review_impact",
+    )
+    @action(detail=True, methods=["get"], url_path="design-review/impact")
+    def design_impact(self, request, pk=None):
+        from simulate.services.harness_design_review import impact
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(impact(job, query["kind"], query["id"]))
+
+    @viewer_denied("approve the environment's design")
+    @validated_request(
+        request_serializer=DesignApproveRequestSerializer,
+        responses={200: DesignReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_review_approve",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/approve")
+    def approve_design(self, request, pk=None):
+        from simulate.services.harness_design_review import approve, design_document
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        base_url = (
+            getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
+            or request.build_absolute_uri("/")
+        ).rstrip("/")
+        job = approve(
+            job,
+            user=request.user,
+            base_url=base_url,
+            revision=request.validated_data["revision"],
+            sources=request.validated_data.get("sources"),
+            request=request,
+        )
+        return Response(design_document(job))
+
+    @viewer_denied("change the environment's sources")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: DesignSourcesSerializer},
+        operation_id="simulate_api_harness-environments_design_review_sources_retry",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/sources/retry")
+    def retry_design_sources(self, request, pk=None):
+        from simulate.services.harness_design_review_sources import retry_sources
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response({"source_review_id": retry_sources(request, job)})
+
+    @viewer_denied("change the environment's sources")
+    @validated_request(
+        request_serializer=DesignSourceRemoveRequestSerializer,
+        responses={200: DesignSourcesSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_review_sources_remove",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/sources/remove")
+    def remove_design_source(self, request, pk=None):
+        from simulate.services.harness_design_review_sources import remove_source
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(
+            {
+                "source_review_id": remove_source(
+                    request, job, request.validated_data["key"]
+                )
+            }
+        )
+
+    @viewer_denied("start the build again")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={202: HarnessEnvironmentBuildRetrySerializer},
+        operation_id="simulate_api_harness-environments_build_retry",
+        operation_description=(
+            "Start a stopped build again from its approved design. A build that "
+            "already froze its world and scenarios resumes at the release checks."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="build/retry")
+    def retry_build(self, request, pk=None):
+        from simulate.services.harness_build_retry import retry_failed_build
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        job, resume_from = retry_failed_build(
+            job,
+            user=request.user,
+            base_url=_public_base_url(request),
+            request=request,
+        )
+        return Response(
+            {
+                "environment_id": str(job.id),
+                "state": job.state,
+                "resume_from": resume_from,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @viewer_denied("discard the environment's design")
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={200: DesignReviewSerializer},
+        operation_id="simulate_api_harness-environments_design_review_discard",
+    )
+    @action(detail=True, methods=["post"], url_path="design-review/discard")
+    def discard_design(self, request, pk=None):
+        from simulate.services.harness_design_review import design_document, discard
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        return Response(design_document(discard(job, user=request.user)))
+
+    @validated_request(
+        responses={200: ScratchDesignEditsSerializer},
+        operation_id="simulate_api_harness-environments_design_edits",
+    )
+    @action(detail=True, methods=["get"], url_path="design-edits")
+    def design_edits(self, request, pk=None):
+        from simulate.services.harness_design_edits import edits_document
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        return Response(edits_document(job))
+
+    @viewer_denied("change the environment's design")
+    @validated_request(
+        request_serializer=ScratchDesignEditRequestSerializer,
+        responses={200: ScratchDesignEditsSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_edits_add",
+    )
+    @action(detail=True, methods=["post"], url_path="design-edits/edits")
+    def add_scratch_design_edit(self, request, pk=None):
+        from simulate.services.harness_design_edits import add_edit, edits_document
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        body = request.validated_data
+        job = add_edit(
+            job,
+            op=body["op"],
+            section=body["section"],
+            index=body["index"],
+            text=body.get("text"),
+            user=request.user,
+        )
+        return Response(edits_document(job))
+
+    @viewer_denied("change the environment's design")
+    @swagger_auto_schema(
+        responses={200: ScratchDesignEditsSerializer},
+        operation_id="simulate_api_harness-environments_design_edits_undo",
+    )
+    @action(
+        detail=True,
+        methods=["delete"],
+        url_path=r"design-edits/edits/(?P<edit_id>[0-9a-f]{32})",
+    )
+    def undo_scratch_design_edit(self, request, pk=None, edit_id=None):
+        from simulate.services.harness_design_edits import edits_document, undo_edit
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        job = undo_edit(job, edit_id, user=request.user)
+        return Response(edits_document(job))
+
+    @validated_request(
+        query_serializer=ScratchDesignImpactQuerySerializer,
+        responses={200: ScratchDesignImpactSerializer},
+        operation_id="simulate_api_harness-environments_design_edits_impact",
+    )
+    @action(detail=True, methods=["get"], url_path="design-edits/impact")
+    def scratch_design_impact(self, request, pk=None):
+        from simulate.services.harness_design_edits import impact
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        return Response(impact(job, query["section"], query["index"]))
+
+    @viewer_denied("approve the environment's design")
+    @validated_request(
+        request_serializer=ScratchDesignApproveRequestSerializer,
+        responses={200: ScratchDesignEditsSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_design_edits_approve",
+    )
+    @action(detail=True, methods=["post"], url_path="design-edits/approve")
+    def approve_scratch_design(self, request, pk=None):
+        from simulate.services.harness_design_edits import approve, edits_document
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = self._job(request, pk, designs=True)
+        if job is None:
+            return self._not_found()
+        job = approve(
+            job,
+            user=request.user,
+            revision=request.validated_data["revision"],
+            base_url=_public_base_url(request),
+        )
+        return Response(edits_document(job))
+
+    @validated_request(
         request_serializer=EvidenceImportCreateSerializer,
         responses={201: EvidenceImportSerializer},
         reject_unknown_fields=True,
@@ -1531,6 +1880,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # needs a suite version: refused before anything is imported.
             require_held_back(job)
         body = request.validated_data
+        settings = ImportSettings(
+            goal=body["goal"],
+            starting_data=body["starting_data"],
+            suite=body["suite"],
+            tags=body["tags"],
+        )
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
             evidence_import = create_transcript_import(
                 environment=job,
@@ -1540,6 +1895,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 ],
                 production=body.get("production", False),
                 user=request.user,
+                settings=settings,
             )
             return Response(
                 EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
@@ -1556,10 +1912,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             evidence_import, evidence = create_dataset_import(
                 environment=job,
                 dataset=dataset,
-                columns=DatasetColumns(**body["columns"]),
-                row_ids=[str(row_id) for row_id in body["ids"]],
+                columns=body["columns"],
+                row_ids=[str(row_id) for row_id in body.get("ids") or []],
                 production=body.get("production", False),
+                all_rows=body["selected_all_rows"],
                 user=request.user,
+                settings=settings,
             )
             return Response(
                 EvidenceImportSerializer(
@@ -1572,12 +1930,25 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         )
         if project is None:
             raise NotFound("Project not found in this environment's workspace")
+        selection = body.get("selection")
         evidence_import, evidence = create_evidence_import(
             environment=job,
             project=project,
             source_kind=body["source_kind"],
-            source_ids=[str(source_id) for source_id in body["ids"]],
+            source_ids=(
+                selected_sources(
+                    project,
+                    body["source_kind"],
+                    selection,
+                    user=request.user,
+                    workspace=getattr(request, "workspace", None),
+                )
+                if selection is not None
+                else [str(source_id) for source_id in body["ids"]]
+            ),
             user=request.user,
+            settings=settings,
+            selection=selection,
         )
         return Response(
             EvidenceImportSerializer(
@@ -1646,7 +2017,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @validated_request(
         request_serializer=EvidenceImportDraftSerializer,
-        responses={202: EvidenceImportSerializer},
+        responses={202: EvidenceImportReviewSerializer},
         reject_unknown_fields=True,
     )
     @action(
@@ -1655,32 +2026,215 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/draft",
     )
     def draft_evidence_cases(self, request, pk=None, import_id=None):
-        """Ask the environment's builder to draft a scenario for each of an import's
-        waiting cases. The turn runs in a chat of the import's own; nothing it does
-        reaches the environment until a person adds the drafted cases."""
-        from simulate.services.evidence_drafts import start_drafting
-        from simulate.services.hosted_harness_ingress import _public_base_url
-
+        """Queue an import's waiting cases for the environment's builder, which
+        drafts them DRAFT_BATCH at a time, one batch after another. Each turn runs
+        in a chat of the import's own; nothing it does reaches the environment
+        until a person adds the drafted cases."""
         version_reads.require_versioning()
         job = self._job(request, pk)
         identifier = _uuid_or_none(import_id)
         if job is None or identifier is None:
             return self._not_found()
         evidence_import = _editable_import(job, identifier)
+        body = request.validated_data
         start_drafting(
             evidence_import,
-            [str(case_id) for case_id in request.validated_data["case_ids"]],
-            endpoint_base_url=_public_base_url(request),
+            None if body["all_pending"] else [str(one) for one in body["case_ids"]],
             user=request.user,
-            shows=request.validated_data.get("shows") or {},
+            shows=body["shows"],
         )
-        # start_drafting links the drafting job on its own locked copy; the answer
-        # must say drafting has started, or the review never asks again.
-        evidence_import.refresh_from_db()
+        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+
+    @validated_request(
+        request_serializer=EmptyRequestSerializer,
+        responses={202: EvidenceImportReviewSerializer},
+        operation_id="simulate_api_harness-environments_stop_evidence_drafting",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/draft/stop",
+    )
+    def stop_evidence_drafting(self, request, pk=None, import_id=None):
+        """Stop drafting between batches: the batch drafting now finishes and keeps
+        its drafts, and no further batch starts. Asking again changes nothing."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        stop_batches(_editable_import(job, identifier))
+        return self._review(job, identifier, status.HTTP_202_ACCEPTED)
+
+    def _review(self, job, identifier, code=status.HTTP_200_OK) -> Response:
+        evidence_import = review_import(job, identifier)
+        if evidence_import is None:
+            raise NotFound("Evidence import not found")
         return Response(
-            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data,
-            status=status.HTTP_202_ACCEPTED,
+            EvidenceImportReviewSerializer(
+                import_review(
+                    evidence_import,
+                    epoch_blocker=import_epoch_blocker(evidence_import),
+                )
+            ).data,
+            status=code,
         )
+
+    @validated_request(
+        responses={200: EvidenceImportReviewSerializer},
+        operation_id="simulate_api_harness-environments_evidence_import_review",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/review",
+    )
+    def evidence_import_review(self, request, pk=None, import_id=None):
+        """An import as its review and its drafting progress read it: from the
+        database only, with no source read, so it can be asked every few seconds."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        return self._review(job, identifier)
+
+    @validated_request(
+        responses={200: EvidenceImportCaseDetailSerializer},
+        operation_id="simulate_api_harness-environments_evidence_import_case",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=(
+            r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})"
+            r"/cases/(?P<case_id>[0-9a-fA-F-]{36})"
+        ),
+    )
+    def evidence_import_case(self, request, pk=None, import_id=None, case_id=None):
+        """One case of an import with its source read now, redacted, and the
+        scenario the builder drafted for it."""
+        job = self._job(request, pk)
+        identifier, case_identifier = _uuid_or_none(import_id), _uuid_or_none(case_id)
+        if job is None or identifier is None or case_identifier is None:
+            return self._not_found()
+        evidence_import = environment_evidence_import(job, identifier)
+        case = (
+            evidence_import.cases.filter(id=case_identifier).first()
+            if evidence_import is not None
+            else None
+        )
+        if evidence_import is None or case is None:
+            raise NotFound("Evidence case not found")
+        return Response(
+            EvidenceImportCaseDetailSerializer(
+                case_detail(job, evidence_import, case)
+            ).data
+        )
+
+    @validated_request(
+        request_serializer=EvidenceImportRejectSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_reject_evidence_cases",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/reject",
+    )
+    def reject_evidence_cases(self, request, pk=None, import_id=None):
+        """Reject drafted or blocked cases, keeping the person's reason on each."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = request.validated_data
+        reject_cases(
+            _editable_import(job, identifier),
+            [str(one) for one in body["case_ids"]],
+            reason=body["reason"],
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        request_serializer=EvidenceImportMergeSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_merge_evidence_cases",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/merge",
+    )
+    def merge_evidence_cases(self, request, pk=None, import_id=None):
+        """Merge drafted cases into one: the kept case carries every merged
+        source as its provenance once it is added."""
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = request.validated_data
+        merge_cases(
+            _editable_import(job, identifier),
+            [str(one) for one in body["case_ids"]],
+            keep=str(body["keep"]),
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        request_serializer=EvidenceImportRunEpochSerializer,
+        responses={200: EvidenceImportReviewSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_run_evidence_epoch",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"evidence-imports/(?P<import_id>[0-9a-fA-F-]{36})/run-epoch",
+    )
+    def run_evidence_epoch(self, request, pk=None, import_id=None):
+        """Run Epoch from the review: add the kept drafts, discard every other
+        case, run the current version on the kept scenarios, and start the epoch
+        from that run once it finishes."""
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        identifier = _uuid_or_none(import_id)
+        if job is None or identifier is None:
+            return self._not_found()
+        body = dict(request.validated_data)
+        case_ids = [str(one) for one in body.pop("case_ids")]
+        run_import_epoch(
+            _editable_import(job, identifier),
+            case_ids=case_ids,
+            launch=IssueLaunch.model_validate(body),
+            user=request.user,
+        )
+        return self._review(job, identifier)
+
+    @validated_request(
+        query_serializer=EvidencePeekQuerySerializer,
+        responses={200: EvidencePeekSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_peek_evidence_source",
+    )
+    @action(detail=True, methods=["get"], url_path="evidence-sources/peek")
+    def peek_evidence_source(self, request, pk=None):
+        """One Observe session, trace or call of the environment's agent's linked
+        project at a glance, redacted as an import redacts it."""
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        query = request.validated_query_data
+        project = evidence_project(
+            project_queryset_for_request(request), job, query["project_id"]
+        )
+        if project is None or not is_agent_project(job, project):
+            raise NotFound("Project not found for this environment's agent")
+        found = peek(project, query["kind"], query["id"])
+        if found is None:
+            raise NotFound("Source not found in the project")
+        return Response(EvidencePeekSerializer(found).data)
 
     @validated_request(
         request_serializer=EvidenceImportAddSerializer,
@@ -1842,6 +2396,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         keys = body.pop("scenario_ids")
         trials = body.pop("trials")
         return Response(_selection_report(job, body, keys=keys, trials=trials))
+
+    # Only this POST carries read filters; other environment actions still require writes.
+    select_capabilities._read_query_post = True
 
     @validated_request(
         query_serializer=HarnessCapabilityHistoryQuerySerializer,
@@ -2108,13 +2665,20 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # The agent's own environments, as its count has them: a build not yet linked to a
             # test is the agent's through the version it was made from.
             jobs = jobs.filter(owned_by(agent_definition_id))
+        project_id = query.get("project_id")
+        if project_id is not None:
+            # Environments of the agents whose production traffic is the project.
+            jobs = jobs.filter(owned_by_any(linked_agent_ids(project_id)))
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(jobs, request, view=self)
         response = paginator.get_paginated_response(environment_rows(page or []))
         response.data["status_counts"] = status_counts(scoped)
         return response
 
-    @swagger_auto_schema(responses={200: HarnessEnvironmentDetailSerializer})
+    @validated_request(
+        query_serializer=HarnessEnvironmentDetailQuerySerializer,
+        auto_schema=HarnessEnvironmentDetailAutoSchema,
+    )
     def retrieve(self, request, pk=None):
         """One environment: overview, contract, world, scenarios, evaluations, settings.
 
@@ -2129,9 +2693,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        return Response(
-            detail_without(environment_detail(job), _held_back_from(request, job))
+        version = request.validated_query_data["contract_version"]
+        detail = detail_without(
+            environment_detail(job, contract_version=version),
+            _held_back_from(request, job),
         )
+        if version == 2:
+            return Response(HarnessEnvironmentDetailV2Serializer(detail).data)
+        return Response(detail)
 
     @viewer_denied("edit an environment")
     @validated_request(
@@ -2185,6 +2754,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=HarnessRunCreateSerializer,
+        manual_parameters=[HARNESS_OPERATION_KEY],
         responses={202: HarnessRunCreateResponseSerializer},
         reject_unknown_fields=True,
     )
@@ -2335,18 +2905,24 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         the verdicts they were given, so adding an eval does not backfill a
         column onto past results.
         """
+        from simulate.services.harness_eval_suggestions import (
+            add_eval_with_requirement,
+        )
         from simulate.services.harness_evals import (
             EvalSelectionFull,
             EvalSelectionRefused,
-            add_selected_eval,
         )
 
         job, refusal = self._run_test_job(request, pk)
         if refusal is not None:
             return refusal
         try:
-            add_selected_eval(
-                job.run_test, request.validated_data["name"], eval_modality(job)
+            add_eval_with_requirement(
+                job.run_test,
+                request.validated_data["name"],
+                eval_modality(job),
+                required=request.validated_data.get("required"),
+                pass_threshold=request.validated_data.get("pass_threshold"),
             )
         except EvalSelectionFull as full:
             return Response({"detail": str(full)}, status=status.HTTP_409_CONFLICT)
@@ -2696,6 +3272,48 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         config.save(update_fields=["deleted", "deleted_at", "updated_at"])
         _touch_content(job)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @viewer_denied("edit evaluations")
+    @validated_request(
+        request_serializer=HarnessEnvironmentEvalRequirementSerializer,
+        responses={200: HarnessEnvironmentDetailSerializer},
+        reject_unknown_fields=True,
+        operation_description=(
+            "Set whether one added eval is required, and the score from 0 to 1 "
+            "it must reach. Either may be sent alone."
+        ),
+    )
+    @action(
+        detail=True,
+        methods=["patch"],
+        url_path=r"evaluations/(?P<eval_config_id>[0-9a-fA-F-]{36})/requirement",
+    )
+    def eval_requirement(self, request, pk=None, eval_config_id=None):
+        from simulate.services.harness_eval_suggestions import set_eval_requirement
+
+        job, refusal = self._run_test_job(request, pk)
+        if refusal is not None:
+            return refusal
+        config_id = _uuid_or_none(eval_config_id)
+        updated = (
+            set_eval_requirement(
+                job.run_test,
+                config_id,
+                required=request.validated_data.get("required"),
+                pass_threshold=request.validated_data.get("pass_threshold"),
+            )
+            if config_id is not None
+            else None
+        )
+        if updated is None:
+            return Response(
+                build_error_envelope(
+                    "Evaluation not found", status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        _touch_content(job)
+        return Response(environment_detail(job))
 
     @viewer_denied("edit evaluations")
     @validated_request(
