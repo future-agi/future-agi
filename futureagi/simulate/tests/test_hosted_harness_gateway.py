@@ -370,6 +370,23 @@ def test_provider_egress_includes_vertex_auth_and_both_model_regions():
     }
 
 
+@pytest.mark.parametrize("location", ["eu", "us", "EU"])
+def test_provider_egress_uses_vertex_multi_region_host(location):
+    domains = _provider_egress_domains(
+        {
+            "GOOGLE_APPLICATION_CREDENTIALS_JSON": "<encrypted-at-rest>",
+            "GOOGLE_CLOUD_LOCATION": location,
+        }
+    )
+
+    assert domains == {
+        "aiplatform.googleapis.com",
+        "oauth2.googleapis.com",
+        "us-east5-aiplatform.googleapis.com",
+        f"aiplatform.{location.lower()}.rep.googleapis.com",
+    }
+
+
 def test_provider_egress_includes_scoped_claude_gateway():
     assert _provider_egress_domains(
         {
