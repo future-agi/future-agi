@@ -125,14 +125,25 @@ describe("cleanSelfHostedEvent", () => {
         kept: 1,
       },
       $set: { $current_url: "https://ai.example.test/shared/synthetic-share" },
+      $set_once: {
+        $initial_current_url:
+          "https://ai.example.test/auth/jwt/invitation/accept/11111111-2222-3333-4444-555555555555/synthetic-invite",
+        $initial_pathname: "/shared/synthetic-first",
+        $initial_referrer: "https://ai.example.test/sos?access=synthetic-access",
+      },
     };
 
     const cleaned = cleanSelfHostedEvent(event);
 
     const sent = JSON.stringify(cleaned);
-    expect(sent).not.toContain("synthetic-code");
-    expect(sent).not.toContain("synthetic-token");
-    expect(sent).not.toContain("synthetic-share");
+    [
+      "synthetic-code",
+      "synthetic-token",
+      "synthetic-share",
+      "synthetic-invite",
+      "synthetic-first",
+      "synthetic-access",
+    ].forEach((secret) => expect(sent).not.toContain(secret));
     expect(cleaned.properties.kept).toBe(1);
     expect(event.properties.$current_url).toContain("synthetic-code");
   });

@@ -1,4 +1,4 @@
-import { analyticsUrl } from "src/utils/analytics-url";
+import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
 
 // Product analytics on a self-hosted install. The hosted service builds the
 // app with VITE_POSTHOG_KEY; a self-hosted image has none and reads these
@@ -45,9 +45,33 @@ export const resolveSelfHostedPostHog = (config) => {
   };
 };
 
-// Event properties that hold an address of this install. Link codes and
-// sign-in parameters are taken out, as analyticsUrl does for other events.
-const URL_PROPERTIES = ["$current_url", "$referrer", "$initial_referrer"];
+// Properties that hold an address of this install, as a full URL or as a
+// path. Link codes and sign-in parameters are taken out, as analyticsUrl and
+// pageViewPath do for the app's own events. PostHog puts them on the event
+// and, for a person's first visit, in $set / $set_once.
+const URL_PROPERTIES = [
+  "$current_url",
+  "$referrer",
+  "$initial_current_url",
+  "$initial_referrer",
+];
+const PATH_PROPERTIES = ["$pathname", "$initial_pathname"];
+
+const cleanAddresses = (properties) => {
+  if (!properties || typeof properties !== "object") return properties;
+  const cleaned = { ...properties };
+  URL_PROPERTIES.forEach((name) => {
+    if (typeof cleaned[name] === "string") {
+      cleaned[name] = analyticsUrl(cleaned[name]);
+    }
+  });
+  PATH_PROPERTIES.forEach((name) => {
+    if (typeof cleaned[name] === "string") {
+      cleaned[name] = pageViewPath(cleaned[name]);
+    }
+  });
+  return cleaned;
+};
 
 /**
  * posthog-js before_send hook: report addresses without one-time codes.
@@ -55,29 +79,10 @@ const URL_PROPERTIES = ["$current_url", "$referrer", "$initial_referrer"];
  */
 export const cleanSelfHostedEvent = (event) => {
   if (!event || typeof event !== "object") return event;
-  const properties = { ...(event.properties || {}) };
-  URL_PROPERTIES.forEach((name) => {
-    const value = properties[name];
-    if (typeof value === "string" && /^https?:\/\//i.test(value)) {
-      properties[name] = analyticsUrl(value);
-    }
-  });
-  if (typeof properties.$current_url === "string") {
-    try {
-      properties.$pathname = new URL(properties.$current_url).pathname;
-    } catch {
-      delete properties.$pathname;
-    }
-  }
-  const $set = event.$set && { ...event.$set };
-  if ($set) {
-    URL_PROPERTIES.forEach((name) => {
-      if (typeof $set[name] === "string" && /^https?:\/\//i.test($set[name])) {
-        $set[name] = analyticsUrl($set[name]);
-      }
-    });
-  }
-  return $set ? { ...event, properties, $set } : { ...event, properties };
+  const cleaned = { ...event, properties: cleanAddresses(event.properties || {}) };
+  if (event.$set) cleaned.$set = cleanAddresses(event.$set);
+  if (event.$set_once) cleaned.$set_once = cleanAddresses(event.$set_once);
+  return cleaned;
 };
 
 /**
