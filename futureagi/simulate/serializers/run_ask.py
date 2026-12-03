@@ -190,7 +190,7 @@ class AskRefusalSerializer(serializers.Serializer):
 class AskEvaluationInputSerializer(serializers.Serializer):
     key = serializers.CharField()
     # The server's name for the key, or the key itself.
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # a serializer field, not Field.label
     # What the input starts on, or null where nothing is a sure suggestion.
     kind = serializers.ChoiceField(
         choices=[kind.value for kind in SENDABLE_KINDS], allow_null=True

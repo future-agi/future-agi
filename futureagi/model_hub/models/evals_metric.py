@@ -1,7 +1,7 @@
 import re
 import uuid
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import structlog
 from django.contrib.postgres.fields import ArrayField
@@ -690,7 +690,7 @@ class EvalTemplateVersionManager(models.Manager):
             .order_by("eval_template_id", "-is_default", "-version_number")
             .distinct("eval_template_id")
         )
-        return {row.eval_template_id: row for row in rows}
+        return {cast("EvalTemplateVersion", row).eval_template_id: row for row in rows}
 
     def resolve_for_metric(self, user_eval_metric):
         """Version that will actually run for a UserEvalMetric.

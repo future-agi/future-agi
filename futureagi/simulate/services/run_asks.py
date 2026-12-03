@@ -127,6 +127,11 @@ def _one_definition(
     )
 
 
+def _kind_value(kind: Kind | None) -> str | None:
+    """A kind as the listing sends it: its value, or null."""
+    return None if kind is None else kind.value
+
+
 def _input_label(key: str, modality: str) -> str:
     """What a key is called on the page: the run offer's own name for what fills it
     (the eval table's source), or the ask reader's name for a kind only an ask fills,
@@ -238,9 +243,7 @@ def list_run_evaluations(
                     {
                         "key": key,
                         "label": _input_label(key, modality),
-                        "kind": None
-                        if suggested[key] is None
-                        else suggested[key].value,
+                        "kind": _kind_value(suggested[key]),
                     }
                     for key in keys
                 ],
