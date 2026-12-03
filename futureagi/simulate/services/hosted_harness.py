@@ -3977,8 +3977,11 @@ def _turn_on_observability(
                 )
                 if row is not None:
                     versions = AgentVersion.no_workspace_objects.filter(id=stored[1])
+                    # Read under the row lock so a concurrent write is not lost.
                     snapshot = dict(
-                        versions.values_list("configuration_snapshot", flat=True).get()
+                        versions.select_for_update()
+                        .values_list("configuration_snapshot", flat=True)
+                        .get()
                         or {}
                     )
                     snapshot["observability_enabled"] = True
