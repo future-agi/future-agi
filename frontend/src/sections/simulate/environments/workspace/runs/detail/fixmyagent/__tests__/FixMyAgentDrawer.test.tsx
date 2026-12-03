@@ -13,13 +13,10 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
   ...(await importOriginal()),
   useRunCalls: () => ({ tasks: [], groups: [], isLoading: false }),
 }));
+const useFeatureAllowed = vi.fn();
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: () => ({
-    allowed: false,
-    isLoading: false,
-    isError: false,
-  }),
+  useFeatureAllowed: (...args: unknown[]) => useFeatureAllowed(...args),
 }));
 
 // The mocked transport: only `get` and `post` exist on it.
@@ -53,6 +50,11 @@ const renderDrawer = () => {
 beforeEach(() => {
   axios.get.mockReset();
   axios.post.mockReset();
+  useFeatureAllowed.mockReturnValue({
+    allowed: false,
+    isLoading: false,
+    isError: false,
+  });
 });
 
 describe("FixMyAgentDrawer request errors", () => {
@@ -127,5 +129,81 @@ describe("FixMyAgentDrawer request errors", () => {
 
     await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText(TOO_FEW)).toBeNull());
+  });
+
+  it("surfaces the tool-call scoring warning above Run Epoch", async () => {
+    useFeatureAllowed.mockReturnValue({
+      allowed: true,
+      isLoading: false,
+      isError: false,
+    });
+    axios.get.mockResolvedValue({
+      data: {
+        status: "completed",
+        summary: {
+          measured_call_count: 10,
+          broken_goal_count: 1,
+          broken_call_count: 2,
+          one_off_count: 0,
+        },
+        goals: [
+          {
+            goal: "issue_refund",
+            label: "Issues refund",
+            criteria: "Pass when: refund is issued.",
+            broken_call_ids: ["c3", "c4"],
+            tested_call_count: 10,
+            ways: [
+              {
+                id: "w1",
+                title: "Skipped refund",
+                phrase: "skips issuing the refund",
+                call_ids: ["c3", "c4"],
+              },
+            ],
+            unexplained_call_ids: [],
+          },
+        ],
+        one_offs: [],
+        scoring_warning: {
+          kind: "tool_evaluation_disabled",
+          affected_call_ids: ["c1", "c2"],
+          affected_call_count: 2,
+          affected_goals: ["issue_refund"],
+          message:
+            "2 calls passed their checks, but may not have done the work. Tool-call checks are off — turning them on and re-grading may catch failures transcript checks missed.",
+          estimated_regrade_credits: 12,
+          regrade_call_count: 10,
+        },
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <FixMyAgentDrawer
+          open
+          onClose={() => {}}
+          envId="env-1"
+          executionId="ex1"
+          stats={{ failed: 2 }}
+          blockedReason={null}
+          canRegrade
+          onLaunch={() => {}}
+          onViewCalls={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const warningEl = await screen.findByTestId("tool-check-scoring-warning");
+    expect(warningEl).toBeVisible();
+    const epochBtn = screen.getByRole("button", { name: /run epoch/i });
+    expect(
+      Boolean(
+        warningEl.compareDocumentPosition(epochBtn) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
   });
 });

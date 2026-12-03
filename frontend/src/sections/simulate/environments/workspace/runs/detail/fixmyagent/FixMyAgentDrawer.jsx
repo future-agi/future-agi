@@ -13,6 +13,7 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
 import ImaginePane from "./ImaginePane";
+import ToolCheckWarningNote from "./ToolCheckWarningNote";
 import {
   DEBUG_FAILURES_REFUSALS,
   debugFailuresRefusalReason,
@@ -40,7 +41,9 @@ function refusalMessage(error) {
 export default function FixMyAgentDrawer({
   open,
   onClose,
+  envId,
   executionId,
+  canRegrade = false,
   stats,
   blockedReason,
   onLaunch,
@@ -120,6 +123,10 @@ export default function FixMyAgentDrawer({
     tab === "diagnosis" &&
     view.status === "completed" &&
     view.goals.length + view.oneOffs.length > 0;
+  const showScoringWarning =
+    tab === "diagnosis" &&
+    view.status === "completed" &&
+    Boolean(view.scoringWarning);
 
   return (
     <SideDrawer open={open} onClose={onClose} width={{ xs: "100%", sm: 570 }}>
@@ -199,8 +206,9 @@ export default function FixMyAgentDrawer({
           <ImaginePane />
         )}
 
-        {canLaunch && (
-          <Box
+        {(showScoringWarning || canLaunch) && (
+          <Stack
+            spacing={1.25}
             sx={{
               px: 2.5,
               py: 2,
@@ -209,17 +217,31 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
-            {/* Fix my agent: opens the launch form for this run. */}
-            <Button
-              fullWidth
-              variant="contained"
-              color="primary"
-              onClick={onLaunch}
-              startIcon={<Iconify icon="solar:magic-stick-3-bold" width={16} />}
-            >
-              Run Epoch
-            </Button>
-          </Box>
+            {showScoringWarning && (
+              <ToolCheckWarningNote
+                envId={envId}
+                executionId={executionId}
+                warning={view.scoringWarning}
+                canRegrade={canRegrade}
+                onViewCalls={onViewCalls}
+                onRegraded={onClose}
+              />
+            )}
+            {canLaunch && (
+              /* Fix my agent: opens the launch form for this run. */
+              <Button
+                fullWidth
+                variant="contained"
+                color="primary"
+                onClick={onLaunch}
+                startIcon={
+                  <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                }
+              >
+                Run Epoch
+              </Button>
+            )}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -229,7 +251,9 @@ export default function FixMyAgentDrawer({
 FixMyAgentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  envId: PropTypes.string,
   executionId: PropTypes.string,
+  canRegrade: PropTypes.bool,
   stats: PropTypes.shape({
     failed: PropTypes.number,
     failingCalls: PropTypes.number,

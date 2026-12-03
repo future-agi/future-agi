@@ -170,6 +170,10 @@ from simulate.services.harness_evals import (
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.harness_versioning.read import run_version_labels
 from simulate.services.harness_workers import attempt_end
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.run_outcome import hosted_receipt_outcomes, outcome_fields
 from simulate.services.run_regrade import (
     RegradeAlreadyRunning,
@@ -1183,6 +1187,9 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
 
             # Start Temporal workflow
@@ -1283,6 +1290,9 @@ class RunTestExecutionView(APIView):
                 simulator_agent=simulator_agent,
                 agent_definition=run_test.agent_definition,
                 agent_version=run_test.agent_version,
+                execution_metadata={
+                    GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
+                },
             )
             call_execution_ids = precreate_alk_sim_call_executions(test_execution)
 

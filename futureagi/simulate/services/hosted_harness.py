@@ -51,6 +51,10 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     canonical_digest,
     canonical_json_bytes,
 )
+from simulate.services.regrade_snapshot import (
+    GRADING_SNAPSHOT_KEY,
+    build_grading_snapshot,
+)
 from simulate.services.scoring_status import (
     TRANSPORT_RUN_STATUSES,
     settle_run_after_commit,
@@ -860,6 +864,11 @@ def create_selected_harness_run(
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "harness_executions": manifest,
+                **(
+                    {GRADING_SNAPSHOT_KEY: build_grading_snapshot(environment.run_test)}
+                    if environment.run_test is not None
+                    else {}
+                ),
             },
         )
         call_ids = precreate_alk_sim_call_executions(test_execution)
