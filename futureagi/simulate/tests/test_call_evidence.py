@@ -2574,7 +2574,9 @@ _KEY_FORMS = ["passwd", "pwd", "auth", "pin", "dbPwd", "login_pin"]
     "key", _KEY_FORMS, ids=[f"key_{n}" for n in range(len(_KEY_FORMS))]
 )
 def test_a_short_secret_key_name_masks_the_text_under_it(key):
-    masked, marks = reader._masked({"user": "ada", key: FAKE_NAMED, "n": [FAKE_NAMED]})
+    masked, marks = reader._masked(
+        {"user": "ada", key: FAKE_NAMED, "more": {key: [FAKE_NAMED]}}
+    )
 
     assert FAKE_NAMED not in json.dumps(masked)
     assert masked["user"] == "ada"
