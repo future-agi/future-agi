@@ -8,6 +8,7 @@ from django.urls import include, path
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from model_hub.models.skills_hub_r3 import HubSkillDraftCheckpoint
 from model_hub.models.skills_hub_v12 import HubSkillContextCredential
 from model_hub.services.skills_hub.drafts import get_draft, save_draft
 from model_hub.services.skills_hub.r3.draft_recovery import draft_recovery_digest
@@ -113,6 +114,33 @@ def test_checkpoint_delete_route_removes_only_the_authors_checkpoint(
     assert deleted.status_code == 204
     listed = admin.get(url).data["result"]["results"]
     assert listed[0]["id"] == checkpoint["id"]
+    assert listed[0]["payload_expired"] is True
+
+
+def test_checkpoint_delete_route_clears_an_agent_context_checkpoint(
+    admin, principal, context
+):
+    draft = context.drafts.get(user_id=principal.user_id)
+    url = f"/model-hub/skills/contexts/{context.pk}/draft/checkpoints/"
+    created = admin.post(
+        url,
+        {
+            "revision": draft.revision,
+            "expected_digest": draft_recovery_digest(draft),
+            "reason": "manual",
+            "suspend": False,
+        },
+        format="json",
+        HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+    )
+    assert created.status_code == 200, created.data
+    checkpoint_id = created.data["result"]["checkpoint"]["id"]
+    deleted = admin.delete(url + checkpoint_id + "/")
+    assert deleted.status_code == 204
+    # Soft removal through the context route: the payload is cleared.
+    assert HubSkillDraftCheckpoint.objects.get(pk=checkpoint_id).payload is None
+    listed = admin.get(url).data["result"]["results"]
+    assert listed[0]["id"] == checkpoint_id
     assert listed[0]["payload_expired"] is True
 
 

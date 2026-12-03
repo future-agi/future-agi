@@ -64,6 +64,7 @@ const contextGridSx = {
 const savingState = (session) => session.dirty || session.status === 'saving';
 const contextReadOnly = (path) => /^(skills|\.futureagi)(\/|$)/i.test(path);
 const contextReserved = (path) => contextReadOnly(path) || /(^|\/)(AGENTS|CLAUDE|GEMINI|SKILL)\.md$/i.test(path);
+const DELETION_OPERATION = 'checkpoint-delete:';
 
 function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', resourceApi, scopeKey = '', contextControls = {}, readOnlyFiles = [], readOnlyFileQuery, onSelectReadOnlyFile, onDraftRevisionChange, onReview }) {
   const isContext = kind === 'agent_context';
@@ -113,6 +114,8 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const publishPending = !isContext && (savingState(session) || !validation.current);
   const latestSession = useRef(session);
   const deletionCheckpoint = useRef(null);
+  // Edit sequence when the retained deletion checkpoint was first attempted.
+  const deletionSequence = useRef(null);
   latestSession.current = session;
   const guard = useUnsavedNavigation(session.dirty || session.status === 'saving');
   const [selectedPath, setSelectedPath] = useState(root);
@@ -174,7 +177,9 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
     } catch { enqueueSnackbar("Couldn't discard the draft. Your edits are still here.", { variant: 'error' }); }
     finally { setPreparing(false); }
   };
-  const deleteFile = async (path) => {
+  // resume: Retry after the checkpoint cap refused this deletion. That refusal is definite, so once its
+  // retained checkpoint succeeds the deletion is applied, unless the author has typed since it was first tried.
+  const deleteFile = async (path, { resume = false } = {}) => {
     if (locked || path === root || !session.files.some((item) => item.path === path) || (isContext && contextReadOnly(path))) return;
     if (isContext && !resourceApi.checkpointDraft) { setOperationError('Recovery checkpoints are unavailable. No file was deleted.'); return; }
     setPreparing(true); setOperationError(null);
@@ -184,15 +189,19 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         const saved = await session.mutateDraft(async (draft) => {
           if (!/^sha256:[a-f0-9]{64}$/.test(draft.recoveryDigest || '')) throw new Error('Recovery identity unavailable');
           if (deletionCheckpoint.current?.path && deletionCheckpoint.current.path !== path) throw new Error('Recover the original deletion checkpoint first.');
-          deletionCheckpoint.current ||= { path, idempotencyKey: crypto.randomUUID(), input: { revision: draft.revision, expectedDigest: draft.recoveryDigest, reason: 'deletion', suspend: false } };
+          if (!deletionCheckpoint.current) {
+            deletionCheckpoint.current = { path, idempotencyKey: crypto.randomUUID(), input: { revision: draft.revision, expectedDigest: draft.recoveryDigest, reason: 'deletion', suspend: false } };
+            deletionSequence.current = latestSession.current.editSequence;
+          }
           const retained = deletionCheckpoint.current;
           sequence = latestSession.current.editSequence;
           await resourceApi.checkpointDraft(retained.input, { idempotencyKey: retained.idempotencyKey });
           deletionCheckpoint.current = null;
           if (draft.revision !== retained.input.revision || draft.recoveryDigest !== retained.input.expectedDigest) throw new Error('Checkpoint recovered, but the draft changed. Review deletion again.');
           return draft;
-        }, { operationKey: `checkpoint-delete:${path}` });
-        if (!saved || latestSession.current.editSequence !== sequence) { setOperationError('Deletion was not applied. Preserve the latest edits and retry the recovery checkpoint.'); return; }
+        }, { operationKey: `${DELETION_OPERATION}${path}` });
+        const expectedSequence = resume ? deletionSequence.current : sequence;
+        if (!saved || latestSession.current.editSequence !== expectedSequence) { setOperationError('Deletion was not applied. Preserve the latest edits and retry the recovery checkpoint.'); return; }
       }
       session.edit(latestSession.current.files.filter((item) => item.path !== path));
       if (selectedPath === path) setSelectedPath(root);
@@ -220,6 +229,9 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
   const showLabel = hasEdited || session.status === 'error' || session.status === 'conflict';
   // The 429 tells the author to save or delete a checkpoint; show their checkpoints for this draft.
   const checkpointCap = session.status === 'error' && isCheckpointCapError(session.error);
+  // A file deletion whose recovery checkpoint hit the cap is still held by the session; Retry resumes it.
+  const retainedKey = session.retainedOperationKey;
+  const cappedDeletion = checkpointCap && session.mutationError && retainedKey?.startsWith(DELETION_OPERATION) ? retainedKey.slice(DELETION_OPERATION.length) : null;
   const waitingForChecks = !isContext && !validation.current && !validation.error && !(showLabel && saveLabel !== 'Saved');
 
   if (migrationRecovery) return <J1MigrationDraftRecovery skill={skill} session={session}
@@ -239,7 +251,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
             : waitingForChecks ? <ActionReason id="editor-publish-reason" reason="Waiting for checks…" sx={{ flexBasis: 'auto' }} />
             : showLabel ? <Typography role="status" variant="s3" color="text.secondary">{saveLabel}</Typography> : null}
         </Box>
-        {session.status === 'error' && <Button size="small" disabled={Boolean(session.mutationError)} onClick={() => session.save()}>Retry</Button>}
+        {session.status === 'error' && <Button size="small" disabled={cappedDeletion ? locked : Boolean(session.mutationError)} onClick={() => (cappedDeletion ? deleteFile(cappedDeletion, { resume: true }) : session.save())}>Retry</Button>}
         {session.status === 'conflict' && <Button size="small" onClick={() => setConflictOpen(true)}>Resolve conflict</Button>}
         {!isContext && assistOn && <Box sx={{ display: { xs: 'none', sm: 'block' } }}><Tooltip title={!skill.permissions?.canRunTests ? 'You need test permissions to use AI assistance.' : locked ? 'Finish the current review first.' : ''}><span><Button variant="outlined" disabled={locked || !skill.permissions?.canRunTests} onClick={() => openAssist('draft')}>Draft with AI</Button></span></Tooltip></Box>}
         <Button sx={{ display: { xs: "none", sm: "inline-flex" } }} variant="outlined" disabled={locked || saving} onClick={() => setDiscardOpen(true)}>Discard draft</Button>
@@ -251,7 +263,7 @@ function EditorSession({ skill, initialDraft, refetchDraft, kind = 'skill', reso
         </Menu>
       </Box>} sx={{ flexWrap: 'wrap', rowGap: 1.5, flexShrink: 0 }} />
     {operationError && <Alert severity="error">{operationError}</Alert>}
-    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} />}
+    {checkpointCap && <CheckpointCapPanel kind={kind} resourceId={skill.id} scopeKey={scopeKey} refused={session.mutationError ? 'checkpoint' : 'save'} />}
     {stale &&<Alert severity="warning" sx={{ flexShrink: 0 }} action={!isContext ? <Button color="inherit" disabled={locked || saving || session.status === 'conflict'} onClick={compareLatest}>Compare</Button>
       : !detailsOpen && <Button color="inherit" disabled={locked || !contextControls.previewHead || Boolean(session.mutationError)} onClick={() => { setDetailsOpen(true); setCompareRequest((count) => count + 1); }}>Compare with latest version</Button>}>
       {isContext ? `The content origin remains v${session.baseVersion}. Latest is v${skill.latestVersion}; review it separately without copying its files.` : `v${skill.latestVersion} was published after you started. Compare your saved draft with the latest version before publishing.`}

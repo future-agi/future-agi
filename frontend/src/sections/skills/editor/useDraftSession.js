@@ -158,6 +158,8 @@ export default function useDraftSession(skillId, initialDraft, paused = false, r
 
   return {
     ...state, dirty, save, flush, editFields, mutateDraft,
+    // Which operation a mutation error is holding; only that operation may recover it.
+    retainedOperationKey: state.mutationError ? (retainedMutation.current?.key ?? null) : null,
     edit: (files) => editFields({ files }),
     reload: (draft) => {
       generation.current += 1;

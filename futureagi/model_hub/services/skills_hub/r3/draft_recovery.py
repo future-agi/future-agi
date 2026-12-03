@@ -172,7 +172,9 @@ def checkpoint_draft_locked(
     automatically. If the store is still full the call fails with 429 and the
     author saves or deletes a checkpoint. ``keep_checkpoint_id`` is never
     cleared. With ``reuse_identical`` (ordinary saves) a live checkpoint of the
-    same draft revision and identical payload is returned instead of a copy.
+    same draft revision and identical payload is returned instead of a copy;
+    its expiry is renewed to a full ``CHECKPOINT_DAYS`` from now, as a new
+    checkpoint's would be.
     """
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("Checkpointing requires a locked transaction.")
@@ -208,6 +210,10 @@ def checkpoint_draft_locked(
             .first()
         )
         if existing is not None:
+            # The save is protected for the full window from now, not only for
+            # what is left of the earlier checkpoint's.
+            existing.expires_at = timezone.now() + timedelta(days=CHECKPOINT_DAYS)
+            existing.save(update_fields=["expires_at"])
             return existing
     if live.count() >= MAX_CHECKPOINTS:
         _evict_superseded_locked(

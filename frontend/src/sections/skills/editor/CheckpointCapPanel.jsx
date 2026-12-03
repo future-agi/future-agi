@@ -6,8 +6,9 @@ import { getSkillErrorCode, operationStatus } from "src/api/skills/operation-err
 import { useDeleteDraftCheckpoint, useDraftCheckpoints } from "src/api/skills/r3-intake";
 import { AuthoringError, useAuthoringOperation } from "./HotfixHeadReview";
 
-// Intent: a save hit the retained-checkpoint cap. Let the author free a slot by
-// deleting one of their own checkpoints, then retry the save themselves.
+// Intent: a save, or the recovery checkpoint a change needs (refused="checkpoint"),
+// hit the retained-checkpoint cap. Let the author free a slot by deleting one of
+// their own checkpoints, then retry the refused work themselves.
 // Hierarchy: why the save stopped, the deletable checkpoints, then a confirmed delete.
 // Palette/surfaces: neutral divider panel, warning for the stopped save, error only for delete.
 export function isCheckpointCapError(error) {
@@ -16,7 +17,12 @@ export function isCheckpointCapError(error) {
   return status === undefined || status === 429;
 }
 
-export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "" }) {
+const REFUSED = {
+  save: "Your recovery checkpoints are full, so this draft was not saved.",
+  checkpoint: "Your recovery checkpoints are full, so the recovery checkpoint for this change could not be taken and the change was not applied.",
+};
+
+export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "", refused = "save" }) {
   const checkpoints = useDraftCheckpoints(kind, resourceId, { pageSize: 100 });
   const removal = useDeleteDraftCheckpoint(kind, resourceId);
   const operation = useAuthoringOperation(`${scopeKey}:${kind}:${resourceId}:checkpoint-cap`);
@@ -50,7 +56,7 @@ export default function CheckpointCapPanel({ kind, resourceId, scopeKey = "" }) 
     </Stack>;
   }
   return <Stack spacing={1.5} role="region" aria-label="Recovery checkpoints" data-slot="checkpoint-cap" sx={{ flexShrink: 0, minWidth: 0, border: 1, borderColor: "divider", borderRadius: 1, p: 1.5 }}>
-    <Alert severity="warning">Your recovery checkpoints are full, so this draft was not saved. Your edits are still here. Delete a checkpoint you no longer need, then retry.</Alert>
+    <Alert severity="warning">{REFUSED[refused]} Your edits are still here. Delete a checkpoint you no longer need, then retry.</Alert>
     <AuthoringError error={operation.error} />
     {removed.length > 0 && <Typography variant="s3" role="status">Checkpoint deleted. Retry when you are ready.</Typography>}
     {list}
@@ -63,4 +69,5 @@ CheckpointCapPanel.propTypes = {
   kind: PropTypes.oneOf(["skill", "agent_context"]).isRequired,
   resourceId: PropTypes.string.isRequired,
   scopeKey: PropTypes.string,
+  refused: PropTypes.oneOf(["save", "checkpoint"]),
 };

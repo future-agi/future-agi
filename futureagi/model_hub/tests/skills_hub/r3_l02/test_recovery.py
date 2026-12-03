@@ -32,6 +32,7 @@ from model_hub.services.skills_hub.r3.draft_recovery import (
 from model_hub.services.skills_hub.v11.types import SkillPrincipal
 from model_hub.services.skills_hub.v12.limits import CHECKPOINT_DAYS, MAX_CHECKPOINTS
 from model_hub.services.skills_hub.v12.types import ResourceKind
+from model_hub.services.skills_hub.versions import create_skill
 
 pytestmark = pytest.mark.django_db
 
@@ -470,6 +471,36 @@ def test_checkpoint_delete_is_scoped_to_the_authors_own_draft(
     assert error.value.code == "evidence_expired"
 
 
+def test_checkpoint_delete_is_scoped_to_its_own_resource(
+    principal, hub_skill, organization, workspace, hub_actor
+):
+    # The same author can write a second skill; its route never reaches this
+    # skill's checkpoint.
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="billing-desk",
+        description="Use when a billing question needs a clear and safe next step.",
+        tags=[],
+    )
+    checkpoint_id = UUID(
+        save_checkpoint(principal, hub_skill, suspend=False)["checkpoint"]["id"]
+    )
+    with pytest.raises(SkillsHubError) as error:
+        delete_checkpoint(
+            principal=principal,
+            resource_id=other.pk,
+            kind="skill",
+            checkpoint_id=checkpoint_id,
+        )
+    # The other resource was found; the checkpoint filter refused it.
+    assert error.value.status == 404
+    assert error.value.message == "Checkpoint not found."
+    assert HubSkillDraftCheckpoint.objects.get(pk=checkpoint_id).payload is not None
+    assert live_checkpoints().count() == 1
+
+
 def test_thirty_day_expiry_is_unchanged(principal, hub_skill):
     assert CHECKPOINT_DAYS == 30
     started = timezone.now()
@@ -542,6 +573,66 @@ def test_explicit_deletion_checkpoint_is_not_duplicated_by_the_save(
         pk__in=[row.pk for row in filled]
     ).get()
     assert str(created.pk) == checkpoint["checkpoint"]["id"]
+
+
+def test_reused_checkpoint_keeps_the_full_recovery_window(
+    principal, hub_skill, make_skill_files
+):
+    draft = draft_with_extra_file(principal, hub_skill, make_skill_files)
+    explicit = take_checkpoint(principal, hub_skill, reason="deletion")
+    # Taken long ago; the draft stayed at the same revision and content since.
+    HubSkillDraftCheckpoint.objects.filter(pk=explicit.pk).update(
+        expires_at=timezone.now() + timedelta(days=1)
+    )
+    started = timezone.now()
+    owned_save(principal, hub_skill, draft.files[:1])
+    finished = timezone.now()
+    reused = HubSkillDraftCheckpoint.objects.get()
+    assert reused.pk == explicit.pk
+    assert reused.payload["files"][-1]["path"] == "keep.md"
+    # The removed file stays recoverable for the full period from this save.
+    assert (
+        started + timedelta(days=CHECKPOINT_DAYS)
+        <= reused.expires_at
+        <= finished + timedelta(days=CHECKPOINT_DAYS)
+    )
+
+
+def test_restore_on_a_full_store_never_clears_the_restored_checkpoint(
+    principal, hub_skill
+):
+    fill_unsaved(principal, hub_skill, MAX_CHECKPOINTS - 2)
+    # Both are identical to the stored saved revision, so both are superseded.
+    restored = take_checkpoint(principal, hub_skill)
+    duplicate = take_checkpoint(principal, hub_skill)
+    assert live_checkpoints().count() == MAX_CHECKPOINTS
+    draft = hub_skill.drafts.get(user_id=principal.user_id)
+    receipt = restore_checkpoint(
+        principal=principal,
+        resource_id=hub_skill.pk,
+        kind="skill",
+        checkpoint_id=restored.pk,
+        revision=draft.revision,
+        expected_digest=restored.digest,
+        idempotency_key=uuid4(),
+    )
+    assert receipt["checkpoint_id"] == str(restored.pk)
+    assert receipt["preserved_checkpoint_id"] is not None
+    # Room for the alternate came from the other identical copy, never from the
+    # checkpoint being restored, which stays restorable.
+    restored.refresh_from_db()
+    assert restored.payload is not None
+    assert restored.restored_revision == receipt["draft_revision"]
+    duplicate.refresh_from_db()
+    assert duplicate.payload is None
+    readable = get_checkpoint(
+        principal=principal,
+        resource_id=hub_skill.pk,
+        kind="skill",
+        checkpoint_id=restored.pk,
+    )
+    assert readable.payload is not None
+    assert live_checkpoints().count() == MAX_CHECKPOINTS
 
 
 def test_cas_and_digest_fail_without_checkpoints(principal, hub_skill):

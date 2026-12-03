@@ -91,6 +91,10 @@ it('deletes after confirmation, refreshes the list and leaves the retry to the a
   const panel = await hitCapInContext(saveDraft);
   fireEvent.click(within(panel).getByRole('button', { name: 'Delete checkpoint r2 deletion' }));
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete checkpoint' }));
+  // While it fades out, the closing dialog still names the chosen checkpoint.
+  const closing = screen.getByRole('dialog', { hidden: true });
+  expect(closing).toHaveTextContent('Delete the r2 deletion checkpoint?');
+  expect(closing).not.toHaveTextContent('undefined');
   // Until the confirmation finishes closing, the modal keeps the editor aria-hidden.
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   await waitFor(() => expect(checkpoints.remove).toHaveBeenCalledOnce());
