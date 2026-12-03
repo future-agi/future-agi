@@ -15,6 +15,7 @@ import {
   FormControlLabel,
   IconButton,
   Pagination,
+  Skeleton,
   Switch,
   Typography,
 } from "@mui/material";
@@ -64,6 +65,72 @@ const bannerButtonSx = { minWidth: 0 };
 const BELOW_TABLE_PX = 88;
 const PAGER_ROW_PX = 57;
 const MIN_TABLE_PX = 360;
+
+const skeletonBar = {
+  bgcolor: "divider",
+  "@media (prefers-reduced-motion: reduce)": {
+    "&::after": { animation: "none" },
+  },
+};
+
+// While the list loads: rows as bars, shaped like a scenario row's name,
+// result word, trial dots and figures.
+function TraceTableSkeleton() {
+  return (
+    <Box aria-busy="true" aria-label="Loading scenarios">
+      {[180, 240, 150, 210, 170, 230].map((width) => (
+        <Stack
+          key={width}
+          direction="row"
+          spacing={3}
+          sx={{
+            px: 2,
+            py: 1.5,
+            "&:not(:last-of-type)": {
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            },
+          }}
+        >
+          <Stack spacing={1} sx={{ width: 200, flexShrink: 0 }}>
+            <Skeleton
+              variant="rounded"
+              width={width - 40}
+              height={12}
+              sx={skeletonBar}
+            />
+            <Stack direction="row" alignItems="center" spacing={0.75}>
+              <Skeleton
+                variant="rounded"
+                width={44}
+                height={10}
+                sx={skeletonBar}
+              />
+              {[0, 1, 2].map((dot) => (
+                <Skeleton
+                  key={dot}
+                  variant="circular"
+                  width={7}
+                  height={7}
+                  sx={skeletonBar}
+                />
+              ))}
+            </Stack>
+          </Stack>
+          {[0, 1, 2, 3].map((cell) => (
+            <Skeleton
+              key={cell}
+              variant="rounded"
+              width={48}
+              height={12}
+              sx={skeletonBar}
+            />
+          ))}
+        </Stack>
+      ))}
+    </Box>
+  );
+}
 
 // The calls a re-run can take: only those that carry their scenario.
 const tickableIds = (rows) =>
@@ -442,9 +509,11 @@ export default function RunTraceTable({
   const filterCount = countFilterValues(filters);
 
   // Counted under every filter but status, so the chips don't empty each other.
-  // Scenarios by result once the server counts them, calls before that.
+  // The table asks for scenario rows, so their chips show from the first load;
+  // a server that answers with calls gets the call chips.
+  const scenarioChips = !!scenarioStatusCounts || isFirstLoad;
   const chipCounts = scenarioStatusCounts ?? serverStatusCounts;
-  const chipKey = scenarioStatusCounts ? "scenario_result" : "status";
+  const chipKey = scenarioChips ? "scenario_result" : "status";
   const statusCounts = useMemo(
     () => ({
       all: Object.values(chipCounts).reduce((sum, count) => sum + count, 0),
@@ -469,6 +538,18 @@ export default function RunTraceTable({
   });
   const applyFilters = (result) =>
     setFilters(keepScope(panelResultToFilters(result)));
+  // Leaving the affected calls: the groups of those calls the user saw stay
+  // open; the rest of the run comes back closed, unless the user turned Expand
+  // all on.
+  const endHandoff = () => {
+    if (handoffExpanded) setGroupState((prev) => ({ ...prev, all: false }));
+    setHandoffExpanded(false);
+  };
+  const clearFilters = () => {
+    setFilters({});
+    endHandoff();
+    setPage(1);
+  };
 
   // Like a "select all" box: on only while every group on screen is open,
   // however they were opened.
@@ -587,11 +668,7 @@ export default function RunTraceTable({
           label={`${affectedCalls} affected call${affectedCalls === 1 ? "" : "s"}`}
           onDelete={() => {
             setFilters(({ callExecutionId: _ids, ...rest }) => rest);
-            // The groups of those calls the user saw stay open; the rest of the
-            // run comes back closed, unless the user turned Expand all on.
-            if (handoffExpanded)
-              setGroupState((prev) => ({ ...prev, all: false }));
-            setHandoffExpanded(false);
+            endHandoff();
             setPage(1);
           }}
         />
@@ -612,7 +689,16 @@ export default function RunTraceTable({
         value={statusChip}
         counts={statusCounts}
         firstLoad={isFirstLoad}
-        chips={scenarioStatusCounts ? SCENARIO_CHIPS : undefined}
+        chips={
+          isFirstLoad
+            ? // Before the first counts, Running only if it's the filter.
+              SCENARIO_CHIPS.filter(
+                (chip) => chip.id !== "running" || statusChip === "running",
+              )
+            : scenarioChips
+              ? SCENARIO_CHIPS
+              : undefined
+        }
         onChange={(value) => {
           setFilters((current) => withStatusChip(current, value, chipKey));
           setPage(1);
@@ -707,10 +793,7 @@ export default function RunTraceTable({
             }}
           >
             {isLoading ? (
-              <EmptyState
-                icon="solar:hourglass-linear"
-                title="Loading calls…"
-              />
+              <TraceTableSkeleton />
             ) : error ? (
               <EmptyState
                 icon="solar:danger-triangle-linear"
@@ -720,7 +803,18 @@ export default function RunTraceTable({
             ) : tasks.length === 0 ? (
               <EmptyState
                 icon="solar:filter-linear"
-                title="No calls match that filter"
+                title="No scenarios match that filter"
+                action={
+                  filterCount > 0 && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={clearFilters}
+                    >
+                      Clear filter
+                    </Button>
+                  )
+                }
               />
             ) : (
               <TraceTable

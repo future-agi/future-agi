@@ -304,8 +304,13 @@ export function toScenarioRows(data) {
     const trials = scenario.trials ?? [];
     const firstId = trials[0]?.call_execution_id;
     idByKey.set(scenario.scenario_key, firstId);
+    // The scenario's own figures win over its first trial's where it has one.
+    const figures = Object.entries(scenario.metrics ?? {}).filter(
+      ([, value]) => value != null,
+    );
     return {
       ...(calls.get(firstId) ?? {}),
+      ...Object.fromEntries(figures),
       id: firstId,
       scenario_result: scenario.result,
       trials_passed: scenario.trials_passed,

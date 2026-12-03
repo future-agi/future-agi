@@ -892,6 +892,21 @@ describe("toScenarioRows", () => {
     );
   });
 
+  it("shows the scenario's own figures over its first trial's", () => {
+    const data = scenarioPayload();
+    data.results[0].duration_seconds = 22;
+    data.results[0].turn_count = 6;
+    data.scenarios[0].metrics = {
+      duration_seconds: 23.5,
+      latency_ms: null,
+      turn_count: null,
+      tokens: 900,
+      cost_cents: null,
+    };
+    const task = mapCallRow(toScenarioRows(data).results[0]);
+    expect(task).toMatchObject({ durationMs: 23500, turns: 6, tokens: 900 });
+  });
+
   it("passes a calls response through", () => {
     const calls = payload();
     expect(toScenarioRows(calls)).toBe(calls);

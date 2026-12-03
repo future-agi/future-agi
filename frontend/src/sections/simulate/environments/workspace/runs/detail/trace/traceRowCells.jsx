@@ -158,7 +158,8 @@ function OutcomeLine({ task: t }) {
   return (
     <>
       <ScenarioResult result={t.scenarioResult} domain={t.failureDomain} />
-      <TrialDots trials={t.trials} currentId={t.id} />
+      {/* A scenario row stands for every trial, so none is "this call". */}
+      <TrialDots trials={t.trials} />
       {t.trialsRun > 1 && (
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {`${t.trialsPassed ?? 0} of ${t.trialsRun} trials passed`}
@@ -187,6 +188,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             fontWeight: "fontWeightSemiBold",
             maxWidth: 300,
           }}
+          title={t.scenario}
         >
           {t.scenario}
         </Typography>

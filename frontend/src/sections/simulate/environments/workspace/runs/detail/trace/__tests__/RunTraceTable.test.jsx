@@ -408,7 +408,7 @@ describe("RunTraceTable", () => {
 
       loading = true;
       await user.click(screen.getByRole("button", { name: "Failed" }));
-      expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
       loading = false;
       rerender(
         <RunTraceTable
@@ -671,7 +671,7 @@ describe("RunTraceTable", () => {
     );
   });
 
-  // A status chip the list hasn't fetched yet shows "Loading calls…" in the
+  // A status chip the list hasn't fetched yet shows the loading rows in the
   // table's place, so the table unmounts. The groups the user opened must
   // survive that. A row's persona name only shows while its group is open.
   it("keeps a group the user expanded open while a filter loads", async () => {
@@ -690,7 +690,7 @@ describe("RunTraceTable", () => {
 
     loading = true;
     await user.click(screen.getByRole("button", { name: "Failed" }));
-    expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
 
     loading = false;
     rerender(<RunTraceTable executionId="ex1" onOpenCall={vi.fn()} />);
@@ -720,8 +720,10 @@ describe("RunTraceTable", () => {
     expect(screen.queryByText("The Hungry Customer in a Rush")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /Inconclusive/ }));
-    expect(screen.getByText("No calls match that filter")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^All/ }));
+    expect(
+      screen.getByText("No scenarios match that filter"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filter" }));
 
     expect(screen.queryByText("The Hungry Customer in a Rush")).toBeNull();
     expect(screen.getByText("Angry caller")).toBeInTheDocument();
@@ -908,7 +910,7 @@ describe("RunTraceTable", () => {
 
       loading = true;
       await user.click(chip("Failed"));
-      expect(screen.getByText("Loading calls…")).toBeInTheDocument();
+      expect(screen.getByLabelText("Loading scenarios")).toBeInTheDocument();
 
       loading = false;
       rerender(<RunTraceTable {...props} />);
@@ -1121,7 +1123,7 @@ describe("RunTraceTable", () => {
     expect(screen.queryByRole("button", { name: "Error" })).toBeNull();
   });
 
-  it("shows every status chip, greyed, until the counts load", () => {
+  it("shows the scenario chips, greyed, until the counts load", () => {
     const base = useRunCalls.getMockImplementation();
     useRunCalls.mockImplementation((...args) => ({
       ...base(...args),
@@ -1131,8 +1133,13 @@ describe("RunTraceTable", () => {
     }));
     renderTable();
 
-    expect(screen.getByRole("button", { name: "Queued" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Failed" })).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button", {
+          name: /^(All|Failed|Flaky|Passed|Not scored|Queued|Running)$/,
+        })
+        .map((chip) => chip.getAttribute("aria-label")),
+    ).toEqual(["All", "Failed", "Flaky", "Passed", "Not scored"]);
   });
 
   it("lets a status chip replace the panel's status filter", async () => {
@@ -1643,7 +1650,11 @@ describe("RunTraceTable", () => {
       isLoading: false,
     });
     renderTable();
-    expect(screen.getByText(/No calls match that filter/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/No scenarios match that filter/),
+    ).toBeInTheDocument();
+    // Nothing to clear.
+    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
   });
 
   it("shows an error state, not the empty filter state, when the calls request fails", () => {
@@ -1659,7 +1670,7 @@ describe("RunTraceTable", () => {
     });
     renderTable();
     expect(screen.getByText(/Couldn't load calls/i)).toBeInTheDocument();
-    expect(screen.queryByText(/No calls match that filter/)).toBeNull();
+    expect(screen.queryByText(/No scenarios match that filter/)).toBeNull();
   });
 
   it("adds no column menu without eval actions", () => {

@@ -11,7 +11,8 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 // reliability figures (pass^1, pass^k, the range) and what they leave out.
 function PassedHelp({ reliability }) {
   const counts = reliability.scenario_result_counts;
-  const k = reliability.k ?? 1;
+  // The server can leave `k` null and send the trial count as `trials`.
+  const k = reliability.k ?? reliability.trials ?? 1;
   const interval = reliability.pass_rate_interval;
   const figures = [
     reliability.pass_hat_1 != null &&
@@ -41,9 +42,11 @@ function PassedHelp({ reliability }) {
           : `${counts.passed ?? 0} passed · ${counts.failed ?? 0} failed of ${counts.scored ?? 0} scored`}
       </span>
       {rest.length > 0 && <span>{rest.join(" · ")}</span>}
-      {k > 1 && reliability.trials_evaluated > 0 && (
-        <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
-      )}
+      {k > 1 &&
+        reliability.trials_evaluated > 0 &&
+        reliability.trials_passed != null && (
+          <span>{`${percent((reliability.trials_passed / reliability.trials_evaluated) * 100)} of conversations passed`}</span>
+        )}
       {figures.length > 0 && <span>{figures.join(" · ")}</span>}
       {left.length > 0 && (
         <span>{`Left out of these: ${left.join(" · ")}`}</span>

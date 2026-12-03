@@ -46,6 +46,19 @@ describe("ReliabilityHeadline", () => {
     ).toBeInTheDocument();
   });
 
+  it("reads the run's trial count when scenarios ran unevenly and k is null", async () => {
+    serve({ k: null, trials: 2, pass_hat_k: null });
+    render(<ReliabilityHeadline executionId="execution-1" enabled />);
+
+    await userEvent.hover(screen.getByText("50% passed"));
+    expect(
+      await screen.findByText("2 of 4 passed all 2 trials"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("pass^1 75% · 95% range 40% to 90%"),
+    ).toBeInTheDocument();
+  });
+
   it("reads plain passed and failed when each scenario ran once", async () => {
     serve({
       k: 1,
