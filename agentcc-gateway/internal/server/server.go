@@ -71,6 +71,7 @@ type Server struct {
 	videoExporter       otel.SpanExporter
 	videoInitErr        error
 	shadowFlusher       *routing.ShadowFlusher
+	scheduler           *scheduled.Scheduler
 	closeMCP            func()
 	router              *Router
 	internalInspections []RouteInspection
@@ -336,12 +337,32 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			rc.Metadata[k] = v
 		}
 
-		provider, err := registry.Resolve(req.Model)
-		if err != nil {
-			rc.Release()
-			return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+		var provider providers.Provider
+		if handlers.orgProvidersOnly(ctx, rc) {
+			// The queuing key is limited to its org's own providers, so the job
+			// is resolved by the same rules as the request that queued it. A
+			// managed key's accepted lock may name a configured provider; the
+			// credits plugin in engine.Process below checks its balance first.
+			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, err
+			}
+			if upstreamModel != req.Model {
+				queued := *req
+				queued.Model = upstreamModel
+				rc.Model, rc.Request = upstreamModel, &queued
+			}
+			provider = p
+		} else {
+			p, err := registry.Resolve(req.Model)
+			if err != nil {
+				rc.Release()
+				return nil, nil, fmt.Errorf("no provider for model %q: %w", req.Model, err)
+			}
+			rc.Provider = p.ID()
+			provider = p
 		}
-		rc.Provider = provider.ID()
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			noteRouteDrops(nil, callRC, provider, callRC.Request)
@@ -355,7 +376,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return nil
 		}
 
-		err = engine.Process(ctx, rc, providerCall)
+		err := engine.Process(ctx, rc, providerCall)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
@@ -467,13 +488,16 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			return json.Marshal(resp)
 		}
 
-		scheduler := scheduled.NewScheduler(
+		// The scheduler runs in background goroutines. A job's webhook_url is
+		// the API caller's, so it may reach private addresses only when org
+		// provider URLs may.
+		s.scheduler = scheduled.NewScheduler(
 			scheduledStore, schedExecuteFn,
 			cfg.Routing.Scheduled.ResultTTL,
 			cfg.Routing.Scheduled.RetryBackoff,
 			cfg.Routing.Scheduled.WorkerCount,
+			cfg.OrgProviders.AllowPrivateURLs,
 		)
-		_ = scheduler // scheduler runs in background goroutines
 		slog.Info("scheduled completions enabled",
 			"workers", cfg.Routing.Scheduled.WorkerCount,
 		)
@@ -1043,12 +1067,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	var handler http.Handler = router
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
-	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient))(handler)
+	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
 	}
 	handler = middleware.Recovery(handler)
+	// Outermost, so every response carries them, including the ones the
+	// middleware above writes itself.
+	handler = middleware.SecurityHeaders(cfg.Server.SecurityHeaders)(handler)
 
 	s.httpServer = &http.Server{
 		Addr:              cfg.Addr(),

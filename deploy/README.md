@@ -159,7 +159,10 @@ mirrors existing, which is why it waits rather than assuming.
 Step 1 prints the commands it runs. It must reach `migrate`, `seed_system_evals`
 and `register_temporal_schedules` and exit 0 with "One-shot database bootstrap
 completed successfully"; an install whose step 1 stopped at `migrate` has no
-system evals and no registered schedules.
+system evals and no registered schedules. In between, `seed_ready_environments`
+downloads the ready environments from GitHub and registers them; without egress
+to github.com it logs "seed_ready_environments failed (continuing)" and the
+install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
 the install, and `--confirm-initialized` is your acknowledgement that the steps
@@ -428,7 +431,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin.
+Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 

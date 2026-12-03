@@ -16,7 +16,9 @@ import (
 // scan that unescapes keys as jsoniter does), and it refuses requests past the
 // limits below. Its counts are upper bounds: an element the decoder would
 // drop or overwrite (an unknown field excepted, which the decoder skips
-// without allocating) is still counted.
+// without allocating) is still counted. The one thing conversion adds that is
+// not in the request, the typed entries derived from a span's "metadata"
+// string, is bounded from that string's length (derivedMetadataBound).
 //
 // What the counts are turned into, and why, is in otlp_price.go.
 
@@ -122,6 +124,11 @@ type otlpShape struct {
 	// every string with escapes. Priced in the handler part, as if it were
 	// held until the handler returns.
 	transientBytes int64
+	// derivedEntries and derivedKeyBytes bound the typed metadata map
+	// entries conversion adds that are not in the request, and the bytes of
+	// their keys (derivedMetadataBound). Priced in the rows part only: they
+	// do not exist in the decoded request, so they are not keyValues.
+	derivedEntries, derivedKeyBytes int64
 }
 
 // addKeyValue and addArrayValue count one element against
@@ -145,7 +152,8 @@ func (s *otlpShape) checkAttributes() error {
 
 // Attribute keys the scan prices specially. hotInput/hotOutput are copied to
 // a column of their own (converter.go overflowAsString); the curated keys
-// are copied into the curated dimension rows.
+// are copied into the curated dimension rows; a string "metadata" has typed
+// entries derived from it (derivedMetadataBound).
 type keyClass uint8
 
 const (
@@ -153,6 +161,7 @@ const (
 	keyHotInput
 	keyHotOutput
 	keyCurated
+	keyMetadata
 )
 
 func classifyKey(k []byte) keyClass {
@@ -163,8 +172,69 @@ func classifyKey(k []byte) keyClass {
 		return keyHotOutput
 	case "user.id", "user.id.type", "user.id.hash", "user.metadata", "session.id":
 		return keyCurated
+	case "metadata":
+		return keyMetadata
 	}
 	return keyPlain
+}
+
+// Typed metadata derivation (adapter/metadata.go, deriveMetadataScalars, run
+// at the end of adapter.Split on span attributes): a span attribute whose key
+// is exactly "metadata" and whose value is a string holding a JSON object has
+// up to 32 of its top-level numbers and booleans copied into attrs_number and
+// attrs_bool as "metadata.<key>", the key 1-128 bytes of [A-Za-z0-9_.-]. Those
+// entries are not in the request, so the scan adds a bound for them to the
+// span. These constants mirror the adapter's unexported ones (and
+// derive_metadata_scalars in the Python adapter); keep them equal.
+const (
+	derivedMetadataMaxKeys   = 32  // adapter maxDerivedMetadataKeys
+	derivedMetadataMaxKeyLen = 128 // adapter maxMetadataKeyLength
+	derivedMetadataPrefixLen = 9   // len("metadata."), adapter metadataDerivedPrefix
+	// derivedValueJSON is the most bytes a derived value writes. A number is
+	// a float64 and a boolean is stored as a uint8, 0 or 1, so it is at most
+	// numberJSON, the same bound as an explicit number.
+	derivedValueJSON = numberJSON
+	// derivedMemberJSON is a derived entry's JSON beyond its key, as a
+	// member of attrs_number or attrs_bool: "metadata.<key>":<value>, is
+	// 2 quotes, the prefix, a colon, the value and a comma (kvInfo.json's 4).
+	derivedMemberJSON = derivedMetadataPrefixLen + 4 + derivedValueJSON
+	// derivedMemberSource is the fewest bytes the metadata string spends on a
+	// derived member beyond its key: "<key>":<v> is 2 quotes, a colon and a
+	// value literal of at least one byte (separators and braces not counted).
+	derivedMemberSource = 4
+)
+
+// derivedMetadataBound bounds what deriving typed entries from a "metadata"
+// string of rawLen decoded bytes adds to its row: entries map entries,
+// keyBytes bytes of their keys ("metadata." included), jsonBytes bytes of
+// their JSON. It is arithmetic only, so the scans stay allocation-free.
+//
+// An entry with a key of k bytes writes k + derivedMemberJSON (k + 38) bytes:
+// the key is never escaped, as only [A-Za-z0-9_.-] is eligible. So 32 entries
+// with 128-byte keys write at most 32 x 166 = 5,312 bytes. That flat cap would
+// land on every span carrying any metadata string and count against
+// maxEncoded for every one of them, so the bound also uses the string's
+// length R: n derived members with keys k_1..k_n are written in it as at
+// least sum(k_i + 4) bytes, every key being at least one byte, hence
+//
+//	n <= min(32, R/5)                 entries
+//	sum(k_i) <= min(128n, R - 4n)     K, the key bytes without the prefix
+//	row JSON <= K + 38n               (at most 5,312)
+//	key bytes = K + 9n                ("metadata." + key, n strings)
+//
+// R - 4n >= R/5 >= n >= 0, so K is never negative. For example
+// {"k01":1,...,"k32":1} (R = 257) bounds to n = 32, K = 129 and 1,345 bytes
+// against the 544 it writes; 32 keys of 128 bytes (R = 4,257) to K = 4,096 and
+// 5,312 bytes against 4,544 with one-byte values; {"user":"x"} (R = 12) to 80.
+// Every rule that derives less (an ineligible key or a non-scalar spends no
+// slot, any repeat or a malformed, non-object, over 64 KiB or over 64 levels
+// deep string derives nothing, an explicit attribute of the same name wins)
+// only lowers what the row writes, so the bound need not follow them; rawLen
+// may also sum overwritten values (valueInfo.raw), which only raises it.
+func derivedMetadataBound(rawLen int64) (entries, keyBytes, jsonBytes int64) {
+	n := min(derivedMetadataMaxKeys, rawLen/(1+derivedMemberSource))
+	k := min(derivedMetadataMaxKeyLen*n, rawLen-derivedMemberSource*n)
+	return n, k + derivedMetadataPrefixLen*n, k + derivedMemberJSON*n
 }
 
 // promotedStringKey mirrors adapter.DeriveHotKeys' string aliases in priority
@@ -278,9 +348,14 @@ func runeEscapedLen(r rune, size int) int64 {
 // and the column is a string, so the whole is escaped again.
 func spanEventJSON(nameLen int64) int64 { return 8*nameLen + 128 }
 
-// Number of JSON bytes for a number, bool or null value: float64 formatting
-// is at most 24 bytes.
-const numberJSON = 24
+// Number of JSON bytes for a number, bool or null value. A number is written
+// as a float64 (attrs_number) or an int64. encoding/json writes a float64 in
+// 'f' format from 1e-6 up to 1e21 and in 'e' format outside it, with up to 17
+// significant digits. The worst case is 'f' format for a negative value in
+// [1e-6, 1e-5): "-0.0000012345678901234567" is a sign, "0.", five zeros and
+// 17 digits, 25 bytes. 'e' format is at most 24 ("-1.2345678901234567e-308"),
+// an int64 at most 20, a bool or null at most 5.
+const numberJSON = 25
 
 // rsAccum gathers one ResourceSpans. Its resource attributes are written into
 // every one of its spans' rows, and they may come before or after the spans.
@@ -405,6 +480,15 @@ func (s *otlpShape) addKV(ctx kvContext, kv kvInfo, rs *rsAccum, sp *spanAccum) 
 			}
 		case keyCurated:
 			sp.curated += kv.val.hotCopy()
+		case keyMetadata:
+			// Only a string is parsed. lastStringJSON, not isString: a
+			// repeated value whose last is a string ends as a string.
+			if kv.val.lastStringJSON > 0 {
+				n, keyBytes, jsonBytes := derivedMetadataBound(kv.val.raw)
+				sp.json += jsonBytes
+				s.derivedEntries += n
+				s.derivedKeyBytes += keyBytes
+			}
 		}
 	}
 }

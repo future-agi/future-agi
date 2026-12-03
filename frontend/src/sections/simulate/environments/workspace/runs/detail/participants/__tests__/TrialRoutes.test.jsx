@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen } from "src/utils/test-utils";
 
 const asked = [];
 let routes;
@@ -13,6 +13,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (importOriginal) => ({
 
 const { default: TrialRoutes } = await import("../TrialRoutes");
 const { resetTrialRoutesView } = await import("../store");
+const { TRIAL_ROUTES_COPY: R } = await import("../../callTraces.constants");
 
 const column = (to) => ({
   key: `handoff:coordinator:>worker:${to}`,
@@ -222,5 +223,76 @@ describe("TrialRoutes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show trials" }));
     fireEvent.click(screen.getByRole("button", { name: "Show tool calls" }));
     expect(asked.at(-1)).toEqual(["ex1", "refund", true]);
+  });
+  it("offers to compare the open trial with one that ended differently, only where the trials split", () => {
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 2" }));
+    expect(onCompare).toHaveBeenCalledWith("c2", 1, 2);
+    cleanup();
+    routes = { ...SPLIT, split: null, same_route: true };
+    draw({ onCompare });
+    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
+  });
+
+  it("offers the trial the server's split put apart, never one that took the same route", () => {
+    // Three passing trials: 1 and 2 took the same route, 3 split off.
+    routes = {
+      ...SPLIT,
+      trials: [
+        trial(1, "passed", [cell("step", 1), cell("step", 5)]),
+        trial(2, "passed", [cell("step", 1), cell("step", 5)]),
+        trial(3, "passed", [cell("step", 1), cell("refused", 4)]),
+      ],
+      split: {
+        column: 1,
+        key: "handoff:coordinator:>worker:refund",
+        groups: [
+          { state: "step", count: 1, trials: [1, 2] },
+          { state: "refused", count: 1, trials: [3] },
+        ],
+      },
+    };
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: "Compare 1 with 3" }));
+    expect(onCompare).toHaveBeenCalledWith("c3", 1, 3);
+    expect(
+      screen.queryByRole("button", { name: "Compare 1 with 2" }),
+    ).toBeNull();
+    // Any other trial can still be picked, each named with how it went at the split.
+    fireEvent.click(screen.getByRole("button", { name: R.compareAnother }));
+    const picks = screen.getAllByRole("menuitem");
+    expect(picks.map((one) => one.textContent)).toEqual([
+      R.trialN(2) + R.cell("step", "handoff", 1),
+      R.trialN(3) + R.cell("refused", "handoff", 1),
+    ]);
+    fireEvent.click(picks[0]);
+    expect(onCompare).toHaveBeenLastCalledWith("c2", 1, 2);
+  });
+
+  it("lists a trial the server didn't compare in the picker, but never compares it", () => {
+    routes = {
+      ...SPLIT,
+      trials: [...SPLIT.trials, trial(3, "failed", null, "partial")],
+    };
+    const onCompare = vi.fn();
+    draw({ onCompare });
+    fireEvent.click(screen.getByRole("button", { name: R.compareAnother }));
+    const uncompared = screen
+      .getAllByRole("menuitem")
+      .find((one) => one.textContent === R.trialN(3) + R.notComparedShort);
+    expect(uncompared).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(uncompared);
+    expect(onCompare).not.toHaveBeenCalled();
+  });
+
+  it("never offers to compare a trial the server didn't compare", () => {
+    routes = {
+      ...SPLIT,
+      trials: [trial(1, "passed", null, "partial"), ...SPLIT.trials.slice(1)],
+    };
+    draw({ onCompare: vi.fn() });
+    expect(screen.queryByRole("button", { name: /^Compare/ })).toBeNull();
   });
 });

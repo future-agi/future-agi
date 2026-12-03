@@ -142,20 +142,53 @@ def turn_command(conversation: HostedHarnessConversation) -> Message | None:
     )
 
 
-def only_agent_moved(command: Message | None, environment: HostedHarnessJob) -> bool:
+def held_basis(
+    basis: str,
+    environment_version: Any,
+    suite_version: Any,
+    commands: list[Message],
+) -> bool:
+    """A workspace built on the held environment and suite pairing under any agent:
+    a revision both were recorded from, or one a held command was queued on."""
+    from simulate.services.harness_versioning.versions import recorded_revisions
+
+    queued = {(one.payload or {}).get("_environment_revision") for one in commands}
+    return bool(basis) and (
+        basis in queued
+        or (
+            environment_version is not None
+            and suite_version is not None
+            and basis in recorded_revisions(environment_version)
+            and basis in recorded_revisions(suite_version)
+        )
+    )
+
+
+def only_agent_moved(
+    command: Message | None, environment: HostedHarnessJob, basis: str
+) -> bool:
     """A rebuild's save whose environment and suite defaults are still the ones it
-    was queued on: they are held, so only a move of the default agent changed the
-    authored revision since, and the rebuild still lands (Q2)."""
+    was queued on, from a workspace built on them: they are held, so only a move of
+    the default agent changed the authored revision since, and the rebuild still
+    lands (Q2)."""
+    from simulate.services.harness_readiness import fix_driver
     from simulate.services.harness_versioning import drafts
 
     nudge = nudge_for_command(command)
     return (
         nudge is not None
+        and command is not None
         and nudge.state in OPEN
         and environment.environment_version_id == nudge.base_environment_version_id
         and environment.suite_version_id == nudge.base_suite_version_id
         and drafts.drafts_apply(environment)
-    )
+        and held_basis(
+            basis,
+            nudge.base_environment_version,
+            nudge.base_suite_version,
+            [command],
+        )
+    ) or fix_driver.only_agent_moved(command, environment, basis)
 
 
 def landing_pending(environment: HostedHarnessJob) -> bool:
@@ -245,7 +278,10 @@ def _runs_as_another_agent(conversation: HostedHarnessConversation) -> bool:
 
 def holds_conversation(conversation: HostedHarnessConversation) -> bool:
     """A rebuild's command waits in this conversation, or its result is landing: the
-    conversation's messages are not abandoned meanwhile."""
+    conversation's messages are not abandoned meanwhile. A fix's message is held
+    the same way."""
+    from simulate.services.harness_readiness import fix_driver
+
     if conversation.job.environment_id is not None:
         return False
     return (
@@ -255,11 +291,15 @@ def holds_conversation(conversation: HostedHarnessConversation) -> bool:
             state__in=OPEN,
             command_message__state__in=(Message.State.QUEUED, Message.State.DELIVERED),
         ).exists()
+        or fix_driver.holds_conversation(conversation)
     )
 
 
 def waiting_since(conversation: HostedHarnessConversation, message: Message):
-    """When a message started waiting: a rebuild it queued behind restarts the clock."""
+    """When a message started waiting: a rebuild or fix command it queued behind
+    restarts the clock."""
+    from simulate.services.harness_readiness import fix_driver
+
     closed = (
         HarnessNudge.no_workspace_objects.filter(
             job_id=conversation.job_id, closed_at__isnull=False
@@ -268,7 +308,8 @@ def waiting_since(conversation: HostedHarnessConversation, message: Message):
         .values_list("closed_at", flat=True)
         .first()
     )
-    return max(message.created_at, closed) if closed else message.created_at
+    settled = fix_driver.last_settled_at(conversation.job_id)
+    return max(one for one in (message.created_at, closed, settled) if one)
 
 
 # --- answer and stop -------------------------------------------------------------------
@@ -303,12 +344,17 @@ def answer_rebuild(
     environment: HostedHarnessJob, nudge_id: Any, *, user: Any
 ) -> HarnessNudge:
     """Queue the rebuild a pending (or failed, "Rebuild again") nudge offers."""
-    from simulate.services.harness_agent_versions import _busy
+    from simulate.services.harness_agent_versions import _busy, _side_row, values_gate
+    from simulate.services.harness_readiness import fix_runs
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.services.harness_versioning import drafts
 
     nudge = _check_answerable(environment, nudge_id)
     require_harness_authoring(str(environment.organization_id))
+    trigger = _trigger(nudge)
+    if trigger is not None:
+        _refuse_older_values(environment.id, nudge)
+        values_gate(_side_row(trigger.id))
     # Outside any transaction: it may read storage or GitHub.
     facts = _facts(environment, nudge)
     replaced = False
@@ -320,6 +366,7 @@ def answer_rebuild(
             raise drafts.version_error(
                 "environment_building", "The environment is still being built", 409
             )
+        fix_runs.require_no_active_fix(locked)
         nudge = _lock_nudge(locked, nudge_id)
         if nudge is None:
             raise nudges.nudge_not_found()
@@ -339,6 +386,9 @@ def answer_rebuild(
             nudge.state = State.REPLACED
             nudge.save(update_fields=["state", "updated_at"])
             replaced = True
+        elif nudges.settle_older_values(locked, nudge):
+            nudge.state = State.REPLACED
+            replaced = True
         else:
             for older in HarnessNudge.no_workspace_objects.select_for_update().filter(
                 job=locked, state__in=OPEN
@@ -356,6 +406,19 @@ def answer_rebuild(
         raise nudges._closed(nudge)
     logger.info("harness_nudge_answered nudge=%s answer=yes", nudge.id)
     return nudge
+
+
+def _refuse_older_values(environment_id: Any, nudge: HarnessNudge) -> None:
+    """Close, and refuse, a card whose version would bring back a value changed since
+    it was made. Asked before the version's missing values and before its facts, which
+    may read GitHub; the answer asks again under its own lock."""
+    with transaction.atomic():
+        locked = nudges._head(environment_id, lock=True)
+        current = _lock_nudge(locked, nudge.id) if locked is not None else None
+        settled = locked and current and nudges.settle_older_values(locked, current)
+    if settled:
+        nudge.state = State.REPLACED
+        raise nudges._closed(nudge)
 
 
 def _queue(
@@ -438,13 +501,30 @@ def stop_rebuild(
 # --- closing -------------------------------------------------------------------------
 
 
+def fail_command(message_id: Any, *, reason: str = "") -> None:
+    """Mark one waiting builder message failed, so no sandbox runs it; ``reason`` is
+    kept on its payload as ``failure_reason``."""
+    if not message_id:
+        return
+    waiting = Message.no_workspace_objects.filter(
+        id=message_id,
+        state__in=(Message.State.QUEUED, Message.State.DELIVERED),
+    )
+    values: dict[str, Any] = {
+        "state": Message.State.FAILED,
+        "updated_at": timezone.now(),
+    }
+    if reason:
+        found = waiting.values_list("payload", flat=True)[:1]
+        if not found:
+            return
+        values["payload"] = {**(found[0] or {}), "failure_reason": reason}
+    waiting.update(**values)
+
+
 def fail_nudge_turn(nudge: HarnessNudge) -> None:
     """Mark only the rebuild's own builder message failed, so no sandbox runs it."""
-    if nudge.command_message_id:
-        Message.no_workspace_objects.filter(
-            id=nudge.command_message_id,
-            state__in=(Message.State.QUEUED, Message.State.DELIVERED),
-        ).update(state=Message.State.FAILED, updated_at=timezone.now())
+    fail_command(nudge.command_message_id)
 
 
 def close_nudge(
@@ -485,6 +565,9 @@ def close_nudge(
         state,
         (error or {}).get("code"),
     )
+    if state == State.FAILED and restore and nudges.settle_older_values(locked):
+        # "Rebuild again" would bring back a value changed while it ran.
+        nudge.refresh_from_db(fields=["state", "error", "updated_at"])
     transaction.on_commit(
         partial(
             _after_close,
@@ -701,8 +784,11 @@ def _agent_move_refusal(
         Status,
         _side_row,
         require_agent_pick,
+        takes_values_back,
     )
 
+    if takes_values_back(locked, trigger):
+        return nudges.VALUES_CHANGED
     answered = (nudge.draft_snapshot or {}).get("answered_default_agent_id")
     if _id(locked.agent_version_id) not in (answered, str(trigger.id)):
         return "default_moved_by_hand"
@@ -961,6 +1047,19 @@ def _chat_idle(conversation: HostedHarnessConversation) -> bool:
     )
 
 
+def _idle_after(conversation: HostedHarnessConversation, promoted: int) -> bool:
+    """Idle, and no successful turn finished since the one published at ``promoted``."""
+    return (
+        _chat_idle(conversation)
+        and not HostedHarnessConversationEvent.no_workspace_objects.filter(
+            conversation=conversation,
+            kind="turn_completed",
+            payload__outcome="success",
+            sequence__gt=promoted,
+        ).exists()
+    )
+
+
 def dispatch_nudge(environment_id: Any, *, start_runtime: bool = True) -> bool:
     """Put a queued rebuild's builder message into an idle chat."""
     from simulate.services.hosted_harness_conversation import (
@@ -1010,16 +1109,7 @@ def dispatch_nudge(environment_id: Any, *, start_runtime: bool = True) -> bool:
                 id=conversation.id
             )
         )
-        idle = (
-            _chat_idle(conversation)
-            and not HostedHarnessConversationEvent.no_workspace_objects.filter(
-                conversation=conversation,
-                kind="turn_completed",
-                payload__outcome="success",
-                sequence__gt=promoted,
-            ).exists()
-        )
-        if not idle:
+        if not _idle_after(conversation, promoted):
             return False
         head = HostedHarnessJob.no_workspace_objects.get(id=environment_id)
         _same, message, _created = enqueue_message(
@@ -1817,6 +1907,7 @@ def _land(
     from simulate.services.harness_versioning.validation import (
         can_validate,
         gate_agent_move,
+        values_move_waiting,
     )
     from simulate.services.harness_versioning.versions import move_agent
 
@@ -1824,7 +1915,11 @@ def _land(
     reason = None
     if trigger is not None and locked.agent_version_id != trigger.id:
         reason = _agent_move_refusal(locked, nudge, trigger)
-    agent = trigger if trigger is not None and reason is None else None
+    # A move to production's values that waits is checked with what lands here: a
+    # check of the default would drop it, so that one follows only if it is not made.
+    held = trigger is not None and locked.agent_version_id == trigger.id
+    held = held and values_move_waiting(locked)
+    agent = trigger if reason is None and not held else None
     environment_before = locked.environment_version_id
     # The new pairing is validated before the agent moves; the draft lands for the
     # current agent.
@@ -1958,6 +2053,26 @@ def _no_runtime(conversation: HostedHarnessConversation | None, now: Any) -> boo
     )
 
 
+def _not_started(
+    command: Message, conversation: HostedHarnessConversation | None, now: Any
+) -> bool:
+    """A command whose turn has not started will not start: it failed, nobody took it,
+    or it was taken but no sandbox runs it."""
+    return (
+        command.state == Message.State.FAILED
+        or (
+            command.state == Message.State.QUEUED
+            and now - command.created_at > NUDGE_NOT_STARTED_AFTER
+        )
+        or (
+            # Taken, but its turn never started here and no sandbox runs it.
+            command.state == Message.State.DELIVERED
+            and now - command.updated_at > NUDGE_NOT_STARTED_AFTER
+            and _no_runtime(conversation, now)
+        )
+    )
+
+
 def check_nudges(environment_id: Any) -> None:
     """Make any agent move a settled validation left unmade, then move the
     environment's rebuild along, or end it when it can't go on."""
@@ -1976,19 +2091,7 @@ def check_nudges(environment_id: Any) -> None:
     if nudge.state == State.QUEUED:
         if command is None:
             dispatch_nudge(environment_id)
-        elif (
-            command.state == Message.State.FAILED
-            or (
-                command.state == Message.State.QUEUED
-                and now - command.created_at > NUDGE_NOT_STARTED_AFTER
-            )
-            or (
-                # Taken, but its turn never started here and no sandbox runs it.
-                command.state == Message.State.DELIVERED
-                and now - command.updated_at > NUDGE_NOT_STARTED_AFTER
-                and _no_runtime(conversation, now)
-            )
-        ):
+        elif _not_started(command, conversation, now):
             _close_if_open(environment_id, nudge.id, "rebuild_not_started")
         return
     snapshot = nudge.draft_snapshot or {}
@@ -2039,6 +2142,7 @@ def tick_nudges(*, limit: int = 200) -> dict[str, int]:
     validation left unmade, and a retry per version whose activation waited for a busy
     environment. Least recently ticked first, so every organization's rows come round."""
     from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_readiness import fix_check
     from simulate.services.harness_versioning.validation import unfinished_moves
     from simulate.tasks import harness_nudges as tasks
 
@@ -2069,7 +2173,11 @@ def tick_nudges(*, limit: int = 200) -> dict[str, int]:
     )
     for version_id in versions:
         tasks.schedule_deferred_activations(version_id)
-    return {"environments": len(environments) + len(unmade), "versions": len(versions)}
+    return {
+        "environments": len(environments) + len(unmade),
+        "versions": len(versions),
+        "fixes": fix_check.tick(limit=limit),
+    }
 
 
 def _busy_entries(version_id: Any) -> list[str]:
@@ -2094,6 +2202,7 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
         _busy,
         _record_activation,
         production_requests,
+        quiet_requests,
     )
     from simulate.services.harness_versioning.versions import UNREADY_STATES
 
@@ -2118,7 +2227,10 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
     moved = {
         str(one)
         for one in _activate(
-            version, ready, by_production=production_requests(version_id)
+            version,
+            ready,
+            by_production=production_requests(version_id),
+            quiet=quiet_requests(version_id),
         )
     }
     return {one: "activated" if one in moved else "not_moved" for one in ready}

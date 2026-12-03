@@ -52,6 +52,18 @@ SAMPLING_ADDITIONS = (
     ('tracer','0132_merge_sampling_and_sql_workbench_dev_merge'),
     ('tracer','0133_merge_sampling_and_alert_webhook'),
 )
+HARNESS_ADDITIONS = (
+    ('simulate','0116_harness_releases'),
+    ('simulate','0117_harness_release_policy'),
+    ('simulate','0118_hosted_agent_spec'),
+    ('simulate','0102_harness_design_document'),
+    ('simulate','0117_merge_design_documents_and_agent_fix'),
+    ('simulate','0118_harness_source_review'),
+    ('simulate','0119_harness_source_scenario_generation'),
+    ('simulate','0121_merge_source_generation_and_scenario_lifecycle'),
+    ('simulate','0122_harness_source_review_build_case_assignment'),
+    ('simulate','0123_hosted_scenario_reviewed_source_locations'),
+)
 # Metrics identities and the new graph join; these are not UPDATE_SAFETY claims.
 METRICS_ADDITIONS = (
     ('tracer','0117_derived_metrics'),
@@ -164,7 +176,7 @@ def field(node):
         target=options.get('to') or (node.args[0] if node.args else None)
         assert target is not None
         if isinstance(target,ast.Attribute):
-            assert ast.unparse(target)=='settings.AUTH_USER_MODEL'
+            assert ast.unparse(target) in ('settings.AUTH_USER_MODEL', 'django.conf.settings.AUTH_USER_MODEL')
             target='accounts.user'
         else: target=ast.literal_eval(target)
         remote=SimpleNamespace(model=target,through=ast.literal_eval(options['through']) if 'through' in options else None)
@@ -515,6 +527,34 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 actual[migration.name]={table for engine,table in tables}
             with self.subTest(revision=revision):
                 self.assertEqual(actual,expected)
+
+    def test_harness_migrations_touch_only_their_declared_model_tables(self):
+        expected = {
+            '0116_harness_releases': {'simulate_harness_environment_release', 'simulate_harness_agent_binding',
+                'simulate_harness_run_manifest', 'simulate_harness_suite_release'},
+            '0117_harness_release_policy': {'simulate_harness_environment_release'},
+            '0118_hosted_agent_spec': {'simulate_hosted_agent_spec'},
+            '0102_harness_design_document': {'simulate_harness_design_document'},
+            '0117_merge_design_documents_and_agent_fix': set(),
+            '0118_harness_source_review': {'simulate_harnesssourcereview'},
+            '0119_harness_source_scenario_generation': {'simulate_harnesssourcescenariogeneration'},
+            '0121_merge_source_generation_and_scenario_lifecycle': set(),
+            '0122_harness_source_review_build_case_assignment': {'simulate_harnesssourcereview'},
+            '0123_hosted_scenario_reviewed_source_locations': {'simulate_hosted_harness_scenario'},
+        }
+        for revision in REVISIONS:
+            state = baseline_state(revision)
+            env = scope_environment(state)
+            actual = {}
+            for migration in pending_plan(HARNESS_ADDITIONS, env):
+                tables = set()
+                for op in migration.operations:
+                    tables.update(env['touched'](op, migration, state))
+                    op.state_forwards(migration.app_label, state)
+                actual[migration.name] = tables
+            with self.subTest(revision=revision):
+                self.assertEqual(actual, {name: {('postgres', 'public.' + table) for table in tables}
+                    for name, tables in expected.items()})
 
     def test_guardrail_policy_runs_on_gateway_scope_is_its_own_table(self):
         # prism 0030 is one AddField on the guardrail policy model; it must

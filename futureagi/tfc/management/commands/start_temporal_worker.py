@@ -108,6 +108,49 @@ async def _wait_for_namespace(client, shutdown_event, log, *, retry_seconds=5):
     return False
 
 
+# Upper bound on the exit-time analytics flush. Well below the pod's 30 s
+# grace margin after the graceful drain, so a slow or unreachable PostHog
+# cannot hold the worker until it is SIGKILLed and reported as 137.
+_ANALYTICS_FLUSH_TIMEOUT_SECONDS = 10.0
+
+
+def _flush_product_analytics(log) -> None:
+    """Send the product events the PostHog client still has queued.
+
+    The command ends with ``os._exit``, which skips atexit handlers, so
+    nothing else sends the client's queue before the process ends. Imported
+    here, not at module load, so importing the command has no analytics side
+    effects.
+
+    Never raises and never holds exit for more than
+    ``_ANALYTICS_FLUSH_TIMEOUT_SECONDS``: the flush runs on a daemon thread,
+    and a flush that fails or is still running at the deadline is logged and
+    the worker exits anyway (events not yet sent by then are lost).
+    """
+    timeout = _ANALYTICS_FLUSH_TIMEOUT_SECONDS
+    errors: list[Exception] = []
+
+    def flush() -> None:
+        try:
+            from analytics.posthog_util import posthog_tracker
+
+            posthog_tracker.shutdown()
+        except Exception as e:  # noqa: BLE001 - analytics must never block exit
+            errors.append(e)
+
+    flusher = threading.Thread(
+        target=flush,
+        name="product-analytics-flush",
+        daemon=True,
+    )
+    flusher.start()
+    flusher.join(timeout)
+    if flusher.is_alive():
+        log.warning("product_analytics_flush_timed_out", timeout_seconds=timeout)
+    elif errors:
+        log.warning("product_analytics_flush_failed", error=str(errors[0]))
+
+
 def disable_litellm_logging_worker() -> None:
     """Disable litellm's async logging worker to prevent event loop crashes.
 
@@ -485,5 +528,12 @@ class Command(BaseCommand):
             active_threads = [t.name for t in threading.enumerate() if t.is_alive()]
             log.info("shutdown_threads", active_threads=active_threads)
 
-            # Force exit to avoid hanging on any remaining threads
-            os._exit(exit_code)
+            # os._exit skips atexit handlers, including the PostHog client's,
+            # so send its queued product events first (time-bounded). Nothing
+            # raised while flushing (for example a second SIGTERM reaching the
+            # handler on the closed runner) may skip the forced exit below.
+            try:
+                _flush_product_analytics(log)
+            finally:
+                # Force exit to avoid hanging on any remaining threads
+                os._exit(exit_code)

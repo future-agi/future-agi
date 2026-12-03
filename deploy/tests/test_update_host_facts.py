@@ -170,7 +170,7 @@ class SelectionTests(pub.PublisherCase):
             'scripts/update_rehearsal_resources.py', 'scripts/update_rehearsal_spool.py',
             'scripts/update_rehearsal_trace_reference.py', 'scripts/update_rehearsal_eval_task_reference.py',
             'scripts/update_rehearsal_usage_reference.py', 'scripts/update_rehearsal_investigation_reference.py',
-            'bin/update',
+            'scripts/update_rehearsal_call_snapshot_reference.py', 'bin/update',
             'deploy/standalone/bin/start',
             'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
             'api_contracts/host-update/public-status.v1.schema.json',

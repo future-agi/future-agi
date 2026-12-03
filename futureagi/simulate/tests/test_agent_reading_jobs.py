@@ -27,6 +27,7 @@ from simulate.services.agent_reading_sandbox import (
 )
 from simulate.services.agent_setup import store_agent
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
+from simulate.tests.e2b_commands import E2BBackedSandbox
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_connected_versions import _connect, _runtime
@@ -470,6 +471,43 @@ class TestReadingSandbox:
         assert uploaded == {**gateway, "HARNESS_OBSERVABILITY": "off"}
         assert env["HARNESS_OBSERVABILITY"] == "off"
         assert {name: env[name] for name in gateway} == gateway
+
+    def test_a_reading_on_e2b_runs_with_handler_isolation(self, simulator, monkeypatch):
+        # The reading passes on this weaker setting, so it reaches the adapter.
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_READING_MATERIAL",
+            agent_reading_sandbox._READING_MATERIAL | {"ALK_HANDLER_ISOLATION"},
+        )
+        monkeypatch.setattr(
+            agent_reading_sandbox,
+            "_platform_simulator_material",
+            lambda: {**MATERIAL, "ALK_HANDLER_ISOLATION": "process"},
+        )
+        provider = _Provider()
+        provider.name = "e2b"
+        provider.max_egress_domains = None
+        provider.sandbox = E2BBackedSandbox(_ReadingSandbox())
+        monkeypatch.setattr(agent_reading_sandbox, "_provider", lambda: provider)
+
+        run = agent_reading_sandbox.run_reading(
+            b"source",
+            {"job_id": "job-1"},
+            args=agent_reading_sandbox.READ_ARGS,
+            labels={},
+            collect=lambda run: run,
+        )
+
+        assert run.exit_code == 0
+        [handed] = provider.sandbox.handed(agent_reading_sandbox.ENTRYPOINT)
+        assert handed["ALK_HANDLER_ISOLATION"] == "process"
+        [reading] = provider.sandbox.envs(agent_reading_sandbox.ENTRYPOINT)
+        assert reading["ALK_HARNESS"] == "vertex-gemini"
+        assert "ALK_READING_MAX_DURATION_SECONDS" in reading
+        assert reading["ALK_HANDLER_ISOLATION"] == "namespace"
+        sent = provider.sandbox.all_envs()
+        assert len(sent) == 2  # the preparation, then the reading
+        assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
 
 
 class TestReadingSpend:

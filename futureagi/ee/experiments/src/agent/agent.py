@@ -1,5 +1,4 @@
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 
 import dspy
@@ -10,6 +9,8 @@ from modules import (
     ScorerMidwayChatModule,
 )
 from openai import OpenAI
+
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 # load_dotenv()
 
@@ -30,7 +31,7 @@ class AgentTask:
         )
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         dspy.configure(lm=self.llm)
         if self.chat_properties["chat_type"] == "conversation":

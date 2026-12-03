@@ -1685,6 +1685,7 @@ def _build_sample_query(
     created_at_ceiling: datetime | None = None,
     source_table: str | None = None,
     resolved_source: ResolvedSpanSource | None = None,
+    trace_scoped_span_ids: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Sampled-row-ids SQL for the row_type: take the UI list builder's filtered
     id set and wrap it with deterministic hash sampling, a stable order, and the
@@ -1773,19 +1774,34 @@ def _build_sample_query(
         if source_table != "sampling_source":
             raise ValueError("Unsupported internal sampling source")
         builder.TABLE = source_table
+    ot = f.get("observation_type")
+    observation_types = (
+        tuple(str(o) for o in (ot if isinstance(ot, list | tuple | set) else [ot]))
+        if ot
+        else ()
+    )
+    id_kwargs = {}
+    if trace_scoped_span_ids:
+        if row_type != RowType.SPANS or resolved_source is None:
+            raise ValueError("Trace-scoped span keys require a resolved span source")
+        # Keep root-role lookups on the same winners as the outer filter. A
+        # dependency span in another trace must not supply the observation type.
+        id_kwargs = {
+            "resolved_candidate_spans_table": resolved_source.value,
+            "observation_types": observation_types,
+        }
     inner_sql, params = builder.build_id_query(
-        created_at_floor=created_at_floor, created_at_ceiling=created_at_ceiling
+        created_at_floor=created_at_floor,
+        created_at_ceiling=created_at_ceiling,
+        **id_kwargs,
     )
     params = {**params, "salt": str(salt), "rate": float(sampling_rate)}
 
     # observation_type is a legacy top-level key, not a filter-builder column;
     # constrain the id set against spans directly.
     ot_pred = ""
-    ot = f.get("observation_type")
-    if ot:
-        params["otypes"] = tuple(
-            str(o) for o in (ot if isinstance(ot, list | tuple | set) else [ot])
-        )
+    if observation_types and not trace_scoped_span_ids:
+        params["otypes"] = observation_types
         params["ot_project_id"] = str(project_id)
         src = "toString(trace_session_id)" if row_type == "sessions" else id_col
         # For traces, the trace list derives observation_type from the ROOT span
@@ -1812,10 +1828,11 @@ def _build_sample_query(
 
     # modulo() not `%` — clickhouse-connect treats a literal `%` as a
     # parameter-format marker. Order by the id for a stable limit prefix.
+    output_columns = "trace_id, id" if trace_scoped_span_ids else id_col
     sql = (
-        f"SELECT {id_col} FROM ({inner_sql}) "
+        f"SELECT {output_columns} FROM ({inner_sql}) "
         f"WHERE modulo(cityHash64(%(salt)s, toString({id_col})), 100) < %(rate)s "
         f"{ot_pred} "
-        f"ORDER BY {id_col} {limit_sql}"
+        f"ORDER BY {output_columns} {limit_sql}"
     )
     return sql, params

@@ -18,6 +18,7 @@ import StatusChip from "../StatusChip";
 import { stopTipOf } from "../runStop";
 import StopRunControl from "../StopRunControl";
 import AgentDiffersTag from "../../run/AgentDiffersTag";
+import LockedVersionSplitTag from "../../run/LockedVersionSplitTag";
 import { neutralCheckboxSx } from "../detail/trace/traceTable.constants";
 import { COMPARE_COPY } from "../../workspace.constants";
 import { format } from "../detail/analytics/DashboardCharts";
@@ -125,10 +126,22 @@ function SummaryRow({
   const clickable = !!row.executionId;
   const open = () => clickable && onOpenRun?.(row);
 
-  // The run's own agent version (per-execution, real). A run pinned to an
-  // environment version whose agent differs is tagged; its versions show on
-  // the run's own page.
-  const sub = row.agentVersion ? `agent ${row.agentVersion}` : "";
+  // The run's own agent version (per-execution, real), then the environment
+  // and scenario versions it was pinned to. A run pinned to an environment
+  // version whose agent differs is tagged.
+  const pairing = [
+    row.agentVersion && `agent ${row.agentVersion}`,
+    row.environmentVersion?.label &&
+      `environment ${row.environmentVersion.label}`,
+  ]
+    .filter(Boolean)
+    .join(" × ");
+  const sub = [
+    pairing,
+    row.suiteVersion?.label && `scenarios ${row.suiteVersion.label}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <TableRow
@@ -209,6 +222,10 @@ function SummaryRow({
                 {row.label}
                 {sub ? ` · ${sub}` : ""}
               </Typography>
+              <LockedVersionSplitTag
+                lockedVersion={row.lockedVersion}
+                split={row.split}
+              />
               {row.agentDiffers && (
                 <AgentDiffersTag
                   agentVersion={row.pinnedAgentVersion}
@@ -246,7 +263,7 @@ function SummaryRow({
       <NumCell
         value={
           row.passRate != null
-            ? // Rounded as the run's analytics rounds it (66.7%), so the two read the same.
+            ? // The run page's pass rate, rounded as the run's analytics rounds its rates (66.7%).
               format(row.passRate, "percent")
             : row.status === "no_score"
               ? STATUS_META.no_score.label

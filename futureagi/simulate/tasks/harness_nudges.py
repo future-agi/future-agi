@@ -8,6 +8,7 @@ from tfc.temporal.drop_in import temporal_activity
 
 __all__ = [
     "check_harness_nudges",
+    "check_harness_readiness_fix",
     "discard_expired_harness_candidates",
     "finish_harness_nudge_turn",
     "raise_harness_environment_nudge",
@@ -15,6 +16,7 @@ __all__ = [
     "retry_harness_deferred_activations",
     "schedule_deferred_activations",
     "schedule_finish_turn",
+    "schedule_fix_check",
     "schedule_nudge",
     "schedule_nudge_check_task",
     "schedule_reconcile_task",
@@ -157,11 +159,13 @@ def finish_harness_nudge_turn(conversation_id: str, turn_sequence: int) -> str:
 
 @temporal_activity(time_limit=180, max_retries=3, queue="default")
 def stop_harness_nudge_sandbox(conversation_id: str, provider_ref: str) -> str:
-    """Delete the sandbox a closed rebuild ran in; an expired lease alone does not
-    stop a turn that is still working."""
+    """Delete a retired chat sandbox by its original ref, even if its lease is gone."""
+    from simulate.services.chat_sandbox_cleanup import clear_completed_sandbox_stop
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
-    HostedHarnessGateway()._delete_chat_sandbox(provider_ref, conversation_id)
+    if not HostedHarnessGateway()._delete_chat_sandbox(provider_ref, conversation_id):
+        raise RuntimeError("The provider did not confirm chat sandbox deletion.")
+    clear_completed_sandbox_stop(conversation_id, provider_ref)
     return "stopped"
 
 
@@ -185,6 +189,28 @@ def schedule_nudge_check_task(environment_id: Any):
         check_harness_nudges,
         [str(environment_id)],
         f"harness-nudge-check-{environment_id}",
+    )
+
+
+@temporal_activity(time_limit=300, max_retries=0, queue="default")
+def check_harness_readiness_fix(environment_id: str) -> str:
+    """Dispatch, follow or end one environment's run readiness fix."""
+    from simulate.services.harness_readiness.fix_check import check
+
+    close_old_connections()
+    try:
+        check(environment_id)
+        return "checked"
+    finally:
+        close_old_connections()
+
+
+def schedule_fix_check(environment_id: Any):
+    """Check one environment's fix; requests coalesce while one runs."""
+    return _unique(
+        check_harness_readiness_fix,
+        [str(environment_id)],
+        f"harness-readiness-fix-check-{environment_id}",
     )
 
 

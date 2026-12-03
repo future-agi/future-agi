@@ -30,9 +30,7 @@ logger = structlog.get_logger(__name__)
 # across deployments and snapshots live for up to 30 days, so reusing the old
 # namespace could otherwise serve results computed by pre-deploy code.
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
-# 6: trace eval scores are each trace's latest recorded result, plotted at the
-#    trace's start (TH-10545); older snapshots plotted execution dates.
-_CACHE_VERSION = 6
+_CACHE_VERSION = 5
 # Admission is a shared resource guard, not a result contract. Preserve its
 # deployed key across semantic cache bumps so rolling workers do not each get
 # an independent allowance for the same project's expensive queries.
@@ -281,12 +279,37 @@ def _canonical_json(value: Any) -> str:
     )
 
 
+# B7 (SKILLS_LOAD_VIA_DENYLIST) is applied in the SQL, which only runs on a
+# miss. An identity that can read skill loads (a SKILL filter item, a
+# skill.* column, a skill-version split) therefore keys on the active
+# denylist, so a change reads as a miss rather than serving loads it now
+# denies. The match is deliberately broad: a false positive only costs one
+# recompute after a denylist change. Other identities, and every identity
+# while the denylist is empty, keep their keys byte for byte. A worker whose
+# denylist differs mid-restart computes other lock keys, so its refresh is
+# fenced out at activation and cannot publish under this key.
+_SKILL_IDENTITY_MARKER = "skill"
+
+
+def _skill_load_via_key_suffix() -> str:
+    from tracer.services.clickhouse.query_builders.filters import (
+        skill_load_via_denylist_fingerprint,
+    )
+
+    fingerprint = skill_load_via_denylist_fingerprint()
+    # Canonical JSON escapes control characters, so no identity ends in "\n".
+    return f"\nskill-load-via-denylist:{fingerprint}" if fingerprint else ""
+
+
 def snapshot_cache_key(namespace: str, identity: Any) -> str:
     """Return a tenant-safe fixed-width key for one normalized query."""
 
     if not namespace:
         raise ValueError("snapshot namespace is required")
-    digest = hashlib.sha256(_canonical_json(identity).encode("utf-8")).hexdigest()
+    canonical = _canonical_json(identity)
+    if _SKILL_IDENTITY_MARKER in canonical.lower():
+        canonical += _skill_load_via_key_suffix()
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return f"exact-aggregation:v{_CACHE_VERSION}:{namespace}:{digest}"
 
 

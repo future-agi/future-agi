@@ -1261,3 +1261,30 @@ describe("OpenAPI runtime contract", () => {
     ).toMatchObject({ ok: false });
   });
 });
+
+describe("scenario list query contract", () => {
+  const list = (params) =>
+    validateContractedRequestConfig({
+      url: "/simulate/api/harness-jobs/0050b1f4-0b65-4787-bd3f-f4ad4b61e661/scenarios/",
+      method: "get",
+      params,
+    });
+
+  it("sends the filter panel's FIELD and FIELD_not filters with the page and search", () => {
+    expect(
+      list({
+        page: 2,
+        limit: 25,
+        search: "refund",
+        group_by: "goal",
+        "coverage.task": ["cancel order"],
+        "persona.accent_not": ["Scottish", "Welsh"],
+        status_not: ["failed"],
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("still refuses a key the list does not filter on", () => {
+    expect(list({ "persona.shoe_size": ["9"] })).toMatchObject({ ok: false });
+  });
+});

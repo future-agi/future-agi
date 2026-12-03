@@ -199,7 +199,12 @@ def _trial_route(
 
 
 def scenario_trial_routes(
-    execution: TestExecution, scenario_key: str, now: datetime, *, tool_calls: bool
+    execution: TestExecution,
+    scenario_key: str,
+    now: datetime,
+    *,
+    tool_calls: bool,
+    compare: tuple[int, int] | None = None,
 ) -> TrialRoutes:
     """One scenario's trials in the run, in trial order, lined up from each trial's worker record; the run's job is
     read once for every trial."""
@@ -232,4 +237,4 @@ def scenario_trial_routes(
                 route=route,
             )
         )
-    return trial_routes(scenario_key, trials, tool_calls=tool_calls)
+    return trial_routes(scenario_key, trials, tool_calls=tool_calls, compare=compare)
