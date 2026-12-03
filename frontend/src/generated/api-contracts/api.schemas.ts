@@ -15090,7 +15090,19 @@ export interface PromptFolderApi {
   readonly updated_at?: string;
   readonly is_sample?: boolean;
   parent_folder?: string;
+  /**
+     *
+  Return the name of the user who created this folder.
+  Returns None if created_by is None.
+
+     * @minLength 1
+     */
   readonly created_by?: string;
+}
+
+export interface PromptFolderListResponseApi {
+  status: boolean;
+  result: PromptFolderApi[];
 }
 
 export type PromptHistoryExecutionApiOutput = { [key: string]: unknown };
@@ -25039,6 +25051,7 @@ export type AgentDefinitionEditRequestApiLivekitConfigJson = {
 };
 
 export interface AgentDefinitionEditRequestApi {
+  source_version_id?: string;
   observability_enabled?: boolean;
   production_project_id?: string;
   /**
@@ -25118,6 +25131,12 @@ export const HarnessRunSummaryApiOutcomeStatus = {
 } as const;
 
 export interface HarnessRunSummaryApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
@@ -25399,6 +25418,7 @@ export interface AgentVersionCreateRequestApi {
    * @maximum 25
    */
   livekit_max_concurrency?: number;
+  source_version_id?: string;
   commit_message?: string;
   observability_enabled?: boolean;
 }
@@ -26457,6 +26477,8 @@ export type AgentDefinitionApiWebsocketHeaders = { [key: string]: unknown };
  */
 export type AgentDefinitionApiModelDetails = { [key: string]: unknown };
 
+export type AgentDefinitionApiLivekitConfigJson = { [key: string]: unknown };
+
 export interface AgentDefinitionApi {
   readonly id?: string;
   /**
@@ -26525,6 +26547,14 @@ export interface AgentDefinitionApi {
   /** @maxLength 255 */
   livekit_api_key?: string;
   livekit_api_secret?: string;
+  /** @maxLength 255 */
+  livekit_agent_name?: string;
+  livekit_config_json?: AgentDefinitionApiLivekitConfigJson;
+  /**
+   * @minimum 1
+   * @maximum 25
+   */
+  livekit_max_concurrency?: number;
 }
 
 /**
@@ -37920,6 +37950,7 @@ export interface HarnessSourceScenarioGenerationApi {
   suite_draft: HarnessSourceScenarioGenerationApiSuiteDraft;
   /** @minLength 1 */
   error: string;
+  failed_before_generation?: boolean;
 }
 
 export interface HarnessSourceReviewReadApi {
@@ -40869,6 +40900,12 @@ export const TestExecutionItemResponseApiSplit = {
 } as const;
 
 export interface TestExecutionItemResponseApi {
+  /** Calls that passed. */
+  graded_passed: number;
+  /** Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart. */
+  graded_measured: number;
+  /** Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed. */
+  graded_pass_rate: number | null;
   /** Comparable trials that passed. */
   trials_passed: number;
   /** Comparable trials that passed or failed: the trial pass rate's base. */
@@ -44685,7 +44722,7 @@ export const FetchGraphResponseApiResultMetricStatistic = {
 
 export type FetchGraphResponseApiResultDataItem = {
   timestamp: string;
-  value: number;
+  value: number | null;
   primary_traffic?: number;
   [key: string]: unknown;
 };
@@ -59157,6 +59194,16 @@ export type ModelHubApiModelsListListParams = {
   search?: string;
   model_type?: string;
   exclude_providers?: string[];
+  /**
+   * 1-based page number. The URL also accepts `last`.
+   * @minimum 1
+   */
+  page?: number;
+  /**
+   * Number of results per page. Invalid or non-positive values use the default page size of 10.
+   * @minimum 1
+   */
+  limit?: number;
 };
 
 export type ModelHubDatasetOptimizationListParams = {
@@ -59807,24 +59854,6 @@ export type ModelHubPromptExecutionsList200 = {
   next?: string;
   previous?: string;
   results: PromptExecutionApi[];
-};
-
-export type ModelHubPromptFoldersListParams = {
-  /**
-   * A page number within the paginated result set.
-   */
-  page?: number;
-  /**
-   * Number of results to return per page.
-   */
-  limit?: number;
-};
-
-export type ModelHubPromptFoldersList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: PromptFolderApi[];
 };
 
 export type ModelHubPromptHistoryExecutionsListParams = {

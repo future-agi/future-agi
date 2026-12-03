@@ -933,6 +933,24 @@
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/scripts/peerdb-init.sh",
+      "before_sha256": "3094faa54009e8a2ad812285baca50cf6b5735e5092740a1d7deaca11a47771b",
+      "after_sha256": "e8a2b6ae913f88c0c02cc582f3ac598876830fe652541cf6199b8dcb69051d9a",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:usage_apicalllog"
+        ],
+        "mitigation": "Operator-run PeerDB init script only (never on deploy, migrate or update). When usage_apicalllog exists without eval_score, it is renamed to a dated usage_apicalllog_bak_<timestamp> table and recreated instead of dropped; a failed CREATE renames the backup back, and any other error leaves the table untouched. CREATE DATABASE IF NOT EXISTS is unchanged. No data is dropped; removing the backup is left to the operator. Rollback: rename the backup table back to usage_apicalllog.",
+        "review": "https://github.com/future-agi/future-agi/pull/5522#discussion_r4783263666",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }

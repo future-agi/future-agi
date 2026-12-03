@@ -364,8 +364,12 @@ function normalizeManagementSpec(spec) {
   // Skills: portable nullable unions and nullable objects with defaults. A
   // field-specific transform retains all the target's other schema overrides.
   const sharedNullableFields = {
-    HarnessRunSummary: ["pass_rate", "trial_pass_rate"],
-    TestExecutionItemResponse: ["pass_rate", "trial_pass_rate"],
+    HarnessRunSummary: ["pass_rate", "trial_pass_rate", "graded_pass_rate"],
+    TestExecutionItemResponse: [
+      "pass_rate",
+      "trial_pass_rate",
+      "graded_pass_rate",
+    ],
     AnalyticsSummary: ["pass_rate", "trial_pass_rate"],
     // Analytics rows are emitted with null rates when no calls are graded.
     Risk: ["pass_rate"],
@@ -408,6 +412,8 @@ function normalizeManagementSpec(spec) {
           name.startsWith("HostUpdateStatusResponse") ||
           // Busy pauses have no measured row count; both the pause and its rows can be null.
           name === "MetricCalculationPaused" ||
+          // A populated evaluation graph bucket may have no resolved verdict.
+          name === "FetchGraphResponse" ||
           name.startsWith("AgentVersion") ||
           name.startsWith("StoredAgent") ||
           // Only an agent whose model is set by a setting has one, so most send null;
