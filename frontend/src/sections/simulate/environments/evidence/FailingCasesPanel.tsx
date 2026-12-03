@@ -46,8 +46,10 @@ const runOptionLabel = (run: FailingCaseRun) => {
     ? ` · v${run.agent_version.version_number}`
     : "";
   const rate =
-    typeof run.pass_rate === "number" ? ` · ${Math.round(run.pass_rate)}%` : "";
-  return `Run #${run.run_number}${version}${rate} · ${run.outcome_failed} failed`;
+    typeof run.pass_rate === "number"
+      ? ` · ${Math.round(run.pass_rate)}% passed`
+      : "";
+  return `Run #${run.run_number}${version}${rate} · ${run.outcome_failed} failing`;
 };
 
 // Flow B: "From failing cases" inside the Add scenarios drawer.

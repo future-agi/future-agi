@@ -456,7 +456,7 @@ export default function ObservePicker({
             <TableCell>Name</TableCell>
             <TableCell>When</TableCell>
             <TableCell>Duration</TableCell>
-            <TableCell>Result</TableCell>
+            <TableCell>{kind === "session" ? "Traces" : "Result"}</TableCell>
             <TableCell padding="checkbox" />
           </TableRow>
         </TableHead>
@@ -502,7 +502,9 @@ export default function ObservePicker({
                   <TableCell
                     sx={{ whiteSpace: "nowrap", color: "text.tertiary" }}
                   >
-                    {duration(row.durationMs)}
+                    {kind === "session" && row.durationMs === 0
+                      ? "< 1 s"
+                      : duration(row.durationMs)}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: "nowrap" }}>
                     <Stack direction="row" spacing={0.75} alignItems="center">
@@ -513,19 +515,21 @@ export default function ObservePicker({
                           {OBSERVE_COPY.traces(row.traces)}
                         </Typography>
                       ) : null}
-                      {row.failed ? (
-                        <StatusBadge
-                          role="danger"
-                          label={OBSERVE_COPY.failed}
-                          size="sm"
-                        />
-                      ) : (
-                        <Typography
-                          sx={{ typography: "s3", color: "text.tertiary" }}
-                        >
-                          Passed
-                        </Typography>
-                      )}
+                      {kind !== "session" ? (
+                        row.failed ? (
+                          <StatusBadge
+                            role="danger"
+                            label={OBSERVE_COPY.failed}
+                            size="sm"
+                          />
+                        ) : (
+                          <Typography
+                            sx={{ typography: "s3", color: "text.tertiary" }}
+                          >
+                            Passed
+                          </Typography>
+                        )
+                      ) : null}
                       {importedState === "added" ? (
                         <StatusBadge
                           role="success"

@@ -304,7 +304,7 @@ function SourceTile({ source, selected, off = false, onClick }) {
         <Typography
           sx={{
             typography: "s3",
-            color: off ? "text.disabled" : "text.tertiary",
+            color: off ? "text.secondary" : "text.tertiary",
             display: "-webkit-box",
             WebkitLineClamp: 2,
             WebkitBoxOrient: "vertical",

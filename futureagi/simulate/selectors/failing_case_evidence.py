@@ -19,6 +19,7 @@ from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
     HostedHarnessJob,
+    HostedHarnessScenario,
     TestExecution,
 )
 from simulate.selectors.agent_fix import judged_sub_goals
@@ -247,16 +248,32 @@ def enrich_reliability_rows(
             )
             environment = (env_job.environment or env_job) if env_job else None
         ctx = _failing_trial_context(execution, rows)
-        imported = _already_imported_cases(
-            environment, execution.id, [r["scenario_key"] for r in rows]
-        )
+        scenario_keys = [r["scenario_key"] for r in rows]
+        imported = _already_imported_cases(environment, execution.id, scenario_keys)
+        scenario_names: dict[str, str] = {}
+        if environment is not None and scenario_keys:
+            scenario_names = {
+                s_key: s_name
+                for s_key, s_name in HostedHarnessScenario.no_workspace_objects.filter(
+                    job=environment,
+                    scenario_key__in=scenario_keys,
+                ).values_list("scenario_key", "name")
+                if s_name
+            }
         enriched = []
         for row in rows:
             key = row["scenario_key"]
             state = imported.get(key)
+            current_name = row.get("scenario") or ""
+            resolved_name = (
+                scenario_names.get(key, current_name)
+                if not current_name or current_name == key
+                else current_name
+            )
             enriched.append(
                 {
                     **row,
+                    "scenario": resolved_name,
                     "failure_context": ctx.get(
                         key,
                         {

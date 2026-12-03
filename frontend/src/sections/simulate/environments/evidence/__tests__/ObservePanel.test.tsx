@@ -398,6 +398,20 @@ describe("ObservePanel", () => {
     );
   });
 
+  it("shows Traces header and never labels sessions Passed, rendering < 1 s for 0-second sessions", async () => {
+    const page = sessionPage([
+      { id: "sess-zero-0001", message: "Short session" },
+    ]);
+    page.result.table[0].duration = 0;
+    page.result.table[0].total_traces_count = 1;
+    show({ [`POST ${SESSIONS}`]: page });
+    const table = await screen.findByTestId("observe-rows");
+    expect(within(table).getByText("Traces")).toBeInTheDocument();
+    expect(within(table).getByText("1 trace")).toBeInTheDocument();
+    expect(within(table).getByText("< 1 s")).toBeInTheDocument();
+    expect(within(table).queryByText("Passed")).toBeNull();
+  });
+
   it("offers a dataset in the drawer when the environment has no agent", async () => {
     const { onSelectSource } = show();
     // Same panel, an environment with no agent.
