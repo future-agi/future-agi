@@ -2607,3 +2607,36 @@ def test_a_key_that_only_contains_a_short_secret_word_is_kept():
     kept = {"author": "Ada", "shipping": "fast", "passed": "yes", "pinned": "top"}
 
     assert reader._masked(kept) == (kept, ())
+
+
+# --- a record nested too deeply to walk ---------------------------------------------
+
+
+def _nested(depth):
+    return '{"a":' * depth + "1" + "}" * depth
+
+
+@pytest.mark.django_db
+def test_a_record_nested_too_deeply_to_walk_makes_its_kind_unreadable_only(
+    execution, scenario
+):
+    import sys
+
+    # Deep enough that masking cannot walk it, shallow enough that the JSON parser can.
+    depth = int(sys.getrecursionlimit() * 0.7)
+    deep = '{"schema": "futureagi.world-state.v1", "tables": ' + _nested(depth) + "}"
+    with pytest.raises(RecursionError):
+        reader._mask(json.loads(deep))
+    call = _call(
+        execution,
+        scenario,
+        call_metadata={"harness_trial_state": {"end_state_artifact": END}},
+    )
+    with _hosted(), patch.object(reader, "stored_artifact", return_value=deep.encode()):
+        read = _read(call, Kind.WORLD_STATE_END, Kind.SCENARIO)
+
+    assert (read[Kind.WORLD_STATE_END].state, read[Kind.WORLD_STATE_END].cause) == (
+        State.NOT_CAPTURED,
+        Cause.UNREADABLE,
+    )
+    assert read[Kind.SCENARIO].state == State.PRESENT

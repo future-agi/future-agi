@@ -323,12 +323,13 @@ def read_call_evidence(
 
 
 def _read_one(read: _Read, kind: Kind) -> Evidence:
-    """One kind; a store that fails just then makes this kind ``unreadable``, not the
-    whole read. Anything else raises: a database error (the transaction is no longer
-    usable), a cancellation, or a fault in the reader itself."""
+    """One kind; a store that fails just then, or a record nested too deeply to walk,
+    makes this kind ``unreadable``, not the whole read. Anything else raises: a
+    database error (the transaction is no longer usable), a cancellation, or a fault
+    in the reader itself."""
     try:
         return _READERS[kind](read)
-    except _store_errors():
+    except (*_store_errors(), RecursionError):
         logger.exception(
             "call_evidence_kind_unreadable",
             call_execution_id=str(read.call.id),
