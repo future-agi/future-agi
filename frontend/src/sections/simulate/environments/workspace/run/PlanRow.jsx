@@ -39,6 +39,8 @@ export default function PlanRow({
         display: "grid",
         gridTemplateColumns: "130px minmax(0, 1fr) auto",
         columnGap: 1.5,
+        // Keeps a focused field's ring clear of the detail line under it.
+        rowGap: 0.75,
         alignItems: "center",
         minHeight: 38,
         py: 0.5,
