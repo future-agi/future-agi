@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import tarfile
+import time
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -831,6 +832,67 @@ def test_historical_list_description_is_scrubbed_without_rewriting_artifacts(
     else:
         job.refresh_from_db()
         assert job.stage_outputs[0]["data"] == contract
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("normalized", [False, True])
+def test_list_row_reads_each_stored_document_shape(user, workspace, normalized):
+    from simulate.models import HostedHarnessStageOutput
+
+    contract = {
+        "one_liner": "Books rides",
+        "modality": "voice",
+        "tools": [{"name": "book"}, {"name": "cancel"}],
+        "world": {"blob": "x" * 50_000},
+    }
+    sub_goals = {"sub_goals": [{"name": "greets"}, {"name": ""}, {"id": 2}, "loose"]}
+    job = _detail_job(user, workspace, None)
+    if normalized:
+        for kind, data in (("contract", contract), ("sub_goals", sub_goals)):
+            HostedHarnessStageOutput.no_workspace_objects.create(
+                job=job, kind=kind, data=data
+            )
+        job.stage_outputs = [{"kind": "contract", "data": {"one_liner": "stale"}}]
+    else:
+        job.stage_outputs = [
+            "loose",
+            {"kind": "contract", "data": contract},
+            {"kind": "contract", "data": {"one_liner": "second"}},
+            {"kind": "sub_goals", "data": sub_goals},
+        ]
+    job.save(update_fields=["stage_outputs", "updated_at"])
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    response = client.get(
+        "/simulate/api/harness-environments/",
+        {"page": 1, "limit": 25},
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+    assert response.status_code == 200
+    row = next(row for row in response.json()["results"] if row["id"] == str(job.id))
+    assert (
+        row["description"],
+        row["agent_type"],
+        row["tools_count"],
+        row["sub_goals_count"],
+    ) == ("Books rides", "voice", 2, 1)
+
+
+def test_a_long_unbroken_word_is_scrubbed_in_linear_time():
+    word = "a" * 200_000
+    started = time.perf_counter()
+
+    scrubbed = _secret_safe(
+        f"{word} see postgres://admin:pw@db/x, xredis://u:p@h and postgres://db/x"
+    )
+
+    assert time.perf_counter() - started < 2
+    assert scrubbed == (
+        f"{word} see postgres://[redacted]@db/x, xredis://[redacted]@h "
+        "and postgres://db/x"
+    )
 
 
 @pytest.mark.django_db

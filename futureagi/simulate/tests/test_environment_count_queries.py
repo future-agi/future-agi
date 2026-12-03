@@ -17,7 +17,11 @@ if TYPE_CHECKING:
 
     class ListAnnotations(EpochPickable):
         last_execution_id: None
-        version_contract: dict[str, Any]
+        listed_version_type: str
+        listed_version_empty: bool
+        listed_version_one_liner: Any
+        listed_version_modality: Any
+        listed_version_tools: int | None
         row_outputs: list[Any]
 
 
@@ -64,7 +68,11 @@ def test_page_uses_one_grouped_query_per_relation_and_supplies_missing_counts():
     for job in jobs:
         job.last_execution_id = None
         job.epoch_pickable = False
-        job.version_contract = {"modality": "chat"}
+        job.listed_version_type = "object"
+        job.listed_version_empty = False
+        job.listed_version_one_liner = None
+        job.listed_version_modality = "chat"
+        job.listed_version_tools = None
         job.row_outputs = []
     grouped = []
 

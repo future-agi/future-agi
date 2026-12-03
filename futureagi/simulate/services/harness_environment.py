@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
@@ -24,6 +24,10 @@ from django.db.models import (
     Case,
     Count,
     Exists,
+    ExpressionWrapper,
+    F,
+    Func,
+    IntegerField,
     JSONField,
     OuterRef,
     Prefetch,
@@ -36,6 +40,7 @@ from django.db.models import (
 )
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
+from django.db.models.lookups import Exact
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
@@ -120,6 +125,13 @@ _RUN_STATES = frozenset(
 _VOICE_CONNECTORS = frozenset({"livekit", "vapi", "retell", "phone"})
 
 
+@dataclass(frozen=True)
+class ListedDocuments:
+    contract: dict[str, Any]
+    tools_count: int | None
+    sub_goals_count: int | None
+
+
 class TableField(TypedDict):
     name: str
     type: str
@@ -184,8 +196,15 @@ def annotate_for_list(
                 .values("id")[:1]
             ),
         )
+        .annotate(
+            **_contract_facts("listed_live_contract", _live_output("contract")),
+            listed_live_sub_goal_names=_sub_goal_names(_live_output("sub_goals")),
+        )
         .select_related("agent_version", "environment_version")
         .defer(
+            "stage_outputs",
+            "failure",
+            "capability_snapshot",
             "agent_version__configuration_snapshot",
             "environment_version__diff",
             "environment_version__documents",
@@ -196,11 +215,61 @@ def annotate_for_list(
                 "normalized_stage_outputs",
                 queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
-                ),
+                )
+                .annotate(
+                    **_contract_facts("listed", F("data")),
+                    listed_sub_goal_names=_sub_goal_names(F("data")),
+                )
+                .defer("data"),
                 to_attr="row_outputs",
             )
         )
         .order_by("-created_at")
+    )
+
+
+def _json_type(document: Any) -> Func:
+    return Func(document, function="jsonb_typeof", output_field=TextField())
+
+
+def _contract_facts(prefix: str, document: Any) -> dict[str, Any]:
+    tools = KeyTransform("tools", document)
+    return {
+        f"{prefix}_type": _json_type(document),
+        f"{prefix}_one_liner": KeyTransform("one_liner", document),
+        f"{prefix}_modality": KeyTransform("modality", document),
+        f"{prefix}_tools": Case(
+            When(
+                Exact(_json_type(tools), Value("array")),
+                then=Func(tools, function="jsonb_array_length"),
+            ),
+            default=None,
+            output_field=IntegerField(),
+        ),
+    }
+
+
+def _live_output(kind: str) -> Func:
+    return Func(
+        F("stage_outputs"),
+        template=(
+            "jsonb_path_query_first(%(expressions)s, "
+            f"'strict $[*] ? (@.kind == \"{kind}\").data', '{{}}'::jsonb, true)"
+        ),
+        output_field=JSONField(),
+    )
+
+
+def _sub_goal_names(catalogue: Func | F) -> Func:
+    return Func(
+        catalogue,
+        template=(
+            "CASE WHEN jsonb_typeof((%(expressions)s) -> 'sub_goals') = 'array' "
+            "THEN COALESCE((SELECT jsonb_agg(entry -> 'name') "
+            "FROM jsonb_array_elements((%(expressions)s) -> 'sub_goals') AS entry "
+            "WHERE jsonb_typeof(entry) = 'object'), '[]'::jsonb) END"
+        ),
+        output_field=JSONField(),
     )
 
 
@@ -379,7 +448,7 @@ def with_version_contract(
 ) -> QuerySet[HostedHarnessJob]:
     """The list's jobs with the contract each default version records it runs with, read in the same query. Only
     the list reads it: every other read of a job never touches a version's documents."""
-    return queryset.annotate(
+    return queryset.alias(
         version_contract=Case(
             # A run contract only this revision of the reading recorded, as every other reader takes it.
             When(
@@ -393,13 +462,83 @@ def with_version_contract(
             default=KeyTransform("contract", "environment_version__documents"),
             output_field=JSONField(),
         )
+    ).annotate(
+        **_contract_facts("listed_version", F("version_contract")),
+        listed_version_empty=ExpressionWrapper(
+            Q(version_contract={}), output_field=BooleanField()
+        ),
     )
+
+
+def _listed_version_contract(job: HostedHarnessJob) -> dict[str, Any] | None:
+    if getattr(job, "listed_version_type", None) != "object" or getattr(
+        job, "listed_version_empty", True
+    ):
+        return None
+    return {
+        "one_liner": getattr(job, "listed_version_one_liner", None),
+        "modality": getattr(job, "listed_version_modality", None),
+    }
 
 
 def _listed_contract(job: HostedHarnessJob) -> dict[str, Any]:
     """The contract ``with_version_contract`` read for ``job``, else the one it records."""
-    listed = getattr(job, "version_contract", None)
-    return listed if isinstance(listed, dict) and listed else contract_data(job)
+    listed = _listed_version_contract(job)
+    return listed if listed is not None else contract_data(job)
+
+
+def _row_output(job: HostedHarnessJob, kind: str) -> HostedHarnessStageOutput | None:
+    outputs: list[HostedHarnessStageOutput] = getattr(job, "row_outputs", None) or []
+    for output in outputs:
+        if output.kind == kind:
+            return output
+    return None
+
+
+def _named_count(names: Any) -> int | None:
+    return sum(1 for name in names if name) if isinstance(names, list) else None
+
+
+def _listed_documents(job: HostedHarnessJob) -> ListedDocuments:
+    contract = _listed_version_contract(job)
+    if contract is not None:
+        tools = getattr(job, "listed_version_tools", None)
+    elif hasattr(job, "listed_live_contract_type"):
+        output = _row_output(job, "contract")
+        kind, one_liner, modality, tools = (
+            (
+                getattr(output, "listed_type", None),
+                getattr(output, "listed_one_liner", None),
+                getattr(output, "listed_modality", None),
+                getattr(output, "listed_tools", None),
+            )
+            if output is not None
+            else (
+                getattr(job, "listed_live_contract_type", None),
+                getattr(job, "listed_live_contract_one_liner", None),
+                getattr(job, "listed_live_contract_modality", None),
+                getattr(job, "listed_live_contract_tools", None),
+            )
+        )
+        if kind == "object":
+            contract = {"one_liner": one_liner, "modality": modality}
+        else:
+            contract, tools = {}, None
+    else:
+        contract = contract_data(job)
+        tools = _tools_count(contract)
+    if hasattr(job, "listed_live_sub_goal_names"):
+        sub_goals = _row_output(job, "sub_goals")
+        sub_goals_count = _named_count(
+            getattr(sub_goals, "listed_sub_goal_names", None)
+            if sub_goals is not None
+            else getattr(job, "listed_live_sub_goal_names", None)
+        )
+    else:
+        sub_goals_count = _sub_goals_count(row_stage_output(job, "sub_goals"))
+    return ListedDocuments(
+        contract=contract, tools_count=tools, sub_goals_count=sub_goals_count
+    )
 
 
 def environment_ref(job: HostedHarnessJob) -> dict[str, Any]:
@@ -425,8 +564,15 @@ def environment_row(
     from simulate.services.harness_agent_versions import environment_policy
 
     if contract is None:
-        contract = _listed_contract(job)
-    contract = _secret_safe(contract)
+        listed = _listed_documents(job)
+    else:
+        listed = ListedDocuments(
+            contract=contract,
+            tools_count=_tools_count(contract),
+            sub_goals_count=_sub_goals_count(row_stage_output(job, "sub_goals")),
+        )
+    contract = listed.contract
+    one_liner = _secret_safe(contract.get("one_liner"), key="one_liner")
     if runs_count is None:
         runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
@@ -434,15 +580,15 @@ def environment_row(
     return {
         "id": str(job.id),
         "name": environment_name(job),
-        "description": _description(contract),
+        "description": _description({"one_liner": one_liner}),
         "domain": _domain(job),
         "source_kind": _source_kind(job),
         "agent_type": agent_type(job, contract),
         "status": status_for(job, sources_reading=sources_reading),
         "stage": job.current_stage,
         "scenario_count": scenario_count(job, registered_scenarios),
-        "sub_goals_count": _sub_goals_count(row_stage_output(job, "sub_goals")),
-        "tools_count": _tools_count(contract),
+        "sub_goals_count": listed.sub_goals_count,
+        "tools_count": listed.tools_count,
         "runs_count": runs_count,
         "agent_version": version_ref(job.agent_version),
         "environment_version": version_ref(job.environment_version),
@@ -605,7 +751,19 @@ def run_summaries(executions: list[TestExecution]) -> dict[Any, dict[str, Any]]:
         job.test_execution_id: job
         for job in HostedHarnessJob.no_workspace_objects.filter(
             test_execution_id__in=ids, deleted=False
-        ).select_related("environment", "environment_version")
+        )
+        .select_related("environment", "environment_version")
+        .defer(
+            "stage_outputs",
+            "failure",
+            "capability_snapshot",
+            "environment__stage_outputs",
+            "environment__failure",
+            "environment__capability_snapshot",
+            "environment_version__diff",
+            "environment_version__documents",
+            "environment_version__snapshot_diff",
+        )
     }
     counts = receipt_outcome_counts(job.id for job in jobs.values())
     history = _scenario_history(
