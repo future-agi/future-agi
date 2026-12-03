@@ -5,7 +5,7 @@
 export const API_SURFACE_CONTRACT = Object.freeze({
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: "2.0",
-  endpointCount: 1416,
+  endpointCount: 1418,
   groups: {
     accounts: {
       "/accounts/2fa/recovery-codes/": ["get"],
@@ -867,6 +867,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
         "post",
       ],
+      "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+        ["delete"],
       "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/":
@@ -928,6 +930,9 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         "get",
       ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+      "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+        "delete",
+      ],
       "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
         ["post"],
       "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
@@ -2636,6 +2641,8 @@ export const API_SURFACE_PATHS = Object.freeze({
     "get",
     "post",
   ],
+  "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/":
+    ["delete"],
   "/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/contexts/{resource_id}/versions/{number}/access-check/": [
@@ -2692,6 +2699,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/skills/{context_id}/versions/{number}/inspection/": ["get"],
   "/model-hub/skills/{context_id}/versions/{number}/inspection/files/": ["get"],
   "/model-hub/skills/{resource_id}/draft/checkpoints/": ["get", "post"],
+  "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/": [
+    "delete",
+  ],
   "/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/restore/":
     ["post"],
   "/model-hub/skills/{resource_id}/versions/{number}/migration-export/": [
