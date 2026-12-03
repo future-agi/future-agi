@@ -279,7 +279,8 @@ def test_vapi_and_retell_connectors_send_simulation_metadata(monkeypatch):
         ConnectorConfig(api_key="k", assistant_id="asst-1", call_id="exec-vapi-1")
     )
     asyncio.run(vapi_conn.connect())
-    assert posted_bodies[-1]["metadata"] == {
+    assert "metadata" not in posted_bodies[-1]
+    assert posted_bodies[-1]["assistantOverrides"]["metadata"] == {
         RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
         SIMULATION_MARK_KEY: "exec-vapi-1",
     }

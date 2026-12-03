@@ -50,9 +50,11 @@ class VapiConnector(ProviderConnector):
             },
             json={
                 "assistantId": self._assistant_id,
-                "metadata": simulation_provider_metadata(
-                    call_execution_id=self._call_id or None
-                ),
+                "assistantOverrides": {
+                    "metadata": simulation_provider_metadata(
+                        call_execution_id=self._call_id or None
+                    )
+                },
                 "transport": {
                     "provider": "vapi.websocket",
                     "audioFormat": {
