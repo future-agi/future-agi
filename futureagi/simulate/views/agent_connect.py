@@ -11,6 +11,7 @@ from simulate.models import AgentDefinition, AgentScan
 from simulate.serializers.requests.agent_connect import (
     AgentConnectRequestSerializer,
     AgentSourceRequestSerializer,
+    ConnectedAgentQuerySerializer,
 )
 from simulate.serializers.response.agent_connect import (
     AgentConnectAvailabilityResponseSerializer,
@@ -18,6 +19,7 @@ from simulate.serializers.response.agent_connect import (
     AgentFoundCheckResponseSerializer,
     AgentScanResponseSerializer,
     AgentScanStartedResponseSerializer,
+    ConnectedAgentResponseSerializer,
 )
 from simulate.services import agent_connect
 from simulate.services.agent_reading_sandbox import expire_stale_scan
@@ -57,6 +59,31 @@ class _ConnectView(APIView):
         return organization, workspace
 
 
+def _with_connected(scan: AgentScan, agents: list) -> list:
+    """Each agent found, with the agent already connected from it, if any."""
+    source = scan.source or {}
+    marked = []
+    for found in agents:
+        connected = agent_connect.existing_connected_agent(
+            scan.organization_id,
+            scan.workspace_id,
+            {
+                **source,
+                "subfolder": found.get("subfolder") or "",
+                "entry": found.get("entry") or "",
+            },
+        )
+        marked.append(
+            {
+                **found,
+                "connected_agent_id": (
+                    connected[0].id if connected is not None else None
+                ),
+            }
+        )
+    return marked
+
+
 def _scan_body(scan: AgentScan) -> dict:
     source = scan.source or {}
     report = scan.report or {}
@@ -68,7 +95,7 @@ def _scan_body(scan: AgentScan) -> dict:
         "repository": source.get("repository"),
         "ref": source.get("ref"),
         "commit_sha": report.get("commit_sha") or source.get("commit_sha"),
-        "agents": report.get("agents") or [],
+        "agents": _with_connected(scan, report.get("agents") or []),
         "truncated": bool(report.get("truncated")),
         "error": report.get("error"),
         "failure": (
@@ -168,6 +195,63 @@ class AgentConnectView(_ConnectView):
             AgentConnectResponseSerializer(body).data,
             status=status.HTTP_201_CREATED if connected.created else status.HTTP_200_OK,
         )
+
+
+class ConnectedAgentView(_ConnectView):
+    """GET /agents/connected/: the connected agent a Vapi, Retell or LiveKit build
+    would run on, so the build form stops asking for its keys."""
+
+    @validated_request(
+        query_serializer=ConnectedAgentQuerySerializer,
+        responses={
+            200: ConnectedAgentResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+        },
+    )
+    def get(self, request, *args, **kwargs):
+        from simulate.services.harness_agent_versions import (
+            agent_version_secret_ref,
+            reused_agent_runtime,
+            version_credential_names,
+        )
+
+        organization, workspace = self._scope(request)
+        query = request.validated_query_data
+        config = {
+            "assistant_id": query.get("assistant_id") or "",
+            "agent_name": query.get("agent_name") or "",
+            "livekit_url": query.get("livekit_url") or "",
+            "phone_number": query.get("phone_number") or "",
+        }
+        runtime = reused_agent_runtime(
+            organization.id,
+            getattr(workspace, "id", None),
+            {
+                "source": {"kind": "provider"},
+                "agent": {"connector": query["connector"], "config": config},
+                "metadata": {},
+            },
+        )
+        definition = (
+            AgentDefinition.no_workspace_objects.filter(
+                id=runtime.agent_definition_id
+            ).first()
+            if runtime is not None
+            else None
+        )
+        body = {
+            "agent_id": getattr(definition, "id", None),
+            "agent_name": getattr(definition, "agent_name", None),
+            "secret_refs": (
+                {
+                    name: agent_version_secret_ref(name)
+                    for name in version_credential_names(runtime)
+                }
+                if definition is not None and runtime is not None
+                else {}
+            ),
+        }
+        return Response(ConnectedAgentResponseSerializer(body).data)
 
 
 class AgentConnectAvailabilityView(_ConnectView):

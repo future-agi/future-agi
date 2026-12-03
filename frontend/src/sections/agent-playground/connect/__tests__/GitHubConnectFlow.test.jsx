@@ -134,6 +134,28 @@ describe("GitHubConnectFlow", () => {
     });
   });
 
+  it("sends one connect for two clicks until the first settles", () => {
+    scanState.data = TWO_AGENTS;
+    startAt({
+      mode: "link",
+      link: "acme/one",
+      stage: "agents",
+      scanId: "scan-1",
+      scanSource: SCANNED,
+    });
+    pick("x");
+    next();
+    const button = screen.getByRole("button", { name: /^Connect agent/ });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+
+    act(() => mockConnect.mock.calls[0][1].onSettled());
+    fireEvent.click(button);
+    expect(mockConnect).toHaveBeenCalledTimes(2);
+  });
+
   it("connects only after preflight passes, checking the values typed", () => {
     scanState.data = TWO_AGENTS;
     startAt({
