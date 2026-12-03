@@ -187,7 +187,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0139_release_backed_versions"),
+        ("simulate", "0140_simulate_ask_and_eval_result"),
     ]
 
     operations = [

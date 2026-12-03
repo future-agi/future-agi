@@ -930,7 +930,7 @@ def test_hosted_backfill_migration_links_unique_hosted_and_skips_code_and_shared
     organization, workspace
 ):
     migration = importlib.import_module(
-        "simulate.migrations.0140_backfill_hosted_production_projects"
+        "simulate.migrations.0141_backfill_hosted_production_projects"
     )
 
     # 1. Eligible hosted agent (enabled=True) -> backfilled.
@@ -1126,7 +1126,7 @@ def test_unified_production_project_modules_have_zero_ee_imports():
         root / "simulate/serializers/response/agent_definition.py",
         root / "simulate/services/agent_connect.py",
         root / "simulate/views/agent_connect.py",
-        root / "simulate/migrations/0140_backfill_hosted_production_projects.py",
+        root / "simulate/migrations/0141_backfill_hosted_production_projects.py",
         root / "tracer/services/observability_switch.py",
     ]
     for path in checked_paths:
