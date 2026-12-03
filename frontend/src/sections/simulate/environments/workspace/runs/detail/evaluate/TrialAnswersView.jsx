@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   LinearProgress,
@@ -206,9 +207,11 @@ export default function TrialAnswersView({
   }));
 
   // Answers against the run's task checks: both stay; neither rewrites the other.
-  const outcomes = OUTCOME_ORDER.filter((o) =>
-    trials.some((one) => one.outcome === o),
-  );
+  // Each trial's outcome comes from the run's calls, so the table waits for them.
+  const callsRead = !calls.isLoading && !calls.error;
+  const outcomes = callsRead
+    ? OUTCOME_ORDER.filter((o) => trials.some((one) => one.outcome === o))
+    : [];
   const cross = (mark, o) =>
     trials.filter((one) => one.outcome === o && one.mark === mark).length;
 
@@ -245,6 +248,13 @@ export default function TrialAnswersView({
       </Stack>
 
       <ResultIdentity ask={ask} runLabel={runLabel} />
+
+      {calls.error && (
+        <Alert severity="warning" sx={{ mt: 1.5 }}>
+          Couldn&apos;t read this run&apos;s calls, so the task-check outcomes
+          and actors aren&apos;t shown. The answers are as read.
+        </Alert>
+      )}
 
       {questions.length > 1 && (
         <CustomTabs
@@ -694,7 +704,11 @@ TrialAnswersView.propTypes = {
   ask: PropTypes.object.isRequired,
   runLabel: PropTypes.string.isRequired,
   // useRunCallIndex: the run's calls by id.
-  calls: PropTypes.shape({ byId: PropTypes.instanceOf(Map) }).isRequired,
+  calls: PropTypes.shape({
+    byId: PropTypes.instanceOf(Map),
+    isLoading: PropTypes.bool,
+    error: PropTypes.object,
+  }).isRequired,
   canStop: PropTypes.bool,
   stopping: PropTypes.bool,
   onStop: PropTypes.func,

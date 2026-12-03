@@ -135,6 +135,30 @@ describe("TrialAnswersView", () => {
     expect(screen.getByText(/2 scenarios/)).toBeInTheDocument();
   });
 
+  it("says when the run's calls can't be read, and leaves out the task-checks table", () => {
+    renderView({
+      calls: { byId: new Map(), error: new Error("Network Error") },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't read this run's calls",
+    );
+    expect(
+      screen.queryByRole("table", {
+        name: "Answers against the run's task checks",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("leaves out the task-checks table while the run's calls load", () => {
+    renderView({ calls: { byId: new Map(), isLoading: true } });
+    expect(
+      screen.queryByRole("table", {
+        name: "Answers against the run's task checks",
+      }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("filters to the answer picked in the legend, and clears it on a second click", async () => {
     const user = userEvent.setup();
     renderView();
