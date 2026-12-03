@@ -884,7 +884,10 @@ func (r *PGResolver) acquireForPIIRefresh(ctx context.Context) (*pgxpool.Conn, e
 	}
 	// Below capacity, so Acquire opens a connection, and its budget is sized
 	// for a connect. It waits in line only if other callers fill the pool
-	// between the check above and this call.
+	// between the check above and this call. The open is bounded: pgxpool
+	// never holds more than MaxConns, this runs once per refresh tick with no
+	// retry loop, so a tick opens at most one connection and waits at most
+	// piiStatementTimeout, and each replica runs one refresh loop.
 	acquireCtx, cancel := context.WithTimeout(ctx, piiStatementTimeout)
 	defer cancel()
 	conn, err := r.write.Acquire(acquireCtx)
