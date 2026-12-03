@@ -24,6 +24,7 @@ const { enqueueSnackbar } = await import("notistack");
 const { handleError } = await import("src/utils/queryErrorHandler");
 const {
   listMatchingCalls,
+  trialCallIds,
   uniqueScenarioKeys,
   useRerunCallsInRun,
   useResumeRun,
@@ -40,6 +41,18 @@ describe("uniqueScenarioKeys", () => {
         { sourceScenarioKey: null },
       ]),
     ).toEqual(["refund", "escalate"]);
+  });
+});
+
+describe("trialCallIds", () => {
+  it("re-makes every trial of a scenario row, and a row without trials as itself", () => {
+    expect(
+      trialCallIds([
+        { id: "c1", trialIds: ["c1", "c2", "c3"] },
+        { id: "c4", trialIds: [] },
+        { id: "c5" },
+      ]),
+    ).toEqual(["c1", "c2", "c3", "c4", "c5"]);
   });
 });
 
@@ -73,9 +86,9 @@ describe("listMatchingCalls", () => {
     ]);
 
     expect(calls).toEqual([
-      { id: "c1", sourceScenarioKey: "refund" },
-      { id: "c2", sourceScenarioKey: "refund" },
-      { id: "c4", sourceScenarioKey: "timeout" },
+      { id: "c1", sourceScenarioKey: "refund", trialIds: [] },
+      { id: "c2", sourceScenarioKey: "refund", trialIds: [] },
+      { id: "c4", sourceScenarioKey: "timeout", trialIds: [] },
     ]);
     expect(axios.get).toHaveBeenCalledTimes(2);
     expect(axios.get).toHaveBeenNthCalledWith(
@@ -130,7 +143,9 @@ describe("listMatchingCalls", () => {
       ["c3"],
     );
 
-    expect(calls).toEqual([{ id: "c1", sourceScenarioKey: "refund" }]);
+    expect(calls).toEqual([
+      { id: "c1", sourceScenarioKey: "refund", trialIds: ["c1", "c2"] },
+    ]);
     expect(axios.get.mock.calls[0][1].params.filters).toBe(
       JSON.stringify({ result: ["flaky"] }),
     );

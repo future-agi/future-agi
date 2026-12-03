@@ -26,6 +26,7 @@ import { FilterPanel } from "src/components/filter-panel";
 import { useRunCalls } from "src/api/simulate-environments/runDetail";
 import {
   listMatchingCalls,
+  trialCallIds,
   uniqueScenarioKeys,
 } from "src/api/simulate-environments/rerunScenarios";
 
@@ -221,10 +222,15 @@ export default function RunTraceTable({
   // Each ticked call's scenario, kept as pages load: a call ticked on another
   // page is no longer in `tasks`, but still counts toward the re-run.
   const keyByIdRef = useRef(new Map());
+  // And each ticked scenario row's trials, which a re-run in this run makes
+  // again together.
+  const trialIdsByIdRef = useRef(new Map());
   useEffect(() => {
     tasks.forEach((t) => {
       if (t.sourceScenarioKey)
         keyByIdRef.current.set(t.id, t.sourceScenarioKey);
+      const trialIds = (t.trials ?? []).map((x) => x.callId).filter(Boolean);
+      if (trialIds.length) trialIdsByIdRef.current.set(t.id, trialIds);
     });
   }, [tasks]);
   // A new filter is a new set of matching calls, so the old selection no
@@ -303,17 +309,21 @@ export default function RunTraceTable({
     const calls = allMatching
       ? await listMatchingCalls(executionId, serverFilters, selection.idList)
       : selection.idList
-          .map((id) => ({ id, sourceScenarioKey: keyByIdRef.current.get(id) }))
+          .map((id) => ({
+            id,
+            sourceScenarioKey: keyByIdRef.current.get(id),
+            trialIds: trialIdsByIdRef.current.get(id),
+          }))
           .filter((call) => call.sourceScenarioKey);
     return {
       keys: uniqueScenarioKeys(calls),
-      callIds: calls.map((call) => call.id),
+      callIds: trialCallIds(calls),
     };
   };
   const banner = !hasSelection ? null : allMatching ? (
     <>
       <span>
-        {`All ${count.toLocaleString()} matching calls are selected${
+        {`All ${count.toLocaleString()} matching scenarios are selected${
           selection.idList.length
             ? ` except ${selection.idList.length} you unticked`
             : ""
@@ -327,15 +337,15 @@ export default function RunTraceTable({
     <>
       <span>
         {pageIds.length === 1
-          ? "The 1 call on this page is selected."
-          : `All ${pageIds.length} calls on this page are selected.`}
+          ? "The 1 scenario on this page is selected."
+          : `All ${pageIds.length} scenarios on this page are selected.`}
       </span>
       <Button
         size="small"
         onClick={selection.selectAllMatching}
         sx={bannerButtonSx}
       >
-        {`Select all ${count.toLocaleString()} matching calls`}
+        {`Select all ${count.toLocaleString()} matching scenarios`}
       </Button>
     </>
   ) : null;

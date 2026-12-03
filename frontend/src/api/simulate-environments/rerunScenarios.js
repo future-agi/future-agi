@@ -21,8 +21,15 @@ export const uniqueScenarioKeys = (rows) => [
 ];
 
 /**
+ * The calls a re-run inside the run makes again: every trial of each row (a
+ * scenario row is all its trials), or the row itself when it has no trials.
+ */
+export const trialCallIds = (rows) =>
+  rows.flatMap((row) => (row.trialIds?.length ? row.trialIds : [row.id]));
+
+/**
  * Every re-runnable row matching `filters`, less the rows in `excludedIds`,
- * as `{ id, sourceScenarioKey }`. "Select all matching" never loads those rows,
+ * as `{ id, sourceScenarioKey, trialIds }`. "Select all matching" never loads those rows,
  * so they are read here, flat (no grouping) and a page at a time, one per
  * scenario as the table lists them. A call with no scenario can't be re-run
  * either way, so it is left out.
@@ -53,7 +60,11 @@ export async function listMatchingCalls(
     const data = toScenarioRows(response.data);
     (data?.results ?? []).forEach((row) => {
       if (!excluded.has(row.id) && row.source_scenario_key)
-        calls.push({ id: row.id, sourceScenarioKey: row.source_scenario_key });
+        calls.push({
+          id: row.id,
+          sourceScenarioKey: row.source_scenario_key,
+          trialIds: (row.trials ?? []).map((t) => t.call_id).filter(Boolean),
+        });
     });
     totalPages = data?.total_pages || 1;
     page += 1;
