@@ -804,6 +804,11 @@ class TestUnitText:
                 "14 days.",
             ),
             ([{"role": "user", "content": "Refund policy?"}], ""),
+            ({"input": "Refund policy?", "output": {"answer": "14 days."}}, "14 days."),
+            ({"input": "Refund policy?", "score": 1}, '{"score": 1}'),
+            ({"role": "assistant", "content": "14 days."}, "14 days."),
+            ({"role": "user", "content": "Refund policy?"}, ""),
+            ({"type": "human", "content": "Refund policy?"}, ""),
         ],
         ids=[
             "otel-parts",
@@ -815,6 +820,11 @@ class TestUnitText:
             "messages-then-output",
             "messages-then-answer",
             "array-with-only-a-user",
+            "nested-agent-field",
+            "question-dropped-from-raw",
+            "single-agent-message",
+            "single-user-message",
+            "single-langchain-human",
         ],
     )
     def test_a_reply_held_in_message_parts_or_beside_the_messages(self, output, reply):
@@ -841,6 +851,30 @@ class TestUnitText:
         root = SimpleNamespace(attrs_string={}, input="hi", output=deep, status="OK")
 
         assert units._io(root)[1].startswith("[[[")
+
+    def test_a_deeply_nested_input_reads_as_its_raw_text(self):
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        deep = "[" * 5000 + "]" * 5000
+        root = SimpleNamespace(attrs_string={}, input=deep, output="ok", status="OK")
+
+        assert units._io(root) == (deep, "ok")
+
+    def test_a_parts_only_question_reads_its_parts_never_null(self):
+        import json
+        from types import SimpleNamespace
+
+        from ee.agenthub.insights import units
+
+        def asked(parts):
+            chat = [{"role": "user", "parts": parts}]
+            return SimpleNamespace(attrs_string={}, input=json.dumps(chat), output="")
+
+        parts = [{"type": "text", "content": "Where is my parcel?"}]
+        assert units._io(asked(parts)) == ("Where is my parcel?", "")
+        assert units._io(asked([{"type": "tool_call", "name": "lookup"}])) == ("", "")
 
 
 class TestEngine:

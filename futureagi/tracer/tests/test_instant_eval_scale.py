@@ -2989,12 +2989,91 @@ def test_rows_read_messages_and_labels_without_the_ee_tree():
         ),
         ('{"input": {"messages": []}}', '{"input": {"messages": []}}'),
         ({"query": "a dict"}, "a dict"),
+        # A user message with no content reads its parts, never "null".
+        (
+            '[{"role": "user", "parts": [{"type": "text", "content": "x"}]}]',
+            "x",
+        ),
+        ('[{"role": "user", "parts": [{"type": "tool_call", "name": "f"}]}]', ""),
+        ('[{"role": "user", "content": null}]', ""),
     ):
         assert rows_service.message_text(value) == text, value
     # Cut-off JSON comes back as the very string it was, which is how the
     # excerpt knows to look for a user message the parser couldn't reach.
     cut = '[{"role": "user", "content": "cut'
     assert rows_service.message_text(cut) is cut
+    # So does JSON nested too deep to parse, rather than raising.
+    deep = "[" * 5000 + "]" * 5000
+    assert rows_service.message_text(deep) is deep
+
+
+@pytest.mark.parametrize(
+    ("value", "reply"),
+    [
+        (None, ""),
+        ("plain text", "plain text"),
+        ('{"content": "plain reply"}', "plain reply"),
+        ('{"input": "Q", "output": {"answer": "A"}}', "A"),
+        ('{"input": "Q", "output": [{"role": "assistant", "content": "A"}]}', "A"),
+        ('{"input": "Q", "output": {"role": "user", "content": "Q"}}', ""),
+        ('{"input": "Q", "foo": 1}', '{"foo": 1}'),
+        ('{"query": "Q", "result": {"score": 1}}', '{"score": 1}'),
+        ('{"role": "assistant", "content": "A"}', "A"),
+        ('{"role": "user", "content": "Q"}', ""),
+        ('{"role": "user", "parts": [{"text": "Q"}]}', ""),
+        ('{"type": "ai", "content": "A"}', "A"),
+        ('{"type": "human", "content": "Q"}', ""),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "messages", "AIMessage"], "kwargs": {"content": "A"}}',
+            "A",
+        ),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "messages", "HumanMessage"], "kwargs": {"content": "Q"}}',
+            "",
+        ),
+        (
+            '{"lc": 1, "type": "constructor", "id": ["langchain", "schema",'
+            ' "document", "Document"], "kwargs": {"page_content": "doc",'
+            ' "type": "Document"}}',
+            None,
+        ),
+        ('{"messages": ["doc"], "role": "user"}', None),
+    ],
+    ids=[
+        "none",
+        "plain-text",
+        "content-key",
+        "nested-agent-field",
+        "nested-chat",
+        "nested-user-message",
+        "question-dropped-from-raw",
+        "query-dropped-nested-raw",
+        "single-agent-message",
+        "single-user-message",
+        "single-user-message-parts",
+        "single-langchain-ai",
+        "single-langchain-human",
+        "single-constructor-ai",
+        "single-constructor-human",
+        "non-message-constructor",
+        "messages-key-is-not-a-single-message",
+    ],
+)
+def test_agent_text_never_reads_the_users_side(value, reply):
+    """The agent's side of an output: nothing for no output, a nested agent
+    field read as the output is, and one message object read by its role.
+    The user's ``input`` or ``query`` is never the reply. None: the raw text."""
+    found = rows_service.agent_text(value)
+
+    assert found == (value if reply is None else reply)
+    assert "Q" not in found
+
+
+def test_agent_text_reads_a_deeply_nested_output_as_its_raw_text():
+    deep = "[" * 5000 + "]" * 5000
+    assert rows_service.agent_text(deep) is deep
 
 
 @pytest.mark.django_db

@@ -353,8 +353,11 @@ _USER_CONTENT = re.compile(
 def message_text(value) -> str:
     """Readable text from a span input/output, which may be a chat array: its
     last user message, a text field, or the value itself (the same object,
-    when nothing in it is more readable). Insights reads a span's input the
-    same way; its output is the agent's side (``agent_text``)."""
+    when nothing in it is more readable, or when it can't be parsed or nests
+    too deep to). A user message with no content reads the text of its
+    ``parts`` (``_parts_content``), and nothing when no part holds text.
+    Insights reads a span's input the same way; its output is the agent's
+    side (``agent_text``)."""
     if value is None:
         return ""
     text = value if isinstance(value, str) else json.dumps(value)
@@ -362,7 +365,7 @@ def message_text(value) -> str:
     if stripped[:1] in "[{":
         try:
             parsed = json.loads(stripped)
-        except ValueError:
+        except (ValueError, RecursionError):
             return text
         if isinstance(parsed, dict):
             for key in ("content", "text", "message", "output", "input", "query"):
@@ -377,6 +380,8 @@ def message_text(value) -> str:
                     "human",
                 ):
                     content = message.get("content")
+                    if content is None:
+                        return _parts_content(message.get("parts")) or ""
                     return content if isinstance(content, str) else json.dumps(content)
     return text
 
@@ -406,41 +411,104 @@ _AGENT_TEXT_KEYS = (
     "result",
     "response",
 )
+# The user's side of an output object, never shown as the reply.
+_QUESTION_KEYS = ("input", "query")
+# The roles that make a typed or constructor object one message.
+_MESSAGE_ROLES = {*_AGENT_ROLES, *_LANGCHAIN_TYPES, "user"}
 
 
 def agent_text(value) -> str:
-    """The agent's reply in a root's output, which is JSON or plain text.
+    """The agent's reply in a root's output, which is JSON or plain text;
+    nothing when there is no output.
 
-    A chat (``_chat_messages``) gives the content of its last message whose role
-    is in ``_AGENT_ROLES``; its user message is not the reply. A top-level array
-    holding no agent message gives nothing, while an object's ``messages`` with
-    none fall through to the object's fields. Otherwise an object gives its
-    first string field among ``_AGENT_TEXT_KEYS``, never ``input`` or ``query``,
-    and nothing when its messages held no agent message and no field is a
-    string. Anything else, including text that is not JSON, is its raw text."""
+    The output is parsed once and read by ``_agent_reply``. When nothing in it
+    reads as a reply, an object holding ``input`` or ``query`` gives its JSON
+    without them (``_raw_reply``), so the user's question is never the reply.
+    Anything else, including text that is not JSON or nests too deep to parse,
+    is its raw text."""
+    if value is None:
+        return ""
     text = value if isinstance(value, str) else json.dumps(value)
-    stripped = (text or "").strip()
+    stripped = text.strip()
     if stripped[:1] not in ("[", "{"):
-        return text or ""
+        return text
     try:
         parsed = json.loads(stripped)
     except (ValueError, RecursionError):
         return text
-    messages = _chat_messages(parsed)
-    if messages is not None:
-        for role, content in reversed(messages):
-            if role in _AGENT_ROLES:
-                if content is None:
-                    return ""
-                return content if isinstance(content, str) else json.dumps(content)
-    if isinstance(parsed, dict):
-        for key in _AGENT_TEXT_KEYS:
-            field = parsed.get(key)
-            if isinstance(field, str):
-                return field
-    if messages is not None:
-        return ""
+    reply = _agent_reply(parsed)
+    if reply is not None:
+        return reply
+    if isinstance(parsed, dict) and any(key in parsed for key in _QUESTION_KEYS):
+        return _raw_reply(parsed)
     return text
+
+
+def _agent_reply(parsed) -> str | None:
+    """The agent's reply in a parsed output; None when nothing in it reads as
+    one, and its raw text is the reply.
+
+    A chat (``_chat_messages``), or one message object that is the whole
+    output (``_as_message``, with no ``messages``: any object with a string
+    ``role``, or a typed or constructor one whose role is in
+    ``_MESSAGE_ROLES``), gives the content of its last message whose role is
+    in ``_AGENT_ROLES``; a user message is not the reply, so a single message
+    from anyone else gives nothing. A top-level
+    array holding no agent message gives nothing, while an object's
+    ``messages`` with none fall through to the object's fields. An object
+    gives its first string field among ``_AGENT_TEXT_KEYS``, never ``input``
+    or ``query``; with none, its first such field that ingest parsed into an
+    object or an array is read the same way, as its JSON (``_raw_reply``) when
+    nothing in it reads as a reply. It gives nothing when its messages held no
+    agent message and no field reads. Nested fields are read in a loop, not by
+    recursion, so a deep output can't exhaust the stack."""
+    node, nested = parsed, False
+    while True:
+        single: tuple[str, object] | None = None
+        if isinstance(node, dict) and "messages" not in node:
+            single = _as_message(node)
+            # Any object with a string ``role`` is a message; a typed or
+            # constructor object only with a message role (not a Document).
+            if single is not None and single[0] not in _MESSAGE_ROLES:
+                if not (single[0] and isinstance(node.get("role"), str)):
+                    single = None
+        messages = [single] if single is not None else _chat_messages(node)
+        if messages is not None:
+            for role, content in reversed(messages):
+                if role in _AGENT_ROLES:
+                    if content is None:
+                        return ""
+                    return content if isinstance(content, str) else _json(content)
+        if single is not None:
+            return ""
+        if isinstance(node, dict):
+            fields = [node.get(key) for key in _AGENT_TEXT_KEYS]
+            found = next((f for f in fields if isinstance(f, str)), None)
+            if found is not None:
+                return found
+            inner = next((f for f in fields if isinstance(f, (dict, list))), None)
+            if inner is not None:
+                node, nested = inner, True
+                continue
+        if messages is not None:
+            return ""
+        return _raw_reply(node) if nested else None
+
+
+def _raw_reply(node) -> str:
+    """Part of an output as its JSON, when nothing in it reads as the reply:
+    an object without its ``input`` or ``query``."""
+    if isinstance(node, dict):
+        node = {k: v for k, v in node.items() if k not in _QUESTION_KEYS}
+    return _json(node)
+
+
+def _json(value) -> str:
+    """``value`` as JSON; nothing when it nests too deep to write."""
+    try:
+        return json.dumps(value)
+    except RecursionError:
+        return ""
 
 
 def _chat_messages(parsed) -> list[tuple[str, object]] | None:
