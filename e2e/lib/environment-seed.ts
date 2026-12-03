@@ -156,7 +156,10 @@ def main():
     environment.refresh_from_db()
     data = dict(environment.payload)
     data["metadata"] = {**(data.get("metadata") or {}),
-                        "authoring_object_key": f"harness/environments/e2e-seed-{suffix}.tar.gz"}
+                        "authoring_object_key": (
+                            f"harness-authoring/{environment.organization_id}/{environment.id}/"
+                            f"e2e-seed-{suffix}.tar.gz"
+                        )}
     environment.payload = data
     environment.state = HostedHarnessJob.State.COMPLETED
     environment.current_stage = "completed"

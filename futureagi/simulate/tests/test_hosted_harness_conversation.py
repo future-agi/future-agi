@@ -2035,7 +2035,7 @@ def test_chat_on_run_whose_saved_files_are_gone_fails_at_once(
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="gone")
     job.state = HostedHarnessJob.State.COMPLETED
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/gone.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/gone.tar.gz"
     )
     job.save()
     conversation, message, _ = enqueue_message(
@@ -2141,7 +2141,7 @@ def test_send_message_rejected_after_conversation_retired(organization):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="retired-409")
     job.state = HostedHarnessJob.State.COMPLETED
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/gone.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/gone.tar.gz"
     )
     job.save()
     conversation, _, _ = enqueue_message(
@@ -2570,7 +2570,7 @@ def test_a_message_after_the_build_is_refused_over_the_authoring_cap(
     )
     job.state = state
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/saved.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/saved.tar.gz"
     )
     job.save()
     checked = []

@@ -770,6 +770,15 @@ class HarnessJobCreateSerializer(serializers.Serializer):
             "design_review",
             "design_edits",
             "suggested_evals",
+            # Written only by the build; they name stored archives and its seed.
+            "authoring_object_key",
+            "sealed_bundle_object_key",
+            "authoring_revision",
+            "assembly",
+            "seeded_contract",
+            # Written by builds and default moves; they name each pair's kept archive.
+            "default_pairs",
+            "default_pair_sealed",
         }
         if reserved.intersection(value):
             raise serializers.ValidationError(
