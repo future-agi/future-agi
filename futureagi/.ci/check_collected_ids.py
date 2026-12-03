@@ -884,11 +884,6 @@ def verify_run():
             if len(all_ids) != len(set(all_ids)):
                 raise ValueError("suites have overlapping inventories")
             for suite, rows in outcomes.items():
-                # The EE-only agentic leg is intentionally empty in OSS and
-                # merge-group checkouts. Its pytest exit-5 is normalized by the
-                # shard step, and there are no terminal records to qualify.
-                if suite == "agentic_eval" and not expected[suite] and not rows:
-                    continue
                 check_terminals(expected[suite], rows)
         except (KeyError, ValueError, TypeError) as exc:
             problems.append(str(exc))

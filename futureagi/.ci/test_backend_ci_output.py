@@ -59,14 +59,9 @@ class MetricsShardTest(unittest.TestCase):
         )[0]
         self.assertIn('-m "($PYTEST_MARKERS) and $SUITE_MARKERS"', shard)
         self.assertIn('--splits "$SUITE_SPLITS"', shard)
-        # Only the EE-only leg may turn pytest's empty-collection code into
-        # a deliberate zero-test pass; all other failures remain fatal.
-        self.assertIn(
-            "if [[ $SUITE == agentic_eval && $status == 5 && ! -d "
-            "ee/tests/agentic_eval ]]",
-            shard,
-        )
-        self.assertIn('exit "$status"', shard)
+        # An unplanned empty leg is a failure, not an accepted exit code.
+        self.assertNotIn("set +e", shard)
+        self.assertNotIn("exit 0", shard)
 
     def test_the_matrix_has_complementary_suites_with_distinct_artifacts(self):
         changes = self.workflow.split("  changes:\n", 1)[1].split(
