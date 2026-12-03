@@ -133,7 +133,7 @@ test(
       id: 'SIM-E2E-058',
       area: 'simulate',
       userGoal:
-        'A person on a finished run\'s Evaluate tab picks which trials to ask about, types a Yes/No question, sees how many can be read before anything runs, evaluates them, and reads each trial\'s answer (tiles, every-trial grid, per-trial table, against the run\'s task checks) while the run\'s own results stay as they were. Not claimed: Stop and the answering state.',
+        'A person on a finished run\'s Evaluate tab picks which trials to ask about, types a Yes/No question, sees how many can be read before anything runs, evaluates them, and reads each trial\'s answer (tiles, every-trial grid, per-trial table, against the run\'s task checks) while the run\'s own results stay as they were. Not claimed: Stop and the answering state; a passed trial\'s square and task-checks column (every asked trial failed; TrialAnswersView\'s unit test covers them).',
       steps: [
         'seed a finished run of four chat calls (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls): a, b, c failed by the run\'s task checks, d passed; a\'s agent reply holds e2e-decision:pass, c has no transcript',
         'save the org TypeSafe key through the endpoint AI Providers uses, only if its status shows none',
@@ -145,7 +145,7 @@ test(
         'click "Evaluate 2 trials"',
         'watch the result\'s status reach Completed',
         'read the tiles, the count line, the Every trial grid, the task-checks table and the Trials table',
-        'read the ask\'s detail and list through the API, then the Postgres rows',
+        'read the ask\'s detail through the API and its Postgres rows (the list and the ask row are read right after the launch, in Check 2)',
       ],
       backendChecks: [
         'the page\'s POST …/asks/check/ (the first after the question is typed) carries selection {kind: calls, call_ids = exactly {a,b,c}, note: "Failed trials"} and the question with answer_type yes_no, kinds ["transcript"]; it answers 200 with requested 3, ready 2, unmeasured 1, refusal null; the page reads "2 evaluated of 3 requested" and "Evaluate 2 trials"; no simulate_ask row holds the minted question',
@@ -275,7 +275,7 @@ test(
     await test.step('read the launch and the kept result', async () => {
       expect(launchBody).toEqual({
         ...checkBody,
-        accepted: { requested: 3, credits_estimate: checkResult.credits_estimate ?? null },
+        accepted: { requested: 3, credits_estimate: checkResult.credits_estimate },
         launch_key: expect.any(String),
       });
       expect(launched.status()).toBe(201);

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   RESULT_STATUS,
   RESULT_STATUS_LABEL,
-  cutOffOf,
   resultStatusOf,
   statusDotOf,
 } from "../resultStatus";
@@ -28,39 +27,16 @@ describe("resultStatusOf", () => {
     expect(label({ status: "stopped", stop_cause: "person" })).toBe("Stopped");
   });
 
-  it("reads an ask stopped for any other cause as Interrupted", () => {
-    expect(label({ status: "stopped", stop_cause: "credits_exhausted" })).toBe(
-      "Interrupted",
-    );
-    expect(label({ status: "stopped", stop_cause: "" })).toBe("Interrupted");
-  });
-
-  it("reads a finished ask the system cut off as Interrupted", () => {
-    const ask = {
-      status: "finished",
-      results: [
-        { state: "answered", cause: "" },
-        { state: "infrastructure_error", cause: "job_ended" },
-      ],
-    };
-    expect(cutOffOf(ask.results)).toBe(true);
-    expect(label(ask, { read: 2, errors: 1 })).toBe("Interrupted");
-  });
-
-  // The three causes the server closes unread rows with when it cuts an ask
-  // off; a worker lost on one row is that row's error, not a cut-off.
-  it.each(["job_ended", "queue_refused", "not_run"])(
-    "counts a row closed as %s as cut off",
+  // The system's causes (ask_engine `_stop` and `_close_unrun`): credits ran
+  // out, usage was denied, or the job was cut off.
+  it.each(["credits", "denied", "job_ended", "queue_refused", "not_run", ""])(
+    "reads an ask stopped on %j as Interrupted",
     (cause) => {
-      expect(cutOffOf([{ state: "infrastructure_error", cause }])).toBe(true);
+      expect(label({ status: "stopped", stop_cause: cause })).toBe(
+        "Interrupted",
+      );
     },
   );
-
-  it("does not count a lost worker's row as cut off", () => {
-    expect(
-      cutOffOf([{ state: "infrastructure_error", cause: "worker_died" }]),
-    ).toBe(false);
-  });
 
   it("reads a finished ask whose every read trial errored as Failed", () => {
     expect(

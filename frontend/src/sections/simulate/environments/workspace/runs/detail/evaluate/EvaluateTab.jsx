@@ -40,6 +40,7 @@ export default function EvaluateTab({
   executionId,
   runLabel,
   disabledReason = null,
+  canStop = !disabledReason,
   onOpenCall,
 }) {
   const queryClient = useQueryClient();
@@ -247,7 +248,7 @@ export default function EvaluateTab({
             ask={open}
             runLabel={runLabel}
             calls={calls}
-            canStop={!disabledReason}
+            canStop={canStop}
             stopping={stopping}
             onStop={stop}
             onAskAgain={() => compose(open)}
@@ -261,7 +262,9 @@ export default function EvaluateTab({
 EvaluateTab.propTypes = {
   executionId: PropTypes.string,
   runLabel: PropTypes.string.isRequired,
-  // Why the person can't ask or stop here (a viewer, a run still going).
+  // Why the person can't ask here (a viewer, a run still going).
   disabledReason: PropTypes.string,
+  // Whether the person may stop an ask. Stopping doesn't wait for the run.
+  canStop: PropTypes.bool,
   onOpenCall: PropTypes.func,
 };

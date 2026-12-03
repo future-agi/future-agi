@@ -5,12 +5,11 @@
   Stop; "Interrupted" is an ask the system cut off.
 
   The ask API has three statuses: running, finished and stopped (with a
-  stop_cause). Stop records the cause "person"; any other cause (credits ran
-  out, usage denied) is the system's. When the system cuts an ask off it
-  closes the unread rows with one of the causes below and stops the ask on
-  that cause; a row carrying one marks the ask as cut off even if only the
-  rows are read. A row whose worker was lost ("worker_died") is that row's
-  error, not a cut-off.
+  stop_cause). Stop records the cause "person"; any other cause is the
+  system's: "credits" or "denied", or one of CUT_OFF_CAUSES when it cut the
+  ask off, closing the unread rows with that cause in the same step. A
+  finished ask has no rows left open, so it was never cut off. A row whose
+  worker was lost ("worker_died") is that row's error, not a cut-off.
 */
 export const RESULT_STATUS = {
   ANSWERING: "running",
@@ -31,31 +30,26 @@ export const RESULT_STATUS_LABEL = {
 export const PERSON_STOP_CAUSE = "person";
 
 // The causes the backend gives rows it closed unread when it cut the ask
-// off: the job ended, the queue refused it, or the job's time ran out.
+// off, and the ask's stop_cause: the job ended, the queue refused it, or the
+// job's time ran out.
 export const CUT_OFF_CAUSES = new Set([
   "job_ended",
   "queue_refused",
   "not_run",
 ]);
 
-/** Whether any of an ask's rows was closed by the system cutting it off. */
-export const cutOffOf = (rows = []) =>
-  rows.some((row) => CUT_OFF_CAUSES.has(row?.cause));
-
 /**
  * One of RESULT_STATUS for an ask (a list summary or a detail). `read` and
  * `errors` are the trials read and how many of them came back a grading error,
  * for the question shown.
  */
-export function resultStatusOf(ask, { read = 0, errors = 0, cutOff } = {}) {
+export function resultStatusOf(ask, { read = 0, errors = 0 } = {}) {
   if (!ask) return null;
   if (ask.status === "running") return RESULT_STATUS.ANSWERING;
   if (ask.status === "stopped")
     return ask.stop_cause === PERSON_STOP_CAUSE
       ? RESULT_STATUS.STOPPED
       : RESULT_STATUS.INTERRUPTED;
-  if (ask.status === "interrupted") return RESULT_STATUS.INTERRUPTED;
-  if (cutOff ?? cutOffOf(ask.results)) return RESULT_STATUS.INTERRUPTED;
   if (read > 0 && errors >= read) return RESULT_STATUS.FAILED;
   return RESULT_STATUS.COMPLETED;
 }
