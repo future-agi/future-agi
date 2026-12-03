@@ -147,8 +147,6 @@ def _call_log_key(call_execution: CallExecution) -> str | None:
     from simulate.services.voice_binding_writer import reentry_enforced
 
     execution = call_execution.test_execution
-    if execution is None:
-        return None
     version = execution.agent_version or call_execution.agent_version
     if version is None or call_execution.agent_version_id not in (None, version.pk):
         return None
