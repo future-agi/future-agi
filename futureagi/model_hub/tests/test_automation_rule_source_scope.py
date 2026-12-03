@@ -4,7 +4,8 @@ A call execution has no organization column of its own; it belongs to an
 organization through its test execution (``run_test.organization`` or
 ``agent_definition.organization``). These tests seed two organizations and
 check that a rule on a queue with no agent_definition only selects call
-executions owned by the rule's organization.
+executions owned by the rule's organization and the queue's workspace, and
+that a queue item renders its call execution only for that organization.
 """
 
 from __future__ import annotations
@@ -23,14 +24,16 @@ from model_hub.models.annotation_queues import (
     QueueItem,
 )
 from model_hub.models.choices import AnnotationQueueStatusChoices
-from model_hub.utils.annotation_queue_helpers import evaluate_rule
+from model_hub.utils.annotation_queue_helpers import (
+    evaluate_rule,
+    resolve_source_content,
+    resolve_source_preview,
+)
 from simulate.models.agent_definition import AgentDefinition, AgentTypeChoices
 from simulate.models.run_test import RunTest
 from simulate.models.scenarios import Scenarios
-from simulate.models.test_execution import (
-    CallExecution,
-    TestExecution as SimulateTestExecution,
-)
+from simulate.models.test_execution import CallExecution
+from simulate.models.test_execution import TestExecution as SimulateTestExecution
 from tracer.models.observability_provider import ProviderChoices
 
 pytestmark = pytest.mark.django_db
@@ -257,3 +260,100 @@ def test_call_execution_rule_matches_row_without_agent_definition(
     assert result["matched"] == 1
     assert result["added"] == 1
     assert _queued_call_execution_ids(queue) == {str(call.id)}
+
+
+def _create_workspace(*, organization, user, name):
+    return Workspace.objects.create(
+        organization=organization,
+        name=f"{name} {_suffix()}",
+        created_by=user,
+    )
+
+
+def _create_call_in_workspace(*, organization, workspace):
+    agent = _create_agent_definition(organization=organization, workspace=workspace)
+    return _create_call_execution(
+        run_test_organization=organization,
+        run_test_workspace=workspace,
+        agent_definition=agent,
+    )
+
+
+def test_call_execution_rule_skips_row_in_another_workspace(
+    organization, workspace, user
+):
+    # Same organization, another workspace: adding this call to a queue in
+    # the default workspace one item at a time is refused, so the rule skips
+    # it as well.
+    assert workspace.is_default
+    other_workspace = _create_workspace(
+        organization=organization, user=user, name="Other workspace"
+    )
+    assert not other_workspace.is_default
+    own_call = _create_call_in_workspace(organization=organization, workspace=workspace)
+    _create_call_in_workspace(organization=organization, workspace=other_workspace)
+    queue = _create_unbound_queue(
+        organization=organization, workspace=workspace, user=user
+    )
+    rule = _create_call_execution_rule(queue)
+
+    preview = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+
+    assert "error" not in preview, preview
+    assert preview["matched"] == 1
+
+    result = evaluate_rule(rule, user=rule.created_by)
+
+    assert "error" not in result, result
+    assert result["matched"] == 1
+    assert result["added"] == 1
+    assert _queued_call_execution_ids(queue) == {str(own_call.id)}
+
+
+def test_call_execution_rule_on_non_default_workspace_matches_only_that_workspace(
+    organization, workspace, user
+):
+    queue_workspace = _create_workspace(
+        organization=organization, user=user, name="Queue workspace"
+    )
+    _create_call_in_workspace(organization=organization, workspace=workspace)
+    _create_call_in_workspace(organization=organization, workspace=queue_workspace)
+    queue = _create_unbound_queue(
+        organization=organization, workspace=queue_workspace, user=user
+    )
+    rule = _create_call_execution_rule(queue)
+
+    result = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+
+    assert "error" not in result, result
+    assert result["matched"] == 1
+
+
+def _create_call_execution_item(queue, call, order):
+    return QueueItem.objects.create(
+        queue=queue,
+        source_type="call_execution",
+        call_execution=call,
+        organization=queue.organization,
+        workspace=queue.workspace,
+        order=order,
+    )
+
+
+def test_queue_item_hides_call_execution_of_another_organization(two_org_calls):
+    seed = two_org_calls
+    own_item = _create_call_execution_item(seed["queue"], seed["call_a"], 0)
+    other_item = _create_call_execution_item(seed["queue"], seed["call_b"], 1)
+    placeholder = {"type": "call_execution", "deleted": True}
+
+    other = QueueItem.no_workspace_objects.get(pk=other_item.pk)
+    assert resolve_source_preview(other) == placeholder
+    assert resolve_source_content(other) == placeholder
+
+    own = QueueItem.no_workspace_objects.get(pk=own_item.pk)
+    own_preview = resolve_source_preview(own)
+    assert own_preview["type"] == "call_execution"
+    assert "deleted" not in own_preview
+    own_content = resolve_source_content(own)
+    assert "deleted" not in own_content
+    assert own_content["call_id"] == str(seed["call_a"].id)

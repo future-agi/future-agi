@@ -1549,6 +1549,12 @@ def _get_source_workspace(obj):
     return None
 
 
+def source_belongs_to_item_organization(item, source):
+    """Whether *source* is owned by the queue item's organization."""
+    source_org = _get_source_organization(source)
+    return source_org is not None and source_org.pk == item.organization_id
+
+
 def _trace_preview_payload(root_span):
     """Grid payload for a trace, from its CH root span."""
     return {
@@ -1682,7 +1688,7 @@ def resolve_source_preview(item, *, ch_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             return {
                 "type": "call_execution",
@@ -1852,7 +1858,7 @@ def resolve_source_content(item, *, ch_cache=None, cell_cache=None):
 
         elif item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
             call = item.call_execution
-            if not call:
+            if not call or not source_belongs_to_item_organization(item, call):
                 return {"type": "call_execution", "deleted": True}
             call_meta = getattr(call, "call_metadata", {}) or {}
             provider = getattr(call, "provider_call_data", {}) or {}
@@ -3348,6 +3354,38 @@ def _source_organization_q(source_type, model, organization):
     return None
 
 
+# The links :func:`_get_source_workspace` reads a call execution's workspace
+# from, in the same order.
+_CALL_EXECUTION_WORKSPACE_PATHS = (
+    "test_execution__run_test__workspace",
+    "test_execution__agent_definition__workspace",
+    "test_execution__agent_version__workspace",
+    "test_execution__simulator_agent__workspace",
+    "scenario__workspace",
+)
+
+
+def _filter_call_executions_to_workspace(qs, workspace):
+    """Keep the call executions the per-item add would accept for ``workspace``.
+
+    A call's workspace is the first one set along
+    ``_CALL_EXECUTION_WORKSPACE_PATHS``. It must equal ``workspace``; a call
+    with no workspace is kept only when ``workspace`` is the default one.
+    """
+    from django.db.models import UUIDField
+    from django.db.models.functions import Coalesce
+
+    qs = qs.alias(
+        _source_workspace_id=Coalesce(
+            *_CALL_EXECUTION_WORKSPACE_PATHS, output_field=UUIDField()
+        )
+    )
+    workspace_q = Q(_source_workspace_id=workspace.pk)
+    if getattr(workspace, "is_default", False):
+        workspace_q |= Q(_source_workspace_id__isnull=True)
+    return qs.filter(workspace_q)
+
+
 def _evaluate_rule_inner(rule, dry_run, user, cap):
     from model_hub.models.annotation_queues import QueueItem
 
@@ -3393,6 +3431,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap):
             qs = qs.filter(
                 test_execution__agent_definition_id=queue.agent_definition_id
             )
+    if queue.workspace_id and rule.source_type == "call_execution":
+        qs = _filter_call_executions_to_workspace(qs, queue.workspace)
 
     # High-water mark for scheduled rules: each tick rescans only rows newer
     # than the last run, with one interval of overlap to absorb clock skew +
