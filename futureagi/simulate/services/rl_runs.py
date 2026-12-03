@@ -36,6 +36,7 @@ from simulate.services import rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_gateway import authored_modality
 
 # The alias the trainer's key has in ``secrets.json``; ALK reads it by its purpose.
 POLICY_SECRET_ALIAS = "FI_POLICY_API_KEY"
@@ -87,19 +88,6 @@ def _policy(policy: Mapping[str, str]) -> tuple[str, str]:
     return base_url.rstrip("/"), api_key
 
 
-def _chat_modality(environment: HostedHarnessJob) -> bool:
-    """Whether the environment's authored contract is a chat agent's. Builds write "chat";
-    "text" is the older spelling of the same thing. Voice, or no contract yet, is not chat."""
-    for output in environment.stage_outputs or []:
-        if isinstance(output, dict) and output.get("kind") == "contract":
-            data = output.get("data")
-            if isinstance(data, dict):
-                modality = str(data.get("modality") or "").lower()
-                if modality in {"chat", "text", "voice"}:
-                    return modality != "voice"
-    return False
-
-
 def _require_eligible(environment: HostedHarnessJob) -> None:
     """Refuse an agent whose model the relay cannot stand in front of."""
     payload = environment.payload or {}
@@ -113,7 +101,7 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
             " be sent to your trainer.",
             422,
         )
-    if _chat_modality(environment) is False:
+    if authored_modality(environment) != "text":
         raise _refuse(
             "policy_agent_not_chat",
             "Path B runs chat agents only; this environment's agent is a voice agent.",
